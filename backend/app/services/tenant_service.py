@@ -27,8 +27,7 @@ class TenantService:
         if existing:
             raise DuplicateRecordError("Bu tenant zaten mevcut.")
 
-        await self._create_schema(schema_name)
-        await self._create_tenant_tables(schema_name)
+        await self._create_schema_and_tables(schema_name)
 
         tenant = Tenant(
             name=data.name,
@@ -52,18 +51,14 @@ class TenantService:
     async def get_tenant(self, tenant_id: uuid.UUID) -> Tenant | None:
         return await self._repo.get_by_id(tenant_id)
 
-    async def _create_schema(self, schema_name: str) -> None:
+    @staticmethod
+    async def _create_schema_and_tables(schema_name: str) -> None:
+        """Şema + tabloları tek bağlantıda oluşturur ve commit eder."""
         if not SCHEMA_NAME_PATTERN.match(schema_name):
             raise ValueError(f"Geçersiz şema adı: {schema_name}")
-        await self._session.execute(
-            text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'),
-        )
-        await self._session.flush()
 
-    @staticmethod
-    async def _create_tenant_tables(schema_name: str) -> None:
-        """Yeni şemada tenant tablolarını oluşturur."""
         async with engine.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
             await conn.execute(text(f'SET search_path TO "{schema_name}"'))
             await conn.run_sync(TenantBase.metadata.create_all)
             await conn.execute(text("SET search_path TO public"))

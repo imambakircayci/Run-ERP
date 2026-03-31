@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator
 
 import jwt
 from fastapi import Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,19 +33,17 @@ from app.models.tenant import Tenant
 from app.models.user import User
 
 _settings = get_settings()
+_bearer_scheme = HTTPBearer()
 
 
 async def get_tenant_session(
     request: Request,
+    x_tenant_id: str = Header(..., description="Tenant UUID"),
     session: AsyncSession = Depends(get_db_session),
 ) -> AsyncGenerator[AsyncSession, None]:
     """Header'daki X-Tenant-ID'yi doğrular ve session'ın search_path'ini ayarlar."""
-    tenant_id_raw = request.headers.get("X-Tenant-ID")
-    if not tenant_id_raw:
-        raise TenantHeaderMissingError()
-
     try:
-        tenant_id = uuid.UUID(tenant_id_raw)
+        tenant_id = uuid.UUID(x_tenant_id)
     except ValueError:
         raise TenantNotFoundError()
 
@@ -70,14 +69,11 @@ async def get_tenant_session(
 
 async def get_current_user(
     request: Request,
-    authorization: str = Header(..., alias="Authorization"),
+    credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
     session: AsyncSession = Depends(get_tenant_session),
 ) -> User:
     """Bearer token'ı çözer, tenant eşleşmesini kontrol eder, kullanıcıyı döndürür."""
-    if not authorization.startswith("Bearer "):
-        raise TokenInvalidError()
-
-    token = authorization[7:]
+    token = credentials.credentials
 
     try:
         payload = decode_token(token)

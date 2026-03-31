@@ -10,8 +10,6 @@ from app.core.config import get_settings
 from app.core.exceptions import ERPException
 from app.db.base import Base
 from app.db.session import engine
-from app.middlewares.tenant_middleware import TenantMiddleware
-
 # Modellerin metadata'ya kaydolması için import
 import app.models  # noqa: F401
 
@@ -35,8 +33,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ── Middleware sırası önemlidir (aşağıdan yukarı çalışır) ─────────
-app.add_middleware(TenantMiddleware)
+# ── Middleware ─────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_settings.cors_origins,
