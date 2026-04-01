@@ -16,6 +16,11 @@ class TenantRepository(BaseRepository[Tenant]):
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_slug(self, slug: str) -> Tenant | None:
+        stmt = select(Tenant).where(Tenant.slug == slug, Tenant.is_active.is_(True))
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_api_key(self, api_key: str) -> Tenant | None:
         stmt = select(Tenant).where(Tenant.api_key == api_key)
         result = await self._session.execute(stmt)

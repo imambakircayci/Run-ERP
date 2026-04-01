@@ -20,6 +20,24 @@ class AuthService:
         self._tenant_id = tenant_id
         self._user_repo = UserRepository(session)
 
+    @staticmethod
+    def extract_tenant_id_from_refresh(refresh_token: str) -> str:
+        """Refresh token'dan tenant_id bilgisini çıkarır."""
+        try:
+            data = decode_token(refresh_token)
+        except jwt.ExpiredSignatureError:
+            raise TokenExpiredError()
+        except jwt.PyJWTError:
+            raise TokenInvalidError()
+
+        if data.get("type") != "refresh":
+            raise TokenInvalidError()
+
+        tenant_id = data.get("tenant_id")
+        if not tenant_id:
+            raise TokenInvalidError()
+        return tenant_id
+
     async def login(self, email: str, password: str) -> TokenResponse:
         user = await self._user_repo.get_by_email(email)
         if not user or not verify_password(password, user.hashed_password):

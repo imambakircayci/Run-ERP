@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse, Response
 _PUBLIC_PATHS: set[str] = {
     "/api/v1/health",
     "/api/v1/tenants",
+    "/api/v1/auth",
     "/docs",
     "/openapi.json",
     "/redoc",
