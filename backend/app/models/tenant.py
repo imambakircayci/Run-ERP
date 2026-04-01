@@ -16,6 +16,9 @@ class Tenant(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(255), unique=True, nullable=False, index=True,
+    )
     schema_name: Mapped[str] = mapped_column(
         String(63), unique=True, nullable=False, index=True,
     )

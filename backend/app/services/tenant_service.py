@@ -4,7 +4,7 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import SCHEMA_NAME_PATTERN, TENANT_SCHEMA_PREFIX
+from app.core.constants import SCHEMA_NAME_PATTERN, TENANT_SCHEMA_PREFIX, generate_slug
 from app.core.exceptions import DuplicateRecordError
 from app.core.security import hash_password
 from app.db.base import TenantBase
@@ -27,10 +27,13 @@ class TenantService:
         if existing:
             raise DuplicateRecordError("Bu tenant zaten mevcut.")
 
+        slug = await self._generate_unique_slug(data.name)
+
         await self._create_schema_and_tables(schema_name)
 
         tenant = Tenant(
             name=data.name,
+            slug=slug,
             schema_name=schema_name,
             api_key=secrets.token_urlsafe(32),
         )
@@ -50,6 +53,16 @@ class TenantService:
 
     async def get_tenant(self, tenant_id: uuid.UUID) -> Tenant | None:
         return await self._repo.get_by_id(tenant_id)
+
+    async def _generate_unique_slug(self, name: str) -> str:
+        """Şirket adından benzersiz slug üretir. Çakışma varsa sonuna sayı ekler."""
+        base_slug = generate_slug(name)
+        slug = base_slug
+        counter = 1
+        while await self._repo.get_by_slug(slug):
+            slug = f"{base_slug}-{counter}"
+            counter += 1
+        return slug
 
     @staticmethod
     async def _create_schema_and_tables(schema_name: str) -> None:

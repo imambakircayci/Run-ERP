@@ -20,6 +20,7 @@ class TenantCreate(BaseModel):
 class TenantResponse(BaseModel):
     id: uuid.UUID
     name: str
+    slug: str
     schema_name: str
     api_key: str
     is_active: bool
@@ -31,6 +32,7 @@ class TenantResponse(BaseModel):
 class TenantListItem(BaseModel):
     id: uuid.UUID
     name: str
+    slug: str
     is_active: bool
     created_at: datetime
 
