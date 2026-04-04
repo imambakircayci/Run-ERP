@@ -1,0 +1,27 @@
+# Stack: erp-frontend — Next.js (üretim imajı)
+# API ayrı projede: ../ERP-Backend (erp-backend stack, Nginx 80 veya doğrudan 8000)
+#
+# Tarayıcıdan API adresi (build-time): http://localhost → Nginx :80
+#   cd ERP-Frontend
+#   docker compose up -d --build
+#
+# Ortam: .env içinde NEXT_PUBLIC_API_URL veya aşağıdaki varsayılan
+
+name: erp-frontend
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost}
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s

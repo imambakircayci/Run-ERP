@@ -1,0 +1,111 @@
+"""Partner (iş ortağı / cari) uçları.
+
+Tenant verisi ``X-Tenant-ID`` başlığı ile seçilir; ``get_tenant_session`` ilgili
+PostgreSQL ``search_path`` değerini tenant şemasına ayarlar. Böylece sorgular
+yalnızca o şirketin ``partners`` tablosuna gider — başka tenant kayıtları
+erişilemez. Silme yok; pasifleştirme ``PATCH`` ile ``status=PASSIVE`` yapılır.
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user, get_tenant_session
+from app.core.exceptions import DuplicateRecordError, ERPException
+from app.models.user import User
+from app.schemas.common import APIResponse
+from app.schemas.partner import PartnerCreate, PartnerPatch, PartnerResponse
+from app.services.partner_service import PartnerService
+
+router = APIRouter()
+
+
+@router.get("", response_model=APIResponse)
+async def list_partners(
+    skip: int = 0,
+    limit: int = 200,
+    status: str | None = None,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    service = PartnerService(session)
+    rows = await service.list_partners(skip=skip, limit=limit, status=status)
+    return APIResponse(
+        data=[r.model_dump(mode="json") for r in rows],
+    )
+
+
+@router.get("/{partner_id}", response_model=APIResponse)
+async def get_partner(
+    partner_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    service = PartnerService(session)
+    row = await service.get_partner(partner_id)
+    if not row:
+        raise ERPException(status_code=404, detail="Partner bulunamadı.")
+    return APIResponse(data=row.model_dump(mode="json"))
+
+
+@router.post("", response_model=APIResponse)
+async def create_partner(
+    body: PartnerCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    service = PartnerService(session)
+    try:
+        row = await service.create_partner(body, user_id=current_user.id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    except DuplicateRecordError:
+        raise
+    return APIResponse(
+        message="Partner kaydı oluşturuldu.",
+        data=row.model_dump(mode="json"),
+    )
+
+
+@router.put("/{partner_id}", response_model=APIResponse)
+async def replace_partner(
+    partner_id: uuid.UUID,
+    body: PartnerCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Cari kartının tamamını günceller (oluşturma ile aynı doğrulama kuralları)."""
+    service = PartnerService(session)
+    try:
+        row = await service.replace_partner(partner_id, body, user_id=current_user.id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    except DuplicateRecordError:
+        raise
+    if not row:
+        raise ERPException(status_code=404, detail="Partner bulunamadı.")
+    return APIResponse(
+        message="Partner kaydı güncellendi.",
+        data=row.model_dump(mode="json"),
+    )
+
+
+@router.patch("/{partner_id}", response_model=APIResponse)
+async def patch_partner(
+    partner_id: uuid.UUID,
+    body: PartnerPatch,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    service = PartnerService(session)
+    try:
+        row = await service.patch_partner(partner_id, body, user_id=current_user.id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    if not row:
+        raise ERPException(status_code=404, detail="Partner bulunamadı.")
+    return APIResponse(
+        message="Partner güncellendi.",
+        data=row.model_dump(mode="json"),
+    )

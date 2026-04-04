@@ -1,0 +1,193 @@
+@import "tailwindcss";
+
+:root {
+  --primary: #0066cc;
+  --primary-hover: #0052a3;
+  --primary-soft: #e8f4ff;
+  --primary-strong: #002d62;
+  --primary-glow: #00a8e8;
+
+  --background: #f5f7fa;
+  --background-strong: #eef4fb;
+  --card: #ffffff;
+  --card-strong: #ffffff;
+  --border: rgba(15, 45, 98, 0.14);
+
+  /* Yüksek kontrast: açık zeminde net okunurluk */
+  --text-heading: #0a1628;
+  --text-body: #334155;
+  --text-muted: #64748b;
+
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+}
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-strong: var(--primary-strong);
+  --color-primary-glow: var(--primary-glow);
+
+  --color-background: var(--background);
+  --color-background-strong: var(--background-strong);
+  --color-card: var(--card);
+  --color-card-strong: var(--card-strong);
+  --color-border: var(--border);
+
+  --color-text-heading: var(--text-heading);
+  --color-text-body: var(--text-body);
+  --color-text-muted: var(--text-muted);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+
+  --shadow-soft: 0 18px 45px rgba(8, 31, 72, 0.08);
+  --shadow-card: 0 24px 60px rgba(8, 31, 72, 0.14);
+  --shadow-hero: 0 32px 90px rgba(0, 45, 98, 0.32);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top left, rgba(0, 168, 232, 0.14), transparent 22rem),
+    radial-gradient(circle at top right, rgba(0, 102, 204, 0.1), transparent 28rem),
+    linear-gradient(180deg, #f8fbff 0%, #f5f7fa 48%, #eef4fb 100%);
+  color: var(--text-heading);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Form ve kart içi: açık zeminde başlık/gövde rengini garanti et */
+.content-on-light {
+  color: var(--text-heading);
+}
+
+.content-on-light p,
+.content-on-light .text-text-body {
+  color: var(--text-body);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(0, 45, 98, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 45, 98, 0.02) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent 88%);
+}
+
+a,
+button,
+input {
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+::selection {
+  background: rgba(0, 119, 224, 0.22);
+  color: var(--text-heading);
+}
+
+.hero-shell {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04)),
+    linear-gradient(135deg, #002d62 0%, #003f86 38%, #0066cc 70%, #00a8e8 100%);
+  box-shadow: var(--shadow-hero);
+}
+
+.hero-shell::before,
+.hero-shell::after {
+  content: "";
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(10px);
+}
+
+.hero-shell::before {
+  top: -5rem;
+  right: -3rem;
+  height: 16rem;
+  width: 16rem;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.hero-shell::after {
+  bottom: -4rem;
+  left: -3rem;
+  height: 14rem;
+  width: 14rem;
+  background: rgba(0, 168, 232, 0.22);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(18px);
+}
+
+.surface-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(245, 247, 250, 0.96));
+  border: 1px solid rgba(15, 45, 98, 0.08);
+  box-shadow: var(--shadow-soft);
+}
+
+.page-banner {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background:
+    radial-gradient(circle at top right, rgba(0, 168, 232, 0.26), transparent 32%),
+    linear-gradient(135deg, rgba(0, 45, 98, 0.98), rgba(0, 102, 204, 0.92));
+  box-shadow: var(--shadow-card);
+}
+
+.page-banner::after {
+  content: "";
+  position: absolute;
+  inset: auto -4rem -4rem auto;
+  height: 12rem;
+  width: 12rem;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  filter: blur(4px);
+}
+
+.metric-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.metric-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: linear-gradient(180deg, #00a8e8, #0066cc);
+}

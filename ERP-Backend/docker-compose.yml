@@ -1,3 +1,11 @@
+# Stack: erp-backend — API + Nginx (80) + PostgreSQL + Redis
+# Arayüz ayrı projede: ../ERP-Frontend (erp-frontend stack, port 3000)
+#
+#   cd ERP-Backend
+#   docker compose up -d --build
+
+name: erp-backend
+
 services:
   nginx:
     build: ./nginx

@@ -1,0 +1,296 @@
+import re
+import uuid
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import DuplicateRecordError
+from app.models.partner import Partner
+from app.repositories.partner_repository import PartnerRepository
+from app.schemas.partner import (
+    PartnerAddressCreate,
+    PartnerContactCreate,
+    PartnerCreate,
+    PartnerPatch,
+    PartnerResponse,
+)
+
+_CODE_RE = re.compile(r"^[A-Z0-9._-]{3,32}$")
+
+
+class PartnerService:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+        self._repo = PartnerRepository(session)
+
+    def _normalize_code(self, code: str) -> str:
+        return code.strip().upper()
+
+    def _normalize_tax_id(self, tax_id: str | None) -> str | None:
+        if not tax_id:
+            return None
+        digits = re.sub(r"\D", "", tax_id)
+        return digits or None
+
+    def _validate_address_defaults(self, addresses: list[dict[str, Any]]) -> None:
+        inv = sum(1 for a in addresses if a.get("is_default_invoice"))
+        dlv = sum(1 for a in addresses if a.get("is_default_delivery"))
+        if inv > 1:
+            raise ValueError("En fazla bir varsayılan fatura adresi seçilebilir.")
+        if dlv > 1:
+            raise ValueError("En fazla bir varsayılan sevk adresi seçilebilir.")
+
+    def _ensure_sub_id(self, raw: str | None) -> str:
+        if raw and str(raw).strip():
+            try:
+                return str(uuid.UUID(str(raw).strip()))
+            except ValueError:
+                return str(uuid.uuid4())
+        return str(uuid.uuid4())
+
+    def _dump_addresses(self, items: list[PartnerAddressCreate]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for a in items:
+            d = a.model_dump()
+            incoming = d.pop("id", None)
+            d["id"] = self._ensure_sub_id(incoming)
+            out.append(d)
+        return out
+
+    def _dump_contacts(self, items: list[PartnerContactCreate] | None) -> list[dict[str, Any]]:
+        if not items:
+            return []
+        out: list[dict[str, Any]] = []
+        for c in items:
+            d = c.model_dump()
+            incoming = d.pop("id", None)
+            d["id"] = self._ensure_sub_id(incoming)
+            out.append(d)
+        return out
+
+    def _dump_customer(self, customer: Any | None) -> dict[str, Any] | None:
+        if customer is None:
+            return None
+        return customer.model_dump()
+
+    def _dump_supplier(self, supplier: Any | None) -> dict[str, Any] | None:
+        if supplier is None:
+            return None
+        data = supplier.model_dump()
+        accounts = data.get("bank_accounts") or []
+        for account in accounts:
+            incoming = account.pop("id", None) if isinstance(account, dict) else None
+            account["id"] = self._ensure_sub_id(incoming)
+        return data
+
+    def _to_response(self, p: Partner) -> PartnerResponse:
+        tags = p.tags if isinstance(p.tags, list) else []
+        addr = p.addresses if isinstance(p.addresses, list) else []
+        cont = p.contacts if isinstance(p.contacts, list) else []
+        return PartnerResponse(
+            id=p.id,
+            code=p.code,
+            partner_type=p.partner_type,
+            status=p.status,
+            legal_name=p.legal_name,
+            first_name=p.first_name,
+            last_name=p.last_name,
+            search_name=p.search_name,
+            group_code=p.group_code,
+            tags=tags,
+            note=p.note,
+            country=p.country,
+            tax_id=p.tax_id,
+            tax_office=p.tax_office,
+            mersis_no=p.mersis_no,
+            trade_registry_no=p.trade_registry_no,
+            phone1=p.phone1,
+            phone2=p.phone2,
+            email1=p.email1,
+            email2=p.email2,
+            website=p.website,
+            addresses=addr,
+            contacts=cont,
+            roles={
+                "is_customer": p.is_customer,
+                "is_supplier": p.is_supplier,
+            },
+            customer=p.customer_json,
+            supplier=p.supplier_json,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+            created_by=p.created_by,
+            updated_by=p.updated_by,
+        )
+
+    async def list_partners(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 200,
+        status: str | None = None,
+    ) -> list[PartnerResponse]:
+        rows = await self._repo.list_ordered(skip=skip, limit=limit, status=status)
+        return [self._to_response(p) for p in rows]
+
+    async def get_partner(self, partner_id: uuid.UUID) -> PartnerResponse | None:
+        p = await self._repo.get_by_id(partner_id)
+        if not p:
+            return None
+        return self._to_response(p)
+
+    async def create_partner(self, data: PartnerCreate, *, user_id: uuid.UUID) -> PartnerResponse:
+        code = self._normalize_code(data.code)
+        if not _CODE_RE.match(code):
+            raise ValueError("Partner kodu 3–32 karakter; yalnızca A–Z, 0–9, . _ -")
+
+        existing = await self._repo.get_by_code(code)
+        if existing:
+            raise DuplicateRecordError("Bu partner kodu zaten kullanılıyor.")
+        normalized_tax_id = self._normalize_tax_id(data.tax_id)
+        if normalized_tax_id:
+            existing_tax = await self._repo.get_by_tax_id(normalized_tax_id)
+            if existing_tax:
+                raise DuplicateRecordError("Bu VKN/TCKN zaten kullanılıyor.")
+
+        addresses = self._dump_addresses(data.addresses)
+        self._validate_address_defaults(addresses)
+        contacts = self._dump_contacts(data.contacts)
+
+        tags = data.tags or []
+
+        customer_json = self._dump_customer(data.customer) if data.roles.is_customer else None
+        supplier_json = self._dump_supplier(data.supplier) if data.roles.is_supplier else None
+
+        row = Partner(
+            code=code,
+            partner_type=data.partner_type,
+            status="ACTIVE",
+            legal_name=data.legal_name.strip() if data.legal_name else None,
+            first_name=data.first_name.strip() if data.first_name else None,
+            last_name=data.last_name.strip() if data.last_name else None,
+            search_name=data.search_name.strip() if data.search_name else None,
+            group_code=data.group_code.strip() if data.group_code else None,
+            tags=tags,
+            note=data.note.strip() if data.note else None,
+            country=data.country,
+            tax_id=normalized_tax_id,
+            tax_office=data.tax_office.strip() if data.tax_office else None,
+            mersis_no=data.mersis_no.strip() if data.mersis_no else None,
+            trade_registry_no=data.trade_registry_no.strip() if data.trade_registry_no else None,
+            phone1=data.phone1.strip() if data.phone1 else None,
+            phone2=data.phone2.strip() if data.phone2 else None,
+            email1=data.email1.strip() if data.email1 else None,
+            email2=data.email2.strip() if data.email2 else None,
+            website=data.website.strip() if data.website else None,
+            addresses=addresses,
+            contacts=contacts,
+            is_customer=data.roles.is_customer,
+            is_supplier=data.roles.is_supplier,
+            customer_json=customer_json,
+            supplier_json=supplier_json,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        created = await self._repo.create(row)
+        return self._to_response(created)
+
+    async def replace_partner(
+        self,
+        partner_id: uuid.UUID,
+        data: PartnerCreate,
+        *,
+        user_id: uuid.UUID,
+    ) -> PartnerResponse | None:
+        p = await self._repo.get_by_id(partner_id)
+        if not p:
+            return None
+
+        code = self._normalize_code(data.code)
+        if not _CODE_RE.match(code):
+            raise ValueError("Partner kodu 3–32 karakter; yalnızca A–Z, 0–9, . _ -")
+
+        if code != p.code:
+            existing = await self._repo.get_by_code(code)
+            if existing:
+                raise DuplicateRecordError("Bu partner kodu zaten kullanılıyor.")
+
+        normalized_tax_id = self._normalize_tax_id(data.tax_id)
+        if normalized_tax_id and normalized_tax_id != p.tax_id:
+            existing_tax = await self._repo.get_by_tax_id(normalized_tax_id)
+            if existing_tax:
+                raise DuplicateRecordError("Bu VKN/TCKN zaten kullanılıyor.")
+
+        addresses = self._dump_addresses(data.addresses)
+        self._validate_address_defaults(addresses)
+        contacts = self._dump_contacts(data.contacts)
+
+        tags = data.tags or []
+
+        customer_json = self._dump_customer(data.customer) if data.roles.is_customer else None
+        supplier_json = self._dump_supplier(data.supplier) if data.roles.is_supplier else None
+
+        p.code = code
+        p.partner_type = data.partner_type
+        p.legal_name = data.legal_name.strip() if data.legal_name else None
+        p.first_name = data.first_name.strip() if data.first_name else None
+        p.last_name = data.last_name.strip() if data.last_name else None
+        p.search_name = data.search_name.strip() if data.search_name else None
+        p.group_code = data.group_code.strip() if data.group_code else None
+        p.tags = tags
+        p.note = data.note.strip() if data.note else None
+        p.country = data.country
+        p.tax_id = normalized_tax_id
+        p.tax_office = data.tax_office.strip() if data.tax_office else None
+        p.mersis_no = data.mersis_no.strip() if data.mersis_no else None
+        p.trade_registry_no = data.trade_registry_no.strip() if data.trade_registry_no else None
+        p.phone1 = data.phone1.strip() if data.phone1 else None
+        p.phone2 = data.phone2.strip() if data.phone2 else None
+        p.email1 = data.email1.strip() if data.email1 else None
+        p.email2 = data.email2.strip() if data.email2 else None
+        p.website = data.website.strip() if data.website else None
+        p.addresses = addresses
+        p.contacts = contacts
+        p.is_customer = data.roles.is_customer
+        p.is_supplier = data.roles.is_supplier
+        p.customer_json = customer_json
+        p.supplier_json = supplier_json
+        p.updated_by = user_id
+
+        await self._session.flush()
+        await self._session.refresh(p)
+        return self._to_response(p)
+
+    async def patch_partner(
+        self,
+        partner_id: uuid.UUID,
+        body: PartnerPatch,
+        *,
+        user_id: uuid.UUID,
+    ) -> PartnerResponse | None:
+        p = await self._repo.get_by_id(partner_id)
+        if not p:
+            return None
+
+        changed = False
+        if body.status is not None and body.status != p.status:
+            p.status = body.status
+            changed = True
+        if body.note is not None:
+            p.note = body.note.strip() or None
+            changed = True
+        if body.search_name is not None:
+            p.search_name = body.search_name.strip() or None
+            changed = True
+        if body.phone1 is not None:
+            p.phone1 = body.phone1.strip() or None
+            changed = True
+        if body.email1 is not None:
+            p.email1 = body.email1.strip() or None
+            changed = True
+
+        if changed:
+            p.updated_by = user_id
+        await self._session.flush()
+        await self._session.refresh(p)
+        return self._to_response(p)
