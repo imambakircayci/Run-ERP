@@ -10,6 +10,8 @@ import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import { cn } from '@/utils/cn';
 import { createPartner, replacePartner } from '@/features/partners/services/partnerApi';
+import { useTurkeyProvinces } from '@/features/partners/hooks/useTurkeyProvinces';
+import { findDistrictNameInList, findProvinceByName } from '@/features/partners/services/turkeyGeo';
 import { addressTypeLabel } from '@/features/partners/partnerLabels';
 import type {
   APIResponse,
@@ -353,6 +355,9 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
     mode === 'edit' && initialPartner ? mapPartnerToFormState(initialPartner) : emptyForm(),
   );
   const [activeTab, setActiveTab] = useState<TabId>('identity');
+  const { provinces: trProvinces, loading: trGeoLoading, error: trGeoError } = useTurkeyProvinces(
+    activeTab === 'addresses',
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
   const [formLoading, setFormLoading] = useState(false);
@@ -1096,6 +1101,16 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
               {errors['addresses.default_delivery'] && (
                 <p className="text-sm text-error">{errors['addresses.default_delivery']}</p>
               )}
+              {trGeoLoading &&
+                form.addresses.some((a) => a.country.trim().toUpperCase() === 'TR') && (
+                  <p className="text-sm text-text-muted">Türkiye il ve ilçe listesi yükleniyor…</p>
+                )}
+              {trGeoError &&
+                form.addresses.some((a) => a.country.trim().toUpperCase() === 'TR') && (
+                  <p className="text-sm text-amber-800">
+                    İl listesi alınamadı; il ve ilçeyi elle girebilirsiniz.
+                  </p>
+                )}
 
               <div className="space-y-6">
                 {form.addresses.map((address, index) => (
@@ -1138,21 +1153,119 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                       <Input
                         label="Ülke *"
                         value={address.country}
-                        onChange={(event) => updateAddress(index, { country: event.target.value })}
+                        onChange={(event) =>
+                          updateAddress(index, {
+                            country: event.target.value.toUpperCase().slice(0, 2),
+                          })
+                        }
+                        maxLength={2}
                         error={errors[`addresses.${index}.country`]}
                       />
-                      <Input
-                        label="İl *"
-                        value={address.city}
-                        onChange={(event) => updateAddress(index, { city: event.target.value })}
-                        error={errors[`addresses.${index}.city`]}
-                      />
-                      <Input
-                        label="İlçe *"
-                        value={address.district}
-                        onChange={(event) => updateAddress(index, { district: event.target.value })}
-                        error={errors[`addresses.${index}.district`]}
-                      />
+                      {(() => {
+                        const isTr = address.country.trim().toUpperCase() === 'TR';
+                        const canUseTrSelects = isTr && trProvinces && !trGeoError;
+                        if (!canUseTrSelects) {
+                          return (
+                            <>
+                              <Input
+                                label="İl *"
+                                value={address.city}
+                                onChange={(event) =>
+                                  updateAddress(index, { city: event.target.value })
+                                }
+                                error={errors[`addresses.${index}.city`]}
+                                disabled={isTr && trGeoLoading}
+                              />
+                              <Input
+                                label="İlçe *"
+                                value={address.district}
+                                onChange={(event) =>
+                                  updateAddress(index, { district: event.target.value })
+                                }
+                                error={errors[`addresses.${index}.district`]}
+                                disabled={isTr && trGeoLoading}
+                              />
+                            </>
+                          );
+                        }
+                        const selectedProvince = findProvinceByName(trProvinces, address.city);
+                        const districts = selectedProvince?.districts ?? [];
+                        const districtCanonical = findDistrictNameInList(
+                          districts,
+                          address.district,
+                        );
+                        const orphanDistrict =
+                          Boolean(address.district.trim()) &&
+                          !districtCanonical &&
+                          Boolean(selectedProvince);
+
+                        return (
+                          <>
+                            <div>
+                              <label className="mb-1.5 block text-sm font-semibold text-slate-800">
+                                İl *
+                              </label>
+                              <select
+                                value={selectedProvince?.name ?? ''}
+                                onChange={(event) =>
+                                  updateAddress(index, {
+                                    city: event.target.value,
+                                    district: '',
+                                  })
+                                }
+                                className={selectClass(!!errors[`addresses.${index}.city`])}
+                              >
+                                <option value="">İl seçin</option>
+                                {trProvinces.map((p) => (
+                                  <option key={p.id} value={p.name}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              {errors[`addresses.${index}.city`] && (
+                                <p className="mt-1 text-sm text-error">
+                                  {errors[`addresses.${index}.city`]}
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <label className="mb-1.5 block text-sm font-semibold text-slate-800">
+                                İlçe *
+                              </label>
+                              <select
+                                value={
+                                  districtCanonical ??
+                                  (orphanDistrict ? address.district : '')
+                                }
+                                onChange={(event) =>
+                                  updateAddress(index, { district: event.target.value })
+                                }
+                                disabled={!selectedProvince}
+                                className={selectClass(!!errors[`addresses.${index}.district`])}
+                              >
+                                <option value="">
+                                  {selectedProvince ? 'İlçe seçin' : 'Önce il seçin'}
+                                </option>
+                                {orphanDistrict && (
+                                  <option value={address.district}>
+                                    {address.district} (kayıttan)
+                                  </option>
+                                )}
+                                {districts.map((d) => (
+                                  <option key={d.id} value={d.name}>
+                                    {d.name}
+                                  </option>
+                                ))}
+                              </select>
+                              {errors[`addresses.${index}.district`] && (
+                                <p className="mt-1 text-sm text-error">
+                                  {errors[`addresses.${index}.district`]}
+                                </p>
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
                       <Input
                         label="Mahalle / Semt"
                         value={address.neighborhood}

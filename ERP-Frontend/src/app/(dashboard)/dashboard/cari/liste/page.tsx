@@ -35,10 +35,35 @@ export default function CariListePage() {
   }, [fetchList]);
 
   async function handlePassive(id: string) {
-    if (!window.confirm('Bu partneri pasif duruma almak istiyor musunuz? Kayıt silinmez.')) return;
+    if (
+      !window.confirm(
+        'Bu cariyi pasife almak istediğinize emin misiniz?\n\nEvet için Tamam, hayır için İptal seçin. Kayıt silinmez.',
+      )
+    ) {
+      return;
+    }
     setPatchLoading(id);
     try {
       await patchPartner(id, { status: 'PASSIVE' });
+      await fetchList();
+    } catch {
+      /* interceptor */
+    } finally {
+      setPatchLoading(null);
+    }
+  }
+
+  async function handleActivate(id: string) {
+    if (
+      !window.confirm(
+        'Bu cariyi tekrar aktif yapmak istediğinize emin misiniz?\n\nEvet için Tamam, hayır için İptal seçin.',
+      )
+    ) {
+      return;
+    }
+    setPatchLoading(id);
+    try {
+      await patchPartner(id, { status: 'ACTIVE' });
       await fetchList();
     } catch {
       /* interceptor */
@@ -144,7 +169,14 @@ export default function CariListePage() {
                             {patchLoading === row.id ? '…' : 'Pasife al'}
                           </button>
                         ) : (
-                          <span className="text-xs text-text-muted">Pasif</span>
+                          <button
+                            type="button"
+                            onClick={() => handleActivate(row.id)}
+                            disabled={patchLoading === row.id}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            {patchLoading === row.id ? '…' : 'Aktife al'}
+                          </button>
                         )}
                       </div>
                     </td>

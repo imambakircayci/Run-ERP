@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   X,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
@@ -113,14 +114,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       >
         <div className="page-banner m-4 flex min-h-28 flex-col justify-between rounded-[1.5rem] p-5 text-white">
           <div className="relative z-10 flex items-start justify-between gap-3">
-            <BrandLogo compact light showSubtitle subtitle="Operasyon merkezi" />
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/14">
+                <PanelLeftOpen className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-white/60">Çalışma alanı</p>
+                <p className="mt-1 text-sm font-semibold text-white">{user.full_name}</p>
+              </div>
+            </div>
             <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-white/78" aria-label="Menüyü kapat">
               <X className="h-5 w-5" />
             </button>
           </div>
-          <div className="relative z-10">
-            <p className="text-xs uppercase tracking-[0.2em] text-white/58">Aktif oturum</p>
-            <p className="mt-1 text-sm text-white/78">{user.email}</p>
+          <div className="relative z-10 rounded-2xl border border-white/14 bg-white/10 px-4 py-3 text-sm text-white/82 backdrop-blur">
+            Günlük işlemler için menüden kullanıcı ve cari kayıtlarına hızlıca geçebilirsiniz.
           </div>
         </div>
 
@@ -155,7 +163,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-text-heading">{user.full_name}</p>
-                <p className="truncate text-xs text-text-muted">{user.email}</p>
+                <p className="truncate text-xs text-text-muted">Yetkili kullanıcı</p>
               </div>
               <button
                 onClick={handleLogout}
@@ -174,7 +182,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <button onClick={() => setSidebarOpen(true)} className="text-text-body" aria-label="Menüyü aç">
             <Menu className="h-5 w-5" />
           </button>
-          <BrandLogo compact />
+          <span className="text-sm font-semibold text-text-heading">Panel</span>
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</main>

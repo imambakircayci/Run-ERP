@@ -1,7 +1,16 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { Building2, RefreshCw, Copy, CheckCircle, XCircle, AlertTriangle, Sparkles } from 'lucide-react';
+import {
+  Building2,
+  RefreshCw,
+  Copy,
+  CheckCircle,
+  XCircle,
+  AlertTriangle,
+  Sparkles,
+  ChevronDown,
+} from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import { useAdminStore } from '@/features/admin/store/adminStore';
@@ -23,6 +32,7 @@ function formatDateTime(iso: string) {
 export default function AdminCompaniesPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
   const [tenants, setTenants] = useState<TenantAdminListItem[]>([]);
+  const [openTenantId, setOpenTenantId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -34,6 +44,7 @@ export default function AdminCompaniesPage() {
     try {
       const data = await getTenants(systemKey);
       setTenants(data);
+      setOpenTenantId((prev) => prev ?? data[0]?.id ?? null);
     } catch (err) {
       const axiosErr = err as AxiosError<{ detail?: string; message?: string }>;
       const msg =
@@ -107,171 +118,197 @@ export default function AdminCompaniesPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {tenants.map((tenant) => (
-            <Card key={tenant.id} className="overflow-hidden rounded-[1.6rem]">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between border-b border-border pb-4 mb-4">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                    <Building2 className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-semibold text-text-heading">{tenant.name}</h2>
-                      {tenant.is_active ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-success/10 text-success">
-                          <CheckCircle className="h-3 w-3" />
-                          Aktif
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-error/10 text-error">
-                          <XCircle className="h-3 w-3" />
-                          Pasif
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-text-muted mt-1">
-                      Kayıt: {formatDateTime(tenant.created_at)}
-                    </p>
-                  </div>
-                </div>
-              </div>
+          {tenants.map((tenant) => {
+            const isOpen = openTenantId === tenant.id;
 
-              <dl className="grid gap-4 sm:grid-cols-2">
-                {(tenant.registration_contact_email || tenant.registration_contact_name) && (
-                  <div className="space-y-1 sm:col-span-2 pb-2 border-b border-border">
-                    <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                      Başvuru / kayıt oluşturan
-                    </dt>
-                    <dd className="text-sm text-text-heading">
-                      {tenant.registration_contact_name && (
-                        <span className="font-medium">{tenant.registration_contact_name}</span>
+            return (
+              <Card key={tenant.id} className="overflow-hidden rounded-[1.6rem]">
+                <button
+                  type="button"
+                  onClick={() => setOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))}
+                  className="flex w-full flex-col gap-4 text-left sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                      <Building2 className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-semibold text-text-heading">{tenant.name}</h2>
+                        {tenant.is_active ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
+                            <CheckCircle className="h-3 w-3" />
+                            Aktif
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
+                            <XCircle className="h-3 w-3" />
+                            Pasif
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-sm text-text-body">
+                        {tenant.registration_contact_name || 'Kayıt iletişimi yok'}
+                        {tenant.registration_contact_email ? ` · ${tenant.registration_contact_email}` : ''}
+                      </p>
+                      <p className="mt-1 text-xs text-text-muted">
+                        Kayıt: {formatDateTime(tenant.created_at)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 self-end sm:self-auto">
+                    <span className="text-xs font-medium uppercase tracking-[0.2em] text-text-muted">
+                      {isOpen ? 'Daralt' : 'Detay'}
+                    </span>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary-soft/70 text-primary">
+                      <ChevronDown className={`h-5 w-5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                    </span>
+                  </div>
+                </button>
+
+                {isOpen && (
+                  <div className="mt-5 border-t border-border pt-5">
+                    <dl className="grid gap-4 sm:grid-cols-2">
+                      {(tenant.registration_contact_email || tenant.registration_contact_name) && (
+                        <div className="space-y-1 border-b border-border pb-2 sm:col-span-2">
+                          <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                            Başvuru / kayıt oluşturan
+                          </dt>
+                          <dd className="text-sm text-text-heading">
+                            {tenant.registration_contact_name && (
+                              <span className="font-medium">{tenant.registration_contact_name}</span>
+                            )}
+                            {tenant.registration_contact_name && tenant.registration_contact_email && (
+                              <span className="text-text-muted"> · </span>
+                            )}
+                            {tenant.registration_contact_email && (
+                              <span className="font-mono text-text-body">
+                                {tenant.registration_contact_email}
+                              </span>
+                            )}
+                          </dd>
+                          <p className="text-xs text-text-muted">
+                            Şirket başvurusu üzerinden açıldıysa iletişim bilgisi burada görünür; panelden
+                            elle oluşturulan tenant&apos;ta boş olabilir.
+                          </p>
+                        </div>
                       )}
-                      {tenant.registration_contact_name && tenant.registration_contact_email && (
-                        <span className="text-text-muted"> · </span>
-                      )}
-                      {tenant.registration_contact_email && (
-                        <span className="font-mono text-text-body">{tenant.registration_contact_email}</span>
-                      )}
-                    </dd>
-                    <p className="text-xs text-text-muted">
-                      Şirket başvurusu üzerinden açıldıysa iletişim bilgisi burada görünür; panelden elle
-                      oluşturulan tenant’ta boş olabilir.
-                    </p>
+
+                      <div className="space-y-1">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Tenant ID
+                        </dt>
+                        <dd className="flex min-w-0 items-start gap-2">
+                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
+                            {tenant.id}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`${tenant.id}-tid`, tenant.id)}
+                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
+                            aria-label="Tenant ID kopyala"
+                          >
+                            {copiedKey === `${tenant.id}-tid` ? (
+                              <CheckCircle className="h-4 w-4 text-success" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </button>
+                        </dd>
+                        <p className="text-xs text-text-muted">API isteklerinde X-Tenant-ID başlığı.</p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Slug (teknik)
+                        </dt>
+                        <dd className="flex min-w-0 items-start gap-2">
+                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
+                            {tenant.slug}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`${tenant.id}-slug`, tenant.slug)}
+                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
+                            aria-label="Slug kopyala"
+                          >
+                            {copiedKey === `${tenant.id}-slug` ? (
+                              <CheckCircle className="h-4 w-4 text-success" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </button>
+                        </dd>
+                      </div>
+
+                      <div className="space-y-1 sm:col-span-2">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Veritabanı şeması
+                        </dt>
+                        <dd className="flex min-w-0 items-start gap-2">
+                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
+                            {tenant.schema_name}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`${tenant.id}-schema`, tenant.schema_name)}
+                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
+                            aria-label="Şema adı kopyala"
+                          >
+                            {copiedKey === `${tenant.id}-schema` ? (
+                              <CheckCircle className="h-4 w-4 text-success" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </button>
+                        </dd>
+                      </div>
+
+                      <div className="space-y-1 sm:col-span-2">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Tenant API anahtarı
+                        </dt>
+                        <dd className="flex min-w-0 items-start gap-2">
+                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
+                            {tenant.api_key}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`${tenant.id}-api`, tenant.api_key)}
+                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
+                            aria-label="API anahtarı kopyala"
+                          >
+                            {copiedKey === `${tenant.id}-api` ? (
+                              <CheckCircle className="h-4 w-4 text-success" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </button>
+                        </dd>
+                        <p className="text-xs text-text-muted">
+                          Şirkete özel entegrasyon anahtarı; güvenli saklayın.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Oluşturulma
+                        </dt>
+                        <dd className="text-sm text-text-heading">{formatDateTime(tenant.created_at)}</dd>
+                      </div>
+
+                      <div className="space-y-1">
+                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                          Son güncelleme
+                        </dt>
+                        <dd className="text-sm text-text-heading">{formatDateTime(tenant.updated_at)}</dd>
+                      </div>
+                    </dl>
                   </div>
                 )}
-
-                <div className="space-y-1">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Tenant ID
-                  </dt>
-                  <dd className="flex items-start gap-2 min-w-0">
-                    <code className="flex-1 text-sm font-mono text-text-heading break-all bg-background px-2 py-1.5 rounded-md border border-border">
-                      {tenant.id}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`${tenant.id}-tid`, tenant.id)}
-                      className="shrink-0 mt-0.5 p-1.5 rounded-md text-text-muted hover:text-primary hover:bg-primary-soft/50 transition-colors"
-                      aria-label="Tenant ID kopyala"
-                    >
-                      {copiedKey === `${tenant.id}-tid` ? (
-                        <CheckCircle className="h-4 w-4 text-success" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                  </dd>
-                  <p className="text-xs text-text-muted">API isteklerinde X-Tenant-ID başlığı.</p>
-                </div>
-
-                <div className="space-y-1">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Slug (teknik)
-                  </dt>
-                  <dd className="flex items-start gap-2 min-w-0">
-                    <code className="flex-1 text-sm font-mono text-text-heading break-all bg-background px-2 py-1.5 rounded-md border border-border">
-                      {tenant.slug}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`${tenant.id}-slug`, tenant.slug)}
-                      className="shrink-0 mt-0.5 p-1.5 rounded-md text-text-muted hover:text-primary hover:bg-primary-soft/50 transition-colors"
-                      aria-label="Slug kopyala"
-                    >
-                      {copiedKey === `${tenant.id}-slug` ? (
-                        <CheckCircle className="h-4 w-4 text-success" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                  </dd>
-                </div>
-
-                <div className="space-y-1 sm:col-span-2">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Veritabanı şeması
-                  </dt>
-                  <dd className="flex items-start gap-2 min-w-0">
-                    <code className="flex-1 text-sm font-mono text-text-heading break-all bg-background px-2 py-1.5 rounded-md border border-border">
-                      {tenant.schema_name}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`${tenant.id}-schema`, tenant.schema_name)}
-                      className="shrink-0 mt-0.5 p-1.5 rounded-md text-text-muted hover:text-primary hover:bg-primary-soft/50 transition-colors"
-                      aria-label="Şema adı kopyala"
-                    >
-                      {copiedKey === `${tenant.id}-schema` ? (
-                        <CheckCircle className="h-4 w-4 text-success" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                  </dd>
-                </div>
-
-                <div className="space-y-1 sm:col-span-2">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Tenant API anahtarı
-                  </dt>
-                  <dd className="flex items-start gap-2 min-w-0">
-                    <code className="flex-1 text-sm font-mono text-text-heading break-all bg-background px-2 py-1.5 rounded-md border border-border">
-                      {tenant.api_key}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`${tenant.id}-api`, tenant.api_key)}
-                      className="shrink-0 mt-0.5 p-1.5 rounded-md text-text-muted hover:text-primary hover:bg-primary-soft/50 transition-colors"
-                      aria-label="API anahtarı kopyala"
-                    >
-                      {copiedKey === `${tenant.id}-api` ? (
-                        <CheckCircle className="h-4 w-4 text-success" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                  </dd>
-                  <p className="text-xs text-text-muted">
-                    Şirkete özel entegrasyon anahtarı; güvenli saklayın.
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Oluşturulma
-                  </dt>
-                  <dd className="text-sm text-text-heading">{formatDateTime(tenant.created_at)}</dd>
-                </div>
-
-                <div className="space-y-1">
-                  <dt className="text-xs font-medium text-text-muted uppercase tracking-wide">
-                    Son güncelleme
-                  </dt>
-                  <dd className="text-sm text-text-heading">{formatDateTime(tenant.updated_at)}</dd>
-                </div>
-              </dl>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

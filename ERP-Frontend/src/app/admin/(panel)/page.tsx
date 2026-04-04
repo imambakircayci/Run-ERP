@@ -1,7 +1,15 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { CheckCircle, XCircle, Clock, RefreshCw, Copy, KeyRound, Sparkles } from 'lucide-react';
+import {
+  CheckCircle,
+  XCircle,
+  Clock,
+  RefreshCw,
+  Copy,
+  KeyRound,
+  Sparkles,
+} from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import { useAdminStore } from '@/features/admin/store/adminStore';
@@ -26,9 +34,12 @@ const statusConfig: Record<string, { label: string; color: string; icon: typeof 
   rejected: { label: 'Reddedildi', color: 'bg-error/10 text-error', icon: XCircle },
 };
 
+type RegistrationTab = 'pending' | 'approved' | 'rejected';
+
 export default function AdminRegistrationsPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [activeTab, setActiveTab] = useState<RegistrationTab>('pending');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [approvalResult, setApprovalResult] = useState<RegistrationApprovalResult | null>(null);
@@ -81,7 +92,128 @@ export default function AdminRegistrationsPage() {
   }
 
   const pending = registrations.filter((r) => r.status === 'pending');
-  const processed = registrations.filter((r) => r.status !== 'pending');
+  const approved = registrations.filter((r) => r.status === 'approved');
+  const rejected = registrations.filter((r) => r.status === 'rejected');
+
+  const tabItems: Array<{ id: RegistrationTab; label: string; count: number }> = [
+    { id: 'pending', label: 'Bekleyen', count: pending.length },
+    { id: 'approved', label: 'Onaylananlar', count: approved.length },
+    { id: 'rejected', label: 'Reddedilenler', count: rejected.length },
+  ];
+
+  const activeList =
+    activeTab === 'pending' ? pending : activeTab === 'approved' ? approved : rejected;
+
+  function renderEmptyState() {
+    const emptyLabel =
+      activeTab === 'pending'
+        ? 'Bekleyen başvuru yok.'
+        : activeTab === 'approved'
+          ? 'Onaylanan başvuru yok.'
+          : 'Reddedilen başvuru yok.';
+
+    return (
+      <Card className="rounded-[1.6rem]">
+        <p className="py-4 text-center text-sm text-text-muted">{emptyLabel}</p>
+      </Card>
+    );
+  }
+
+  function renderRegistrationList() {
+    if (activeList.length === 0) {
+      return renderEmptyState();
+    }
+
+    if (activeTab === 'pending') {
+      return (
+        <div className="space-y-3">
+          {pending.map((reg) => (
+            <Card
+              key={reg.id}
+              className="metric-card flex flex-col gap-4 rounded-[1.6rem] sm:flex-row sm:items-center"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-text-heading">{reg.company_name}</p>
+                <p className="text-sm text-text-body">
+                  {reg.contact_name} &middot; {reg.contact_email}
+                  {reg.contact_phone && ` · ${reg.contact_phone}`}
+                </p>
+                <p className="mt-1 text-xs text-text-muted">
+                  {new Date(reg.created_at).toLocaleDateString('tr-TR', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => handleAction(reg.id, 'approved')}
+                  loading={actionLoading === reg.id}
+                  disabled={!!actionLoading}
+                >
+                  <CheckCircle className="h-3.5 w-3.5" />
+                  Onayla
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleAction(reg.id, 'rejected')}
+                  disabled={!!actionLoading}
+                  className="text-error hover:bg-error/8 hover:text-error"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  Reddet
+                </Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3">
+        {activeList.map((reg) => {
+          const cfg = statusConfig[reg.status] ?? statusConfig.pending;
+          const StatusIcon = cfg.icon;
+
+          return (
+            <Card
+              key={reg.id}
+              className="flex flex-col gap-4 rounded-[1.6rem] sm:flex-row sm:items-center"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-text-heading">{reg.company_name}</p>
+                <p className="text-sm text-text-body">
+                  {reg.contact_name} &middot; {reg.contact_email}
+                  {reg.contact_phone && ` · ${reg.contact_phone}`}
+                </p>
+                <p className="mt-1 text-xs text-text-muted">
+                  {new Date(reg.created_at).toLocaleDateString('tr-TR', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${cfg.color}`}
+              >
+                <StatusIcon className="h-3.5 w-3.5" />
+                {cfg.label}
+              </span>
+            </Card>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 max-w-5xl">
@@ -175,86 +307,41 @@ export default function AdminRegistrationsPage() {
         </Card>
       )}
 
-      {/* Bekleyen başvurular */}
       <section>
-        <h2 className="text-lg font-semibold text-text-heading mb-4">
-          Bekleyen ({pending.length})
-        </h2>
-        {pending.length === 0 ? (
+        <div className="mb-5 flex flex-wrap gap-3">
+          {tabItems.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={
+                activeTab === tab.id
+                  ? 'rounded-2xl border border-primary/20 bg-primary-soft px-4 py-2 text-sm font-semibold text-primary shadow-[0_12px_30px_rgba(0,102,204,0.12)]'
+                  : 'rounded-2xl border border-border bg-white px-4 py-2 text-sm font-medium text-text-body transition hover:border-primary/20 hover:text-primary'
+              }
+            >
+              {tab.label} ({tab.count})
+            </button>
+          ))}
+        </div>
+
+        <div className="mb-4">
+          <h2 className="text-lg font-semibold text-text-heading">
+            {tabItems.find((tab) => tab.id === activeTab)?.label}
+          </h2>
+          <p className="mt-1 text-sm text-text-body">
+            Başvurular durumlarına göre sekmeler altında düzenli şekilde listelenir.
+          </p>
+        </div>
+
+        {loading ? (
           <Card className="rounded-[1.6rem]">
-            <p className="text-text-muted text-sm text-center py-4">Bekleyen başvuru yok.</p>
+            <p className="py-4 text-center text-sm text-text-muted">Yükleniyor...</p>
           </Card>
         ) : (
-          <div className="space-y-3">
-            {pending.map((reg) => (
-              <Card key={reg.id} className="metric-card flex flex-col gap-4 rounded-[1.6rem] sm:flex-row sm:items-center">
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-text-heading truncate">{reg.company_name}</p>
-                  <p className="text-sm text-text-body">
-                    {reg.contact_name} &middot; {reg.contact_email}
-                    {reg.contact_phone && ` · ${reg.contact_phone}`}
-                  </p>
-                  <p className="text-xs text-text-muted mt-1">
-                    {new Date(reg.created_at).toLocaleDateString('tr-TR', {
-                      day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
-                    })}
-                  </p>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  <Button
-                    size="sm"
-                    onClick={() => handleAction(reg.id, 'approved')}
-                    loading={actionLoading === reg.id}
-                    disabled={!!actionLoading}
-                  >
-                    <CheckCircle className="h-3.5 w-3.5" />
-                    Onayla
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleAction(reg.id, 'rejected')}
-                    disabled={!!actionLoading}
-                    className="text-error hover:bg-error/8 hover:text-error"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reddet
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
+          renderRegistrationList()
         )}
       </section>
-
-      {/* İşlenmiş başvurular */}
-      {processed.length > 0 && (
-        <section>
-          <h2 className="text-lg font-semibold text-text-heading mb-4">
-            İşlenmiş ({processed.length})
-          </h2>
-          <div className="space-y-3">
-            {processed.map((reg) => {
-              const cfg = statusConfig[reg.status] ?? statusConfig.pending;
-              const StatusIcon = cfg.icon;
-              return (
-                <Card key={reg.id} className="flex flex-col gap-4 rounded-[1.6rem] sm:flex-row sm:items-center">
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-text-heading truncate">{reg.company_name}</p>
-                    <p className="text-sm text-text-body">
-                      {reg.contact_name} &middot; {reg.contact_email}
-                    </p>
-                  </div>
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${cfg.color}`}>
-                    <StatusIcon className="h-3.5 w-3.5" />
-                    {cfg.label}
-                  </span>
-                </Card>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

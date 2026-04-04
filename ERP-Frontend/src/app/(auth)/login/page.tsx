@@ -10,7 +10,6 @@ import { login } from '@/features/auth/services/authApi';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import type { AxiosError } from 'axios';
 import type { APIResponse } from '@/types';
-import BrandLogo from '@/components/BrandLogo';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -51,7 +50,7 @@ export default function LoginPage() {
   return (
     <>
       <div className="mb-4 flex items-center justify-between gap-4 lg:hidden">
-        <BrandLogo compact showSubtitle subtitle="Müşteri girişi" />
+        <p className="text-sm font-semibold text-slate-700">Müşteri girişi</p>
         <Link
           href="/"
           className="text-sm font-semibold text-primary underline-offset-4 transition hover:text-primary-hover hover:underline"
@@ -63,10 +62,8 @@ export default function LoginPage() {
         Kayıtlı e-posta ve şifrenizle oturum açın.
       </p>
 
-      {/* Masaüstü: logo + kısa karşılama — üstte ayrı “Giriş Yap” bandı yok */}
       <div className="mb-8 hidden flex-col items-center text-center lg:flex">
-        <BrandLogo showSubtitle subtitle="Şirket hesabınızla oturum açın" />
-        <p className="mt-4 max-w-sm text-base font-medium leading-relaxed text-slate-600">
+        <p className="max-w-sm text-base font-medium leading-relaxed text-slate-600">
           Kayıtlı e-posta ve şifrenizle güvenli giriş yapın. Hesabınız yoksa önce şirket başvurusu
           oluşturabilirsiniz.
         </p>
