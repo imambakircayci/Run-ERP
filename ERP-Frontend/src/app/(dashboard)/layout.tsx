@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
+  ChevronDown,
   LockKeyhole,
   LogOut,
   Menu,
@@ -15,6 +16,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
+  getSectionRoutes,
   getRequiredPermissionsForPath,
   getSidebarRoutes,
 } from '@/features/authorization/permissionRegistry';
@@ -41,6 +43,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   } = useAuthorizationStore();
   const { hasAllPermissions } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
   const staticNavItems = useMemo(
@@ -341,22 +344,79 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
-          {allNavItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                'flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition-all',
-                navItemActive(pathname, item.href)
-                  ? 'bg-gradient-to-r from-primary-strong to-primary text-white shadow-[0_18px_40px_rgba(0,102,204,0.26)]'
-                  : 'text-text-body hover:bg-primary-soft/80 hover:text-primary',
-              )}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <item.icon className="h-5 w-5" />
-              {item.label}
-            </Link>
-          ))}
+          {allNavItems.map((item) => {
+            const childItems = getSectionRoutes(item.href, catalog?.routes).filter(
+              (child) => child.href !== item.href && hasAllPermissions(child.required),
+            );
+            const itemActive = navItemActive(pathname, item.href);
+            const childActive = childItems.some((child) => navItemActive(pathname, child.href));
+            const sectionExpanded = hoveredSection === item.href || itemActive || childActive;
+
+            return (
+              <div
+                key={item.href}
+                className="space-y-1.5"
+                onMouseEnter={() => {
+                  if (childItems.length > 0) {
+                    setHoveredSection(item.href);
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (hoveredSection === item.href) {
+                    setHoveredSection(null);
+                  }
+                }}
+              >
+                <Link
+                  href={item.href}
+                  className={cn(
+                    'flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition-all',
+                    itemActive
+                      ? 'bg-gradient-to-r from-primary-strong to-primary text-white shadow-[0_18px_40px_rgba(0,102,204,0.26)]'
+                      : 'text-text-body hover:bg-primary-soft/80 hover:text-primary',
+                  )}
+                  onClick={() => setSidebarOpen(false)}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <item.icon className="h-5 w-5 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {childItems.length > 0 && (
+                    <ChevronDown
+                      className={cn(
+                        'h-4 w-4 shrink-0 transition-transform',
+                        sectionExpanded && 'rotate-180',
+                      )}
+                    />
+                  )}
+                </Link>
+
+                {childItems.length > 0 && sectionExpanded && (
+                  <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
+                    {childItems.map((child) => {
+                      const childItemActive = navItemActive(pathname, child.href);
+                      return (
+                        <Link
+                          key={child.href}
+                          href={child.href}
+                          className={cn(
+                            'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                            childItemActive
+                              ? 'bg-primary-soft text-primary font-semibold'
+                              : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                          )}
+                          onClick={() => setSidebarOpen(false)}
+                        >
+                          <child.icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{child.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="border-t border-white/70 p-4">

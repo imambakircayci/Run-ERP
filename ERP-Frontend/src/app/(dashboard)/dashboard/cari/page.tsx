@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   ClipboardList,
+  ContactRound,
   LayoutDashboard,
   Sparkles,
   UserPlus,
@@ -34,6 +35,23 @@ export default function CariDashboardPage() {
 
   return (
     <div className="space-y-6">
+      <div className="page-banner rounded-[1.4rem] p-4 text-white sm:p-5">
+        <div className="relative z-10 flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3 py-1 text-xs font-medium text-white/78">
+              <Sparkles className="h-3.5 w-3.5" />
+              Cari yönetimi
+            </div>
+            <p className="max-w-2xl text-sm leading-6 text-white/82">
+              Musteri ve tedarikci kayitlarini tek alandan yonetin, listeleyin ve yeni cari kartlari olusturun.
+            </p>
+          </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">
+            <ContactRound className="h-4.5 w-4.5" aria-hidden />
+          </div>
+        </div>
+      </div>
+
       <section className="rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50/90 via-white to-slate-50 p-6 sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
