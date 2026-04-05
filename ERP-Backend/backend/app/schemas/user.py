@@ -56,3 +56,8 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def normalize_response_permissions(cls, value: list[str] | None) -> list[str]:
+        return normalize_permissions(value)

@@ -15,6 +15,12 @@ export async function getPartners(status?: string): Promise<PartnerResponse[]> {
   return data.data ?? [];
 }
 
+/** Tedarikçi rolü olan partnerlar (UI / filtre için). */
+export async function getSuppliers(): Promise<PartnerResponse[]> {
+  const rows = await getPartners();
+  return rows.filter((p) => p.roles?.is_supplier);
+}
+
 export async function getPartner(partnerId: string): Promise<PartnerResponse> {
   const { data } = await api.get<APIResponse<PartnerResponse>>(`/api/v1/partners/${partnerId}`);
   return data.data!;

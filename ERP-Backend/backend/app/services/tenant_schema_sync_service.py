@@ -4,6 +4,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.constants import SCHEMA_NAME_PATTERN
+from app.core.system_uoms import ensure_system_units_of_measure
+from app.db.base import TenantBase
 
 
 class TenantSchemaSyncService:
@@ -26,6 +28,16 @@ class TenantSchemaSyncService:
         for schema_name in schema_names:
             if not SCHEMA_NAME_PATTERN.match(schema_name):
                 continue
+
+            # Yeni TenantBase tablolarını (malzeme, birim vb.) eksikse oluştur.
+            await connection.execute(
+                text(f'SET search_path TO "{schema_name}", public'),
+            )
+            await connection.run_sync(
+                lambda sync_conn: TenantBase.metadata.create_all(sync_conn, checkfirst=True),
+            )
+            await ensure_system_units_of_measure(connection, schema_name)
+            await connection.execute(text("SET search_path TO public"))
 
             # Multi-tenant kullanıcı tablosunda permission alanını eski şemalara da ekle.
             await connection.execute(

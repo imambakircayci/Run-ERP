@@ -1,0 +1,310 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import Input from '@/components/ui/Input';
+import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegistry';
+import { usePermissions } from '@/features/authorization/usePermissions';
+import { getMaterial, listMaterials } from '@/features/materials/services/materialApi';
+import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
+import { listMovementTypes, postMovement } from '@/features/stock/services/stockApi';
+import type { MaterialResponse, MovementTypeInfo, UnitOfMeasureResponse } from '@/types';
+import { getAxiosErrorMessage } from '@/utils/apiError';
+import type { AxiosError } from 'axios';
+
+const REVERSAL_MOVEMENT_CODES = new Set([
+  '102',
+  '132',
+  '262',
+  '602',
+  '302',
+  '502',
+  '552',
+  '562',
+  '202',
+]);
+
+const WAREHOUSE_TRANSFER_CODES = new Set(['301', '302']);
+
+const selectClass =
+  'block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
+
+export default function StockHareketYeniPage() {
+  const { hasAllPermissions } = usePermissions();
+  const canView = hasAllPermissions([STOCK_VIEW]);
+  const canPost = hasAllPermissions([STOCK_POST]);
+
+  const [types, setTypes] = useState<MovementTypeInfo[]>([]);
+  const [materials, setMaterials] = useState<MaterialResponse[]>([]);
+  const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
+  const [loadingRefs, setLoadingRefs] = useState(true);
+
+  const [materialId, setMaterialId] = useState('');
+  const [movementType, setMovementType] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [unitId, setUnitId] = useState('');
+  const [note, setNote] = useState('');
+  const [reversedId, setReversedId] = useState('');
+  const [referenceType, setReferenceType] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const loadRefs = useCallback(async () => {
+    setLoadingRefs(true);
+    try {
+      const [t, m, u] = await Promise.all([
+        listMovementTypes(),
+        listMaterials(),
+        listUnitsOfMeasure(),
+      ]);
+      setTypes(t);
+      setMaterials(m);
+      setUnits(u);
+    } catch {
+      setTypes([]);
+      setMaterials([]);
+      setUnits([]);
+    } finally {
+      setLoadingRefs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRefs();
+  }, [loadRefs]);
+
+  const onMaterialChange = useCallback(
+    async (id: string) => {
+      setMaterialId(id);
+      setUnitId('');
+      if (!id) return;
+      try {
+        const mat = await getMaterial(id);
+        const uid = mat.stock_unit_of_measure_id || mat.base_unit_of_measure_id;
+        setUnitId(uid);
+      } catch {
+        /* */
+      }
+    },
+    [],
+  );
+
+  const needsReversal = movementType && REVERSAL_MOVEMENT_CODES.has(movementType);
+  const isTransferBlocked = movementType && WAREHOUSE_TRANSFER_CODES.has(movementType);
+
+  const sortedTypes = useMemo(() => {
+    return [...types].sort((a, b) => a.code.localeCompare(b.code));
+  }, [types]);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setFormError('');
+    setSuccess('');
+    if (!canPost) {
+      setFormError('Stok hareketi oluşturma yetkiniz yok.');
+      return;
+    }
+    if (!materialId || !movementType || !quantity.trim() || !unitId) {
+      setFormError('Malzeme, hareket türü, miktar ve birim zorunludur.');
+      return;
+    }
+    if (needsReversal && !reversedId.trim()) {
+      setFormError('Bu iptal hareketi için terslenecek orijinal hareket ID girin.');
+      return;
+    }
+    if (isTransferBlocked) {
+      setFormError('Tek depo modunda 301/302 depolar arası transfer kullanılamaz.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await postMovement({
+        movement_type: movementType,
+        material_id: materialId,
+        quantity: quantity.trim(),
+        unit_of_measure_id: unitId,
+        reference_type: referenceType.trim() || null,
+        reference_id: null,
+        bom_header_id: null,
+        reversed_movement_id: needsReversal ? reversedId.trim() : null,
+        note: note.trim() || null,
+      });
+      setSuccess('Hareket kaydedildi.');
+      setQuantity('1');
+      setNote('');
+      setReversedId('');
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (!canView) {
+    return (
+      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
+        Bu sayfayı görüntülemek için yetkiniz yok.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-4">
+        <Link
+          href="/dashboard/stock"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-text-body hover:bg-primary-soft hover:text-primary transition-colors"
+          aria-label="Geri"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <div>
+          <h1 className="text-2xl font-bold text-text-heading">Yeni stok hareketi</h1>
+          <p className="mt-1 text-sm text-text-body">
+            Başlangıç stoğu (561), sayım (562), satın alma (101), üretim (131/261), satış (601) vb.
+          </p>
+        </div>
+      </div>
+
+      {(formError || success) && (
+        <div
+          className={
+            formError
+              ? 'rounded-xl bg-error/8 border border-error/20 px-4 py-3 text-sm text-error'
+              : 'rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-900'
+          }
+          role="alert"
+        >
+          {formError || success}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-text-heading">Hareket</h2>
+
+          {isTransferBlocked && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Bu kurulumda çoklu depo yok; 301/302 transfer hareketleri backend tarafından reddedilir.
+            </p>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="block text-sm font-semibold text-slate-800">Hareket türü</label>
+              <select
+                className={selectClass}
+                value={movementType}
+                onChange={(e) => setMovementType(e.target.value)}
+                disabled={loadingRefs}
+                required
+              >
+                <option value="">— Seçin —</option>
+                {sortedTypes.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.code} — {t.label_tr} ({t.stock_effect > 0 ? '+' : '−'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="block text-sm font-semibold text-slate-800">Malzeme</label>
+              <select
+                className={selectClass}
+                value={materialId}
+                onChange={(e) => void onMaterialChange(e.target.value)}
+                disabled={loadingRefs}
+                required
+              >
+                <option value="">— Seçin —</option>
+                {materials.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.material_number} — {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Input
+              label="Miktar"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+              required
+            />
+
+            <div className="space-y-1.5">
+              <label className="block text-sm font-semibold text-slate-800">Ölçü birimi</label>
+              <select
+                className={selectClass}
+                value={unitId}
+                onChange={(e) => setUnitId(e.target.value)}
+                disabled={loadingRefs}
+                required
+              >
+                <option value="">— Seçin —</option>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.code} — {u.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-text-muted">Stok bakiyesi birimi ile aynı olmalıdır.</p>
+            </div>
+
+            <Input
+              label="Referans tipi (opsiyonel)"
+              value={referenceType}
+              onChange={(e) => setReferenceType(e.target.value)}
+              placeholder="Örn. MANUAL, SAYIM"
+              className="sm:col-span-2"
+            />
+
+            {needsReversal && (
+              <div className="sm:col-span-2 space-y-1.5">
+                <Input
+                  label="Terslenecek hareket ID (UUID)"
+                  value={reversedId}
+                  onChange={(e) => setReversedId(e.target.value)}
+                  required
+                />
+                <p className="text-xs text-text-muted">İptal hareketleri için orijinal hareket kaydı.</p>
+              </div>
+            )}
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="stk-note" className="block text-sm font-semibold text-slate-800">
+                Not
+              </label>
+              <textarea
+                id="stk-note"
+                className="block w-full min-h-[80px] px-4 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {canPost && (
+            <div className="flex justify-end pt-2">
+              <Button type="submit" disabled={submitting || loadingRefs}>
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Kaydediliyor…
+                  </>
+                ) : (
+                  'Kaydet'
+                )}
+              </Button>
+            </div>
+          )}
+        </Card>
+      </form>
+    </div>
+  );
+}
