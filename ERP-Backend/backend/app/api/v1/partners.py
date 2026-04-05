@@ -17,6 +17,7 @@ from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.partner import PartnerCreate, PartnerPatch, PartnerResponse
+from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.partner_service import PartnerService
 
 router = APIRouter()
@@ -35,6 +36,16 @@ async def list_partners(
     return APIResponse(
         data=[r.model_dump(mode="json") for r in rows],
     )
+
+
+@router.get("/next-code", response_model=APIResponse)
+async def get_next_partner_code(
+    group_code: str | None = None,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(require_permission(CARI_VIEW)),
+) -> APIResponse:
+    preview = await PartnerCodeSettingService(session).preview_next_code(group_code)
+    return APIResponse(data=preview.model_dump(mode="json"))
 
 
 @router.get("/{partner_id}", response_model=APIResponse)

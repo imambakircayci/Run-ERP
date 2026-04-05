@@ -62,6 +62,17 @@ export interface RegistrationApprovalResult {
   generated_password: string | null;
 }
 
+export interface PartnerCodeSettingItem {
+  group_code: string;
+  partner_code: string;
+}
+
+export interface PartnerCodePreviewResponse {
+  group_code: string;
+  configured_partner_code: string;
+  next_partner_code: string;
+}
+
 // Tenant
 export interface TenantResponse {
   id: string;
@@ -279,7 +290,7 @@ export interface PartnerResponse {
   website: string | null;
   addresses: PartnerAddressDto[];
   contacts: PartnerContactDto[];
-  roles: { is_customer: boolean; is_supplier: boolean };
+  roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
   customer: PartnerCustomerRoleDto | null;
   supplier: PartnerSupplierRoleDto | null;
   created_at: string;
@@ -332,7 +343,7 @@ export interface PartnerCreatePayload {
     note?: string | null;
     is_default?: boolean | null;
   }> | null;
-  roles: { is_customer: boolean; is_supplier: boolean };
+  roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
   customer?: {
     sales_term_days?: number | null;
     default_discount_rate?: number | null;

@@ -2,6 +2,7 @@ import api from '@/services/api';
 import type {
   APIResponse,
   PartnerCreatePayload,
+  PartnerCodePreviewResponse,
   PartnerPatchPayload,
   PartnerReplacePayload,
   PartnerResponse,
@@ -16,6 +17,13 @@ export async function getPartners(status?: string): Promise<PartnerResponse[]> {
 
 export async function getPartner(partnerId: string): Promise<PartnerResponse> {
   const { data } = await api.get<APIResponse<PartnerResponse>>(`/api/v1/partners/${partnerId}`);
+  return data.data!;
+}
+
+export async function getNextPartnerCode(groupCode?: string): Promise<PartnerCodePreviewResponse> {
+  const { data } = await api.get<APIResponse<PartnerCodePreviewResponse>>('/api/v1/partners/next-code', {
+    ...(groupCode ? { params: { group_code: groupCode } } : {}),
+  });
   return data.data!;
 }
 

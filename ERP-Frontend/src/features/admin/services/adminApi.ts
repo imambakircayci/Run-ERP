@@ -2,6 +2,7 @@ import api from '@/services/api';
 import type {
   APIResponse,
   AuthorizationCatalogResponse,
+  PartnerCodeSettingItem,
   RegistrationApprovalResult,
   TenantAdminListItem,
   TenantStatusUpdatePayload,
@@ -87,4 +88,24 @@ export async function updateTenantStatus(
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data!;
+}
+
+export async function getPartnerCodeSettings(token: string): Promise<PartnerCodeSettingItem[]> {
+  const { data } = await api.get<APIResponse<PartnerCodeSettingItem[]>>(
+    '/api/v1/admin/partner-code-settings',
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
+}
+
+export async function savePartnerCodeSettings(
+  token: string,
+  items: PartnerCodeSettingItem[],
+): Promise<PartnerCodeSettingItem[]> {
+  const { data } = await api.put<APIResponse<PartnerCodeSettingItem[]>>(
+    '/api/v1/admin/partner-code-settings',
+    { items },
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
 }

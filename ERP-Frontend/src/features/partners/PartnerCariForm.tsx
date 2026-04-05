@@ -3,15 +3,20 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import type { AxiosError } from 'axios';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import { cn } from '@/utils/cn';
-import { createPartner, replacePartner } from '@/features/partners/services/partnerApi';
+import {
+  createPartner,
+  getNextPartnerCode,
+  replacePartner,
+} from '@/features/partners/services/partnerApi';
 import { useTurkeyProvinces } from '@/features/partners/hooks/useTurkeyProvinces';
 import { findDistrictNameInList, findProvinceByName } from '@/features/partners/services/turkeyGeo';
+import { PARTNER_CONTACT_GROUPS } from '@/features/partners/partnerCodeGroups';
 import { addressTypeLabel } from '@/features/partners/partnerLabels';
 import type {
   APIResponse,
@@ -35,7 +40,8 @@ type TabId =
   | 'addresses'
   | 'contacts'
   | 'customer'
-  | 'supplier';
+  | 'supplier'
+  | 'banking';
 
 type AddressForm = {
   id?: string;
@@ -115,7 +121,7 @@ type FormState = {
   email1: string;
   email2: string;
   website: string;
-  roles: { is_customer: boolean; is_supplier: boolean };
+  roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
   addresses: AddressForm[];
   contacts: ContactForm[];
   customer: CustomerForm;
@@ -131,6 +137,7 @@ const TAB_LABELS: Record<TabId, string> = {
   contacts: 'İlgili kişiler',
   customer: 'Müşteri',
   supplier: 'Satıcı',
+  banking: 'Banka bilgileri',
 };
 
 function emptyAddress(): AddressForm {
@@ -182,7 +189,7 @@ function emptyForm(): FormState {
     first_name: '',
     last_name: '',
     search_name: '',
-    group_code: '',
+    group_code: 'YIGI',
     tags: '',
     note: '',
     tax_id: '',
@@ -194,7 +201,7 @@ function emptyForm(): FormState {
     email1: '',
     email2: '',
     website: '',
-    roles: { is_customer: true, is_supplier: false },
+    roles: { is_customer: true, is_supplier: false, is_personnel: false },
     addresses: [emptyAddress()],
     contacts: [emptyContact()],
     customer: {
@@ -225,6 +232,10 @@ function isEmail(value: string): boolean {
 
 function isWebsite(value: string): boolean {
   return /^https?:\/\//i.test(value);
+}
+
+function isGeneratedPartnerCode(value: string): boolean {
+  return /^[A-Z0-9]{10}$/.test(value) && /\d$/.test(value);
 }
 
 function isBlankContact(contact: ContactForm): boolean {
@@ -264,7 +275,11 @@ function mapPartnerToFormState(p: PartnerResponse): FormState {
     email1: p.email1 ?? '',
     email2: p.email2 ?? '',
     website: p.website ?? '',
-    roles: { ...p.roles },
+    roles: {
+      is_customer: Boolean(p.roles?.is_customer),
+      is_supplier: Boolean(p.roles?.is_supplier),
+      is_personnel: Boolean(p.roles?.is_personnel),
+    },
     addresses:
       p.addresses?.length > 0
         ? p.addresses.map((a) => ({
@@ -330,29 +345,39 @@ function mapPartnerToFormState(p: PartnerResponse): FormState {
 }
 
 export type PartnerCariFormProps = {
-  mode: 'create' | 'edit';
+  mode: 'create' | 'edit' | 'view';
   partnerId?: string;
   initialPartner?: PartnerResponse | null;
 };
 
-function selectClass(hasError: boolean): string {
+function selectClass(hasError: boolean, disabled = false): string {
   return cn(
     'w-full rounded-xl border bg-white px-4 py-2.5 text-sm text-text-heading shadow-sm transition-all focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary',
     hasError ? 'border-error focus:ring-error/30 focus:border-error' : 'border-border',
+    disabled && 'cursor-not-allowed bg-slate-100 text-slate-500 shadow-none',
   );
 }
 
-function textareaClass(hasError: boolean): string {
+function textareaClass(hasError: boolean, disabled = false): string {
   return cn(
     'w-full rounded-xl border bg-white px-4 py-2.5 text-sm text-text-heading shadow-sm transition-all focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary',
     hasError ? 'border-error focus:ring-error/30 focus:border-error' : 'border-border',
+    disabled && 'cursor-not-allowed bg-slate-100 text-slate-500 shadow-none',
   );
+}
+
+function accordionSummary(values: Array<string | null | undefined>, fallback: string): string {
+  return values
+    .map((value) => value?.trim())
+    .filter(Boolean)
+    .join(' • ') || fallback;
 }
 
 export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCariFormProps) {
   const router = useRouter();
+  const isReadOnly = mode === 'view';
   const [form, setForm] = useState<FormState>(() =>
-    mode === 'edit' && initialPartner ? mapPartnerToFormState(initialPartner) : emptyForm(),
+    mode !== 'create' && initialPartner ? mapPartnerToFormState(initialPartner) : emptyForm(),
   );
   const [activeTab, setActiveTab] = useState<TabId>('identity');
   const { provinces: trProvinces, loading: trGeoLoading, error: trGeoError } = useTurkeyProvinces(
@@ -361,21 +386,61 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
   const [formLoading, setFormLoading] = useState(false);
+  const [openAddressIndex, setOpenAddressIndex] = useState<number>(mode === 'view' ? -1 : 0);
+  const [openContactIndex, setOpenContactIndex] = useState<number>(mode === 'view' ? -1 : 0);
+  const [openBankIndex, setOpenBankIndex] = useState<number>(mode === 'view' ? -1 : 0);
 
   useEffect(() => {
-    if (mode === 'edit' && initialPartner) {
+    if (mode !== 'create' && initialPartner) {
       setForm(mapPartnerToFormState(initialPartner));
       setErrors({});
       setFormError('');
+      setOpenAddressIndex(mode === 'view' ? -1 : 0);
+      setOpenContactIndex(mode === 'view' ? -1 : 0);
+      setOpenBankIndex(mode === 'view' ? -1 : 0);
     }
   }, [mode, initialPartner]);
+
+  useEffect(() => {
+    if (mode !== 'create') return;
+
+    let cancelled = false;
+    const currentGroupCode = (form.group_code || 'YIGI').trim().toUpperCase();
+
+    (async () => {
+      try {
+        const preview = await getNextPartnerCode(currentGroupCode);
+        if (!cancelled) {
+          setForm((prev) => ({
+            ...prev,
+            code: preview.next_partner_code,
+          }));
+        }
+      } catch {
+        if (!cancelled) {
+          setForm((prev) => ({ ...prev, code: '' }));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, form.group_code]);
 
   const visibleTabs = useMemo<TabId[]>(() => {
     const tabs: TabId[] = ['identity', 'roles', 'communication', 'tax', 'addresses', 'contacts'];
     if (form.roles.is_customer) tabs.push('customer');
     if (form.roles.is_supplier) tabs.push('supplier');
+    if (form.roles.is_supplier) tabs.push('banking');
     return tabs;
   }, [form.roles.is_customer, form.roles.is_supplier]);
+
+  useEffect(() => {
+    if (!visibleTabs.includes(activeTab)) {
+      setActiveTab(visibleTabs[0] ?? 'identity');
+    }
+  }, [activeTab, visibleTabs]);
 
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -402,6 +467,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
 
   function addAddress() {
     setForm((prev) => ({ ...prev, addresses: [...prev.addresses, emptyAddress()] }));
+    setOpenAddressIndex(form.addresses.length);
   }
 
   function removeAddress(index: number) {
@@ -409,6 +475,12 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       ...prev,
       addresses: prev.addresses.length <= 1 ? prev.addresses : prev.addresses.filter((_, i) => i !== index),
     }));
+    setOpenAddressIndex((prev) => {
+      if (form.addresses.length <= 1) return prev;
+      if (prev === index) return Math.max(0, index - 1);
+      if (prev > index) return prev - 1;
+      return prev;
+    });
   }
 
   function updateContact(index: number, patch: Partial<ContactForm>) {
@@ -432,6 +504,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
 
   function addContact() {
     setForm((prev) => ({ ...prev, contacts: [...prev.contacts, emptyContact()] }));
+    setOpenContactIndex(form.contacts.length);
   }
 
   function removeContact(index: number) {
@@ -439,6 +512,12 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       ...prev,
       contacts: prev.contacts.length <= 1 ? prev.contacts : prev.contacts.filter((_, i) => i !== index),
     }));
+    setOpenContactIndex((prev) => {
+      if (form.contacts.length <= 1) return prev;
+      if (prev === index) return Math.max(0, index - 1);
+      if (prev > index) return prev - 1;
+      return prev;
+    });
   }
 
   function updateCustomer<K extends keyof CustomerForm>(key: K, value: CustomerForm[K]) {
@@ -482,6 +561,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         bank_accounts: [...prev.supplier.bank_accounts, emptyBankAccount()],
       },
     }));
+    setOpenBankIndex(form.supplier.bank_accounts.length);
   }
 
   function removeBankAccount(index: number) {
@@ -495,6 +575,12 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
             : prev.supplier.bank_accounts.filter((_, i) => i !== index),
       },
     }));
+    setOpenBankIndex((prev) => {
+      if (form.supplier.bank_accounts.length <= 1) return prev;
+      if (prev === index) return Math.max(0, index - 1);
+      if (prev > index) return prev - 1;
+      return prev;
+    });
   }
 
   function validateForm(): { payload: PartnerCreatePayload | null; focusTab?: TabId } {
@@ -537,8 +623,10 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
     const taxId = form.tax_id.replace(/\D/g, '');
     const mersisNo = form.mersis_no.replace(/\s+/g, '');
 
-    if (!/^[A-Z0-9._-]{3,32}$/.test(code)) {
-      addError('code', 'Partner kodu 3-32 karakter olmalı; yalnızca A-Z, 0-9, . _ - kullanın.', 'identity');
+    if (!code) {
+      addError('code', 'Partner kodu oluşturulamadı.', 'identity');
+    } else if ((mode === 'create' || code !== (initialPartner?.code ?? '')) && !isGeneratedPartnerCode(code)) {
+      addError('code', 'Partner kodu 10 karakter olmalı ve son karakteri rakam olmalıdır.', 'identity');
     }
     if (!/^[A-Z]{2}$/.test(country)) {
       addError('country', 'Ülke kodu 2 harfli ISO-2 formatında olmalıdır.', 'identity');
@@ -552,8 +640,11 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
     if (form.partner_type === 'PERSON' && !form.last_name.trim()) {
       addError('last_name', 'Şahıs tipinde soyad zorunludur.', 'identity');
     }
+    if (!PARTNER_CONTACT_GROUPS.includes(form.group_code.trim().toUpperCase() as (typeof PARTNER_CONTACT_GROUPS)[number])) {
+      addError('group_code', 'Geçerli bir muhattap gruplaması seçin.', 'identity');
+    }
 
-    if (!form.roles.is_customer && !form.roles.is_supplier) {
+    if (!form.roles.is_customer && !form.roles.is_supplier && !form.roles.is_personnel) {
       addError('roles', 'En az bir rol seçilmelidir.', 'roles');
     }
 
@@ -563,8 +654,11 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       addError('website', 'Web sitesi http:// veya https:// ile başlamalıdır.', 'communication');
     }
 
-    if (taxId && !/^\d{10}$|^\d{11}$/.test(taxId)) {
-      addError('tax_id', 'VKN 10 veya TCKN 11 hane olmalıdır.', 'tax');
+    if (taxId && form.partner_type === 'ORGANIZATION' && !/^\d{10}$/.test(taxId)) {
+      addError('tax_id', 'Kurum tipinde VKN 10 hane olmalıdır.', 'tax');
+    }
+    if (taxId && form.partner_type === 'PERSON' && !/^\d{11}$/.test(taxId)) {
+      addError('tax_id', 'Şahıs tipinde TCKN 11 hane olmalıdır.', 'tax');
     }
     if (mersisNo && !/^\d{16}$/.test(mersisNo)) {
       addError('mersis_no', 'MERSIS numarası 16 hane olmalıdır.', 'tax');
@@ -772,7 +866,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         first_name: form.partner_type === 'PERSON' ? form.first_name.trim() : null,
         last_name: form.partner_type === 'PERSON' ? form.last_name.trim() : null,
         search_name: form.search_name.trim() || null,
-        group_code: form.group_code.trim() || null,
+        group_code: form.group_code.trim().toUpperCase() || null,
         tags: form.tags
           .split(',')
           .map((tag) => tag.trim())
@@ -792,6 +886,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         roles: {
           is_customer: form.roles.is_customer,
           is_supplier: form.roles.is_supplier,
+          is_personnel: form.roles.is_personnel,
         },
         customer,
         supplier,
@@ -801,6 +896,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (isReadOnly) return;
     setFormError('');
 
     const { payload, focusTab } = validateForm();
@@ -842,16 +938,20 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-text-heading">
-              {mode === 'create' ? 'Yeni cari kartı' : 'Cari düzenle'}
+              {mode === 'create' ? 'Yeni cari kartı' : mode === 'edit' ? 'Cari düzenle' : 'Cari görüntüle'}
             </h2>
             <p className="mt-1 text-sm text-text-body">
-              {mode === 'create'
-                ? 'Kimlik, vergi, iletişim, adres, ilgili kişi ve rol bazlı müşteri/satıcı detaylarını tek ekrandan girebilirsiniz.'
+              {mode === 'view'
+                ? 'Cari kartı bilgileri görüntüleme modunda açıldı. Alanlar salt okunur olarak gösterilir.'
+                : mode === 'create'
+                ? 'Kimlik, vergi, iletişim, adres, ilgili kişi ve rol bazlı müşteri/satıcı/personel detaylarını tek ekrandan girebilirsiniz.'
                 : 'Mevcut cari bilgileri yüklendi. Kaydet ile güncelleme yapılır; doğrulama kuralları yeni kayıt ile aynıdır.'}
             </p>
           </div>
           <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
-            En az 1 adres ve en az 1 rol zorunlu. Müşteri/satıcı sekmeleri seçilen role göre açılır.
+            {mode === 'view'
+              ? 'Sekmeler arasında geçiş yapabilir, adres, ilgili kişi ve banka kayıtlarını daraltıp açabilirsiniz.'
+              : 'En az 1 adres ve en az 1 rol zorunlu. Müşteri ve satıcı sekmeleri seçilen role göre açılır.'}
           </div>
         </div>
 
@@ -877,7 +977,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
           {activeTab === 'identity' && (
             <section className="space-y-5">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Kimlik bilgileri</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <fieldset disabled={isReadOnly} className="grid gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <span className="mb-2 block text-sm font-semibold text-slate-800">Yapı</span>
                   <div className="flex flex-wrap gap-4">
@@ -904,13 +1004,16 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                   </div>
                 </div>
 
-                <Input
-                  label="Partner kodu *"
-                  placeholder="ORN_001"
-                  value={form.code}
-                  onChange={(event) => setField('code', event.target.value)}
-                  error={errors.code}
-                />
+                <div>
+                  <Input
+                    label="Partner kodu *"
+                    placeholder="YIGI000001"
+                    value={form.code}
+                    onChange={() => undefined}
+                    error={errors.code}
+                    disabled
+                  />
+                </div>
                 <Input
                   label="Ülke (ISO-2) *"
                   placeholder="TR"
@@ -949,11 +1052,27 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                   value={form.search_name}
                   onChange={(event) => setField('search_name', event.target.value)}
                 />
-                <Input
-                  label="Grup kodu"
-                  value={form.group_code}
-                  onChange={(event) => setField('group_code', event.target.value)}
-                />
+                <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-800">Muhattap gruplaması *</label>
+                  <select
+                    value={form.group_code}
+                    onChange={(event) => setField('group_code', event.target.value)}
+                    className={selectClass(Boolean(errors.group_code), mode !== 'create' || isReadOnly)}
+                    disabled={mode !== 'create' || isReadOnly}
+                  >
+                    {PARTNER_CONTACT_GROUPS.map((groupCode) => (
+                      <option key={groupCode} value={groupCode}>
+                        {groupCode}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {mode === 'edit'
+                      ? 'Muhattap gruplaması mevcut kayıtta değiştirilmez.'
+                      : 'Partner kodu seçtiğiniz muhattap gruplamasına göre otomatik oluşturulur.'}
+                  </p>
+                  {errors.group_code && <p className="mt-1 text-xs text-error">{errors.group_code}</p>}
+                </div>
                 <div className="sm:col-span-2">
                   <Input
                     label="Etiketler"
@@ -962,14 +1081,14 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                     onChange={(event) => setField('tags', event.target.value)}
                   />
                 </div>
-              </div>
+              </fieldset>
             </section>
           )}
 
           {activeTab === 'roles' && (
             <section className="space-y-5">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Rol yapısı</h3>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <fieldset disabled={isReadOnly} className="grid gap-4 lg:grid-cols-3">
                 <label className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
                   <div className="flex items-center gap-3">
                     <input
@@ -998,11 +1117,27 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                     />
                     <div>
                       <p className="font-semibold text-slate-900">Satıcı / Tedarikçi</p>
-                      <p className="text-sm text-slate-600">Satınalma vadeleri, termin ve banka alanları açılır.</p>
+                      <p className="text-sm text-slate-600">Satınalma vadeleri, termin ve banka bilgileri açılır.</p>
                     </div>
                   </div>
                 </label>
-              </div>
+                <label className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={form.roles.is_personnel}
+                      onChange={(event) =>
+                        setField('roles', { ...form.roles, is_personnel: event.target.checked })
+                      }
+                      className="rounded border-slate-300 text-emerald-700"
+                    />
+                    <div>
+                      <p className="font-semibold text-slate-900">Personel</p>
+                      <p className="text-sm text-slate-600">Muhattap kaydını personel rolüyle işaretler.</p>
+                    </div>
+                  </div>
+                </label>
+              </fieldset>
               {errors.roles && <p className="text-sm text-error">{errors.roles}</p>}
             </section>
           )}
@@ -1010,7 +1145,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
           {activeTab === 'communication' && (
             <section className="space-y-5">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">İletişim</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <fieldset disabled={isReadOnly} className="grid gap-4 sm:grid-cols-2">
                 <Input
                   label="Telefon 1"
                   value={form.phone1}
@@ -1048,17 +1183,17 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                     rows={4}
                     value={form.note}
                     onChange={(event) => setField('note', event.target.value)}
-                    className={textareaClass(false)}
+                    className={textareaClass(false, isReadOnly)}
                   />
                 </div>
-              </div>
+              </fieldset>
             </section>
           )}
 
           {activeTab === 'tax' && (
             <section className="space-y-5">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Vergi ve resmi bilgiler</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <fieldset disabled={isReadOnly} className="grid gap-4 sm:grid-cols-2">
                 <Input
                   label="VKN / TCKN"
                   value={form.tax_id}
@@ -1081,7 +1216,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                   value={form.trade_registry_no}
                   onChange={(event) => setField('trade_registry_no', event.target.value)}
                 />
-              </div>
+              </fieldset>
             </section>
           )}
 
@@ -1089,10 +1224,12 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Adresler</h3>
-                <Button type="button" variant="secondary" size="sm" onClick={addAddress}>
-                  <Plus className="h-4 w-4" />
-                  Adres ekle
-                </Button>
+                {!isReadOnly && (
+                  <Button type="button" variant="secondary" size="sm" onClick={addAddress}>
+                    <Plus className="h-4 w-4" />
+                    Adres ekle
+                  </Button>
+                )}
               </div>
 
               {errors['addresses.default_invoice'] && (
@@ -1115,9 +1252,26 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
               <div className="space-y-6">
                 {form.addresses.map((address, index) => (
                   <div key={index} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5">
-                    <div className="mb-4 flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-text-heading">Adres {index + 1}</span>
-                      {form.addresses.length > 1 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setOpenAddressIndex(openAddressIndex === index ? -1 : index)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-text-heading">Adres {index + 1}</div>
+                          <div className="mt-1 truncate text-xs text-text-body">
+                            {accordionSummary(
+                              [address.label, address.city, address.district],
+                              'Henüz adres bilgisi girilmedi.',
+                            )}
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', openAddressIndex === index && 'rotate-180')}
+                        />
+                      </button>
+                      {!isReadOnly && form.addresses.length > 1 && (
                         <button
                           type="button"
                           onClick={() => removeAddress(index)}
@@ -1129,193 +1283,192 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                       )}
                     </div>
 
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Input
-                        label="Etiket *"
-                        value={address.label}
-                        onChange={(event) => updateAddress(index, { label: event.target.value })}
-                        error={errors[`addresses.${index}.label`]}
-                      />
-                      <div>
-                        <label className="mb-1.5 block text-sm font-semibold text-slate-800">Adres tipi *</label>
-                        <select
-                          value={address.type}
-                          onChange={(event) => updateAddress(index, { type: event.target.value as PartnerAddressType })}
-                          className={selectClass(false)}
-                        >
-                          {ADDRESS_TYPES.map((type) => (
-                            <option key={type} value={type}>
-                              {addressTypeLabel[type] ?? type}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <Input
-                        label="Ülke *"
-                        value={address.country}
-                        onChange={(event) =>
-                          updateAddress(index, {
-                            country: event.target.value.toUpperCase().slice(0, 2),
-                          })
-                        }
-                        maxLength={2}
-                        error={errors[`addresses.${index}.country`]}
-                      />
-                      {(() => {
-                        const isTr = address.country.trim().toUpperCase() === 'TR';
-                        const canUseTrSelects = isTr && trProvinces && !trGeoError;
-                        if (!canUseTrSelects) {
+                    {openAddressIndex === index && (
+                      <fieldset disabled={isReadOnly} className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <Input
+                          label="Etiket *"
+                          value={address.label}
+                          onChange={(event) => updateAddress(index, { label: event.target.value })}
+                          error={errors[`addresses.${index}.label`]}
+                        />
+                        <div>
+                          <label className="mb-1.5 block text-sm font-semibold text-slate-800">Adres tipi *</label>
+                          <select
+                            value={address.type}
+                            onChange={(event) => updateAddress(index, { type: event.target.value as PartnerAddressType })}
+                            className={selectClass(false, isReadOnly)}
+                          >
+                            {ADDRESS_TYPES.map((type) => (
+                              <option key={type} value={type}>
+                                {addressTypeLabel[type] ?? type}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <Input
+                          label="Ülke *"
+                          value={address.country}
+                          onChange={(event) =>
+                            updateAddress(index, {
+                              country: event.target.value.toUpperCase().slice(0, 2),
+                            })
+                          }
+                          maxLength={2}
+                          error={errors[`addresses.${index}.country`]}
+                        />
+                        {(() => {
+                          const isTr = address.country.trim().toUpperCase() === 'TR';
+                          const canUseTrSelects = isTr && trProvinces && !trGeoError;
+                          if (!canUseTrSelects) {
+                            return (
+                              <>
+                                <Input
+                                  label="İl *"
+                                  value={address.city}
+                                  onChange={(event) =>
+                                    updateAddress(index, { city: event.target.value })
+                                  }
+                                  error={errors[`addresses.${index}.city`]}
+                                  disabled={isTr && trGeoLoading}
+                                />
+                                <Input
+                                  label="İlçe *"
+                                  value={address.district}
+                                  onChange={(event) =>
+                                    updateAddress(index, { district: event.target.value })
+                                  }
+                                  error={errors[`addresses.${index}.district`]}
+                                  disabled={isTr && trGeoLoading}
+                                />
+                              </>
+                            );
+                          }
+                          const selectedProvince = findProvinceByName(trProvinces, address.city);
+                          const districts = selectedProvince?.districts ?? [];
+                          const districtCanonical = findDistrictNameInList(
+                            districts,
+                            address.district,
+                          );
+                          const orphanDistrict =
+                            Boolean(address.district.trim()) &&
+                            !districtCanonical &&
+                            Boolean(selectedProvince);
+
                           return (
                             <>
-                              <Input
-                                label="İl *"
-                                value={address.city}
-                                onChange={(event) =>
-                                  updateAddress(index, { city: event.target.value })
-                                }
-                                error={errors[`addresses.${index}.city`]}
-                                disabled={isTr && trGeoLoading}
-                              />
-                              <Input
-                                label="İlçe *"
-                                value={address.district}
-                                onChange={(event) =>
-                                  updateAddress(index, { district: event.target.value })
-                                }
-                                error={errors[`addresses.${index}.district`]}
-                                disabled={isTr && trGeoLoading}
-                              />
+                              <div>
+                                <label className="mb-1.5 block text-sm font-semibold text-slate-800">
+                                  İl *
+                                </label>
+                                <select
+                                  value={selectedProvince?.name ?? ''}
+                                  onChange={(event) =>
+                                    updateAddress(index, {
+                                      city: event.target.value,
+                                      district: '',
+                                    })
+                                  }
+                                  className={selectClass(!!errors[`addresses.${index}.city`], isReadOnly)}
+                                >
+                                  <option value="">İl seçin</option>
+                                  {trProvinces.map((p) => (
+                                    <option key={p.id} value={p.name}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {errors[`addresses.${index}.city`] && (
+                                  <p className="mt-1 text-sm text-error">
+                                    {errors[`addresses.${index}.city`]}
+                                  </p>
+                                )}
+                              </div>
+                              <div>
+                                <label className="mb-1.5 block text-sm font-semibold text-slate-800">
+                                  İlçe *
+                                </label>
+                                <select
+                                  value={districtCanonical ?? (orphanDistrict ? address.district : '')}
+                                  onChange={(event) =>
+                                    updateAddress(index, { district: event.target.value })
+                                  }
+                                  disabled={!selectedProvince || isReadOnly}
+                                  className={selectClass(!!errors[`addresses.${index}.district`], isReadOnly)}
+                                >
+                                  <option value="">
+                                    {selectedProvince ? 'İlçe seçin' : 'Önce il seçin'}
+                                  </option>
+                                  {orphanDistrict && (
+                                    <option value={address.district}>
+                                      {address.district} (kayıttan)
+                                    </option>
+                                  )}
+                                  {districts.map((d) => (
+                                    <option key={d.id} value={d.name}>
+                                      {d.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {errors[`addresses.${index}.district`] && (
+                                  <p className="mt-1 text-sm text-error">
+                                    {errors[`addresses.${index}.district`]}
+                                  </p>
+                                )}
+                              </div>
                             </>
                           );
-                        }
-                        const selectedProvince = findProvinceByName(trProvinces, address.city);
-                        const districts = selectedProvince?.districts ?? [];
-                        const districtCanonical = findDistrictNameInList(
-                          districts,
-                          address.district,
-                        );
-                        const orphanDistrict =
-                          Boolean(address.district.trim()) &&
-                          !districtCanonical &&
-                          Boolean(selectedProvince);
-
-                        return (
-                          <>
-                            <div>
-                              <label className="mb-1.5 block text-sm font-semibold text-slate-800">
-                                İl *
-                              </label>
-                              <select
-                                value={selectedProvince?.name ?? ''}
-                                onChange={(event) =>
-                                  updateAddress(index, {
-                                    city: event.target.value,
-                                    district: '',
-                                  })
-                                }
-                                className={selectClass(!!errors[`addresses.${index}.city`])}
-                              >
-                                <option value="">İl seçin</option>
-                                {trProvinces.map((p) => (
-                                  <option key={p.id} value={p.name}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
-                              {errors[`addresses.${index}.city`] && (
-                                <p className="mt-1 text-sm text-error">
-                                  {errors[`addresses.${index}.city`]}
-                                </p>
-                              )}
-                            </div>
-                            <div>
-                              <label className="mb-1.5 block text-sm font-semibold text-slate-800">
-                                İlçe *
-                              </label>
-                              <select
-                                value={
-                                  districtCanonical ??
-                                  (orphanDistrict ? address.district : '')
-                                }
-                                onChange={(event) =>
-                                  updateAddress(index, { district: event.target.value })
-                                }
-                                disabled={!selectedProvince}
-                                className={selectClass(!!errors[`addresses.${index}.district`])}
-                              >
-                                <option value="">
-                                  {selectedProvince ? 'İlçe seçin' : 'Önce il seçin'}
-                                </option>
-                                {orphanDistrict && (
-                                  <option value={address.district}>
-                                    {address.district} (kayıttan)
-                                  </option>
-                                )}
-                                {districts.map((d) => (
-                                  <option key={d.id} value={d.name}>
-                                    {d.name}
-                                  </option>
-                                ))}
-                              </select>
-                              {errors[`addresses.${index}.district`] && (
-                                <p className="mt-1 text-sm text-error">
-                                  {errors[`addresses.${index}.district`]}
-                                </p>
-                              )}
-                            </div>
-                          </>
-                        );
-                      })()}
-                      <Input
-                        label="Mahalle / Semt"
-                        value={address.neighborhood}
-                        onChange={(event) => updateAddress(index, { neighborhood: event.target.value })}
-                      />
-                      <Input
-                        label="Posta kodu"
-                        value={address.postal_code}
-                        onChange={(event) => updateAddress(index, { postal_code: event.target.value })}
-                      />
-                      <div className="sm:col-span-2">
+                        })()}
                         <Input
-                          label="Açık adres satırı 1 *"
-                          value={address.line1}
-                          onChange={(event) => updateAddress(index, { line1: event.target.value })}
-                          error={errors[`addresses.${index}.line1`]}
+                          label="Mahalle / Semt"
+                          value={address.neighborhood}
+                          onChange={(event) => updateAddress(index, { neighborhood: event.target.value })}
                         />
-                      </div>
-                      <div className="sm:col-span-2">
                         <Input
-                          label="Açık adres satırı 2"
-                          value={address.line2}
-                          onChange={(event) => updateAddress(index, { line2: event.target.value })}
+                          label="Posta kodu"
+                          value={address.postal_code}
+                          onChange={(event) => updateAddress(index, { postal_code: event.target.value })}
                         />
-                      </div>
-                      <div className="sm:col-span-2 flex flex-col gap-3 sm:flex-row sm:gap-8">
-                        <label className="flex items-center gap-2 text-sm text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={address.is_default_invoice}
-                            onChange={(event) =>
-                              setAddressDefault(index, 'is_default_invoice', event.target.checked)
-                            }
-                            className="rounded border-slate-300"
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Açık adres satırı 1 *"
+                            value={address.line1}
+                            onChange={(event) => updateAddress(index, { line1: event.target.value })}
+                            error={errors[`addresses.${index}.line1`]}
                           />
-                          Varsayılan fatura adresi
-                        </label>
-                        <label className="flex items-center gap-2 text-sm text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={address.is_default_delivery}
-                            onChange={(event) =>
-                              setAddressDefault(index, 'is_default_delivery', event.target.checked)
-                            }
-                            className="rounded border-slate-300"
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Açık adres satırı 2"
+                            value={address.line2}
+                            onChange={(event) => updateAddress(index, { line2: event.target.value })}
                           />
-                          Varsayılan sevk adresi
-                        </label>
-                      </div>
-                    </div>
+                        </div>
+                        <div className="sm:col-span-2 flex flex-col gap-3 sm:flex-row sm:gap-8">
+                          <label className="flex items-center gap-2 text-sm text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={address.is_default_invoice}
+                              onChange={(event) =>
+                                setAddressDefault(index, 'is_default_invoice', event.target.checked)
+                              }
+                              className="rounded border-slate-300"
+                            />
+                            Varsayılan fatura adresi
+                          </label>
+                          <label className="flex items-center gap-2 text-sm text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={address.is_default_delivery}
+                              onChange={(event) =>
+                                setAddressDefault(index, 'is_default_delivery', event.target.checked)
+                              }
+                              className="rounded border-slate-300"
+                            />
+                            Varsayılan sevk adresi
+                          </label>
+                        </div>
+                      </fieldset>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1326,10 +1479,12 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">İlgili kişiler</h3>
-                <Button type="button" variant="secondary" size="sm" onClick={addContact}>
-                  <Plus className="h-4 w-4" />
-                  İlgili kişi ekle
-                </Button>
+                {!isReadOnly && (
+                  <Button type="button" variant="secondary" size="sm" onClick={addContact}>
+                    <Plus className="h-4 w-4" />
+                    İlgili kişi ekle
+                  </Button>
+                )}
               </div>
 
               {errors['contacts.default'] && <p className="text-sm text-error">{errors['contacts.default']}</p>}
@@ -1337,9 +1492,26 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
               <div className="space-y-6">
                 {form.contacts.map((contact, index) => (
                   <div key={index} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5">
-                    <div className="mb-4 flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-text-heading">İlgili kişi {index + 1}</span>
-                      {form.contacts.length > 1 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setOpenContactIndex(openContactIndex === index ? -1 : index)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-text-heading">İlgili kişi {index + 1}</div>
+                          <div className="mt-1 truncate text-xs text-text-body">
+                            {accordionSummary(
+                              [contact.full_name, contact.position, contact.email],
+                              'Henüz ilgili kişi bilgisi girilmedi.',
+                            )}
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', openContactIndex === index && 'rotate-180')}
+                        />
+                      </button>
+                      {!isReadOnly && form.contacts.length > 1 && (
                         <button
                           type="button"
                           onClick={() => removeContact(index)}
@@ -1351,55 +1523,57 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                       )}
                     </div>
 
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Input
-                        label="Ad Soyad"
-                        value={contact.full_name}
-                        onChange={(event) => updateContact(index, { full_name: event.target.value })}
-                        error={errors[`contacts.${index}.full_name`]}
-                      />
-                      <Input
-                        label="Departman"
-                        value={contact.department}
-                        onChange={(event) => updateContact(index, { department: event.target.value })}
-                      />
-                      <Input
-                        label="Pozisyon"
-                        value={contact.position}
-                        onChange={(event) => updateContact(index, { position: event.target.value })}
-                      />
-                      <Input
-                        label="Telefon"
-                        value={contact.phone}
-                        onChange={(event) => updateContact(index, { phone: event.target.value })}
-                      />
-                      <Input
-                        label="E-posta"
-                        value={contact.email}
-                        onChange={(event) => updateContact(index, { email: event.target.value })}
-                        error={errors[`contacts.${index}.email`]}
-                      />
-                      <div className="flex items-end">
-                        <label className="flex items-center gap-2 text-sm text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={contact.is_default}
-                            onChange={(event) => setDefaultContact(index, event.target.checked)}
-                            className="rounded border-slate-300"
-                          />
-                          Varsayılan ilgili kişi
-                        </label>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1.5 block text-sm font-semibold text-slate-800">Not</label>
-                        <textarea
-                          rows={3}
-                          value={contact.note}
-                          onChange={(event) => updateContact(index, { note: event.target.value })}
-                          className={textareaClass(false)}
+                    {openContactIndex === index && (
+                      <fieldset disabled={isReadOnly} className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <Input
+                          label="Ad Soyad"
+                          value={contact.full_name}
+                          onChange={(event) => updateContact(index, { full_name: event.target.value })}
+                          error={errors[`contacts.${index}.full_name`]}
                         />
-                      </div>
-                    </div>
+                        <Input
+                          label="Departman"
+                          value={contact.department}
+                          onChange={(event) => updateContact(index, { department: event.target.value })}
+                        />
+                        <Input
+                          label="Pozisyon"
+                          value={contact.position}
+                          onChange={(event) => updateContact(index, { position: event.target.value })}
+                        />
+                        <Input
+                          label="Telefon"
+                          value={contact.phone}
+                          onChange={(event) => updateContact(index, { phone: event.target.value })}
+                        />
+                        <Input
+                          label="E-posta"
+                          value={contact.email}
+                          onChange={(event) => updateContact(index, { email: event.target.value })}
+                          error={errors[`contacts.${index}.email`]}
+                        />
+                        <div className="flex items-end">
+                          <label className="flex items-center gap-2 text-sm text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={contact.is_default}
+                              onChange={(event) => setDefaultContact(index, event.target.checked)}
+                              className="rounded border-slate-300"
+                            />
+                            Varsayılan ilgili kişi
+                          </label>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="mb-1.5 block text-sm font-semibold text-slate-800">Not</label>
+                          <textarea
+                            rows={3}
+                            value={contact.note}
+                            onChange={(event) => updateContact(index, { note: event.target.value })}
+                            className={textareaClass(false, isReadOnly)}
+                          />
+                        </div>
+                      </fieldset>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1409,7 +1583,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
           {activeTab === 'customer' && form.roles.is_customer && (
             <section className="space-y-5">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Müşteri genişletmesi</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <fieldset disabled={isReadOnly} className="grid gap-4 sm:grid-cols-2">
                 <Input
                   label="Satış vade günü"
                   value={form.customer.sales_term_days}
@@ -1483,36 +1657,37 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                     <input
                       type="checkbox"
                       checked={form.customer.sales_blocked}
-                      onChange={(event) => updateCustomer('sales_blocked', event.target.checked)}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        updateCustomer('sales_blocked', checked);
+                        if (!checked) {
+                          updateCustomer('sales_block_reason', '');
+                        }
+                      }}
                       className="rounded border-slate-300"
                     />
                     Satış blokesi aktif
                   </label>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Satış blokesi gerekçesi"
-                    value={form.customer.sales_block_reason}
-                    onChange={(event) => updateCustomer('sales_block_reason', event.target.value)}
-                    error={errors['customer.sales_block_reason']}
-                  />
-                </div>
-              </div>
+                {form.customer.sales_blocked && (
+                  <div className="sm:col-span-2">
+                    <Input
+                      label="Satış blokesi gerekçesi"
+                      value={form.customer.sales_block_reason}
+                      onChange={(event) => updateCustomer('sales_block_reason', event.target.value)}
+                      error={errors['customer.sales_block_reason']}
+                    />
+                  </div>
+                )}
+              </fieldset>
             </section>
           )}
 
           {activeTab === 'supplier' && form.roles.is_supplier && (
             <section className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Satıcı genişletmesi</h3>
-                <Button type="button" variant="secondary" size="sm" onClick={addBankAccount}>
-                  <Plus className="h-4 w-4" />
-                  Banka hesabı ekle
-                </Button>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Satıcı genişletmesi</h3>
+              <fieldset disabled={isReadOnly} className="grid gap-4 sm:grid-cols-2">
                 <Input
                   label="Satınalma vade günü"
                   value={form.supplier.purchase_term_days}
@@ -1536,32 +1711,70 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                     <input
                       type="checkbox"
                       checked={form.supplier.purchasing_blocked}
-                      onChange={(event) => updateSupplier('purchasing_blocked', event.target.checked)}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        updateSupplier('purchasing_blocked', checked);
+                        if (!checked) {
+                          updateSupplier('purchasing_block_reason', '');
+                        }
+                      }}
                       className="rounded border-slate-300"
                     />
                     Satınalma blokesi aktif
                   </label>
                 </div>
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Satınalma blokesi gerekçesi"
-                    value={form.supplier.purchasing_block_reason}
-                    onChange={(event) => updateSupplier('purchasing_block_reason', event.target.value)}
-                    error={errors['supplier.purchasing_block_reason']}
-                  />
-                </div>
+                {form.supplier.purchasing_blocked && (
+                  <div className="sm:col-span-2">
+                    <Input
+                      label="Satınalma blokesi gerekçesi"
+                      value={form.supplier.purchasing_block_reason}
+                      onChange={(event) => updateSupplier('purchasing_block_reason', event.target.value)}
+                      error={errors['supplier.purchasing_block_reason']}
+                    />
+                  </div>
+                )}
+              </fieldset>
+            </section>
+          )}
+
+          {activeTab === 'banking' && form.roles.is_supplier && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Banka bilgileri</h3>
+                {!isReadOnly && (
+                  <Button type="button" variant="secondary" size="sm" onClick={addBankAccount}>
+                    <Plus className="h-4 w-4" />
+                    Banka hesabı ekle
+                  </Button>
+                )}
               </div>
 
               {errors['supplier.bank_accounts.default'] && (
                 <p className="text-sm text-error">{errors['supplier.bank_accounts.default']}</p>
               )}
-
               <div className="space-y-6">
                 {form.supplier.bank_accounts.map((account, index) => (
                   <div key={index} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5">
-                    <div className="mb-4 flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-text-heading">Banka hesabı {index + 1}</span>
-                      {form.supplier.bank_accounts.length > 1 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setOpenBankIndex(openBankIndex === index ? -1 : index)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-text-heading">Banka hesabı {index + 1}</div>
+                          <div className="mt-1 truncate text-xs text-text-body">
+                            {accordionSummary(
+                              [account.account_name, account.bank_name, account.iban],
+                              'Henüz banka bilgisi girilmedi.',
+                            )}
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={cn('h-4 w-4 shrink-0 text-slate-500 transition-transform', openBankIndex === index && 'rotate-180')}
+                        />
+                      </button>
+                      {!isReadOnly && form.supplier.bank_accounts.length > 1 && (
                         <button
                           type="button"
                           onClick={() => removeBankAccount(index)}
@@ -1572,56 +1785,59 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                         </button>
                       )}
                     </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Input
-                        label="Hesap adı"
-                        value={account.account_name}
-                        onChange={(event) => updateBankAccount(index, { account_name: event.target.value })}
-                      />
-                      <Input
-                        label="Banka adı"
-                        value={account.bank_name}
-                        onChange={(event) => updateBankAccount(index, { bank_name: event.target.value })}
-                      />
-                      <Input
-                        label="Şube adı"
-                        value={account.branch_name}
-                        onChange={(event) => updateBankAccount(index, { branch_name: event.target.value })}
-                      />
-                      <Input
-                        label="Para birimi"
-                        value={account.currency}
-                        onChange={(event) => updateBankAccount(index, { currency: event.target.value })}
-                      />
-                      <Input
-                        label="IBAN"
-                        value={account.iban}
-                        onChange={(event) => updateBankAccount(index, { iban: event.target.value })}
-                        error={errors[`supplier.bank_accounts.${index}.iban`]}
-                      />
-                      <Input
-                        label="SWIFT"
-                        value={account.swift}
-                        onChange={(event) => updateBankAccount(index, { swift: event.target.value })}
-                        error={errors[`supplier.bank_accounts.${index}.swift`]}
-                      />
-                      <div className="sm:col-span-2">
-                        <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={account.is_default}
-                            onChange={(event) => setDefaultBankAccount(index, event.target.checked)}
-                            className="rounded border-slate-300"
-                          />
-                          Varsayılan banka hesabı
-                        </label>
-                      </div>
-                    </div>
+                    {openBankIndex === index && (
+                      <fieldset disabled={isReadOnly} className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <Input
+                          label="Hesap adı"
+                          value={account.account_name}
+                          onChange={(event) => updateBankAccount(index, { account_name: event.target.value })}
+                        />
+                        <Input
+                          label="Banka adı"
+                          value={account.bank_name}
+                          onChange={(event) => updateBankAccount(index, { bank_name: event.target.value })}
+                        />
+                        <Input
+                          label="Şube adı"
+                          value={account.branch_name}
+                          onChange={(event) => updateBankAccount(index, { branch_name: event.target.value })}
+                        />
+                        <Input
+                          label="Para birimi"
+                          value={account.currency}
+                          onChange={(event) => updateBankAccount(index, { currency: event.target.value })}
+                        />
+                        <Input
+                          label="IBAN"
+                          value={account.iban}
+                          onChange={(event) => updateBankAccount(index, { iban: event.target.value })}
+                          error={errors[`supplier.bank_accounts.${index}.iban`]}
+                        />
+                        <Input
+                          label="SWIFT"
+                          value={account.swift}
+                          onChange={(event) => updateBankAccount(index, { swift: event.target.value })}
+                          error={errors[`supplier.bank_accounts.${index}.swift`]}
+                        />
+                        <div className="sm:col-span-2">
+                          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={account.is_default}
+                              onChange={(event) => setDefaultBankAccount(index, event.target.checked)}
+                              className="rounded border-slate-300"
+                            />
+                            Varsayılan banka hesabı
+                          </label>
+                        </div>
+                      </fieldset>
+                    )}
                   </div>
                 ))}
               </div>
             </section>
           )}
+
 
           {formError && (
             <div className="rounded-xl border border-error/20 bg-error/8 px-4 py-3 text-sm text-error">
@@ -1629,28 +1845,32 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
             </div>
           )}
 
-          <div className="flex flex-wrap gap-3">
-            <Button type="submit" loading={formLoading}>
-              Kaydet
-            </Button>
-            <Link
-              href="/dashboard/cari/liste"
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/15 bg-white/80 px-5 text-sm font-medium text-primary shadow-sm transition hover:border-primary/30 hover:bg-primary-soft/80"
-            >
-              Listeye dön
-            </Link>
-          </div>
+          {!isReadOnly && (
+            <div className="flex flex-wrap gap-3">
+              <Button type="submit" loading={formLoading}>
+                Kaydet
+              </Button>
+              <Link
+                href="/dashboard/cari/liste"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/15 bg-white/80 px-5 text-sm font-medium text-primary shadow-sm transition hover:border-primary/30 hover:bg-primary-soft/80"
+              >
+                Listeye dön
+              </Link>
+            </div>
+          )}
         </form>
       </Card>
 
-      <p className="text-center text-sm text-slate-500">
-        Kayıt sonrası{' '}
-        <Link href="/dashboard/cari/liste" className="font-semibold text-emerald-800 hover:underline">
-          listeye
-        </Link>{' '}
-        yönlendirilirsiniz.
-        <ArrowRight className="ml-1 inline h-4 w-4 align-text-bottom" aria-hidden />
-      </p>
+      {!isReadOnly && (
+        <p className="text-center text-sm text-slate-500">
+          Kayıt sonrası{' '}
+          <Link href="/dashboard/cari/liste" className="font-semibold text-emerald-800 hover:underline">
+            listeye
+          </Link>{' '}
+          yönlendirilirsiniz.
+          <ArrowRight className="ml-1 inline h-4 w-4 align-text-bottom" aria-hidden />
+        </p>
+      )}
     </div>
   );
 }

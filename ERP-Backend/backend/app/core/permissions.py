@@ -200,6 +200,17 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         match_prefix="/dashboard/cari/duzenle/",
     ),
     PermissionRouteItem(
+        id="dashboard-cari-view",
+        href="/dashboard/cari/goruntule/[id]",
+        label="Cari görüntüle",
+        kind="tab",
+        required=(CARI_VIEW,),
+        icon="contact-round",
+        order=24,
+        section_root="/dashboard/cari",
+        match_prefix="/dashboard/cari/goruntule/",
+    ),
+    PermissionRouteItem(
         id="dashboard-users",
         href="/dashboard/users",
         label="Kullanıcılar",

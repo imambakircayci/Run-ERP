@@ -6,7 +6,9 @@ from app.api.deps import verify_system_api_key
 from app.core.security import create_access_token
 from app.db.session import get_db_session
 from app.schemas.common import APIResponse
+from app.schemas.partner_code_setting import PartnerCodeSettingsUpdateRequest
 from app.schemas.tenant import TenantCreate, TenantResponse
+from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.tenant_service import TenantService
 
 router = APIRouter()
@@ -50,4 +52,32 @@ async def admin_create_tenant(
     return APIResponse(
         message="Tenant başarıyla oluşturuldu.",
         data=TenantResponse.model_validate(tenant).model_dump(mode="json"),
+    )
+
+
+@router.get(
+    "/partner-code-settings",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_partner_code_settings(
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await PartnerCodeSettingService(session).list_settings()
+    return APIResponse(data=[row.model_dump(mode="json") for row in rows])
+
+
+@router.put(
+    "/partner-code-settings",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def save_partner_code_settings(
+    body: PartnerCodeSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await PartnerCodeSettingService(session).save_settings(body.items)
+    return APIResponse(
+        message="Partner kodu uyarlamaları güncellendi.",
+        data=[row.model_dump(mode="json") for row in rows],
     )

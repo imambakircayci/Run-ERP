@@ -82,3 +82,9 @@ class TenantSchemaSyncService:
                     "ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ"
                 ),
             )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".partners '
+                    "ADD COLUMN IF NOT EXISTS is_personnel BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )

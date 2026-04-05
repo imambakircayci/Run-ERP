@@ -34,3 +34,8 @@ class PartnerRepository(BaseRepository[Partner]):
         stmt = stmt.offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_codes_starting_with(self, prefix: str) -> list[str]:
+        stmt = select(Partner.code).where(Partner.code.like(f"{prefix}%"))
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
