@@ -183,6 +183,8 @@ export interface PermissionRouteItem {
   match_prefix?: string | null;
   quick_action_title?: string | null;
   quick_action_description?: string | null;
+  /** Alt menü üst satırının `href` değeri (örn. `/dashboard/bom`) */
+  parent_href?: string | null;
 }
 
 export interface AuthorizationCatalogResponse {
@@ -372,4 +374,336 @@ export interface PartnerPatchPayload {
   search_name?: string | null;
   phone1?: string | null;
   email1?: string | null;
+}
+
+// Malzeme / envanter (tenant)
+export interface MaterialGroupResponse {
+  id: string;
+  code: string;
+  name: string;
+  parent_id: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** GET /api/v1/vat-rates — Türkiye standart KDV dilimleri */
+export interface TurkeyVatRateOption {
+  rate_percent: string;
+  label: string;
+}
+
+export interface UnitOfMeasureResponse {
+  id: string;
+  code: string;
+  name: string;
+  international_code: string | null;
+  is_active: boolean;
+  /** Sunucunun otomatik eklediği sabit birim; düzenlenemez. */
+  is_system: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MaterialResponse {
+  id: string;
+  material_number: string;
+  name: string;
+  short_name: string | null;
+  description: string | null;
+  material_type: string;
+  material_group_id: string | null;
+  procurement_type: string;
+  base_unit_of_measure_id: string;
+  purchase_unit_of_measure_id: string | null;
+  sales_unit_of_measure_id: string | null;
+  stock_unit_of_measure_id: string | null;
+  purchase_price: string;
+  sales_price: string;
+  currency: string;
+  vat_rate: string;
+  special_consumption_tax_rate: string;
+  withholding_tax_code: string | null;
+  stock_management_enabled: boolean;
+  batch_tracking_enabled: boolean;
+  serial_tracking_enabled: boolean;
+  allow_negative_stock: boolean;
+  min_stock_level: string;
+  max_stock_level: string;
+  critical_stock_level: string;
+  reorder_quantity: string | null;
+  lead_time_days: number | null;
+  gtin: string | null;
+  gl_account_code: string | null;
+  is_active: boolean;
+  legacy_material_number: string | null;
+  source_system: string | null;
+  migration_notes: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+}
+
+/** PATCH /api/v1/materials/:id — alanların çoğu opsiyonel */
+export interface MaterialPatchPayload {
+  name?: string | null;
+  short_name?: string | null;
+  description?: string | null;
+  material_group_id?: string | null;
+  procurement_type?: string;
+  purchase_unit_of_measure_id?: string | null;
+  sales_unit_of_measure_id?: string | null;
+  stock_unit_of_measure_id?: string | null;
+  purchase_price?: number;
+  sales_price?: number;
+  currency?: string;
+  vat_rate?: number;
+  special_consumption_tax_rate?: number;
+  withholding_tax_code?: string | null;
+  stock_management_enabled?: boolean;
+  batch_tracking_enabled?: boolean;
+  serial_tracking_enabled?: boolean;
+  allow_negative_stock?: boolean;
+  min_stock_level?: number;
+  max_stock_level?: number;
+  critical_stock_level?: number;
+  reorder_quantity?: number | null;
+  lead_time_days?: number | null;
+  gtin?: string | null;
+  gl_account_code?: string | null;
+  is_active?: boolean;
+  legacy_material_number?: string | null;
+  source_system?: string | null;
+  migration_notes?: string | null;
+}
+
+export interface NextMaterialNumberResponse {
+  next_number: string;
+}
+
+export interface MaterialGroupCreatePayload {
+  code: string;
+  name: string;
+  parent_id?: string | null;
+  is_active?: boolean;
+}
+
+export interface MaterialGroupPatchPayload {
+  name?: string | null;
+  parent_id?: string | null;
+  is_active?: boolean;
+}
+
+export interface UnitOfMeasurePatchPayload {
+  name?: string | null;
+  international_code?: string | null;
+  is_active?: boolean;
+}
+
+export interface MaterialCreatePayload {
+  material_number: string;
+  name: string;
+  short_name?: string | null;
+  description?: string | null;
+  material_type: string;
+  material_group_id?: string | null;
+  procurement_type: string;
+  base_unit_of_measure_id: string;
+  purchase_unit_of_measure_id?: string | null;
+  sales_unit_of_measure_id?: string | null;
+  stock_unit_of_measure_id?: string | null;
+  purchase_price?: number;
+  sales_price?: number;
+  currency?: string;
+  vat_rate?: number;
+  special_consumption_tax_rate?: number;
+  withholding_tax_code?: string | null;
+  stock_management_enabled?: boolean;
+  batch_tracking_enabled?: boolean;
+  serial_tracking_enabled?: boolean;
+  allow_negative_stock?: boolean;
+  min_stock_level?: number;
+  max_stock_level?: number;
+  critical_stock_level?: number;
+  reorder_quantity?: number | null;
+  lead_time_days?: number | null;
+  gtin?: string | null;
+  gl_account_code?: string | null;
+  is_active?: boolean;
+  legacy_material_number?: string | null;
+  source_system?: string | null;
+  migration_notes?: string | null;
+}
+
+export interface UnitOfMeasureCreatePayload {
+  code: string;
+  name: string;
+  international_code?: string | null;
+  is_active?: boolean;
+}
+
+// BOM / ürün ağacı
+export interface BomLineInput {
+  line_number: number;
+  component_material_id: string;
+  quantity: string;
+  unit_of_measure_id: string;
+  scrap_rate?: string;
+  is_critical?: boolean;
+  note?: string | null;
+}
+
+export interface BomLineResponse {
+  id: string;
+  bom_header_id: string;
+  line_number: number;
+  component_material_id: string;
+  quantity: string;
+  unit_of_measure_id: string;
+  scrap_rate: string;
+  is_critical: boolean;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BomHeaderCreatePayload {
+  material_id: string;
+  bom_code: string;
+  name: string;
+  description?: string | null;
+  version?: number;
+  status?: string;
+  base_quantity?: string;
+  base_unit_id: string;
+  lines: BomLineInput[];
+}
+
+export interface BomHeaderPatchPayload {
+  name?: string | null;
+  description?: string | null;
+  version?: number | null;
+  status?: string | null;
+  base_quantity?: string | null;
+  base_unit_id?: string | null;
+  is_active?: boolean | null;
+  lines?: BomLineInput[] | null;
+}
+
+export interface BomHeaderResponse {
+  id: string;
+  material_id: string;
+  bom_code: string;
+  name: string;
+  description: string | null;
+  version: number;
+  status: string;
+  base_quantity: string;
+  base_unit_id: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+  lines: BomLineResponse[];
+}
+
+export interface BomTreeNode {
+  material_id: string;
+  material_number: string | null;
+  material_name: string | null;
+  quantity: string;
+  unit_of_measure_id: string;
+  scrap_rate: string;
+  line_number: number;
+  children: BomTreeNode[];
+}
+
+export interface BomProduceRequestPayload {
+  quantity: string;
+}
+
+// Stok
+export interface MovementTypeInfo {
+  code: string;
+  label_tr: string;
+  stock_effect: number;
+  reversal_code: string | null;
+}
+
+export interface StockBalanceResponse {
+  id: string;
+  material_id: string;
+  on_hand_quantity: string;
+  reserved_quantity: string;
+  available_quantity: string;
+  unit_of_measure_id: string;
+  last_movement_at: string | null;
+  updated_at: string;
+}
+
+export interface StockMovementCreatePayload {
+  movement_type: string;
+  material_id: string;
+  quantity: string;
+  unit_of_measure_id: string;
+  reference_type?: string | null;
+  reference_id?: string | null;
+  bom_header_id?: string | null;
+  reversed_movement_id?: string | null;
+  note?: string | null;
+}
+
+export interface StockMovementResponse {
+  id: string;
+  material_id: string;
+  movement_type: string;
+  quantity: string;
+  unit_of_measure_id: string;
+  reference_type: string | null;
+  reference_id: string | null;
+  bom_header_id: string | null;
+  reversed_movement_id: string | null;
+  note: string | null;
+  movement_date: string;
+  created_at: string;
+  created_by: string | null;
+}
+
+// Malzeme – tedarikçi
+export interface MaterialSupplierCreatePayload {
+  partner_id: string;
+  is_preferred?: boolean;
+  supplier_material_code?: string | null;
+  supplier_lead_time_days?: number | null;
+  min_order_quantity?: string | null;
+  supplier_price?: string | null;
+  currency?: string;
+  note?: string | null;
+}
+
+export interface MaterialSupplierPatchPayload {
+  is_preferred?: boolean | null;
+  supplier_material_code?: string | null;
+  supplier_lead_time_days?: number | null;
+  min_order_quantity?: string | null;
+  supplier_price?: string | null;
+  currency?: string | null;
+  note?: string | null;
+}
+
+export interface MaterialSupplierResponse {
+  id: string;
+  material_id: string;
+  partner_id: string;
+  is_preferred: boolean;
+  supplier_material_code: string | null;
+  supplier_lead_time_days: number | null;
+  min_order_quantity: string | null;
+  supplier_price: string | null;
+  currency: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
 }

@@ -12,6 +12,7 @@ from app.core.constants import (
     generate_slug,
     normalize_email,
 )
+from app.core.system_uoms import ensure_system_units_of_measure
 from app.core.exceptions import DuplicateRecordError
 from app.core.permissions import normalize_permissions
 from app.core.security import hash_password
@@ -235,6 +236,7 @@ class TenantService:
             await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
             await conn.execute(text(f'SET search_path TO "{schema_name}"'))
             await conn.run_sync(TenantBase.metadata.create_all)
+            await ensure_system_units_of_measure(conn, schema_name)
             await conn.execute(text("SET search_path TO public"))
 
     async def _create_admin_user(

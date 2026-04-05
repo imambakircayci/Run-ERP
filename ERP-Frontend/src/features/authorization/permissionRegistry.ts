@@ -1,12 +1,18 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  ClipboardList,
   ContactRound,
   LayoutDashboard,
+  Layers,
   ListOrdered,
+  Package,
+  PackagePlus,
   Pencil,
   PanelsTopLeft,
+  Settings2,
   UserPlus,
   Users,
+  Warehouse,
 } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import type {
@@ -23,6 +29,17 @@ export const USERS_CREATE = 'dashboard.users.create';
 export const USERS_UPDATE = 'dashboard.users.update';
 export const USERS_STATUS = 'dashboard.users.status';
 export const USERS_DELETE = 'dashboard.users.delete';
+export const MATERIAL_VIEW = 'dashboard.material.view';
+export const MATERIAL_CREATE = 'dashboard.material.create';
+export const MATERIAL_UPDATE = 'dashboard.material.update';
+
+export const BOM_VIEW = 'dashboard.bom.view';
+export const BOM_CREATE = 'dashboard.bom.create';
+export const BOM_UPDATE = 'dashboard.bom.update';
+export const BOM_PRODUCE = 'dashboard.bom.produce';
+
+export const STOCK_VIEW = 'dashboard.stock.view';
+export const STOCK_POST = 'dashboard.stock.post';
 
 type AppRouteDefinition = Omit<
   PermissionRouteItem,
@@ -53,6 +70,12 @@ const iconRegistry: Record<string, LucideIcon> = {
   'user-plus': UserPlus,
   users: Users,
   pencil: Pencil,
+  package: Package,
+  'package-plus': PackagePlus,
+  'settings-2': Settings2,
+  layers: Layers,
+  warehouse: Warehouse,
+  'clipboard-list': ClipboardList,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {
@@ -175,6 +198,43 @@ export function getSectionRoutes(sectionRootHref: string, routes?: PermissionRou
       return route.href === sectionRootHref || route.section_root === sectionRootHref;
     })
     .map(mapRoute);
+}
+
+/** Bir bölüm altında düz + `parent_href` ile iç içe (ağaç) menü. */
+export type SidebarSectionBranch = {
+  route: AppRouteDefinition;
+  children: AppRouteDefinition[];
+};
+
+export function getSectionNavBranches(
+  sectionRootHref: string,
+  routes: PermissionRouteItem[] | undefined,
+  hasAllPermissions: (required: string[]) => boolean,
+): SidebarSectionBranch[] {
+  const raw = sortRoutes(getRoutesSnapshot(routes)).filter((route) => {
+    if (route.match_prefix) {
+      return false;
+    }
+    return route.href === sectionRootHref || route.section_root === sectionRootHref;
+  });
+  const visible = raw.filter((r) => hasAllPermissions(r.required));
+  const roots = visible.filter((r) => r.href !== sectionRootHref && !r.parent_href);
+  const childrenByParent = new Map<string, PermissionRouteItem[]>();
+  for (const r of visible) {
+    if (!r.parent_href) {
+      continue;
+    }
+    const arr = childrenByParent.get(r.parent_href) ?? [];
+    arr.push(r);
+    childrenByParent.set(r.parent_href, arr);
+  }
+  for (const [, arr] of childrenByParent) {
+    arr.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'));
+  }
+  return sortRoutes(roots).map((r) => ({
+    route: mapRoute(r),
+    children: (childrenByParent.get(r.href) ?? []).map(mapRoute),
+  }));
 }
 
 function routeMatchesPath(route: PermissionRouteItem, pathname: string): boolean {

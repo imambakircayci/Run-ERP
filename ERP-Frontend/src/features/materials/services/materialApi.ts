@@ -1,0 +1,39 @@
+import api from '@/services/api';
+import type {
+  APIResponse,
+  MaterialCreatePayload,
+  MaterialPatchPayload,
+  MaterialResponse,
+  NextMaterialNumberResponse,
+} from '@/types';
+
+export async function listMaterials(): Promise<MaterialResponse[]> {
+  const { data } = await api.get<APIResponse<MaterialResponse[]>>('/api/v1/materials');
+  return data.data ?? [];
+}
+
+export async function getMaterial(materialId: string): Promise<MaterialResponse> {
+  const { data } = await api.get<APIResponse<MaterialResponse>>(`/api/v1/materials/${materialId}`);
+  return data.data!;
+}
+
+export async function createMaterial(payload: MaterialCreatePayload): Promise<MaterialResponse> {
+  const { data } = await api.post<APIResponse<MaterialResponse>>('/api/v1/materials', payload);
+  return data.data!;
+}
+
+export async function patchMaterial(
+  materialId: string,
+  payload: MaterialPatchPayload,
+): Promise<MaterialResponse> {
+  const { data } = await api.patch<APIResponse<MaterialResponse>>(
+    `/api/v1/materials/${materialId}`,
+    payload,
+  );
+  return data.data!;
+}
+
+export async function getNextMaterialNumber(): Promise<string> {
+  const { data } = await api.get<APIResponse<NextMaterialNumberResponse>>('/api/v1/materials/next-number');
+  return data.data?.next_number ?? 'MAT-000001';
+}

@@ -45,6 +45,7 @@ def _build_catalog_response() -> AuthorizationCatalogResponse:
                 match_prefix=item.match_prefix,
                 quick_action_title=item.quick_action_title,
                 quick_action_description=item.quick_action_description,
+                parent_href=item.parent_href,
             )
             for item in catalog["routes"]
         ],

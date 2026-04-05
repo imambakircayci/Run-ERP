@@ -10,6 +10,18 @@ CARI_CREATE = "dashboard.cari.create"
 CARI_UPDATE = "dashboard.cari.update"
 CARI_STATUS = "dashboard.cari.status"
 
+MATERIAL_VIEW = "dashboard.material.view"
+MATERIAL_CREATE = "dashboard.material.create"
+MATERIAL_UPDATE = "dashboard.material.update"
+
+BOM_VIEW = "dashboard.bom.view"
+BOM_CREATE = "dashboard.bom.create"
+BOM_UPDATE = "dashboard.bom.update"
+BOM_PRODUCE = "dashboard.bom.produce"
+
+STOCK_VIEW = "dashboard.stock.view"
+STOCK_POST = "dashboard.stock.post"
+
 USERS_VIEW = "dashboard.users.view"
 USERS_CREATE = "dashboard.users.create"
 USERS_UPDATE = "dashboard.users.update"
@@ -46,6 +58,8 @@ class PermissionRouteItem:
     match_prefix: str | None = None
     quick_action_title: str | None = None
     quick_action_description: str | None = None
+    # Alt menü: href bu değere eşit olan üst satırın altında (örn. parent_href="/dashboard/bom")
+    parent_href: str | None = None
 
 
 PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
@@ -91,6 +105,86 @@ PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
         kind="action",
         assignable=True,
         requires=(CARI_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=MATERIAL_VIEW,
+        label="Malzeme modülünü görüntüle",
+        description="Malzeme listesi, birim ve grup tanımlarını görüntüler.",
+        group="Malzeme Yönetimi",
+        kind="screen",
+        assignable=True,
+    ),
+    PermissionCatalogItem(
+        key=MATERIAL_CREATE,
+        label="Malzeme ve referans veri oluştur",
+        description="Yeni malzeme, birim, grup ve dönüşüm kaydı oluşturur.",
+        group="Malzeme Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(MATERIAL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=MATERIAL_UPDATE,
+        label="Malzeme ve referans veri güncelle",
+        description="Malzeme, birim, grup ve dönüşüm kayıtlarını günceller.",
+        group="Malzeme Yönetimi",
+        kind="action",
+        assignable=True,
+        requires=(MATERIAL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=BOM_VIEW,
+        label="Ürün ağacı (BOM) görüntüle",
+        description="BOM listesi ve detayını görüntüler.",
+        group="Üretim / BOM",
+        kind="screen",
+        assignable=True,
+        requires=(MATERIAL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=BOM_CREATE,
+        label="BOM oluştur",
+        description="Yeni ürün ağacı kaydı oluşturur.",
+        group="Üretim / BOM",
+        kind="action",
+        assignable=True,
+        requires=(BOM_VIEW, MATERIAL_CREATE),
+    ),
+    PermissionCatalogItem(
+        key=BOM_UPDATE,
+        label="BOM güncelle",
+        description="BOM başlık ve satırlarını düzenler; etkinleştir/pasifleştir.",
+        group="Üretim / BOM",
+        kind="action",
+        assignable=True,
+        requires=(BOM_VIEW, MATERIAL_UPDATE),
+    ),
+    PermissionCatalogItem(
+        key=BOM_PRODUCE,
+        label="BOM üretim",
+        description="BOM üzerinden üretim emri ve stok hareketi (261/131) oluşturur.",
+        group="Üretim / BOM",
+        kind="action",
+        assignable=True,
+        requires=(BOM_VIEW, STOCK_POST),
+    ),
+    PermissionCatalogItem(
+        key=STOCK_VIEW,
+        label="Stok görüntüle",
+        description="Stok bakiyesi ve hareket geçmişini görüntüler.",
+        group="Stok",
+        kind="screen",
+        assignable=True,
+        requires=(MATERIAL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=STOCK_POST,
+        label="Stok hareketi oluştur",
+        description="Manuel veya belgeye bağlı stok giriş/çıkışı (SAP hareket türleri).",
+        group="Stok",
+        kind="action",
+        assignable=True,
+        requires=(STOCK_VIEW,),
     ),
     PermissionCatalogItem(
         key=USERS_VIEW,
@@ -200,13 +294,149 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         match_prefix="/dashboard/cari/duzenle/",
     ),
     PermissionRouteItem(
+        id="dashboard-materials-home",
+        href="/dashboard/materials",
+        label="Malzeme yönetimi",
+        kind="screen",
+        required=(MATERIAL_VIEW,),
+        icon="package",
+        order=25,
+        section_root="/dashboard/materials",
+        show_in_sidebar=True,
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-materials-list",
+        href="/dashboard/materials/liste",
+        label="Malzeme listesi",
+        kind="tab",
+        required=(MATERIAL_VIEW,),
+        icon="list-ordered",
+        order=26,
+        section_root="/dashboard/materials",
+        show_in_quick_actions=True,
+        quick_action_title="Malzeme listesi",
+        quick_action_description="Tüm malzemeleri görüntüleyin.",
+    ),
+    PermissionRouteItem(
+        id="dashboard-materials-create",
+        href="/dashboard/materials/yeni",
+        label="Yeni malzeme",
+        kind="tab",
+        required=(MATERIAL_VIEW, MATERIAL_CREATE),
+        icon="package-plus",
+        order=27,
+        section_root="/dashboard/materials",
+        show_in_quick_actions=True,
+        quick_action_title="Yeni malzeme",
+        quick_action_description="Malzeme kartı oluşturun.",
+    ),
+    PermissionRouteItem(
+        id="dashboard-materials-edit",
+        href="/dashboard/materials/duzenle/[id]",
+        label="Malzeme düzenle",
+        kind="tab",
+        required=(MATERIAL_VIEW,),
+        icon="pencil",
+        order=28,
+        section_root="/dashboard/materials",
+        match_prefix="/dashboard/materials/duzenle/",
+    ),
+    PermissionRouteItem(
+        id="dashboard-materials-groups",
+        href="/dashboard/materials/gruplar",
+        label="Grup ve birimler",
+        kind="tab",
+        required=(MATERIAL_VIEW,),
+        icon="settings-2",
+        order=29,
+        section_root="/dashboard/materials",
+    ),
+    PermissionRouteItem(
+        id="dashboard-bom-home",
+        href="/dashboard/bom",
+        label="Ürün ağacı (BOM)",
+        kind="tab",
+        required=(BOM_VIEW,),
+        icon="layers",
+        order=30,
+        section_root="/dashboard/materials",
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-bom-list",
+        href="/dashboard/bom/liste",
+        label="BOM listesi",
+        kind="tab",
+        required=(BOM_VIEW,),
+        icon="list-ordered",
+        order=31,
+        section_root="/dashboard/materials",
+        parent_href="/dashboard/bom",
+    ),
+    PermissionRouteItem(
+        id="dashboard-bom-new",
+        href="/dashboard/bom/yeni",
+        label="Yeni BOM",
+        kind="tab",
+        required=(BOM_VIEW, BOM_CREATE),
+        icon="package-plus",
+        order=32,
+        section_root="/dashboard/materials",
+        parent_href="/dashboard/bom",
+    ),
+    PermissionRouteItem(
+        id="dashboard-stock-home",
+        href="/dashboard/stock",
+        label="Stok",
+        kind="tab",
+        required=(STOCK_VIEW,),
+        icon="warehouse",
+        order=33,
+        section_root="/dashboard/materials",
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-stock-balances",
+        href="/dashboard/stock/bakiyeler",
+        label="Stok bakiyeleri",
+        kind="tab",
+        required=(STOCK_VIEW,),
+        icon="list-ordered",
+        order=34,
+        section_root="/dashboard/materials",
+        parent_href="/dashboard/stock",
+    ),
+    PermissionRouteItem(
+        id="dashboard-stock-movement-new",
+        href="/dashboard/stock/hareket-yeni",
+        label="Stok hareketi",
+        kind="tab",
+        required=(STOCK_VIEW, STOCK_POST),
+        icon="package-plus",
+        order=35,
+        section_root="/dashboard/materials",
+        parent_href="/dashboard/stock",
+    ),
+    PermissionRouteItem(
+        id="dashboard-stock-movements",
+        href="/dashboard/stock/hareketler",
+        label="Hareket listesi",
+        kind="tab",
+        required=(STOCK_VIEW,),
+        icon="clipboard-list",
+        order=36,
+        section_root="/dashboard/materials",
+        parent_href="/dashboard/stock",
+    ),
+    PermissionRouteItem(
         id="dashboard-users",
         href="/dashboard/users",
         label="Kullanıcılar",
         kind="screen",
         required=(USERS_VIEW,),
         icon="users",
-        order=30,
+        order=37,
         show_in_sidebar=True,
         show_in_quick_actions=True,
         quick_action_title="Kullanıcıları yönet",
@@ -257,9 +487,19 @@ def normalize_permissions(values: Iterable[str] | None) -> list[str]:
 
     result: list[str] = []
     seen: set[str] = set()
+    explicit_material_view = False
 
     for raw in values:
         permission = raw.strip()
+        if permission == MATERIAL_VIEW:
+            explicit_material_view = True
         _append_permission_with_dependencies(permission, result, seen)
+
+    # Malzeme modülü ekranı verildiğinde BOM ve stok hub'ları aynı bölümde; yalnızca
+    # MATERIAL_VIEW atanmış kullanıcıların UI ve /me cevabında bom/stok rotalarına
+    # düşmesi için görüntüleme izinleri eklenir (BOM_CREATE vb. ayrı atanır).
+    if explicit_material_view:
+        _append_permission_with_dependencies(BOM_VIEW, result, seen)
+        _append_permission_with_dependencies(STOCK_VIEW, result, seen)
 
     return result

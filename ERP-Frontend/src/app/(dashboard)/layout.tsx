@@ -16,8 +16,8 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
-  getSectionRoutes,
   getRequiredPermissionsForPath,
+  getSectionNavBranches,
   getSidebarRoutes,
 } from '@/features/authorization/permissionRegistry';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
@@ -26,6 +26,14 @@ import { cn } from '@/utils/cn';
 
 function navItemActive(pathname: string, href: string): boolean {
   if (href === '/dashboard') return pathname === '/dashboard';
+  if (href === '/dashboard/materials') {
+    return (
+      pathname === href ||
+      pathname.startsWith(`${href}/`) ||
+      pathname.startsWith('/dashboard/bom') ||
+      pathname.startsWith('/dashboard/stock')
+    );
+  }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -44,6 +52,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { hasAllPermissions } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hoveredSection, setHoveredSection] = useState<string | null>(null);
+  /** BOM / Stok hub satırları için manuel aç-kapa (alt linkler pathname ile otomatik açılır). */
+  const [hubExpanded, setHubExpanded] = useState<Partial<Record<'/dashboard/bom' | '/dashboard/stock', boolean>>>(
+    {},
+  );
   const [ready, setReady] = useState(false);
   const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
   const staticNavItems = useMemo(
@@ -177,6 +189,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       router.replace(firstAllowedRoute);
     }
   }, [ready, token, user, pathAllowed, firstAllowedRoute, pathname, router]);
+
+  useEffect(() => {
+    setHubExpanded((prev) => {
+      const next = { ...prev };
+      if (pathname.startsWith('/dashboard/bom')) {
+        next['/dashboard/bom'] = true;
+      }
+      if (pathname.startsWith('/dashboard/stock')) {
+        next['/dashboard/stock'] = true;
+      }
+      return next;
+    });
+  }, [pathname]);
 
   function handleLogout() {
     setLogoutConfirmOpen(true);
@@ -345,11 +370,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
           {allNavItems.map((item) => {
-            const childItems = getSectionRoutes(item.href, catalog?.routes).filter(
-              (child) => child.href !== item.href && hasAllPermissions(child.required),
-            );
+            const branches = getSectionNavBranches(item.href, catalog?.routes, hasAllPermissions);
             const itemActive = navItemActive(pathname, item.href);
-            const childActive = childItems.some((child) => navItemActive(pathname, child.href));
+            const childActive = branches.some(
+              (b) =>
+                navItemActive(pathname, b.route.href) ||
+                b.children.some((c) => navItemActive(pathname, c.href)),
+            );
             const sectionExpanded = hoveredSection === item.href || itemActive || childActive;
 
             return (
@@ -357,7 +384,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 key={item.href}
                 className="space-y-1.5"
                 onMouseEnter={() => {
-                  if (childItems.length > 0) {
+                  if (branches.length > 0) {
                     setHoveredSection(item.href);
                   }
                 }}
@@ -381,7 +408,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <item.icon className="h-5 w-5 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {childItems.length > 0 && (
+                  {branches.length > 0 && (
                     <ChevronDown
                       className={cn(
                         'h-4 w-4 shrink-0 transition-transform',
@@ -391,25 +418,88 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   )}
                 </Link>
 
-                {childItems.length > 0 && sectionExpanded && (
+                {branches.length > 0 && sectionExpanded && (
                   <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
-                    {childItems.map((child) => {
-                      const childItemActive = navItemActive(pathname, child.href);
+                    {branches.map((branch) => {
+                      const BranchIcon = branch.route.icon;
+                      const branchActive = navItemActive(pathname, branch.route.href);
+                      const href = branch.route.href;
+                      const isBomStockHub =
+                        branch.children.length > 0 &&
+                        (href === '/dashboard/bom' || href === '/dashboard/stock');
+                      const defaultHubOpen =
+                        branchActive ||
+                        branch.children.some((c) => navItemActive(pathname, c.href));
+                      const hubOpen = isBomStockHub
+                        ? (hubExpanded[href as '/dashboard/bom' | '/dashboard/stock'] ?? defaultHubOpen)
+                        : true;
+
                       return (
-                        <Link
-                          key={child.href}
-                          href={child.href}
-                          className={cn(
-                            'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
-                            childItemActive
-                              ? 'bg-primary-soft text-primary font-semibold'
-                              : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                        <div key={branch.route.href} className="space-y-1">
+                          <div className="flex items-stretch gap-0.5 rounded-xl">
+                            {isBomStockHub && (
+                              <button
+                                type="button"
+                                className="flex w-8 shrink-0 items-center justify-center rounded-l-xl text-text-body hover:bg-slate-100/90 transition-colors"
+                                aria-expanded={hubOpen}
+                                aria-label={hubOpen ? 'Alt menüyü kapat' : 'Alt menüyü aç'}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  setHubExpanded((prev) => {
+                                    const current =
+                                      prev[href as '/dashboard/bom' | '/dashboard/stock'] ?? defaultHubOpen;
+                                    return { ...prev, [href]: !current };
+                                  });
+                                }}
+                              >
+                                <ChevronDown
+                                  className={cn(
+                                    'h-4 w-4 shrink-0 transition-transform duration-200',
+                                    hubOpen ? 'rotate-180' : 'rotate-0',
+                                  )}
+                                />
+                              </button>
+                            )}
+                            <Link
+                              href={branch.route.href}
+                              className={cn(
+                                'flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                                isBomStockHub ? 'rounded-l-none' : '',
+                                branchActive
+                                  ? 'bg-primary-soft text-primary font-semibold'
+                                  : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                              )}
+                              onClick={() => setSidebarOpen(false)}
+                            >
+                              <BranchIcon className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{branch.route.label}</span>
+                            </Link>
+                          </div>
+                          {branch.children.length > 0 && hubOpen && (
+                            <div className="ml-2 space-y-0.5 border-l border-slate-200/70 pl-2.5">
+                              {branch.children.map((child) => {
+                                const ChildIcon = child.icon;
+                                const childItemActive = navItemActive(pathname, child.href);
+                                return (
+                                  <Link
+                                    key={child.href}
+                                    href={child.href}
+                                    className={cn(
+                                      'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',
+                                      childItemActive
+                                        ? 'bg-primary-soft/80 text-primary font-semibold'
+                                        : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                                    )}
+                                    onClick={() => setSidebarOpen(false)}
+                                  >
+                                    <ChildIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                                    <span className="truncate">{child.label}</span>
+                                  </Link>
+                                );
+                              })}
+                            </div>
                           )}
-                          onClick={() => setSidebarOpen(false)}
-                        >
-                          <child.icon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{child.label}</span>
-                        </Link>
+                        </div>
                       );
                     })}
                   </div>
