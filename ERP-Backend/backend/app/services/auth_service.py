@@ -39,6 +39,11 @@ class AuthService:
             raise TokenInvalidError()
         return tenant_id
 
+    @staticmethod
+    def _assert_token_email_matches_user(token_email: str | None, user_email: str) -> None:
+        if not token_email or normalize_email(token_email) != normalize_email(user_email):
+            raise TokenInvalidError()
+
     async def login(self, email: str, password: str) -> TokenResponse:
         user = await self._user_repo.get_by_email(normalize_email(email))
         if not user or not verify_password(password, user.hashed_password):
@@ -57,6 +62,7 @@ class AuthService:
             access_token=create_access_token(payload),
             refresh_token=create_refresh_token(payload),
             must_change_password=user.must_change_password,
+            email_verified=user.email_verified,
         )
 
     async def refresh(self, refresh_token: str) -> TokenResponse:
@@ -73,6 +79,7 @@ class AuthService:
         user = await self._user_repo.get_by_id(uuid.UUID(data["sub"]))
         if not user or not user.is_active:
             raise InvalidCredentialsError()
+        self._assert_token_email_matches_user(data.get("email"), user.email)
 
         payload = {
             "sub": str(user.id),
@@ -84,4 +91,5 @@ class AuthService:
             access_token=create_access_token(payload),
             refresh_token=create_refresh_token(payload),
             must_change_password=user.must_change_password,
+            email_verified=user.email_verified,
         )

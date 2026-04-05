@@ -1,0 +1,84 @@
+from collections.abc import Sequence
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.core.constants import SCHEMA_NAME_PATTERN
+
+
+class TenantSchemaSyncService:
+    """Var olan tenant şemalarındaki zorunlu kolonları güncel tutar."""
+
+    @staticmethod
+    async def sync_existing_schemas(connection: AsyncConnection) -> None:
+        await connection.execute(
+            text(
+                "ALTER TABLE public.tenants "
+                "ADD COLUMN IF NOT EXISTS seat_limit INTEGER NOT NULL DEFAULT 999"
+            ),
+        )
+
+        result = await connection.execute(
+            text("SELECT schema_name FROM public.tenants"),
+        )
+        schema_names: Sequence[str] = result.scalars().all()
+
+        for schema_name in schema_names:
+            if not SCHEMA_NAME_PATTERN.match(schema_name):
+                continue
+
+            # Multi-tenant kullanıcı tablosunda permission alanını eski şemalara da ekle.
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS permissions JSONB NOT NULL DEFAULT '[]'::jsonb"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_verification_token VARCHAR(64)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_change_new_email VARCHAR(255)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_change_new_token VARCHAR(64)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS email_change_new_sent_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS password_reset_token VARCHAR(64)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ"
+                ),
+            )

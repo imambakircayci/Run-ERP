@@ -1,27 +1,26 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
-  LayoutDashboard,
-  Users,
-  ContactRound,
+  LockKeyhole,
   LogOut,
   Menu,
+  Settings,
   X,
-  PanelLeftOpen,
 } from 'lucide-react';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
+import {
+  getRequiredPermissionsForPath,
+  getSidebarRoutes,
+} from '@/features/authorization/permissionRegistry';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { cn } from '@/utils/cn';
-import BrandLogo from '@/components/BrandLogo';
-
-const navItems = [
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/dashboard/cari', label: 'Cari yönetimi', icon: ContactRound },
-  { href: '/dashboard/users', label: 'Kullanıcılar', icon: Users },
-];
 
 function navItemActive(pathname: string, href: string): boolean {
   if (href === '/dashboard') return pathname === '/dashboard';
@@ -32,8 +31,36 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const { token, user, setUser, logout, hydrate } = useAuthStore();
+  const {
+    catalog,
+    loading: catalogLoading,
+    loaded: catalogLoaded,
+    error: catalogError,
+    loadCatalog,
+    clearCatalog,
+  } = useAuthorizationStore();
+  const { hasAllPermissions } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [ready, setReady] = useState(false);
+  const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
+  const staticNavItems = useMemo(
+    () => [
+      {
+        href: '/dashboard/settings',
+        label: 'Ayarlar',
+        required: [] as string[],
+        icon: Settings,
+      },
+      {
+        href: '/dashboard/security',
+        label: 'Güvenlik',
+        required: [] as string[],
+        icon: LockKeyhole,
+      },
+    ],
+    [],
+  );
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   useEffect(() => {
     hydrate();
@@ -41,30 +68,120 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => window.clearTimeout(timer);
   }, [hydrate]);
 
+  const refreshCurrentUser = useCallback(async () => {
+    if (!token) return;
+    try {
+      const nextUser = await getMe();
+      setUser(nextUser);
+    } catch {
+      logout();
+      router.replace('/login');
+    }
+  }, [token, setUser, logout, router]);
+
   useEffect(() => {
     if (!ready) return;
     if (!token) {
+      clearCatalog();
       router.replace('/login');
       return;
     }
     if (!user) {
-      getMe()
-        .then(setUser)
-        .catch(() => {
-          logout();
-          router.replace('/login');
-        });
+      void refreshCurrentUser();
     }
-  }, [ready, token, user, setUser, logout, router]);
+    if (!user?.must_change_password && user?.email_verified && !catalogLoaded && !catalogLoading && !catalogError) {
+      void loadCatalog().catch(() => undefined);
+    }
+  }, [
+    ready,
+    token,
+    user,
+    refreshCurrentUser,
+    router,
+    catalogLoaded,
+    catalogLoading,
+    catalogError,
+    loadCatalog,
+    clearCatalog,
+  ]);
+
+  useEffect(() => {
+    if (!ready || !token || !user) return;
+
+    const handleFocus = () => {
+      void refreshCurrentUser();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshCurrentUser();
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'runerp-permissions-updated') {
+        void refreshCurrentUser();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshCurrentUser();
+      }
+    }, 10000);
+
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [ready, token, user, refreshCurrentUser]);
 
   useEffect(() => {
     if (!ready || !token || !user) return;
     if (user.must_change_password && pathname !== '/dashboard/change-password') {
       router.replace('/dashboard/change-password');
     }
+    if (!user.must_change_password && !user.email_verified && pathname !== '/dashboard/security') {
+      router.replace('/dashboard/security');
+    }
   }, [ready, token, user, pathname, router]);
 
+  const visibleNavItems = navItems.filter((item) => {
+    return hasAllPermissions(item.required);
+  });
+  const allNavItems = [...visibleNavItems, ...staticNavItems];
+
+  const firstAllowedRoute = allNavItems[0]?.href ?? null;
+  const requiredPermissions = useMemo(
+    () => getRequiredPermissionsForPath(pathname, catalog?.routes),
+    [pathname, catalog?.routes],
+  );
+  const pathAllowed =
+    pathname === '/dashboard/change-password' ||
+    requiredPermissions.length === 0 ||
+    hasAllPermissions(requiredPermissions);
+
+  useEffect(() => {
+    if (!ready || !token || !user || user.must_change_password || !user.email_verified) return;
+    if (pathAllowed) return;
+    if (firstAllowedRoute && firstAllowedRoute !== pathname) {
+      router.replace(firstAllowedRoute);
+    }
+  }, [ready, token, user, pathAllowed, firstAllowedRoute, pathname, router]);
+
   function handleLogout() {
+    setLogoutConfirmOpen(true);
+  }
+
+  function confirmLogout() {
+    setLogoutConfirmOpen(false);
+    clearCatalog();
     logout();
     router.replace('/login');
   }
@@ -79,20 +196,108 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
+  if (!pathAllowed && pathname !== '/dashboard/change-password' && !firstAllowedRoute) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background p-6">
+        <div className="rounded-2xl border border-border bg-white px-6 py-5 text-center shadow-[var(--shadow-soft)]">
+          <p className="text-lg font-semibold text-text-heading">Gösterilecek sayfa bulunamadı</p>
+        </div>
+      </div>
+    );
+  }
+
   if (user.must_change_password) {
     return (
-      <div className="flex min-h-screen flex-col bg-background">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white/70 px-6 backdrop-blur">
-          <BrandLogo compact />
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="text-sm text-text-muted hover:text-error transition-colors cursor-pointer"
-          >
-            Çıkış
-          </button>
-        </header>
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+      <>
+        <div className="flex min-h-screen flex-col bg-background">
+          <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white/70 px-6 backdrop-blur">
+            <div className="relative h-10 w-10 overflow-hidden rounded-xl">
+              <Image
+                src="/logo.jpeg"
+                alt="RUN ERP logo"
+                fill
+                sizes="40px"
+                className="object-contain"
+                unoptimized
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-sm text-text-muted hover:text-error transition-colors cursor-pointer"
+            >
+              Çıkış
+            </button>
+          </header>
+          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        </div>
+
+        <ConfirmDialog
+          open={logoutConfirmOpen}
+          title="Çıkış yapılsın mı?"
+          description="Oturumunuz kapatılacak. Çıkış yapmak istiyor musunuz?"
+          confirmLabel="Çıkış yap"
+          tone="danger"
+          onConfirm={confirmLogout}
+          onClose={() => setLogoutConfirmOpen(false)}
+        />
+      </>
+    );
+  }
+
+  if (!user.email_verified) {
+    return (
+      <>
+        <div className="flex min-h-screen flex-col bg-background">
+          <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white/70 px-6 backdrop-blur">
+            <div className="relative h-10 w-10 overflow-hidden rounded-xl">
+              <Image
+                src="/logo.jpeg"
+                alt="RUN ERP logo"
+                fill
+                sizes="40px"
+                className="object-contain"
+                unoptimized
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-sm text-text-muted hover:text-error transition-colors cursor-pointer"
+            >
+              Çıkış
+            </button>
+          </header>
+          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        </div>
+
+        <ConfirmDialog
+          open={logoutConfirmOpen}
+          title="Çıkış yapılsın mı?"
+          description="Oturumunuz kapatılacak. Çıkış yapmak istiyor musunuz?"
+          confirmLabel="Çıkış yap"
+          tone="danger"
+          onConfirm={confirmLogout}
+          onClose={() => setLogoutConfirmOpen(false)}
+        />
+      </>
+    );
+  }
+
+  if (!catalogLoaded || catalogLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <p className="text-sm text-text-muted">Yükleniyor...</p>
+      </div>
+    );
+  }
+
+  if (catalogError) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background p-6">
+        <div className="rounded-2xl border border-border bg-white px-6 py-5 text-center shadow-[var(--shadow-soft)]">
+          <p className="text-lg font-semibold text-text-heading">Sayfa yüklenemedi</p>
+        </div>
       </div>
     );
   }
@@ -112,23 +317,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="page-banner m-4 flex min-h-28 flex-col justify-between rounded-[1.5rem] p-5 text-white">
-          <div className="relative z-10 flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/14">
-                <PanelLeftOpen className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-xs uppercase tracking-[0.2em] text-white/60">Çalışma alanı</p>
-                <p className="mt-1 text-sm font-semibold text-white">{user.full_name}</p>
-              </div>
+        <div className="page-banner m-4 flex min-h-24 items-center justify-center rounded-[1.5rem] p-5 text-white">
+          <div className="relative z-10 flex items-center justify-center">
+            <div className="relative h-12 w-12 overflow-hidden rounded-2xl">
+              <Image
+                src="/logo.jpeg"
+                alt="RUN ERP logo"
+                fill
+                sizes="48px"
+                className="object-contain"
+                priority
+                unoptimized
+              />
             </div>
             <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-white/78" aria-label="Menüyü kapat">
               <X className="h-5 w-5" />
             </button>
-          </div>
-          <div className="relative z-10 rounded-2xl border border-white/14 bg-white/10 px-4 py-3 text-sm text-white/82 backdrop-blur">
-            Günlük işlemler için menüden kullanıcı ve cari kayıtlarına hızlıca geçebilirsiniz.
           </div>
         </div>
 
@@ -137,7 +341,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
-          {navItems.map((item) => (
+          {allNavItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -163,7 +367,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-text-heading">{user.full_name}</p>
-                <p className="truncate text-xs text-text-muted">Yetkili kullanıcı</p>
               </div>
               <button
                 onClick={handleLogout}
@@ -182,11 +385,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <button onClick={() => setSidebarOpen(true)} className="text-text-body" aria-label="Menüyü aç">
             <Menu className="h-5 w-5" />
           </button>
-          <span className="text-sm font-semibold text-text-heading">Panel</span>
+          <div className="relative h-9 w-9 overflow-hidden rounded-xl">
+            <Image
+              src="/logo.jpeg"
+              alt="RUN ERP logo"
+              fill
+              sizes="36px"
+              className="object-contain"
+              unoptimized
+            />
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        title="Çıkış yapılsın mı?"
+        description="Oturumunuz kapatılacak. Çıkış yapmak istiyor musunuz?"
+        confirmLabel="Çıkış yap"
+        tone="danger"
+        onConfirm={confirmLogout}
+        onClose={() => setLogoutConfirmOpen(false)}
+      />
     </div>
   );
 }

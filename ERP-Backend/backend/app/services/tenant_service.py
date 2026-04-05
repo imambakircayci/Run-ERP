@@ -1,5 +1,7 @@
+import json
 import secrets
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,14 +13,29 @@ from app.core.constants import (
     normalize_email,
 )
 from app.core.exceptions import DuplicateRecordError
+from app.core.permissions import normalize_permissions
 from app.core.security import hash_password
 from app.db.base import TenantBase
 from app.db.session import engine
 from app.models.tenant import Tenant
 from app.repositories.registration_repository import RegistrationRepository
 from app.repositories.tenant_repository import TenantRepository
-from app.schemas.tenant import TenantAdminListItem, TenantCreate, TenantResponse
+from app.schemas.tenant import (
+    TenantAdminListItem,
+    TenantCreate,
+    TenantCurrentSummary,
+    TenantPrimaryUserSummary,
+    TenantResponse,
+    TenantUsageStats,
+)
 from app.services.global_user_email_service import GlobalUserEmailService
+
+
+@dataclass(frozen=True)
+class UserCounts:
+    total: int
+    active: int
+    passive: int
 
 
 class TenantService:
@@ -27,7 +44,12 @@ class TenantService:
         self._repo = TenantRepository(session)
 
     async def create_tenant(
-        self, data: TenantCreate, *, must_change_password: bool = False,
+        self,
+        data: TenantCreate,
+        *,
+        must_change_password: bool = False,
+        admin_is_superuser: bool = True,
+        admin_permissions: list[str] | None = None,
     ) -> Tenant:
         await GlobalUserEmailService(self._session).assert_email_unique_globally(
             normalize_email(str(data.admin_email)),
@@ -48,6 +70,7 @@ class TenantService:
             slug=slug,
             schema_name=schema_name,
             api_key=secrets.token_urlsafe(32),
+            seat_limit=data.seat_limit,
         )
         tenant = await self._repo.create(tenant)
 
@@ -57,6 +80,8 @@ class TenantService:
             password=data.admin_password,
             full_name=data.admin_full_name,
             must_change_password=must_change_password,
+            is_superuser=admin_is_superuser,
+            permissions=admin_permissions or [],
         )
 
         return tenant
@@ -73,17 +98,122 @@ class TenantService:
         for t in tenants:
             reg = await reg_repo.get_by_tenant_id(t.id)
             base = TenantResponse.model_validate(t)
+            stats = await self.get_tenant_usage_stats(t)
+            primary_user = await self.get_primary_user_summary(t)
             items.append(
                 TenantAdminListItem(
                     **base.model_dump(),
                     registration_contact_email=reg.contact_email if reg else None,
                     registration_contact_name=reg.contact_name if reg else None,
+                    total_user_count=stats.total_user_count,
+                    active_user_count=stats.active_user_count,
+                    passive_user_count=stats.passive_user_count,
+                    remaining_seats=stats.remaining_seats,
+                    primary_user=primary_user,
                 ),
             )
         return items
 
     async def get_tenant(self, tenant_id: uuid.UUID) -> Tenant | None:
         return await self._repo.get_by_id(tenant_id)
+
+    async def update_tenant(
+        self,
+        tenant_id: uuid.UUID,
+        *,
+        is_active: bool | None = None,
+        seat_limit: int | None = None,
+        primary_user_is_superuser: bool | None = None,
+        primary_user_permissions: list[str] | None = None,
+    ) -> Tenant | None:
+        tenant = await self._repo.get_by_id(tenant_id)
+        if not tenant:
+            return None
+
+        counts = await self._get_user_counts(tenant.schema_name)
+        next_seat_limit = seat_limit if seat_limit is not None else tenant.seat_limit
+
+        if seat_limit is not None and seat_limit < counts.active:
+            raise ValueError(
+                "Kullanıcı hakkı aktif kullanıcı sayısından düşük olamaz.",
+            )
+
+        if is_active:
+            if counts.total > next_seat_limit:
+                raise ValueError(
+                    "Şirket aktifleştirilemedi. Toplam kullanıcı sayısı tanımlı kullanıcı hakkını aşıyor.",
+                )
+
+        update_data: dict[str, object] = {}
+        if seat_limit is not None:
+            update_data["seat_limit"] = seat_limit
+        if is_active is not None:
+            update_data["is_active"] = is_active
+
+        if update_data:
+            await self._repo.update(tenant, update_data)
+
+        if is_active is not None:
+            await self._set_all_user_status(
+                schema_name=tenant.schema_name,
+                is_active=is_active,
+            )
+
+        if primary_user_is_superuser is not None or primary_user_permissions is not None:
+            await self._update_primary_user_access(
+                schema_name=tenant.schema_name,
+                is_superuser=primary_user_is_superuser,
+                permissions=primary_user_permissions,
+            )
+
+        await self._session.refresh(tenant)
+        return tenant
+
+    async def get_tenant_current_summary(
+        self, tenant_id: uuid.UUID,
+    ) -> TenantCurrentSummary | None:
+        tenant = await self._repo.get_by_id(tenant_id)
+        if not tenant:
+            return None
+
+        stats = await self.get_tenant_usage_stats(tenant)
+        return TenantCurrentSummary(
+            id=tenant.id,
+            name=tenant.name,
+            slug=tenant.slug,
+            seat_limit=tenant.seat_limit,
+            is_active=tenant.is_active,
+            total_user_count=stats.total_user_count,
+            active_user_count=stats.active_user_count,
+            passive_user_count=stats.passive_user_count,
+            remaining_seats=stats.remaining_seats,
+        )
+
+    async def get_tenant_usage_stats(self, tenant: Tenant) -> TenantUsageStats:
+        counts = await self._get_user_counts(tenant.schema_name)
+        return TenantUsageStats(
+            total_user_count=counts.total,
+            active_user_count=counts.active,
+            passive_user_count=counts.passive,
+            remaining_seats=max(tenant.seat_limit - counts.active, 0),
+        )
+
+    async def get_primary_user_summary(
+        self, tenant: Tenant,
+    ) -> TenantPrimaryUserSummary | None:
+        row = await self._get_primary_user_row(tenant.schema_name)
+        if not row:
+            return None
+
+        return TenantPrimaryUserSummary(
+            id=row["id"],
+            email=row["email"],
+            full_name=row["full_name"],
+            is_active=row["is_active"],
+            is_superuser=row["is_superuser"],
+            permissions=list(row["permissions"] or []),
+            created_at=row["created_at"],
+        )
 
     async def _generate_unique_slug(self, name: str) -> str:
         """Şirket adından benzersiz slug üretir. Çakışma varsa sonuna sayı ekler."""
@@ -115,21 +245,154 @@ class TenantService:
         password: str,
         full_name: str,
         must_change_password: bool = False,
+        is_superuser: bool = True,
+        permissions: list[str] | None = None,
     ) -> None:
         """Yeni tenant şemasında ilk admin kullanıcısını oluşturur."""
         hashed = hash_password(password)
         admin_email = normalize_email(email)
+        normalized_permissions = [] if is_superuser else normalize_permissions(permissions or [])
         await self._session.execute(
             text(
                 f'INSERT INTO "{schema_name}".users '
-                "(id, email, hashed_password, full_name, is_active, is_superuser, must_change_password) "
-                "VALUES (:id, :email, :hashed_password, :full_name, true, true, :must_change_password)"
+                "(id, email, hashed_password, full_name, is_active, is_superuser, permissions, must_change_password, email_verified) "
+                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, CAST(:permissions AS jsonb), :must_change_password, false)"
             ),
             {
                 "id": str(uuid.uuid4()),
                 "email": admin_email,
                 "hashed_password": hashed,
                 "full_name": full_name,
+                "is_superuser": is_superuser,
+                "permissions": json.dumps(normalized_permissions),
                 "must_change_password": must_change_password,
             },
         )
+
+    async def _set_all_user_status(self, *, schema_name: str, is_active: bool) -> None:
+        if not SCHEMA_NAME_PATTERN.match(schema_name):
+            raise ValueError(f"Geçersiz şema adı: {schema_name}")
+
+        await self._session.execute(
+            text(
+                f'UPDATE "{schema_name}".users '
+                "SET is_active = :is_active, updated_at = NOW()"
+            ),
+            {"is_active": is_active},
+        )
+
+    async def _get_user_counts(self, schema_name: str) -> UserCounts:
+        if not SCHEMA_NAME_PATTERN.match(schema_name):
+            raise ValueError(f"Geçersiz şema adı: {schema_name}")
+
+        result = await self._session.execute(
+            text(
+                f'SELECT '
+                'COUNT(*) AS total_count, '
+                'COUNT(*) FILTER (WHERE is_active) AS active_count, '
+                'COUNT(*) FILTER (WHERE NOT is_active) AS passive_count '
+                f'FROM "{schema_name}".users'
+            ),
+        )
+        row = result.mappings().one()
+        return UserCounts(
+            total=int(row["total_count"] or 0),
+            active=int(row["active_count"] or 0),
+            passive=int(row["passive_count"] or 0),
+        )
+
+    async def _get_primary_user_row(self, schema_name: str):
+        if not SCHEMA_NAME_PATTERN.match(schema_name):
+            raise ValueError(f"Geçersiz şema adı: {schema_name}")
+
+        result = await self._session.execute(
+            text(
+                f'SELECT id, email, full_name, is_active, is_superuser, permissions, created_at '
+                f'FROM "{schema_name}".users '
+                'ORDER BY created_at ASC LIMIT 1'
+            ),
+        )
+        return result.mappings().first()
+
+    async def _update_primary_user_access(
+        self,
+        *,
+        schema_name: str,
+        is_superuser: bool | None,
+        permissions: list[str] | None,
+    ) -> None:
+        row = await self._get_primary_user_row(schema_name)
+        if not row:
+            raise ValueError("Şirketin düzenlenebilir bir kullanıcısı bulunamadı.")
+
+        effective_is_superuser = (
+            is_superuser if is_superuser is not None else bool(row["is_superuser"])
+        )
+        current_permissions = list(row["permissions"] or [])
+        effective_permissions = (
+            [] if effective_is_superuser else normalize_permissions(
+                permissions if permissions is not None else current_permissions,
+            )
+        )
+
+        await self._session.execute(
+            text(
+                f'UPDATE "{schema_name}".users '
+                'SET is_superuser = :is_superuser, '
+                'permissions = CAST(:permissions AS jsonb), '
+                'updated_at = NOW() '
+                'WHERE id = :user_id'
+            ),
+            {
+                "user_id": str(row["id"]),
+                "is_superuser": effective_is_superuser,
+                "permissions": json.dumps(effective_permissions),
+            },
+        )
+
+        await self._sync_non_primary_user_permissions(
+            schema_name=schema_name,
+            allowed_permissions=effective_permissions,
+            primary_is_superuser=effective_is_superuser,
+            primary_user_id=str(row["id"]),
+        )
+
+    async def _sync_non_primary_user_permissions(
+        self,
+        *,
+        schema_name: str,
+        allowed_permissions: list[str],
+        primary_is_superuser: bool,
+        primary_user_id: str,
+    ) -> None:
+        if primary_is_superuser:
+            return
+
+        result = await self._session.execute(
+            text(
+                f'SELECT id, permissions, is_superuser FROM "{schema_name}".users '
+                'WHERE id != :primary_user_id'
+            ),
+            {"primary_user_id": primary_user_id},
+        )
+        rows = result.mappings().all()
+        allowed_set = set(allowed_permissions)
+
+        for row in rows:
+            if row["is_superuser"]:
+                continue
+
+            current_permissions = normalize_permissions(list(row["permissions"] or []))
+            capped_permissions = [permission for permission in current_permissions if permission in allowed_set]
+
+            await self._session.execute(
+                text(
+                    f'UPDATE "{schema_name}".users '
+                    'SET permissions = CAST(:permissions AS jsonb), updated_at = NOW() '
+                    'WHERE id = :user_id'
+                ),
+                {
+                    "user_id": str(row["id"]),
+                    "permissions": json.dumps(capped_permissions),
+                },
+            )

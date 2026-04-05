@@ -1,15 +1,13 @@
 'use client';
 
+import { useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ContactRound, LayoutDashboard, ListOrdered, UserPlus } from 'lucide-react';
+import { ContactRound, Sparkles } from 'lucide-react';
+import { getSectionRoutes } from '@/features/authorization/permissionRegistry';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { cn } from '@/utils/cn';
-
-const tabs = [
-  { href: '/dashboard/cari', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { href: '/dashboard/cari/liste', label: 'Cari listesi', icon: ListOrdered, end: false },
-  { href: '/dashboard/cari/yeni', label: 'Cari yaratma', icon: UserPlus, end: false },
-];
 
 function tabActive(pathname: string, href: string, end: boolean): boolean {
   if (end) {
@@ -20,24 +18,41 @@ function tabActive(pathname: string, href: string, end: boolean): boolean {
 
 export default function CariLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const catalogRoutes = useAuthorizationStore((state) => state.catalog?.routes);
+  const { hasAllPermissions } = usePermissions();
+  const tabs = useMemo(() => getSectionRoutes('/dashboard/cari', catalogRoutes), [catalogRoutes]);
+
+  const visibleTabs = tabs.filter((tab) => {
+    return hasAllPermissions(tab.required);
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-5 shadow-sm sm:px-6">
-        <div className="mb-5 flex flex-wrap items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+      <div className="page-banner rounded-[1.75rem] p-6 text-white">
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3 py-1 text-xs font-medium text-white/78">
+              <Sparkles className="h-3.5 w-3.5" />
+              Cari yönetimi
+            </div>
+            <div>
+              <h1 className="text-2xl font-semibold">Cari yönetimi</h1>
+              <p className="mt-2 max-w-2xl text-sm text-white/80">
+                Müşteri ve tedarikçi kayıtlarını tek alandan yönetin, listeleyin ve yeni cari kartları oluşturun.
+              </p>
+            </div>
+          </div>
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">
             <ContactRound className="h-5 w-5" aria-hidden />
           </div>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">Cari yönetimi</h1>
-            <p className="text-sm text-slate-500">Özet, liste ve yeni cari kartı</p>
-          </div>
         </div>
+      </div>
 
-        <nav className="-mx-4 border-t border-slate-100 px-2 sm:-mx-6 sm:px-4" aria-label="Cari modülü sekmeleri">
+      <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-sm sm:px-6">
+        <nav aria-label="Cari modülü sekmeleri">
           <ul className="flex flex-wrap gap-1 sm:gap-2">
-            {tabs.map(({ href, label, icon: Icon, end }) => {
-              const active = tabActive(pathname, href, end);
+            {visibleTabs.map(({ href, label, icon: Icon, end }) => {
+              const active = tabActive(pathname, href, Boolean(end));
               return (
                 <li key={href}>
                   <Link

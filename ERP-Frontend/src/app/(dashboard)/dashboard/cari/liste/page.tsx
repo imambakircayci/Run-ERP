@@ -5,6 +5,12 @@ import Link from 'next/link';
 import { Pencil, RefreshCw } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import {
+  CARI_STATUS,
+  CARI_UPDATE,
+} from '@/features/authorization/permissionRegistry';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { getPartners, patchPartner } from '@/features/partners/services/partnerApi';
 import {
   partnerDisplayName,
@@ -13,10 +19,23 @@ import {
 } from '@/features/partners/partnerLabels';
 import type { PartnerResponse } from '@/types';
 
+type ConfirmState = {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  tone?: 'primary' | 'danger';
+  onConfirm: () => Promise<void> | void;
+};
+
 export default function CariListePage() {
+  const { hasAllPermissions } = usePermissions();
   const [list, setList] = useState<PartnerResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [patchLoading, setPatchLoading] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const canUpdate = hasAllPermissions([CARI_UPDATE]);
+  const canToggleStatus = hasAllPermissions([CARI_STATUS]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -35,40 +54,53 @@ export default function CariListePage() {
   }, [fetchList]);
 
   async function handlePassive(id: string) {
-    if (
-      !window.confirm(
-        'Bu cariyi pasife almak istediğinize emin misiniz?\n\nEvet için Tamam, hayır için İptal seçin. Kayıt silinmez.',
-      )
-    ) {
-      return;
-    }
-    setPatchLoading(id);
-    try {
-      await patchPartner(id, { status: 'PASSIVE' });
-      await fetchList();
-    } catch {
-      /* interceptor */
-    } finally {
-      setPatchLoading(null);
-    }
+    setConfirmState({
+      title: 'Cari pasife alınsın mı?',
+      description: 'Kayıt silinmez, sadece pasif duruma geçer. İşlemi onaylıyor musunuz?',
+      confirmLabel: 'Pasife al',
+      tone: 'danger',
+      onConfirm: async () => {
+        setPatchLoading(id);
+        try {
+          await patchPartner(id, { status: 'PASSIVE' });
+          await fetchList();
+        } catch {
+          /* interceptor */
+        } finally {
+          setPatchLoading(null);
+        }
+      },
+    });
   }
 
   async function handleActivate(id: string) {
-    if (
-      !window.confirm(
-        'Bu cariyi tekrar aktif yapmak istediğinize emin misiniz?\n\nEvet için Tamam, hayır için İptal seçin.',
-      )
-    ) {
-      return;
-    }
-    setPatchLoading(id);
+    setConfirmState({
+      title: 'Cari aktife alınsın mı?',
+      description: 'Bu kayıt yeniden aktif duruma geçecek. İşlemi onaylıyor musunuz?',
+      confirmLabel: 'Aktife al',
+      tone: 'primary',
+      onConfirm: async () => {
+        setPatchLoading(id);
+        try {
+          await patchPartner(id, { status: 'ACTIVE' });
+          await fetchList();
+        } catch {
+          /* interceptor */
+        } finally {
+          setPatchLoading(null);
+        }
+      },
+    });
+  }
+
+  async function handleConfirmAction() {
+    if (!confirmState) return;
+    setConfirmLoading(true);
     try {
-      await patchPartner(id, { status: 'ACTIVE' });
-      await fetchList();
-    } catch {
-      /* interceptor */
+      await confirmState.onConfirm();
+      setConfirmState(null);
     } finally {
-      setPatchLoading(null);
+      setConfirmLoading(false);
     }
   }
 
@@ -84,9 +116,6 @@ export default function CariListePage() {
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
         <div className="border-b border-border px-6 py-4">
           <h2 className="text-lg font-semibold text-text-heading">Partner listesi</h2>
-          <p className="text-sm text-text-body">
-            Kayıtlar tenant veritabanınızda tutulur (X-Tenant-ID). Silme yok; pasifleştirme kullanın.
-          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[800px] text-left text-sm">
@@ -111,7 +140,7 @@ export default function CariListePage() {
               ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-text-muted">
-                    Henüz partner kaydı yok. &quot;Cari yaratma&quot; sekmesinden ekleyebilirsiniz.
+                    Henüz partner kaydı yok.
                   </td>
                 </tr>
               ) : (
@@ -152,32 +181,35 @@ export default function CariListePage() {
                     </td>
                     <td className="px-4 py-4 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        <Link
-                          href={`/dashboard/cari/duzenle/${row.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden />
-                          Düzenle
-                        </Link>
-                        {row.status === 'ACTIVE' ? (
-                          <button
-                            type="button"
-                            onClick={() => handlePassive(row.id)}
-                            disabled={patchLoading === row.id}
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                        {canUpdate && (
+                          <Link
+                            href={`/dashboard/cari/duzenle/${row.id}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
                           >
-                            {patchLoading === row.id ? '…' : 'Pasife al'}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleActivate(row.id)}
-                            disabled={patchLoading === row.id}
-                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
-                          >
-                            {patchLoading === row.id ? '…' : 'Aktife al'}
-                          </button>
+                            <Pencil className="h-3.5 w-3.5" aria-hidden />
+                            Düzenle
+                          </Link>
                         )}
+                        {canToggleStatus &&
+                          (row.status === 'ACTIVE' ? (
+                            <button
+                              type="button"
+                              onClick={() => handlePassive(row.id)}
+                              disabled={patchLoading === row.id}
+                              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              {patchLoading === row.id ? '…' : 'Pasife al'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleActivate(row.id)}
+                              disabled={patchLoading === row.id}
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              {patchLoading === row.id ? '…' : 'Aktife al'}
+                            </button>
+                          ))}
                       </div>
                     </td>
                   </tr>
@@ -187,6 +219,21 @@ export default function CariListePage() {
           </table>
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title ?? ''}
+        description={confirmState?.description ?? ''}
+        confirmLabel={confirmState?.confirmLabel ?? 'Onayla'}
+        tone={confirmState?.tone ?? 'primary'}
+        loading={confirmLoading}
+        onConfirm={handleConfirmAction}
+        onClose={() => {
+          if (!confirmLoading) {
+            setConfirmState(null);
+          }
+        }}
+      />
     </div>
   );
 }

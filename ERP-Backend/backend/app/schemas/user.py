@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+from app.core.permissions import normalize_permissions
 
 
 class UserCreate(BaseModel):
@@ -13,6 +14,12 @@ class UserCreate(BaseModel):
     )
     full_name: str = Field(..., min_length=2, max_length=255)
     is_superuser: bool = False
+    permissions: list[str] = Field(default_factory=list)
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def validate_permissions(cls, value: list[str] | None) -> list[str]:
+        return normalize_permissions(value)
 
 
 class UserUpdate(BaseModel):
@@ -20,6 +27,14 @@ class UserUpdate(BaseModel):
     full_name: str | None = Field(None, min_length=2, max_length=255)
     is_active: bool | None = None
     is_superuser: bool | None = None
+    permissions: list[str] | None = None
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def validate_permissions(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return normalize_permissions(value)
 
 
 class PasswordChange(BaseModel):
@@ -35,7 +50,9 @@ class UserResponse(BaseModel):
     full_name: str
     is_active: bool
     is_superuser: bool
+    permissions: list[str] = Field(default_factory=list)
     must_change_password: bool = False
+    email_verified: bool = False
     created_at: datetime
 
     model_config = {"from_attributes": True}

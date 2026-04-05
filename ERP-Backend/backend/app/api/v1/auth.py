@@ -4,16 +4,39 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import SCHEMA_NAME_PATTERN
-from app.core.exceptions import TenantAccessDeniedError, TenantNotFoundError
+from app.core.constants import SCHEMA_NAME_PATTERN, normalize_email
+from app.core.exceptions import (
+    AmbiguousEmailTenantError,
+    InvalidCredentialsError,
+    TenantAccessDeniedError,
+    TenantNotFoundError,
+)
 from app.db.session import get_db_session
 from app.repositories.tenant_repository import TenantRepository
 from app.schemas.auth import LoginRequest, RefreshTokenRequest
 from app.schemas.common import APIResponse
+from app.schemas.security import (
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
+    ValidatePasswordResetTokenRequest,
+)
 from app.services.auth_service import AuthService
 from app.services.login_tenant_resolution_service import LoginTenantResolutionService
+from app.services.security_service import SecurityService
 
 router = APIRouter()
+
+
+async def _set_tenant_search_path_for_email(session: AsyncSession, email: str) -> None:
+    resolver = LoginTenantResolutionService(session)
+    tenant = await resolver.resolve_tenant_for_email(email)
+
+    if not SCHEMA_NAME_PATTERN.match(tenant.schema_name):
+        raise TenantAccessDeniedError()
+
+    await session.execute(
+        text(f'SET search_path TO "{tenant.schema_name}", public'),
+    )
 
 
 @router.post("/login", response_model=APIResponse)
@@ -62,3 +85,47 @@ async def refresh_token(
         message="Token yenilendi.",
         data=tokens.model_dump(),
     )
+
+
+@router.post("/forgot-password", response_model=APIResponse)
+async def forgot_password(
+    body: ForgotPasswordRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    try:
+        await _set_tenant_search_path_for_email(session, str(body.email))
+        await SecurityService(session).send_password_reset(str(body.email))
+    except (InvalidCredentialsError, AmbiguousEmailTenantError):
+        pass
+
+    return APIResponse(
+        message="E-posta adresi kayıtlıysa şifre yenileme kodu gönderildi.",
+    )
+
+
+@router.post("/validate-reset-token", response_model=APIResponse)
+async def validate_reset_token(
+    body: ValidatePasswordResetTokenRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    await _set_tenant_search_path_for_email(session, str(body.email))
+    await SecurityService(session).validate_password_reset_token(
+        email=str(body.email),
+        token=body.token.strip(),
+    )
+    return APIResponse(message="Kod doğrulandı.")
+
+
+@router.post("/reset-password", response_model=APIResponse)
+async def reset_password(
+    body: ResetPasswordRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    normalized_email = normalize_email(str(body.email))
+    await _set_tenant_search_path_for_email(session, normalized_email)
+    await SecurityService(session).reset_password(
+        email=normalized_email,
+        token=body.token.strip(),
+        new_password=body.new_password,
+    )
+    return APIResponse(message="Şifreniz güncellendi.")

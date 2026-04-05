@@ -42,11 +42,10 @@ export default function CariDashboardPage() {
               Cari özeti
             </span>
             <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-              Hoş geldiniz — cari modülüne genel bakış
+              Cari yönetimi
             </h2>
             <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-              Müşteri ve tedarikçi kartlarınızı listeleyin, yeni kayıt oluşturun. Bakiye ve hareket
-              akışları ileride burada ve ilgili ekranlarda görüntülenecek.
+              Müşteri ve tedarikçi kayıtlarınızı bu alandan yönetin.
             </p>
           </div>
           <div className="rounded-2xl border border-emerald-200/60 bg-white px-5 py-4 shadow-sm">
@@ -66,7 +65,7 @@ export default function CariDashboardPage() {
             </span>
             <div className="min-w-0 flex-1">
               <h3 className="font-semibold text-slate-900">Cari listesi</h3>
-              <p className="mt-1 text-sm text-slate-600">Tüm partner kayıtlarını görüntüleyin; silme yok, pasife alın.</p>
+              <p className="mt-1 text-sm text-slate-600">Tüm kayıtları görüntüleyin ve durumlarını yönetin.</p>
               <Link
                 href="/dashboard/cari/liste"
                 className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-900"
@@ -101,7 +100,7 @@ export default function CariDashboardPage() {
       <Card className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center sm:p-8">
         <LayoutDashboard className="mx-auto h-10 w-10 text-slate-300" aria-hidden />
         <p className="mt-3 text-sm text-slate-600">
-          Grafik ve bakiye özetleri için API sözleşmesi netleştikçe bu alan doldurulacaktır.
+          Yeni özet alanlari burada yer alacak.
         </p>
       </Card>
     </div>

@@ -11,7 +11,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_tenant_session
+from app.api.deps import get_tenant_session, require_permission
+from app.core.permissions import CARI_CREATE, CARI_STATUS, CARI_UPDATE, CARI_VIEW
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -27,7 +28,7 @@ async def list_partners(
     limit: int = 200,
     status: str | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_permission(CARI_VIEW)),
 ) -> APIResponse:
     service = PartnerService(session)
     rows = await service.list_partners(skip=skip, limit=limit, status=status)
@@ -40,7 +41,7 @@ async def list_partners(
 async def get_partner(
     partner_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_permission(CARI_VIEW)),
 ) -> APIResponse:
     service = PartnerService(session)
     row = await service.get_partner(partner_id)
@@ -53,7 +54,7 @@ async def get_partner(
 async def create_partner(
     body: PartnerCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(CARI_CREATE)),
 ) -> APIResponse:
     service = PartnerService(session)
     try:
@@ -73,7 +74,7 @@ async def replace_partner(
     partner_id: uuid.UUID,
     body: PartnerCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(CARI_UPDATE)),
 ) -> APIResponse:
     """Cari kartının tamamını günceller (oluşturma ile aynı doğrulama kuralları)."""
     service = PartnerService(session)
@@ -96,7 +97,9 @@ async def patch_partner(
     partner_id: uuid.UUID,
     body: PartnerPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_permission(CARI_STATUS),
+    ),
 ) -> APIResponse:
     service = PartnerService(session)
     try:

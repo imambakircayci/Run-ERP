@@ -8,7 +8,6 @@ import Button from '@/components/ui/Button';
 import { registerCompany } from '@/features/auth/services/authApi';
 import type { AxiosError } from 'axios';
 import type { APIResponse } from '@/types';
-import BrandLogo from '@/components/BrandLogo';
 
 interface FieldErrors {
   companyName?: string;
@@ -70,8 +69,7 @@ export default function RegisterPage() {
   if (submitted) {
     return (
       <>
-        <div className="mb-8 flex items-center justify-between gap-4 lg:hidden">
-          <BrandLogo compact showSubtitle subtitle="Başvuru merkezi" />
+        <div className="mb-8 flex items-center justify-end gap-4 lg:hidden">
           <Link href="/" className="text-sm font-medium text-primary transition hover:text-primary-hover">
             Ana ekran
           </Link>
@@ -108,10 +106,9 @@ export default function RegisterPage() {
   return (
     <>
       <div className="mb-4 flex items-center justify-between gap-4 lg:hidden">
-        <BrandLogo compact showSubtitle subtitle="Şirket başvurusu" />
         <Link
           href="/"
-          className="text-sm font-semibold text-primary underline-offset-4 transition hover:text-primary-hover hover:underline"
+          className="ml-auto text-sm font-semibold text-primary underline-offset-4 transition hover:text-primary-hover hover:underline"
         >
           Ana ekran
         </Link>
@@ -119,13 +116,6 @@ export default function RegisterPage() {
       <p className="mb-6 text-sm font-medium leading-relaxed text-slate-600 lg:hidden">
         Ön kayıt için bilgilerinizi bırakın; onay sürecinde sizinle iletişime geçilir.
       </p>
-
-      <div className="mb-8 hidden flex-col items-center text-center lg:flex">
-        <BrandLogo showSubtitle subtitle="Şirket başvurusu" />
-        <p className="mt-4 max-w-md text-base font-medium leading-relaxed text-slate-600">
-          Formu doldurun; ekibimiz başvurunuzu değerlendirip hesap oluşturma sürecinde sizinle iletişime geçsin.
-        </p>
-      </div>
 
       <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm leading-relaxed text-slate-800 shadow-inner">
         Onay sonrası giriş bilgileriniz güvenli kanalla iletilir. Zaten hesabınız varsa doğrudan giriş yapın.

@@ -37,7 +37,7 @@ export default function ChangePasswordPage() {
 
   useEffect(() => {
     if (user && !user.must_change_password) {
-      router.replace('/dashboard');
+      router.replace(user.email_verified ? '/dashboard' : '/dashboard/security');
     }
   }, [user, router]);
 
@@ -66,7 +66,7 @@ export default function ChangePasswordPage() {
       });
       const fresh = await getMe();
       setUser(fresh);
-      router.replace('/dashboard');
+      router.replace(fresh.email_verified ? '/dashboard' : '/dashboard/security');
     } catch (err) {
       const axiosErr = err as AxiosError<APIResponse>;
       setError(getAxiosErrorMessage(err, axiosErr.response?.data?.message || 'Şifre güncellenemedi.'));

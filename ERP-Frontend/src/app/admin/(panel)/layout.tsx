@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Shield, FileText, Building2, Users, LogOut, Menu, X } from 'lucide-react';
+import { Shield, FileText, Users, LogOut, Menu, X } from 'lucide-react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import { cn } from '@/utils/cn';
 import BrandLogo from '@/components/BrandLogo';
@@ -11,7 +11,6 @@ import BrandLogo from '@/components/BrandLogo';
 const navItems = [
   { href: '/admin', label: 'Başvurular', icon: FileText },
   { href: '/admin/companies', label: 'Şirketler', icon: Users },
-  { href: '/admin/tenants', label: 'Tenant Oluştur', icon: Building2 },
 ];
 
 export default function AdminPanelLayout({ children }: { children: React.ReactNode }) {
@@ -35,6 +34,9 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
   if (!ready || !token) return null;
 
   function handleLogout() {
+    if (!window.confirm('Çıkış yapmak istediğinize emin misiniz?')) {
+      return;
+    }
     logout();
     router.replace('/admin/login');
   }
@@ -72,7 +74,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
             </button>
           </div>
           <p className="mt-4 text-sm font-medium leading-relaxed text-slate-600">
-            Onay, tenant ve şirket yönetimi aynı panelde.
+            Onay ve şirket yönetimi aynı panelde.
           </p>
         </div>
 

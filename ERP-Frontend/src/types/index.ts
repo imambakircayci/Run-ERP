@@ -20,6 +20,7 @@ export interface TokenResponse {
   refresh_token: string;
   token_type: string;
   must_change_password?: boolean;
+  email_verified?: boolean;
 }
 
 // Registration (şirket başvurusu)
@@ -49,6 +50,7 @@ export interface TenantInfoSummary {
   slug: string;
   schema_name: string;
   api_key: string;
+  seat_limit: number;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -61,19 +63,13 @@ export interface RegistrationApprovalResult {
 }
 
 // Tenant
-export interface TenantCreate {
-  name: string;
-  admin_email: string;
-  admin_password: string;
-  admin_full_name: string;
-}
-
 export interface TenantResponse {
   id: string;
   name: string;
   slug: string;
   schema_name: string;
   api_key: string;
+  seat_limit: number;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -83,6 +79,40 @@ export interface TenantResponse {
 export interface TenantAdminListItem extends TenantResponse {
   registration_contact_email?: string | null;
   registration_contact_name?: string | null;
+  total_user_count: number;
+  active_user_count: number;
+  passive_user_count: number;
+  remaining_seats: number;
+  primary_user?: TenantPrimaryUserSummary | null;
+}
+
+export interface TenantStatusUpdatePayload {
+  is_active?: boolean;
+  seat_limit?: number;
+  primary_user_is_superuser?: boolean;
+  primary_user_permissions?: string[];
+}
+
+export interface TenantPrimaryUserSummary {
+  id: string;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  is_superuser: boolean;
+  permissions: string[];
+  created_at: string;
+}
+
+export interface TenantCurrentSummary {
+  id: string;
+  name: string;
+  slug: string;
+  seat_limit: number;
+  is_active: boolean;
+  total_user_count: number;
+  active_user_count: number;
+  passive_user_count: number;
+  remaining_seats: number;
 }
 
 // User
@@ -92,8 +122,72 @@ export interface UserResponse {
   full_name: string;
   is_active: boolean;
   is_superuser: boolean;
+  permissions: string[];
   must_change_password?: boolean;
+  email_verified?: boolean;
   created_at: string;
+}
+
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ValidatePasswordResetTokenRequest {
+  email: string;
+  token: string;
+}
+
+export interface ResetPasswordRequest {
+  email: string;
+  token: string;
+  new_password: string;
+}
+
+export interface VerifyEmailRequest {
+  token: string;
+}
+
+export interface SendEmailChangeVerificationRequest {
+  new_email: string;
+}
+
+export interface ConfirmEmailChangeRequest {
+  new_email: string;
+  token: string;
+}
+
+export type PermissionKind = 'screen' | 'tab' | 'action';
+
+export interface PermissionCatalogItem {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  kind: PermissionKind;
+  assignable: boolean;
+  requires: string[];
+}
+
+export interface PermissionRouteItem {
+  id: string;
+  href: string;
+  label: string;
+  kind: Extract<PermissionKind, 'screen' | 'tab'>;
+  required: string[];
+  icon: string;
+  order: number;
+  section_root?: string | null;
+  show_in_sidebar: boolean;
+  show_in_quick_actions: boolean;
+  end: boolean;
+  match_prefix?: string | null;
+  quick_action_title?: string | null;
+  quick_action_description?: string | null;
+}
+
+export interface AuthorizationCatalogResponse {
+  permissions: PermissionCatalogItem[];
+  routes: PermissionRouteItem[];
 }
 
 /** Partner (iş ortağı / cari) — tenant bazlı; API ``X-Tenant-ID`` ile izole. */

@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ERPException
 from app.db.base import Base
 from app.db.session import engine
+from app.services.tenant_schema_sync_service import TenantSchemaSyncService
 # Modellerin metadata'ya kaydolması için import
 import app.models  # noqa: F401
 
@@ -21,6 +22,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Uygulama başlatılırken public şemasındaki tabloları oluşturur."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await TenantSchemaSyncService.sync_existing_schemas(conn)
     yield
     await engine.dispose()
 

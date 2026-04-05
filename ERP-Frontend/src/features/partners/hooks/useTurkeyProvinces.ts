@@ -14,20 +14,24 @@ export function useTurkeyProvinces(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetchTurkeyProvinces()
-      .then((data) => {
-        if (!cancelled) setProvinces(data);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Yükleme hatası');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
+      fetchTurkeyProvinces()
+        .then((data) => {
+          if (!cancelled) setProvinces(data);
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) setError(e instanceof Error ? e.message : 'Yükleme hatası');
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 0);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [enabled]);
 

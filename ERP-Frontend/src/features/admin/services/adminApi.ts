@@ -1,9 +1,10 @@
 import api from '@/services/api';
 import type {
   APIResponse,
+  AuthorizationCatalogResponse,
   RegistrationApprovalResult,
   TenantAdminListItem,
-  TenantCreate,
+  TenantStatusUpdatePayload,
   TenantResponse,
 } from '@/types';
 
@@ -38,11 +39,30 @@ export async function updateRegistrationStatus(
   token: string,
   id: string,
   status: 'approved' | 'rejected',
+  seatLimit?: number,
+  adminIsSuperuser?: boolean,
+  adminPermissions?: string[],
   adminNotes?: string,
 ): Promise<RegistrationApprovalResult> {
   const { data } = await api.patch<APIResponse<RegistrationApprovalResult>>(
     `/api/v1/registrations/${id}`,
-    { status, admin_notes: adminNotes },
+    {
+      status,
+      seat_limit: seatLimit,
+      admin_is_superuser: adminIsSuperuser,
+      admin_permissions: adminPermissions,
+      admin_notes: adminNotes,
+    },
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function getSystemAuthorizationCatalog(
+  token: string,
+): Promise<AuthorizationCatalogResponse> {
+  const { data } = await api.get<APIResponse<AuthorizationCatalogResponse>>(
+    '/api/v1/authorization/system-catalog',
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data!;
@@ -56,12 +76,13 @@ export async function getTenants(token: string): Promise<TenantAdminListItem[]> 
   return data.data!;
 }
 
-export async function createTenant(
+export async function updateTenantStatus(
   token: string,
-  payload: TenantCreate,
+  tenantId: string,
+  payload: TenantStatusUpdatePayload,
 ): Promise<TenantResponse> {
-  const { data } = await api.post<APIResponse<TenantResponse>>(
-    '/api/v1/admin/tenants',
+  const { data } = await api.patch<APIResponse<TenantResponse>>(
+    `/api/v1/tenants/${tenantId}`,
     payload,
     { headers: { 'X-System-API-Key': token } },
   );

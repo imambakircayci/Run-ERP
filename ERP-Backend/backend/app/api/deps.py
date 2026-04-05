@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.constants import SCHEMA_NAME_PATTERN
+from app.core.constants import SCHEMA_NAME_PATTERN, normalize_email
 from app.core.exceptions import (
     ForbiddenError,
     InvalidCredentialsError,
@@ -27,6 +27,7 @@ from app.core.exceptions import (
     TokenExpiredError,
     TokenInvalidError,
 )
+from app.core.permissions import normalize_permissions
 from app.core.security import decode_token
 from app.db.session import get_db_session
 from app.models.tenant import Tenant
@@ -34,6 +35,17 @@ from app.models.user import User
 
 _settings = get_settings()
 _bearer_scheme = HTTPBearer()
+_PASSWORD_SETUP_ALLOWED_PATHS = {
+    "/api/v1/users/me",
+    "/api/v1/users/me/change-password",
+}
+_EMAIL_VERIFICATION_ALLOWED_PATHS = {
+    "/api/v1/users/me",
+    "/api/v1/users/me/send-email-verification",
+    "/api/v1/users/me/verify-email",
+    "/api/v1/users/me/email-change/send-verification",
+    "/api/v1/users/me/email-change/confirm",
+}
 
 
 async def get_tenant_session(
@@ -98,6 +110,19 @@ async def get_current_user(
     user = await session.get(User, user_id)
     if not user or not user.is_active:
         raise InvalidCredentialsError()
+    token_email = payload.get("email")
+    if not token_email or normalize_email(token_email) != normalize_email(user.email):
+        raise TokenInvalidError()
+
+    path = request.url.path
+    if user.must_change_password and path not in _PASSWORD_SETUP_ALLOWED_PATHS:
+        raise ForbiddenError("Devam etmek için önce şifrenizi değiştirmeniz gerekiyor.")
+    if (
+        not user.must_change_password
+        and not user.email_verified
+        and path not in _EMAIL_VERIFICATION_ALLOWED_PATHS
+    ):
+        raise ForbiddenError("Devam etmek için e-posta adresinizi doğrulamanız gerekiyor.")
 
     return user
 
@@ -108,6 +133,23 @@ async def require_superuser(
     if not current_user.is_superuser:
         raise ForbiddenError("Bu işlem sadece yöneticiler içindir.")
     return current_user
+
+
+def has_permission(user: User, permission: str) -> bool:
+    if user.is_superuser:
+        return True
+    return permission in normalize_permissions(user.permissions)
+
+
+def require_permission(permission: str):
+    async def dependency(
+        current_user: User = Depends(get_current_user),
+    ) -> User:
+        if not has_permission(current_user, permission):
+            raise ForbiddenError("Bu işlem için yetkiniz yok.")
+        return current_user
+
+    return dependency
 
 
 async def verify_system_api_key(

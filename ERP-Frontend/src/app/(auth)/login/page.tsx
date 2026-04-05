@@ -36,8 +36,9 @@ export default function LoginPage() {
         password,
       });
       const forcePw = Boolean(tokens.must_change_password);
-      setAuth(tokens.access_token, tokens.refresh_token, forcePw);
-      router.push(forcePw ? '/dashboard/change-password' : '/dashboard');
+      const emailVerified = Boolean(tokens.email_verified);
+      setAuth(tokens.access_token, tokens.refresh_token, forcePw, emailVerified);
+      router.push(forcePw ? '/dashboard/change-password' : emailVerified ? '/dashboard' : '/dashboard/security');
     } catch (err) {
       const axiosErr = err as AxiosError<APIResponse>;
       const msg = axiosErr.response?.data?.message;
@@ -98,6 +99,12 @@ export default function LoginPage() {
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="current-password"
         />
+
+        <div className="flex justify-end">
+          <Link href="/forgot-password" className="text-sm font-semibold text-primary hover:text-primary-hover">
+            Şifremi unuttum
+          </Link>
+        </div>
 
         <Button type="submit" loading={loading} className="w-full" size="lg">
           <LogIn className="h-4 w-4" />

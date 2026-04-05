@@ -14,6 +14,9 @@ class RegistrationCreate(BaseModel):
 
 class RegistrationStatusUpdate(BaseModel):
     status: Literal["approved", "rejected"]
+    seat_limit: int | None = Field(None, ge=1, le=10000)
+    admin_is_superuser: bool = True
+    admin_permissions: list[str] = Field(default_factory=list)
     admin_notes: str | None = None
 
 
@@ -44,6 +47,7 @@ class TenantInfo(BaseModel):
     slug: str
     schema_name: str
     api_key: str
+    seat_limit: int
     is_active: bool
     created_at: datetime
     updated_at: datetime

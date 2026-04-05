@@ -59,6 +59,9 @@ class RegistrationService:
         if data.status != "approved":
             return ApprovalResult(registration=registration)
 
+        if data.seat_limit is None:
+            raise ERPException(status_code=400, detail="Onay için kullanıcı hakkı sayısı zorunludur.")
+
         plain_password = generate_secure_password()
 
         tenant_service = TenantService(self._session)
@@ -67,9 +70,13 @@ class RegistrationService:
             admin_email=registration.contact_email,
             admin_password=plain_password,
             admin_full_name=registration.contact_name,
+            seat_limit=data.seat_limit,
         )
         tenant = await tenant_service.create_tenant(
-            tenant_data, must_change_password=True,
+            tenant_data,
+            must_change_password=True,
+            admin_is_superuser=data.admin_is_superuser,
+            admin_permissions=data.admin_permissions,
         )
 
         registration = await self._repo.update(

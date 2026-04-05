@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, func
+from sqlalchemy import Boolean, DateTime, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +24,9 @@ class Tenant(Base):
     )
     api_key: Mapped[str] = mapped_column(
         String(255), unique=True, nullable=False,
+    )
+    seat_limit: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=999, server_default=text("999"),
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
