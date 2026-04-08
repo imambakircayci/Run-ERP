@@ -17,6 +17,7 @@ from app.api.v1 import (
     units_of_measure,
     users,
     vat_rates,
+    withholding_codes,
 )
 
 api_v1_router = APIRouter(prefix="/api/v1")
@@ -43,3 +44,6 @@ api_v1_router.include_router(materials.router, prefix="/materials", tags=["Mater
 api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
 api_v1_router.include_router(stock.router, prefix="/stock", tags=["Stock"])
 api_v1_router.include_router(vat_rates.router, prefix="/vat-rates", tags=["VAT rates"])
+api_v1_router.include_router(
+    withholding_codes.router, prefix="/withholding-codes", tags=["Withholding codes"],
+)

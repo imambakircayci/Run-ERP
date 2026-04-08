@@ -156,3 +156,21 @@ async def bom_produce(
             StockMovementResponse.model_validate(m).model_dump(mode="json") for m in movements
         ],
     )
+
+
+@router.post("/{bom_id}/explode", response_model=APIResponse)
+async def bom_explode_bundle(
+    bom_id: uuid.UUID,
+    body: BomProduceRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(require_permission(BOM_PRODUCE)),
+) -> APIResponse:
+    """Dinamik paket satışında bileşenleri stoktan düşer (paketin kendi stoğu tutulmaz)."""
+    service = BomService(session)
+    movements = await service.explode_bundle_for_sale(bom_id, body.quantity, user_id=current_user.id)
+    return APIResponse(
+        message="Dinamik paket bileşenleri stoktan düşüldü.",
+        data=[
+            StockMovementResponse.model_validate(m).model_dump(mode="json") for m in movements
+        ],
+    )

@@ -13,7 +13,8 @@ from app.repositories.material_repository import MaterialRepository
 from app.repositories.stock_balance_repository import StockBalanceRepository
 from app.repositories.stock_movement_repository import StockMovementRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
-from app.schemas.stock import StockBalanceResponse, StockMovementCreate
+from app.repositories.user_repository import UserRepository
+from app.schemas.stock import StockBalanceResponse, StockMovementCreate, StockMovementResponse
 
 
 # İptal hareket kodu -> terslenecek orijinal hareket türü
@@ -30,17 +31,22 @@ class StockService:
         self._mov_repo = StockMovementRepository(session)
         self._mat_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
+        self._user_repo = UserRepository(session)
 
     @staticmethod
-    def list_movement_types() -> list[dict]:
+    def list_movement_types(*, manual_only: bool = False) -> list[dict]:
+        catalog = MOVEMENT_TYPE_CATALOG
+        if manual_only:
+            catalog = tuple(d for d in catalog if d.is_manual)
         return [
             {
                 "code": d.code,
                 "label_tr": d.label_tr,
                 "stock_effect": d.stock_effect,
                 "reversal_code": d.reversal_code,
+                "is_manual": d.is_manual,
             }
-            for d in MOVEMENT_TYPE_CATALOG
+            for d in catalog
         ]
 
     def balance_to_response(self, b: StockBalance) -> StockBalanceResponse:
@@ -85,6 +91,31 @@ class StockService:
             unit_of_measure_id=uid,
         )
         return await self._bal_repo.create(b)
+
+    def movement_to_response(
+        self,
+        m: StockMovement,
+        *,
+        created_by_display: str | None = None,
+    ) -> StockMovementResponse:
+        md = get_movement_def(m.movement_type)
+        return StockMovementResponse(
+            id=m.id,
+            material_id=m.material_id,
+            movement_type=m.movement_type,
+            movement_type_label_tr=md.label_tr if md else None,
+            quantity=m.quantity,
+            unit_of_measure_id=m.unit_of_measure_id,
+            reference_type=m.reference_type,
+            reference_id=m.reference_id,
+            bom_header_id=m.bom_header_id,
+            reversed_movement_id=m.reversed_movement_id,
+            note=m.note,
+            movement_date=m.movement_date,
+            created_at=m.created_at,
+            created_by=m.created_by,
+            created_by_display=created_by_display,
+        )
 
     async def post_movement(
         self,
@@ -181,8 +212,8 @@ class StockService:
         limit: int = 200,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
-    ) -> list[StockMovement]:
-        return await self._mov_repo.list_filtered(
+    ) -> list[StockMovementResponse]:
+        rows = await self._mov_repo.list_filtered(
             material_id=material_id,
             movement_type=movement_type,
             skip=skip,
@@ -190,6 +221,15 @@ class StockService:
             date_from=date_from,
             date_to=date_to,
         )
+        uid_list = list({r.created_by for r in rows if r.created_by is not None})
+        user_map = await self._user_repo.map_display_by_ids(uid_list)
+        return [
+            self.movement_to_response(
+                r,
+                created_by_display=user_map.get(r.created_by) if r.created_by else None,
+            )
+            for r in rows
+        ]
 
     async def apply_internal_movements(
         self,
@@ -211,6 +251,106 @@ class StockService:
             )
             out.append(m)
         return out
+
+    async def reset_balance(
+        self,
+        material_id: uuid.UUID,
+        note: str | None = None,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement | None:
+        """Mevcut stok bakiyesini sıfırlar (tip 562 ile)."""
+        balance = await self._bal_repo.get_by_material(material_id)
+        if not balance or balance.on_hand_quantity <= 0:
+            return None
+
+        mat = await self._mat_repo.get_by_id(material_id)
+        if not mat:
+            raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+
+        body = StockMovementCreate(
+            movement_type="562",
+            material_id=material_id,
+            quantity=balance.on_hand_quantity,
+            unit_of_measure_id=balance.unit_of_measure_id,
+            reference_type="STOK_SIFIRLAMA",
+            reference_id=None,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=note,
+        )
+        return await self.post_movement(body, user_id=user_id)
+
+    async def transfer_stock(
+        self,
+        source_material_id: uuid.UUID,
+        target_material_id: uuid.UUID,
+        quantity: Decimal,
+        note: str | None = None,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> tuple[StockMovement, StockMovement]:
+        """İki malzeme arasında stok transferi (711 çıkış + 712 giriş)."""
+        if source_material_id == target_material_id:
+            raise ERPException(status_code=400, detail="Kaynak ve hedef malzeme aynı olamaz.")
+
+        src_mat = await self._mat_repo.get_by_id(source_material_id)
+        if not src_mat:
+            raise ERPException(status_code=404, detail="Kaynak malzeme bulunamadı.")
+
+        tgt_mat = await self._mat_repo.get_by_id(target_material_id)
+        if not tgt_mat:
+            raise ERPException(status_code=404, detail="Hedef malzeme bulunamadı.")
+
+        src_balance = await self._get_or_create_balance(src_mat)
+        tgt_balance = await self._get_or_create_balance(tgt_mat)
+
+        if getattr(src_mat, "bundle_type", None) == "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemesinden stok transferi yapılamaz; bu ürünün stoğu tutulmaz.",
+            )
+        if getattr(tgt_mat, "bundle_type", None) == "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemesine stok transferi yapılamaz; bu ürünün stoğu tutulmaz.",
+            )
+
+        available = src_balance.on_hand_quantity - src_balance.reserved_quantity
+        if quantity > available and not src_mat.allow_negative_stock:
+            raise ERPException(
+                status_code=409,
+                detail="Kaynak malzemede yeterli kullanılabilir stok yok (eldeki − rezerv).",
+            )
+
+        transfer_ref = uuid.uuid4()
+
+        src_body = StockMovementCreate(
+            movement_type="711",
+            material_id=source_material_id,
+            quantity=quantity,
+            unit_of_measure_id=src_balance.unit_of_measure_id,
+            reference_type="MALZEME_TRANSFERI",
+            reference_id=transfer_ref,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=note,
+        )
+        tgt_body = StockMovementCreate(
+            movement_type="712",
+            material_id=target_material_id,
+            quantity=quantity,
+            unit_of_measure_id=tgt_balance.unit_of_measure_id,
+            reference_type="MALZEME_TRANSFERI",
+            reference_id=transfer_ref,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=note,
+        )
+
+        src_mov = await self.post_movement(src_body, user_id=user_id)
+        tgt_mov = await self.post_movement(tgt_body, user_id=user_id)
+        return src_mov, tgt_mov
 
     async def _post_movement_raw(
         self,

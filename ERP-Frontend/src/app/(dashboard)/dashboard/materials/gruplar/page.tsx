@@ -17,7 +17,11 @@ import {
   listUnitsOfMeasure,
   patchUnitOfMeasure,
 } from '@/features/materials/services/unitOfMeasureApi';
-import type { APIResponse, MaterialGroupResponse, UnitOfMeasureResponse } from '@/types';
+import {
+  listWithholdingCodes,
+  patchWithholdingCode,
+} from '@/features/materials/services/withholdingCodeApi';
+import type { APIResponse, MaterialGroupResponse, UnitOfMeasureResponse, WithholdingCodeOption } from '@/types';
 import type { AxiosError } from 'axios';
 
 const selectClass =
@@ -32,7 +36,6 @@ export default function GruplarVeBirimlerPage() {
   const [groups, setGroups] = useState<MaterialGroupResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const [gCode, setGCode] = useState('');
@@ -55,19 +58,40 @@ export default function GruplarVeBirimlerPage() {
   const [editUIso, setEditUIso] = useState('');
   const [editUActive, setEditUActive] = useState(true);
 
+  const [withholdingCodes, setWithholdingCodes] = useState<WithholdingCodeOption[]>([]);
+  const [withholdingBusy, setWithholdingBusy] = useState<Record<string, boolean>>({});
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [g, u] = await Promise.all([listMaterialGroups(), listUnitsOfMeasure()]);
+      const [g, u, wh] = await Promise.all([
+        listMaterialGroups(),
+        listUnitsOfMeasure(),
+        listWithholdingCodes(),
+      ]);
       setGroups(g);
       setUnits(u);
+      setWithholdingCodes(wh);
     } catch {
       setError('Veriler yüklenemedi.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  async function handleToggleWithholding(code: string, newEnabled: boolean) {
+    if (!canUpdate) return;
+    setWithholdingBusy((prev) => ({ ...prev, [code]: true }));
+    try {
+      const updated = await patchWithholdingCode(code, newEnabled);
+      setWithholdingCodes((prev) => prev.map((c) => (c.code === updated.code ? updated : c)));
+    } catch {
+      setError(`Tevkifat kodu ${code} güncellenemedi.`);
+    } finally {
+      setWithholdingBusy((prev) => ({ ...prev, [code]: false }));
+    }
+  }
 
   useEffect(() => {
     if (canView) void load();
@@ -195,15 +219,9 @@ export default function GruplarVeBirimlerPage() {
         </Button>
       </div>
 
-      {(message || error) && (
-        <div
-          className={
-            error
-              ? 'rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error'
-              : 'rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary'
-          }
-        >
-          {error || message}
+      {error && (
+        <div className="rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+          {error}
         </div>
       )}
 
@@ -422,6 +440,57 @@ export default function GruplarVeBirimlerPage() {
                           </td>
                         </>
                       )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+
+        {/* Tevkifat kodları */}
+        <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-text-heading">Tevkifat kodları</h2>
+              <p className="mt-0.5 text-sm text-text-muted">
+                Kullanacağınız KDV tevkifat kodlarını seçin. Seçilenler malzeme formunda listelenecektir.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="min-w-full text-sm">
+              <thead className="bg-slate-50 text-left text-slate-600">
+                <tr>
+                  <th className="px-4 py-2 font-semibold w-12">Aktif</th>
+                  <th className="px-4 py-2 font-semibold w-16">Kod</th>
+                  <th className="px-4 py-2 font-semibold">Açıklama</th>
+                  <th className="px-4 py-2 font-semibold w-20 text-right">Oran</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {withholdingCodes.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-center text-text-muted">
+                      {loading ? 'Yükleniyor…' : 'Tevkifat kodu bulunamadı.'}
+                    </td>
+                  </tr>
+                ) : (
+                  withholdingCodes.map((wh) => (
+                    <tr key={wh.code} className={wh.is_enabled ? '' : 'opacity-50'}>
+                      <td className="px-4 py-2">
+                        <input
+                          type="checkbox"
+                          className="rounded border-border h-4 w-4 cursor-pointer"
+                          checked={wh.is_enabled}
+                          disabled={!canUpdate || withholdingBusy[wh.code]}
+                          onChange={(e) => void handleToggleWithholding(wh.code, e.target.checked)}
+                          aria-label={`${wh.code} aktif/pasif`}
+                        />
+                      </td>
+                      <td className="px-4 py-2 font-semibold text-text-heading">{wh.code}</td>
+                      <td className="px-4 py-2 text-text-body">{wh.name}</td>
+                      <td className="px-4 py-2 text-right font-semibold text-primary">{wh.rate_label}</td>
                     </tr>
                   ))
                 )}

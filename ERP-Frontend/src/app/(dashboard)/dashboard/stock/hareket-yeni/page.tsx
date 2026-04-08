@@ -10,8 +10,8 @@ import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegis
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { getMaterial, listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
-import { listMovementTypes, postMovement } from '@/features/stock/services/stockApi';
-import type { MaterialResponse, MovementTypeInfo, UnitOfMeasureResponse } from '@/types';
+import { getBalance, listMovementTypes, postMovement } from '@/features/stock/services/stockApi';
+import type { MaterialResponse, MovementTypeInfo, StockBalanceResponse, UnitOfMeasureResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
@@ -53,11 +53,14 @@ export default function StockHareketYeniPage() {
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
 
+  const [stockBalance, setStockBalance] = useState<StockBalanceResponse | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
     try {
       const [t, m, u] = await Promise.all([
-        listMovementTypes(),
+        listMovementTypes({ manual_only: true }),
         listMaterials(),
         listUnitsOfMeasure(),
       ]);
@@ -77,10 +80,27 @@ export default function StockHareketYeniPage() {
     void loadRefs();
   }, [loadRefs]);
 
+  const refreshBalance = useCallback(async (id: string) => {
+    if (!id || !canView) {
+      setStockBalance(null);
+      return;
+    }
+    setBalanceLoading(true);
+    try {
+      const b = await getBalance(id);
+      setStockBalance(b);
+    } catch {
+      setStockBalance(null);
+    } finally {
+      setBalanceLoading(false);
+    }
+  }, [canView]);
+
   const onMaterialChange = useCallback(
     async (id: string) => {
       setMaterialId(id);
       setUnitId('');
+      setStockBalance(null);
       if (!id) return;
       try {
         const mat = await getMaterial(id);
@@ -89,8 +109,9 @@ export default function StockHareketYeniPage() {
       } catch {
         /* */
       }
+      void refreshBalance(id);
     },
-    [],
+    [refreshBalance],
   );
 
   const needsReversal = movementType && REVERSAL_MOVEMENT_CODES.has(movementType);
@@ -138,6 +159,7 @@ export default function StockHareketYeniPage() {
       setQuantity('1');
       setNote('');
       setReversedId('');
+      if (materialId) void refreshBalance(materialId);
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -166,7 +188,7 @@ export default function StockHareketYeniPage() {
         <div>
           <h1 className="text-2xl font-bold text-text-heading">Yeni stok hareketi</h1>
           <p className="mt-1 text-sm text-text-body">
-            Başlangıç stoğu (561), sayım (562), satın alma (101), üretim (131/261), satış (601) vb.
+            Sayım, siparişsiz giriş/çıkış, maliyet merkezi çıkışı vb. referanssız hareketler.
           </p>
         </div>
       </div>
@@ -231,6 +253,48 @@ export default function StockHareketYeniPage() {
               </select>
             </div>
 
+            {materialId && (
+              <div className="sm:col-span-2 rounded-xl border border-primary/15 bg-gradient-to-r from-primary/[0.06] to-sky-50/60 p-4">
+                <p className="mb-3 text-sm font-semibold text-slate-800">Güncel stok bakiyesi</p>
+                {balanceLoading ? (
+                  <p className="flex items-center gap-2 text-sm text-text-muted">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Bakiye yükleniyor…
+                  </p>
+                ) : stockBalance ? (
+                  <div className="grid grid-cols-3 gap-3 text-center sm:gap-4">
+                    <div className="rounded-lg border border-indigo-100 bg-white/90 px-3 py-2.5 shadow-sm">
+                      <p className="text-xs font-medium text-indigo-800/80">Elde bulunan</p>
+                      <p className="mt-1 text-lg font-bold tabular-nums text-indigo-950">
+                        {Number(stockBalance.on_hand_quantity).toLocaleString('tr-TR', {
+                          minimumFractionDigits: 2,
+                        })}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-amber-100 bg-white/90 px-3 py-2.5 shadow-sm">
+                      <p className="text-xs font-medium text-amber-800/80">Rezerv</p>
+                      <p className="mt-1 text-lg font-bold tabular-nums text-amber-900">
+                        {Number(stockBalance.reserved_quantity).toLocaleString('tr-TR', {
+                          minimumFractionDigits: 2,
+                        })}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-emerald-100 bg-white/90 px-3 py-2.5 shadow-sm">
+                      <p className="text-xs font-medium text-emerald-800/80">Kullanılabilir</p>
+                      <p className="mt-1 text-lg font-bold tabular-nums text-emerald-900">
+                        {Number(stockBalance.available_quantity).toLocaleString('tr-TR', {
+                          minimumFractionDigits: 2,
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-text-muted">
+                    Bu malzeme için henüz stok bakiyesi yok (eldeki 0). İlk giriş hareketi sonrası güncellenir.
+                  </p>
+                )}
+              </div>
+            )}
+
             <Input
               label="Miktar"
               value={quantity}
@@ -244,7 +308,7 @@ export default function StockHareketYeniPage() {
                 className={selectClass}
                 value={unitId}
                 onChange={(e) => setUnitId(e.target.value)}
-                disabled={loadingRefs}
+                disabled={loadingRefs || !!materialId}
                 required
               >
                 <option value="">— Seçin —</option>
@@ -254,7 +318,11 @@ export default function StockHareketYeniPage() {
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-text-muted">Stok bakiyesi birimi ile aynı olmalıdır.</p>
+              <p className="text-xs text-text-muted">
+                {materialId
+                  ? 'Malzemenin stok birimidir; değiştirilemez.'
+                  : 'Stok bakiyesi birimi ile aynı olmalıdır.'}
+              </p>
             </div>
 
             <Input

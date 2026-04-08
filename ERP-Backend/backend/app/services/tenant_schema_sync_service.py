@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.constants import SCHEMA_NAME_PATTERN
 from app.core.system_uoms import ensure_system_units_of_measure
+from app.core.withholding_codes import WITHHOLDING_CODE_CATALOG
 from app.db.base import TenantBase
 
 
@@ -100,3 +101,46 @@ class TenantSchemaSyncService:
                     "ADD COLUMN IF NOT EXISTS is_personnel BOOLEAN NOT NULL DEFAULT false"
                 ),
             )
+
+            # material_master'a alış/satış KDV sütunları
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS purchase_vat_rate NUMERIC(5,2)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS sales_vat_rate NUMERIC(5,2)"
+                ),
+            )
+
+            # material_master'a bundle_type sütunu (DYNAMIC / STATIC / NULL)
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS bundle_type VARCHAR(20)"
+                ),
+            )
+
+            # Tevkifat kodu ayarları seed
+            await _seed_withholding_codes(connection, schema_name)
+
+
+async def _seed_withholding_codes(connection: AsyncConnection, schema_name: str) -> None:
+    """withholding_code_settings tablosu boşsa 25 kodu is_enabled=true olarak ekler."""
+    result = await connection.execute(
+        text(f'SELECT COUNT(*) FROM "{schema_name}".withholding_code_settings'),
+    )
+    count = result.scalar_one()
+    if count and count > 0:
+        return
+    for cat in WITHHOLDING_CODE_CATALOG:
+        await connection.execute(
+            text(
+                f'INSERT INTO "{schema_name}".withholding_code_settings (code, is_enabled) '
+                "VALUES (:code, true) ON CONFLICT (code) DO NOTHING"
+            ),
+            {"code": cat.code},
+        )

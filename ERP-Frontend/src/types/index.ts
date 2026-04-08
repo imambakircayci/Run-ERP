@@ -433,6 +433,8 @@ export interface MaterialResponse {
   sales_price: string;
   currency: string;
   vat_rate: string;
+  purchase_vat_rate: string | null;
+  sales_vat_rate: string | null;
   special_consumption_tax_rate: string;
   withholding_tax_code: string | null;
   stock_management_enabled: boolean;
@@ -447,6 +449,7 @@ export interface MaterialResponse {
   gtin: string | null;
   gl_account_code: string | null;
   is_active: boolean;
+  bundle_type: string | null;
   legacy_material_number: string | null;
   source_system: string | null;
   migration_notes: string | null;
@@ -470,6 +473,8 @@ export interface MaterialPatchPayload {
   sales_price?: number;
   currency?: string;
   vat_rate?: number;
+  purchase_vat_rate?: number | null;
+  sales_vat_rate?: number | null;
   special_consumption_tax_rate?: number;
   withholding_tax_code?: string | null;
   stock_management_enabled?: boolean;
@@ -484,6 +489,7 @@ export interface MaterialPatchPayload {
   gtin?: string | null;
   gl_account_code?: string | null;
   is_active?: boolean;
+  bundle_type?: string | null;
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
@@ -528,6 +534,8 @@ export interface MaterialCreatePayload {
   sales_price?: number;
   currency?: string;
   vat_rate?: number;
+  purchase_vat_rate?: number | null;
+  sales_vat_rate?: number | null;
   special_consumption_tax_rate?: number;
   withholding_tax_code?: string | null;
   stock_management_enabled?: boolean;
@@ -542,6 +550,7 @@ export interface MaterialCreatePayload {
   gtin?: string | null;
   gl_account_code?: string | null;
   is_active?: boolean;
+  bundle_type?: string | null;
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
@@ -641,6 +650,7 @@ export interface MovementTypeInfo {
   label_tr: string;
   stock_effect: number;
   reversal_code: string | null;
+  is_manual: boolean;
 }
 
 export interface StockBalanceResponse {
@@ -670,6 +680,7 @@ export interface StockMovementResponse {
   id: string;
   material_id: string;
   movement_type: string;
+  movement_type_label_tr?: string | null;
   quantity: string;
   unit_of_measure_id: string;
   reference_type: string | null;
@@ -680,6 +691,7 @@ export interface StockMovementResponse {
   movement_date: string;
   created_at: string;
   created_by: string | null;
+  created_by_display?: string | null;
 }
 
 // Malzeme – tedarikçi
@@ -717,4 +729,12 @@ export interface MaterialSupplierResponse {
   note: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface WithholdingCodeOption {
+  code: string;
+  name: string;
+  rate_numerator: number;
+  rate_label: string;
+  is_enabled: boolean;
 }

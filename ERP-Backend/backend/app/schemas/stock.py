@@ -33,10 +33,23 @@ class StockMovementCreate(BaseModel):
     note: str | None = None
 
 
+class StockResetRequest(BaseModel):
+    material_id: uuid.UUID
+    note: str | None = None
+
+
+class StockTransferRequest(BaseModel):
+    source_material_id: uuid.UUID
+    target_material_id: uuid.UUID
+    quantity: Decimal = Field(..., gt=0)
+    note: str | None = None
+
+
 class StockMovementResponse(BaseModel):
     id: uuid.UUID
     material_id: uuid.UUID
     movement_type: str
+    movement_type_label_tr: str | None = None
     quantity: Decimal
     unit_of_measure_id: uuid.UUID
     reference_type: str | None
@@ -47,5 +60,6 @@ class StockMovementResponse(BaseModel):
     movement_date: datetime
     created_at: datetime
     created_by: uuid.UUID | None
+    created_by_display: str | None = None
 
     model_config = {"from_attributes": True}

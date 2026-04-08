@@ -1,3 +1,5 @@
+import uuid
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,3 +17,12 @@ class UserRepository(BaseRepository[User]):
         stmt = select(User).where(func.lower(User.email) == normalized)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def map_display_by_ids(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """id -> görünen ad (ad soyad + e-posta)."""
+        if not ids:
+            return {}
+        stmt = select(User.id, User.full_name, User.email).where(User.id.in_(ids))
+        result = await self._session.execute(stmt)
+        rows = result.all()
+        return {r.id: f"{r.full_name} ({r.email})" for r in rows}

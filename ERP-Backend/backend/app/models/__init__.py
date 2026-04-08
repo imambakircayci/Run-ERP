@@ -8,6 +8,7 @@ from app.models.inventory import (
     StockMovement,
     UnitOfMeasure,
     UnitOfMeasureConversion,
+    WithholdingCodeSetting,
 )
 from app.models.partner import Partner
 from app.models.partner_code_setting import PartnerCodeSetting
@@ -30,4 +31,5 @@ __all__ = [
     "UnitOfMeasure",
     "UnitOfMeasureConversion",
     "User",
+    "WithholdingCodeSetting",
 ]
