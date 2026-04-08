@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Dices, Layers, Loader2, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Dices, Layers, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
@@ -12,10 +12,11 @@ import {
   MATERIAL_CREATE,
   MATERIAL_UPDATE,
   MATERIAL_VIEW,
+  STOCK_VIEW,
 } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
-import { listBomsByMaterial } from '@/features/bom/services/bomApi';
+import { listBomsByMaterial, produceBom } from '@/features/bom/services/bomApi';
 import {
   createMaterial,
   getNextMaterialNumber,
@@ -24,6 +25,8 @@ import {
 import { listMaterialGroups } from '@/features/materials/services/materialGroupApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
+import { listWithholdingCodes } from '@/features/materials/services/withholdingCodeApi';
+import { getBalance, listMovements } from '@/features/stock/services/stockApi';
 import { materialTypeLabel } from '@/features/materials/materialLabels';
 import type {
   APIResponse,
@@ -31,8 +34,11 @@ import type {
   MaterialGroupResponse,
   MaterialResponse,
   PartnerResponse,
+  StockBalanceResponse,
+  StockMovementResponse,
   TurkeyVatRateOption,
   UnitOfMeasureResponse,
+  WithholdingCodeOption,
 } from '@/types';
 import type { AxiosError } from 'axios';
 import { cn } from '@/utils/cn';
@@ -52,7 +58,7 @@ const PROCUREMENT_TYPES = [
   { value: 'none', label: 'Yok' },
 ] as const;
 
-export type MaterialFormTabId = 'general' | 'stock' | 'migration' | 'suppliers' | 'bom';
+export type MaterialFormTabId = 'general' | 'stock' | 'migration' | 'suppliers' | 'bom' | 'movements';
 
 type TabId = MaterialFormTabId;
 
@@ -100,6 +106,7 @@ export default function MaterialForm({
   const canCreate = hasAllPermissions([MATERIAL_VIEW, MATERIAL_CREATE]);
   const canUpdate = hasAllPermissions([MATERIAL_VIEW, MATERIAL_UPDATE]);
   const canViewBom = hasAllPermissions([BOM_VIEW]);
+  const canViewStock = hasAllPermissions([STOCK_VIEW]);
   const isReadOnly = readOnly || (mode === 'edit' && !canUpdate);
 
   const [tab, setTab] = useState<TabId>(() => initialTab ?? 'general');
@@ -113,6 +120,10 @@ export default function MaterialForm({
   const [groups, setGroups] = useState<MaterialGroupResponse[]>([]);
   const [supplierCatalog, setSupplierCatalog] = useState<PartnerResponse[]>([]);
   const [vatRateOptions, setVatRateOptions] = useState<TurkeyVatRateOption[]>([]);
+  const [withholdingOptions, setWithholdingOptions] = useState<WithholdingCodeOption[]>([]);
+  const [stockBalance, setStockBalance] = useState<StockBalanceResponse | null>(null);
+  const [stockMovements, setStockMovements] = useState<StockMovementResponse[]>([]);
+  const [movementsLoading, setMovementsLoading] = useState(false);
   const [loadingRefs, setLoadingRefs] = useState(true);
   const [nextBusy, setNextBusy] = useState(false);
   const [formError, setFormError] = useState('');
@@ -133,6 +144,8 @@ export default function MaterialForm({
   const [gtin, setGtin] = useState('');
   const [glAccountCode, setGlAccountCode] = useState('');
   const [vatRate, setVatRate] = useState('20');
+  const [purchaseVatRate, setPurchaseVatRate] = useState('');
+  const [salesVatRate, setSalesVatRate] = useState('');
   const [otvRate, setOtvRate] = useState('0');
   const [withholdingCode, setWithholdingCode] = useState('');
 
@@ -158,20 +171,30 @@ export default function MaterialForm({
   const [supplierPickId, setSupplierPickId] = useState('');
   const [bomList, setBomList] = useState<BomHeaderResponse[]>([]);
   const [bomLoading, setBomLoading] = useState(false);
+  const [bundleType, setBundleType] = useState<string | null>(null);
+
+  // Montaj Yap modal state (STATIC bundle)
+  const [produceModalBomId, setProduceModalBomId] = useState<string | null>(null);
+  const [produceQty, setProduceQty] = useState('1');
+  const [produceLoading, setProduceLoading] = useState(false);
+  const [produceError, setProduceError] = useState('');
+  const [produceSuccess, setProduceSuccess] = useState('');
 
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
     try {
-      const [u, g, s, vat] = await Promise.all([
+      const [u, g, s, vat, wh] = await Promise.all([
         listUnitsOfMeasure(),
         listMaterialGroups(),
         getSuppliers(),
         listTurkeyVatRates().catch(() => []),
+        listWithholdingCodes().catch(() => []),
       ]);
       setUnits(u);
       setGroups(g);
       setSupplierCatalog(s);
       setVatRateOptions(vat.length ? vat : FALLBACK_TURKEY_VAT_OPTIONS);
+      setWithholdingOptions(wh);
     } catch {
       /* interceptor */
       setVatRateOptions(FALLBACK_TURKEY_VAT_OPTIONS);
@@ -201,6 +224,8 @@ export default function MaterialForm({
     setGtin(m.gtin ?? '');
     setGlAccountCode(m.gl_account_code ?? '');
     setVatRate(canonicalVatRateKey(numFromApi(m.vat_rate, '20')));
+    setPurchaseVatRate(m.purchase_vat_rate != null ? canonicalVatRateKey(numFromApi(m.purchase_vat_rate, '')) : '');
+    setSalesVatRate(m.sales_vat_rate != null ? canonicalVatRateKey(numFromApi(m.sales_vat_rate, '')) : '');
     setOtvRate(numFromApi(m.special_consumption_tax_rate, '0'));
     setWithholdingCode(m.withholding_tax_code ?? '');
     setPurchasePrice(numFromApi(m.purchase_price, '0'));
@@ -219,6 +244,7 @@ export default function MaterialForm({
     setLegacyNumber(m.legacy_material_number ?? '');
     setSourceSystem(m.source_system ?? '');
     setMigrationNotes(m.migration_notes ?? '');
+    setBundleType(m.bundle_type ?? null);
   }, [mode, initialMaterial]);
 
   useEffect(() => {
@@ -245,6 +271,32 @@ export default function MaterialForm({
       cancelled = true;
     };
   }, [mode, materialId, tab, canViewBom]);
+
+  useEffect(() => {
+    if (mode !== 'edit' || !materialId || tab !== 'stock' || !canViewStock) return;
+    void getBalance(materialId)
+      .then((b) => setStockBalance(b))
+      .catch(() => setStockBalance(null));
+  }, [mode, materialId, tab, canViewStock]);
+
+  useEffect(() => {
+    if (mode !== 'edit' || !materialId || tab !== 'movements' || !canViewStock) return;
+    let cancelled = false;
+    setMovementsLoading(true);
+    void listMovements({ material_id: materialId, limit: 200 })
+      .then((rows) => {
+        if (!cancelled) setStockMovements(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setStockMovements([]);
+      })
+      .finally(() => {
+        if (!cancelled) setMovementsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, materialId, tab, canViewStock]);
 
   useEffect(() => {
     if (tab !== 'bom') return;
@@ -301,6 +353,32 @@ export default function MaterialForm({
     setAssignedSuppliers((prev) => prev.filter((x) => x.id !== id));
   }
 
+  async function handleProduce(bomId: string) {
+    const qty = Number(produceQty);
+    if (!qty || qty <= 0) {
+      setProduceError('Geçerli bir miktar girin.');
+      return;
+    }
+    setProduceLoading(true);
+    setProduceError('');
+    setProduceSuccess('');
+    try {
+      await produceBom(bomId, { quantity: String(qty) });
+      setProduceSuccess('Montaj tamamlandı. Stok hareketleri oluşturuldu.');
+      setProduceModalBomId(null);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } } };
+      setProduceError(e?.response?.data?.message ?? 'Montaj işlemi başarısız.');
+    } finally {
+      setProduceLoading(false);
+    }
+  }
+
+  const enabledWithholdingOptions = useMemo(
+    () => withholdingOptions.filter((w) => w.is_enabled),
+    [withholdingOptions],
+  );
+
   const tabs: { id: TabId; label: string }[] = useMemo(() => {
     const base: { id: TabId; label: string }[] = [
       { id: 'general', label: '1. Genel veriler' },
@@ -311,8 +389,11 @@ export default function MaterialForm({
     if (canViewBom) {
       base.push({ id: 'bom', label: '5. Ürün ağacı (BOM)' });
     }
+    if (canViewStock && mode === 'edit' && materialId) {
+      base.push({ id: 'movements', label: `${base.length + 1}. Stok hareketleri` });
+    }
     return base;
-  }, [canViewBom]);
+  }, [canViewBom, canViewStock, mode, materialId]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -355,7 +436,9 @@ export default function MaterialForm({
           purchase_price: Number(purchasePrice) || 0,
           sales_price: Number(salesPrice) || 0,
           currency: currency.trim().toUpperCase() || 'TRY',
-          vat_rate: Number(vatRate) || 0,
+          vat_rate: Number(salesVatRate || vatRate) || 0,
+          purchase_vat_rate: purchaseVatRate ? Number(purchaseVatRate) : undefined,
+          sales_vat_rate: salesVatRate ? Number(salesVatRate) : undefined,
           special_consumption_tax_rate: Number(otvRate) || 0,
           withholding_tax_code: withholdingCode.trim() || undefined,
           stock_management_enabled: isService ? false : stockManagement,
@@ -370,15 +453,15 @@ export default function MaterialForm({
           gtin: gtin.trim() || undefined,
           gl_account_code: glAccountCode.trim() || undefined,
           is_active: isActive,
+          bundle_type: bundleType ?? undefined,
           legacy_material_number: legacyNumber.trim() || undefined,
           source_system: sourceSystem.trim() || undefined,
           migration_notes: migrationNotes.trim() || undefined,
         });
         setSuccess('Malzeme oluşturuldu.');
-        if (tab === 'bom' && canViewBom) {
-          router.replace(`/dashboard/materials/duzenle/${created.id}?tab=bom`);
-          return;
-        }
+        const redirectTab = tab === 'bom' && canViewBom ? '&tab=bom' : '';
+        router.replace(`/dashboard/materials/duzenle/${created.id}?view=true${redirectTab}`);
+        return;
       } else if (materialId) {
         await patchMaterial(materialId, {
           name: name.trim(),
@@ -392,7 +475,9 @@ export default function MaterialForm({
           purchase_price: Number(purchasePrice) || 0,
           sales_price: Number(salesPrice) || 0,
           currency: currency.trim().toUpperCase() || 'TRY',
-          vat_rate: Number(vatRate) || 0,
+          vat_rate: Number(salesVatRate || vatRate) || 0,
+          purchase_vat_rate: purchaseVatRate ? Number(purchaseVatRate) : null,
+          sales_vat_rate: salesVatRate ? Number(salesVatRate) : null,
           special_consumption_tax_rate: Number(otvRate) || 0,
           withholding_tax_code: withholdingCode.trim() || null,
           stock_management_enabled: isService ? false : stockManagement,
@@ -407,6 +492,7 @@ export default function MaterialForm({
           gtin: gtin.trim() || null,
           gl_account_code: glAccountCode.trim() || null,
           is_active: isActive,
+          bundle_type: bundleType,
           legacy_material_number: legacyNumber.trim() || null,
           source_system: sourceSystem.trim() || null,
           migration_notes: migrationNotes.trim() || null,
@@ -445,9 +531,9 @@ export default function MaterialForm({
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
-        <div>
+        <div className="flex-1 min-w-0">
           <h1 className="text-2xl font-bold text-text-heading">
-            {mode === 'create' ? 'Yeni malzeme' : isReadOnly ? 'Malzeme (görüntüle)' : 'Malzeme düzenle'}
+            {mode === 'create' ? 'Yeni malzeme' : isReadOnly ? 'Malzeme görüntüle' : 'Malzeme düzenle'}
           </h1>
           <p className="mt-1 text-sm text-text-body">
             {mode === 'create'
@@ -455,6 +541,15 @@ export default function MaterialForm({
               : `No: ${materialNumber} — ${materialTypeLabel(materialType)}`}
           </p>
         </div>
+        {isReadOnly && mode === 'edit' && materialId && canUpdate && (
+          <Link
+            href={`/dashboard/materials/duzenle/${materialId}`}
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-primary bg-white px-4 text-sm font-semibold text-primary hover:bg-primary/8 transition-colors"
+          >
+            <Pencil className="h-4 w-4" />
+            Düzenle
+          </Link>
+        )}
       </div>
 
       {(formError || success) && (
@@ -591,7 +686,15 @@ export default function MaterialForm({
                 <select
                   className={selectClass}
                   value={baseUnitId}
-                  onChange={(e) => setBaseUnitId(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setBaseUnitId(next);
+                    if (mode === 'create') {
+                      setPurchaseUnitId(next);
+                      setSalesUnitId(next);
+                      setStockUnitId(next);
+                    }
+                  }}
                   disabled={isReadOnly || loadingRefs || mode === 'edit'}
                 >
                   {units.map((u) => (
@@ -619,25 +722,44 @@ export default function MaterialForm({
                 disabled={isReadOnly}
               />
               <div className="space-y-1.5">
-                <label htmlFor="mat-vat" className="block text-sm font-semibold text-slate-800">
-                  KDV (alış / satış)
+                <label htmlFor="mat-vat-purchase" className="block text-sm font-semibold text-slate-800">
+                  Alış KDV %
                 </label>
                 <select
-                  id="mat-vat"
+                  id="mat-vat-purchase"
                   className={selectClass}
-                  value={vatRate}
-                  onChange={(e) => setVatRate(e.target.value)}
+                  value={purchaseVatRate}
+                  onChange={(e) => setPurchaseVatRate(e.target.value)}
                   disabled={isReadOnly || loadingRefs}
                 >
+                  <option value="">— Seçin —</option>
                   {vatSelectOptions.map((o) => (
-                    <option key={`${o.rate_percent}-${o.label}`} value={o.rate_percent}>
+                    <option key={`p-${o.rate_percent}`} value={o.rate_percent}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="mat-vat-sales" className="block text-sm font-semibold text-slate-800">
+                  Satış KDV %
+                </label>
+                <select
+                  id="mat-vat-sales"
+                  className={selectClass}
+                  value={salesVatRate}
+                  onChange={(e) => setSalesVatRate(e.target.value)}
+                  disabled={isReadOnly || loadingRefs}
+                >
+                  <option value="">— Seçin —</option>
+                  {vatSelectOptions.map((o) => (
+                    <option key={`s-${o.rate_percent}`} value={o.rate_percent}>
                       {o.label}
                     </option>
                   ))}
                 </select>
                 <p className="text-xs text-text-muted">Türkiye standart KDV dilimleri; yalnızca listedekiler kaydedilir.</p>
               </div>
-              <div />
               <Input
                 label="ÖTV %"
                 type="number"
@@ -646,13 +768,25 @@ export default function MaterialForm({
                 onChange={(e) => setOtvRate(e.target.value)}
                 disabled={isReadOnly}
               />
-              <Input
-                label="Tevkifat kodu"
-                value={withholdingCode}
-                onChange={(e) => setWithholdingCode(e.target.value)}
-                maxLength={10}
-                disabled={isReadOnly}
-              />
+              <div className="space-y-1.5">
+                <label htmlFor="mat-withholding" className="block text-sm font-semibold text-slate-800">
+                  Tevkifat kodu
+                </label>
+                <select
+                  id="mat-withholding"
+                  className={selectClass}
+                  value={withholdingCode}
+                  onChange={(e) => setWithholdingCode(e.target.value)}
+                  disabled={isReadOnly || loadingRefs}
+                >
+                  <option value="">— Tevkifat yok —</option>
+                  {enabledWithholdingOptions.map((w) => (
+                    <option key={w.code} value={w.code}>
+                      {w.code} — {w.name} ({w.rate_label})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="sm:col-span-2 space-y-1.5">
                 <label htmlFor="mat-desc" className="block text-sm font-semibold text-slate-800">
                   Uzun açıklama
@@ -667,12 +801,106 @@ export default function MaterialForm({
                 />
               </div>
             </div>
+
+            {/* Paket / Set Malzeme Tanımı */}
+            <div className="border-t border-border pt-4 space-y-3">
+              <p className="text-sm font-semibold text-slate-800">Paket / Set Malzeme Tanımı</p>
+              <div className="space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer group">
+                  <input
+                    type="radio"
+                    name="bundle_type"
+                    value=""
+                    className="mt-1 accent-primary"
+                    checked={bundleType === null}
+                    onChange={() => setBundleType(null)}
+                    disabled={isReadOnly}
+                  />
+                  <div>
+                    <span className="block text-sm font-medium text-slate-800">Bu malzeme bir paket/set değil (normal malzeme)</span>
+                    <span className="block text-xs text-text-muted">Stok takibi ve satınalma/üretim standart akışı uygulanır.</span>
+                  </div>
+                </label>
+                <label className="flex items-start gap-3 cursor-pointer group">
+                  <input
+                    type="radio"
+                    name="bundle_type"
+                    value="DYNAMIC"
+                    className="mt-1 accent-primary"
+                    checked={bundleType === 'DYNAMIC'}
+                    onChange={() => setBundleType('DYNAMIC')}
+                    disabled={isReadOnly}
+                  />
+                  <div>
+                    <span className="block text-sm font-medium text-slate-800">Sipariş Anında Hazırlanır — Dinamik Paket</span>
+                    <span className="block text-xs text-text-muted">
+                      Bu paketin kendi stoğu tutulmaz. Satış yapıldığında içindeki bileşenler stoktan otomatik düşer.
+                    </span>
+                  </div>
+                </label>
+                <label className="flex items-start gap-3 cursor-pointer group">
+                  <input
+                    type="radio"
+                    name="bundle_type"
+                    value="STATIC"
+                    className="mt-1 accent-primary"
+                    checked={bundleType === 'STATIC'}
+                    onChange={() => setBundleType('STATIC')}
+                    disabled={isReadOnly}
+                  />
+                  <div>
+                    <span className="block text-sm font-medium text-slate-800">Önceden Hazırlanıp Rafa Konur — Statik Paket</span>
+                    <span className="block text-xs text-text-muted">
+                      Bu paketin stoğu tutulur. Satmak için önce Montaj Yap işlemi yapılmalıdır.
+                    </span>
+                  </div>
+                </label>
+              </div>
+              {bundleType && (
+                <p className="text-xs text-text-muted rounded-xl bg-slate-50 border border-slate-100 px-4 py-2">
+                  {bundleType === 'DYNAMIC'
+                    ? 'Dinamik Paket seçildi. BOM sekmesinden bileşenlerini tanımlayın.'
+                    : 'Statik Paket seçildi. BOM sekmesinden bileşenlerini tanımlayın; satış öncesi Montaj Yap işlemi yapılmalıdır.'}
+                </p>
+              )}
+            </div>
           </Card>
         )}
 
         {tab === 'stock' && (
           <Card className="rounded-2xl border-slate-200/90 p-6 space-y-6">
             <h2 className="text-lg font-semibold text-text-heading">Stok ve fiyat</h2>
+
+            {mode === 'edit' && canViewStock && (
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <p className="mb-3 text-sm font-semibold text-slate-700">Güncel stok bakiyesi</p>
+                {stockBalance ? (
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="rounded-lg bg-white border border-border p-3">
+                      <p className="text-xs text-text-muted">Elde bulunan</p>
+                      <p className="mt-1 text-lg font-bold text-text-heading tabular-nums">
+                        {Number(stockBalance.on_hand_quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-white border border-border p-3">
+                      <p className="text-xs text-text-muted">Rezerv</p>
+                      <p className="mt-1 text-lg font-bold text-amber-600 tabular-nums">
+                        {Number(stockBalance.reserved_quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-white border border-border p-3">
+                      <p className="text-xs text-text-muted">Kullanılabilir</p>
+                      <p className="mt-1 text-lg font-bold text-emerald-600 tabular-nums">
+                        {Number(stockBalance.available_quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-text-muted">Stok hareketi bulunamadı veya yükleniyor…</p>
+                )}
+              </div>
+            )}
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 label="Alış fiyatı"
@@ -819,7 +1047,7 @@ export default function MaterialForm({
                     <option value="">— Temel birim —</option>
                     {units.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.code}
+                        {u.code} — {u.name}
                       </option>
                     ))}
                   </select>
@@ -835,7 +1063,7 @@ export default function MaterialForm({
                     <option value="">— Temel birim —</option>
                     {units.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.code}
+                        {u.code} — {u.name}
                       </option>
                     ))}
                   </select>
@@ -851,7 +1079,7 @@ export default function MaterialForm({
                     <option value="">— Temel birim —</option>
                     {units.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.code}
+                        {u.code} — {u.name}
                       </option>
                     ))}
                   </select>
@@ -998,20 +1226,72 @@ export default function MaterialForm({
               <div>
                 <h2 className="text-lg font-semibold text-text-heading flex items-center gap-2">
                   <Layers className="h-5 w-5 text-primary" aria-hidden />
-                  Ürün ağacı (BOM)
+                  {bundleType === 'DYNAMIC'
+                    ? 'Dinamik Paket Bileşenleri'
+                    : bundleType === 'STATIC'
+                    ? 'Statik Paket — Ürün Ağacı (BOM)'
+                    : 'Ürün ağacı (BOM)'}
                 </h2>
                 <p className="mt-1 text-sm text-text-body">
-                  Bu malzeme için tanımlı BOM kayıtları. Detay ve üretim için BOM modülüne geçin.
+                  {bundleType === 'DYNAMIC'
+                    ? 'Bu dinamik paketin kendi stoğu tutulmaz. Bileşenler satış anında stoktan otomatik düşülür.'
+                    : bundleType === 'STATIC'
+                    ? 'Statik paket: Satış öncesi "Montaj Yap" ile bileşenler stoktan düşer, bu ürün stoğa girer.'
+                    : 'Bu malzeme için tanımlı BOM kayıtları. Detay ve üretim için BOM modülüne geçin.'}
                 </p>
               </div>
               <Link
                 href={`/dashboard/bom/yeni?materialId=${encodeURIComponent(materialId)}`}
-                className="inline-flex h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-sm hover:opacity-95"
+                className="inline-flex h-11 items-center justify-center rounded-xl border border-primary bg-white px-4 text-sm font-semibold text-primary hover:bg-primary/8 shadow-sm"
               >
                 Yeni BOM
               </Link>
             </div>
 
+            {/* Dinamik Paket bilgi kutusu */}
+            {bundleType === 'DYNAMIC' && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 flex items-start gap-3">
+                <span className="text-blue-500 text-lg leading-none mt-0.5">ℹ</span>
+                <div>
+                  <p className="text-sm font-semibold text-blue-800">Dinamik Paket — Stok Tutulmaz</p>
+                  <p className="mt-0.5 text-xs text-blue-700">
+                    Bu paketin elde/rezerv/kullanılabilir stoğu sıfır olarak görünür. Sipariş verildiğinde
+                    aşağıdaki bileşenler stoktan otomatik düşer. Stok bakiyeleri listesinde bu ürün gösterilmez.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Statik Paket: Montaj Yap butonu */}
+            {bundleType === 'STATIC' && bomList.length > 0 && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1">
+                  <p className="text-sm font-semibold text-emerald-800">Montaj Yap</p>
+                  <p className="mt-0.5 text-xs text-emerald-700">
+                    Bileşenleri stoktan düşer ve bu paketin stoğuna üretim girişi (131) yapar.
+                  </p>
+                  {produceSuccess && (
+                    <p className="mt-1 text-xs text-emerald-700 font-medium">{produceSuccess}</p>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="shrink-0"
+                  onClick={() => {
+                    setProduceModalBomId(bomList[0]!.id);
+                    setProduceQty('1');
+                    setProduceError('');
+                    setProduceSuccess('');
+                  }}
+                  disabled={!bomList[0]?.is_active || bomList[0]?.status !== 'ACTIVE'}
+                >
+                  Montaj Yap
+                </Button>
+              </div>
+            )}
+
+            {/* BOM tablosu */}
             <div className="overflow-x-auto rounded-xl border border-border">
               <table className="min-w-full text-sm">
                 <thead className="bg-slate-50 text-left text-slate-600">
@@ -1034,9 +1314,11 @@ export default function MaterialForm({
                   ) : bomList.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-text-muted">
-                        Bu malzeme için BOM yok.{' '}
+                        {bundleType
+                          ? 'Henüz bileşen tanımlanmamış. '
+                          : 'Bu malzeme için BOM yok. '}
                         <Link href={`/dashboard/bom/yeni?materialId=${materialId}`} className="font-semibold text-primary hover:underline">
-                          Yeni BOM oluşturun
+                          {bundleType ? 'Bileşen ekleyin' : 'Yeni BOM oluşturun'}
                         </Link>
                         .
                       </td>
@@ -1059,13 +1341,27 @@ export default function MaterialForm({
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-2">
+                        <td className="px-4 py-2 flex items-center gap-3">
                           <Link
                             href={`/dashboard/bom/duzenle/${b.id}`}
                             className="font-semibold text-primary hover:underline"
                           >
                             Aç
                           </Link>
+                          {bundleType === 'STATIC' && b.is_active && b.status === 'ACTIVE' && (
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-emerald-700 hover:underline"
+                              onClick={() => {
+                                setProduceModalBomId(b.id);
+                                setProduceQty('1');
+                                setProduceError('');
+                                setProduceSuccess('');
+                              }}
+                            >
+                              Montaj Yap
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1076,7 +1372,114 @@ export default function MaterialForm({
           </Card>
         )}
 
-        {!isReadOnly && (mode === 'create' ? canCreate : canUpdate) && (
+        {/* Montaj Yap modal (STATIC bundle) */}
+        {produceModalBomId && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
+              <h3 className="text-lg font-bold text-text-heading">Montaj Yap</h3>
+              <p className="text-sm text-text-body">
+                Kaç adet üretilecek? Bileşenler stoktan düşer, bu paket stoğuna girer.
+              </p>
+              <div className="space-y-1.5">
+                <label className="block text-sm font-semibold text-slate-800">Üretim miktarı</label>
+                <input
+                  type="number"
+                  min="0.0001"
+                  step="1"
+                  value={produceQty}
+                  onChange={(e) => setProduceQty(e.target.value)}
+                  className="block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary"
+                  autoFocus
+                />
+              </div>
+              {produceError && (
+                <p className="text-sm text-error">{produceError}</p>
+              )}
+              <div className="flex gap-3 justify-end">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setProduceModalBomId(null)}
+                  disabled={produceLoading}
+                >
+                  İptal
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => void handleProduce(produceModalBomId)}
+                  disabled={produceLoading}
+                >
+                  {produceLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Onayla'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'movements' && canViewStock && mode === 'edit' && materialId && (
+          <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-text-heading">Stok hareketleri</h2>
+            <div className="overflow-x-auto rounded-xl border border-border">
+              <table className="min-w-full text-sm">
+                <thead className="bg-slate-50 text-left text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2 font-semibold">Tarih</th>
+                    <th className="px-4 py-2 font-semibold">Tür</th>
+                    <th className="px-4 py-2 font-semibold min-w-[200px]">Tür açıklaması</th>
+                    <th className="px-4 py-2 font-semibold text-right">Miktar</th>
+                    <th className="px-4 py-2 font-semibold">Referans tipi</th>
+                    <th className="px-4 py-2 font-semibold min-w-[180px]">İşlemi yapan</th>
+                    <th className="px-4 py-2 font-semibold">Not</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {movementsLoading ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                        <Loader2 className="inline h-5 w-5 animate-spin" /> Yükleniyor…
+                      </td>
+                    </tr>
+                  ) : stockMovements.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                        Bu malzeme için stok hareketi bulunamadı.
+                      </td>
+                    </tr>
+                  ) : (
+                    stockMovements.map((mv) => (
+                      <tr key={mv.id} className="hover:bg-slate-50/80">
+                        <td className="px-4 py-2 tabular-nums text-text-body whitespace-nowrap">
+                          {new Date(mv.movement_date).toLocaleString('tr-TR')}
+                        </td>
+                        <td className="px-4 py-2 font-mono font-medium text-text-heading">{mv.movement_type}</td>
+                        <td className="px-4 py-2 text-text-body text-sm max-w-[280px]">
+                          {mv.movement_type === '131' && bundleType === 'STATIC'
+                            ? 'Montaj Girişi (+)'
+                            : mv.movement_type === '261' && bundleType === 'STATIC'
+                            ? 'Montaj Çıkışı (-)'
+                            : mv.movement_type === '261' && bundleType === 'DYNAMIC'
+                            ? 'Paket Bileşeni Çıkışı (-)'
+                            : (mv.movement_type_label_tr ?? '—')}
+                        </td>
+                        <td className={`px-4 py-2 tabular-nums text-right font-semibold ${Number(mv.quantity) >= 0 ? 'text-emerald-600' : 'text-error'}`}>
+                          {Number(mv.quantity) >= 0 ? '+' : ''}{Number(mv.quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className="px-4 py-2 text-text-muted">{mv.reference_type ?? '—'}</td>
+                        <td className="px-4 py-2 text-text-body text-sm max-w-[220px] break-words">
+                          {mv.created_by_display ?? '—'}
+                        </td>
+                        <td className="px-4 py-2 text-text-muted max-w-[200px] truncate">{mv.note ?? '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
+
+        {!isReadOnly && tab !== 'movements' && (mode === 'create' ? canCreate : canUpdate) && (
           <div className="flex justify-end gap-2">
             <Button type="submit" disabled={submitting || loadingRefs || !units.length}>
               {submitting ? 'Kaydediliyor…' : mode === 'create' ? 'Oluştur' : 'Güncelle'}

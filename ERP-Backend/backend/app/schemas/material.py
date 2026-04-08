@@ -27,6 +27,8 @@ class MaterialCreate(BaseModel):
     sales_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
     currency: str = Field(default="TRY", max_length=3)
     vat_rate: Annotated[Decimal, Field(default=Decimal("20"))] = Decimal("20")
+    purchase_vat_rate: Annotated[Decimal | None, Field(None)] = None
+    sales_vat_rate: Annotated[Decimal | None, Field(None)] = None
     special_consumption_tax_rate: Annotated[Decimal, Field(default=Decimal("0"))] = Decimal("0")
     withholding_tax_code: str | None = Field(None, max_length=10)
 
@@ -44,9 +46,21 @@ class MaterialCreate(BaseModel):
     gl_account_code: str | None = Field(None, max_length=20)
     is_active: bool = True
 
+    bundle_type: str | None = None
+
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
+
+    @field_validator("bundle_type")
+    @classmethod
+    def validate_bundle_type_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"DYNAMIC", "STATIC"}
+        if v.upper() not in allowed:
+            raise ValueError(f"bundle_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
+        return v.upper()
 
     @field_validator("material_type")
     @classmethod
@@ -84,6 +98,13 @@ class MaterialCreate(BaseModel):
     def validate_vat_rate_create(cls, v: Decimal) -> Decimal:
         return normalize_and_validate_kdv_rate(v)
 
+    @field_validator("purchase_vat_rate", "sales_vat_rate")
+    @classmethod
+    def validate_split_vat_rate_create(cls, v: Decimal | None) -> Decimal | None:
+        if v is None:
+            return v
+        return normalize_and_validate_kdv_rate(v)
+
 
 class MaterialPatch(BaseModel):
     name: str | None = Field(None, max_length=200)
@@ -98,6 +119,8 @@ class MaterialPatch(BaseModel):
     sales_price: Annotated[Decimal | None, Field(None, ge=0)] = None
     currency: str | None = Field(None, max_length=3)
     vat_rate: Decimal | None = None
+    purchase_vat_rate: Decimal | None = None
+    sales_vat_rate: Decimal | None = None
     special_consumption_tax_rate: Decimal | None = None
     withholding_tax_code: str | None = Field(None, max_length=10)
     stock_management_enabled: bool | None = None
@@ -112,9 +135,20 @@ class MaterialPatch(BaseModel):
     gtin: str | None = Field(None, max_length=14)
     gl_account_code: str | None = Field(None, max_length=20)
     is_active: bool | None = None
+    bundle_type: str | None = None
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
+
+    @field_validator("bundle_type")
+    @classmethod
+    def validate_bundle_type_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"DYNAMIC", "STATIC"}
+        if v.upper() not in allowed:
+            raise ValueError(f"bundle_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
+        return v.upper()
 
     @field_validator("procurement_type")
     @classmethod
@@ -133,7 +167,7 @@ class MaterialPatch(BaseModel):
             )
         return v
 
-    @field_validator("vat_rate")
+    @field_validator("vat_rate", "purchase_vat_rate", "sales_vat_rate")
     @classmethod
     def validate_vat_rate_patch(cls, v: Decimal | None) -> Decimal | None:
         if v is None:
@@ -158,6 +192,8 @@ class MaterialResponse(BaseModel):
     sales_price: Decimal
     currency: str
     vat_rate: Decimal
+    purchase_vat_rate: Decimal | None
+    sales_vat_rate: Decimal | None
     special_consumption_tax_rate: Decimal
     withholding_tax_code: str | None
     stock_management_enabled: bool
@@ -172,6 +208,7 @@ class MaterialResponse(BaseModel):
     gtin: str | None
     gl_account_code: str | None
     is_active: bool
+    bundle_type: str | None
     legacy_material_number: str | None
     source_system: str | None
     migration_notes: str | None

@@ -72,7 +72,9 @@ class MaterialService:
             purchase_price=_float(data.purchase_price),
             sales_price=_float(data.sales_price),
             currency=data.currency.strip().upper(),
-            vat_rate=_float(data.vat_rate),
+            vat_rate=_float(data.sales_vat_rate if data.sales_vat_rate is not None else data.vat_rate),
+            purchase_vat_rate=_float(data.purchase_vat_rate) if data.purchase_vat_rate is not None else None,
+            sales_vat_rate=_float(data.sales_vat_rate) if data.sales_vat_rate is not None else None,
             special_consumption_tax_rate=_float(data.special_consumption_tax_rate),
             withholding_tax_code=data.withholding_tax_code,
             stock_management_enabled=stock_enabled,
@@ -87,6 +89,7 @@ class MaterialService:
             gtin=data.gtin,
             gl_account_code=data.gl_account_code,
             is_active=data.is_active,
+            bundle_type=data.bundle_type,
             legacy_material_number=data.legacy_material_number,
             source_system=data.source_system,
             migration_notes=data.migration_notes,
@@ -98,8 +101,17 @@ class MaterialService:
     async def get(self, material_id: uuid.UUID) -> MaterialMaster | None:
         return await self._repo.get_by_id(material_id)
 
-    async def list_materials(self, *, skip: int = 0, limit: int = 200) -> list[MaterialMaster]:
-        return await self._repo.list_ordered(skip=skip, limit=limit)
+    async def list_materials(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 200,
+        bundle_type: str | None = None,
+        bundles_only: bool = False,
+    ) -> list[MaterialMaster]:
+        return await self._repo.list_ordered(
+            skip=skip, limit=limit, bundle_type=bundle_type, bundles_only=bundles_only
+        )
 
     async def next_suggested_material_number(self) -> str:
         numbers = await self._repo.list_material_numbers()
@@ -164,10 +176,17 @@ class MaterialService:
         if data.stock_unit_of_measure_id is not None:
             payload["stock_unit_of_measure_id"] = data.stock_unit_of_measure_id
 
+        # Geriye dönük uyum: sales_vat_rate set edilmişse vat_rate'i de güncelle
+        if data.sales_vat_rate is not None:
+            payload["vat_rate"] = _float(data.sales_vat_rate)
+        elif data.vat_rate is not None:
+            payload["vat_rate"] = _float(data.vat_rate)
+
         dec_fields = (
             ("purchase_price", data.purchase_price),
             ("sales_price", data.sales_price),
-            ("vat_rate", data.vat_rate),
+            ("purchase_vat_rate", data.purchase_vat_rate),
+            ("sales_vat_rate", data.sales_vat_rate),
             ("special_consumption_tax_rate", data.special_consumption_tax_rate),
             ("min_stock_level", data.min_stock_level),
             ("max_stock_level", data.max_stock_level),
@@ -194,6 +213,9 @@ class MaterialService:
 
         if data.lead_time_days is not None:
             payload["lead_time_days"] = data.lead_time_days
+
+        if "bundle_type" in data.model_fields_set:
+            payload["bundle_type"] = data.bundle_type
 
         if entity.material_type == MaterialType.SERVICE:
             payload["stock_management_enabled"] = False

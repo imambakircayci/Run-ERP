@@ -7,8 +7,10 @@ import type {
   StockMovementResponse,
 } from '@/types';
 
-export async function listMovementTypes(): Promise<MovementTypeInfo[]> {
-  const { data } = await api.get<APIResponse<MovementTypeInfo[]>>('/api/v1/stock/movement-types');
+export async function listMovementTypes(
+  params: { manual_only?: boolean } = {},
+): Promise<MovementTypeInfo[]> {
+  const { data } = await api.get<APIResponse<MovementTypeInfo[]>>('/api/v1/stock/movement-types', { params });
   return data.data ?? [];
 }
 
@@ -50,4 +52,26 @@ export async function postMovement(
     payload,
   );
   return data.data!;
+}
+
+export async function resetBalance(
+  material_id: string,
+  note?: string | null,
+): Promise<StockMovementResponse | null> {
+  const { data } = await api.post<APIResponse<StockMovementResponse | null>>(
+    '/api/v1/stock/reset-balance',
+    { material_id, note: note ?? null },
+  );
+  return data.data ?? null;
+}
+
+export interface StockTransferPayload {
+  source_material_id: string;
+  target_material_id: string;
+  quantity: string;
+  note?: string | null;
+}
+
+export async function transferStock(payload: StockTransferPayload): Promise<void> {
+  await api.post('/api/v1/stock/transfer', payload);
 }

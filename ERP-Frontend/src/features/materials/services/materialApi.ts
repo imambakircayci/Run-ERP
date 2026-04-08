@@ -7,8 +7,13 @@ import type {
   NextMaterialNumberResponse,
 } from '@/types';
 
-export async function listMaterials(): Promise<MaterialResponse[]> {
-  const { data } = await api.get<APIResponse<MaterialResponse[]>>('/api/v1/materials');
+export async function listMaterials(params?: {
+  skip?: number;
+  limit?: number;
+  bundle_type?: string;
+  bundles_only?: boolean;
+}): Promise<MaterialResponse[]> {
+  const { data } = await api.get<APIResponse<MaterialResponse[]>>('/api/v1/materials', { params });
   return data.data ?? [];
 }
 

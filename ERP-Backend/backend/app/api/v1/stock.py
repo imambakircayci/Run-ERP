@@ -9,17 +9,22 @@ from app.core.exceptions import ERPException
 from app.core.permissions import STOCK_POST, STOCK_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
-from app.schemas.stock import StockMovementCreate, StockMovementResponse
+from app.schemas.stock import StockMovementCreate, StockMovementResponse, StockResetRequest, StockTransferRequest
 from app.services.stock_service import StockService
 
 router = APIRouter()
 
 
+def _user_display(u: User) -> str:
+    return f"{u.full_name} ({u.email})"
+
+
 @router.get("/movement-types", response_model=APIResponse)
 async def list_movement_types(
+    manual_only: bool = False,
     _user: User = Depends(require_permission(STOCK_VIEW)),
 ) -> APIResponse:
-    rows = StockService.list_movement_types()
+    rows = StockService.list_movement_types(manual_only=manual_only)
     return APIResponse(data=rows)
 
 
@@ -68,9 +73,7 @@ async def list_movements(
         date_from=date_from,
         date_to=date_to,
     )
-    return APIResponse(
-        data=[StockMovementResponse.model_validate(r).model_dump(mode="json") for r in rows],
-    )
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
 
 
 @router.post("/movements", response_model=APIResponse)
@@ -83,5 +86,53 @@ async def post_movement(
     row = await service.post_movement(body, user_id=current_user.id)
     return APIResponse(
         message="Stok hareketi kaydedildi.",
-        data=StockMovementResponse.model_validate(row).model_dump(mode="json"),
+        data=service.movement_to_response(row, created_by_display=_user_display(current_user)).model_dump(
+            mode="json",
+        ),
+    )
+
+
+@router.post("/reset-balance", response_model=APIResponse)
+async def reset_balance(
+    body: StockResetRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(require_permission(STOCK_POST)),
+) -> APIResponse:
+    service = StockService(session)
+    row = await service.reset_balance(body.material_id, body.note, user_id=current_user.id)
+    if row is None:
+        return APIResponse(message="Stok zaten sıfır, işlem yapılmadı.", data=None)
+    return APIResponse(
+        message="Stok sıfırlandı.",
+        data=service.movement_to_response(row, created_by_display=_user_display(current_user)).model_dump(
+            mode="json",
+        ),
+    )
+
+
+@router.post("/transfer", response_model=APIResponse)
+async def transfer_stock(
+    body: StockTransferRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(require_permission(STOCK_POST)),
+) -> APIResponse:
+    service = StockService(session)
+    src_mov, tgt_mov = await service.transfer_stock(
+        body.source_material_id,
+        body.target_material_id,
+        body.quantity,
+        body.note,
+        user_id=current_user.id,
+    )
+    disp = _user_display(current_user)
+    return APIResponse(
+        message="Stok transferi tamamlandı.",
+        data={
+            "source_movement": service.movement_to_response(src_mov, created_by_display=disp).model_dump(
+                mode="json",
+            ),
+            "target_movement": service.movement_to_response(tgt_mov, created_by_display=disp).model_dump(
+                mode="json",
+            ),
+        },
     )

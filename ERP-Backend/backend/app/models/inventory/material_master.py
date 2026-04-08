@@ -67,6 +67,8 @@ class MaterialMaster(TenantBase):
     sales_price: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False, default=0)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
     vat_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=20)
+    purchase_vat_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    sales_vat_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     special_consumption_tax_rate: Mapped[float] = mapped_column(
         Numeric(5, 2), nullable=False, default=0,
     )
@@ -85,6 +87,8 @@ class MaterialMaster(TenantBase):
     gtin: Mapped[str | None] = mapped_column(String(14), nullable=True)
     gl_account_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+    bundle_type: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 
     legacy_material_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     source_system: Mapped[str | None] = mapped_column(String(50), nullable=True)

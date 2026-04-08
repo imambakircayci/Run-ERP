@@ -28,11 +28,15 @@ async def get_next_material_number(
 async def list_materials(
     skip: int = 0,
     limit: int = 200,
+    bundle_type: str | None = None,
+    bundles_only: bool = False,
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(require_permission(MATERIAL_VIEW)),
 ) -> APIResponse:
     service = MaterialService(session)
-    rows = await service.list_materials(skip=skip, limit=limit)
+    rows = await service.list_materials(
+        skip=skip, limit=limit, bundle_type=bundle_type, bundles_only=bundles_only
+    )
     return APIResponse(
         data=[MaterialResponse.model_validate(r).model_dump(mode="json") for r in rows],
     )

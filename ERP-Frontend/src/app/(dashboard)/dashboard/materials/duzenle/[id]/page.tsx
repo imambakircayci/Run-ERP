@@ -19,7 +19,8 @@ function DuzenleMalzemeInner() {
     tabParam === 'general' ||
     tabParam === 'stock' ||
     tabParam === 'migration' ||
-    tabParam === 'suppliers'
+    tabParam === 'suppliers' ||
+    tabParam === 'movements'
       ? (tabParam as MaterialFormTabId)
       : undefined;
 

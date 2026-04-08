@@ -16,13 +16,20 @@ class MaterialRepository(BaseRepository[MaterialMaster]):
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_ordered(self, *, skip: int = 0, limit: int = 200) -> list[MaterialMaster]:
-        stmt = (
-            select(MaterialMaster)
-            .order_by(MaterialMaster.created_at.desc())
-            .offset(skip)
-            .limit(limit)
-        )
+    async def list_ordered(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 200,
+        bundle_type: str | None = None,
+        bundles_only: bool = False,
+    ) -> list[MaterialMaster]:
+        stmt = select(MaterialMaster)
+        if bundle_type is not None:
+            stmt = stmt.where(MaterialMaster.bundle_type == bundle_type)
+        elif bundles_only:
+            stmt = stmt.where(MaterialMaster.bundle_type.is_not(None))
+        stmt = stmt.order_by(MaterialMaster.created_at.desc()).offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 

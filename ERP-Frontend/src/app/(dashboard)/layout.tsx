@@ -190,19 +190,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [ready, token, user, pathAllowed, firstAllowedRoute, pathname, router]);
 
-  useEffect(() => {
-    setHubExpanded((prev) => {
-      const next = { ...prev };
-      if (pathname.startsWith('/dashboard/bom')) {
-        next['/dashboard/bom'] = true;
-      }
-      if (pathname.startsWith('/dashboard/stock')) {
-        next['/dashboard/stock'] = true;
-      }
-      return next;
-    });
-  }, [pathname]);
-
   function handleLogout() {
     setLogoutConfirmOpen(true);
   }

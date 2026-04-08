@@ -319,6 +319,11 @@ class BomService:
         finished = await self._material_repo.get_by_id(header.material_id)
         if not finished:
             raise ERPException(status_code=400, detail="Mamul malzeme bulunamadı.")
+        if getattr(finished, "bundle_type", None) == "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemeleri için Montaj/Üretim (produce) kullanılamaz; bileşenler satışta explode ile düşer.",
+            )
 
         finished_uom = finished.stock_unit_of_measure_id or finished.base_unit_of_measure_id
 
@@ -349,6 +354,81 @@ class BomService:
         if finished.stock_management_enabled:
             movements_spec.append(
                 ("131", header.material_id, output_quantity, finished_uom, header.id, "BOM_PRODUCTION"),
+            )
+
+        return await self._stock.apply_internal_movements(movements_spec, user_id=user_id)
+
+    async def explode_bundle_for_sale(
+        self,
+        bom_id: uuid.UUID,
+        quantity: Decimal,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> list:
+        """Dinamik paket satışında bileşenleri stoktan düşer.
+
+        Paketin kendi stoğu TUTULMAZ; dolayısıyla mamule 131 (üretimden giriş)
+        yapılmaz. Yalnızca bileşenler için 261 (malzeme çıkışı) hareketi oluşturulur.
+        """
+        header = await self._header_repo.get_by_id(bom_id)
+        if not header:
+            raise ERPException(status_code=404, detail="BOM bulunamadı.")
+        if header.status != "ACTIVE" or not header.is_active:
+            raise ERPException(status_code=400, detail="Yalnızca etkin (ACTIVE) BOM ile işlem yapılabilir.")
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
+
+        # Malzemenin dinamik paket olduğunu doğrula
+        finished = await self._material_repo.get_by_id(header.material_id)
+        if not finished:
+            raise ERPException(status_code=404, detail="Mamul malzeme bulunamadı.")
+        if getattr(finished, "bundle_type", None) != "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Bu endpoint yalnızca Dinamik Paket (DYNAMIC) malzemeler için kullanılabilir.",
+            )
+
+        lines = await self._line_repo.list_by_bom(header.id)
+        if not lines:
+            raise ERPException(status_code=400, detail="BOM satırı yok.")
+
+        if header.base_quantity == 0:
+            raise ERPException(status_code=400, detail="BOM baz miktarı sıfır olamaz.")
+        factor = quantity / header.base_quantity
+
+        acc: dict[uuid.UUID, Decimal] = defaultdict(lambda: Decimal("0"))
+        for line in lines:
+            comp_need = factor * line.quantity * (Decimal("1") + line.scrap_rate / Decimal("100"))
+            sub = await self._explode_leaf_needs(
+                line.component_material_id,
+                comp_need,
+                frozenset({header.material_id}),
+            )
+            for k, v in sub.items():
+                acc[k] += v
+
+        movements_spec: list[tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None]] = []
+
+        for leaf_id, need in acc.items():
+            if need <= 0:
+                continue
+            leaf_mat = await self._material_repo.get_by_id(leaf_id)
+            if not leaf_mat:
+                continue
+            if not leaf_mat.stock_management_enabled:
+                continue
+            leaf_uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
+            bal = await self._balance_repo.get_by_material(leaf_id)
+            on_hand = bal.on_hand_quantity if bal else Decimal("0")
+            reserved = bal.reserved_quantity if bal else Decimal("0")
+            available = on_hand - reserved
+            if available < need and not leaf_mat.allow_negative_stock:
+                raise ERPException(
+                    status_code=409,
+                    detail=f"Yetersiz stok: malzeme {leaf_mat.material_number} için gerekli {need}, kullanılabilir {available}.",
+                )
+            movements_spec.append(
+                ("261", leaf_id, need, leaf_uom, header.id, "BUNDLE_SALE"),
             )
 
         return await self._stock.apply_internal_movements(movements_spec, user_id=user_id)

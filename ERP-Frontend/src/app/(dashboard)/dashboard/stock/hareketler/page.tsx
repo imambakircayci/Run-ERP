@@ -150,23 +150,25 @@ export default function StockHareketlerPage() {
               <tr>
                 <th className="px-4 py-3 font-semibold">Tarih</th>
                 <th className="px-4 py-3 font-semibold">Tür</th>
+                <th className="px-4 py-3 font-semibold min-w-[200px]">Tür açıklaması</th>
                 <th className="px-4 py-3 font-semibold">Malzeme</th>
                 <th className="px-4 py-3 font-semibold">Miktar</th>
                 <th className="px-4 py-3 font-semibold">Birim</th>
                 <th className="px-4 py-3 font-semibold">Ref.</th>
+                <th className="px-4 py-3 font-semibold min-w-[180px]">İşlemi yapan</th>
                 <th className="px-4 py-3 font-semibold">Not</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                  <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
                     Yükleniyor…
                   </td>
                 </tr>
               ) : movements.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                  <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
                     Kayıt yok.
                   </td>
                 </tr>
@@ -180,6 +182,9 @@ export default function StockHareketlerPage() {
                         {new Date(row.movement_date).toLocaleString('tr-TR')}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">{row.movement_type}</td>
+                      <td className="px-4 py-3 text-sm text-text-body max-w-[280px]">
+                        {row.movement_type_label_tr ?? '—'}
+                      </td>
                       <td className="px-4 py-3">
                         {mat ? `${mat.material_number} — ${mat.name}` : row.material_id}
                       </td>
@@ -188,6 +193,9 @@ export default function StockHareketlerPage() {
                       <td className="px-4 py-3 text-xs text-text-muted">
                         {row.reference_type ?? '—'}
                         {row.reversed_movement_id ? ` / ters: ${row.reversed_movement_id.slice(0, 8)}…` : ''}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-text-body max-w-[220px] break-words">
+                        {row.created_by_display ?? '—'}
                       </td>
                       <td className="px-4 py-3 max-w-[200px] truncate text-text-muted">{row.note ?? '—'}</td>
                     </tr>

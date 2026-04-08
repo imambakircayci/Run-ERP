@@ -66,3 +66,14 @@ export async function produceBom(
   );
   return data.data ?? [];
 }
+
+export async function explodeBundle(
+  bomId: string,
+  payload: BomProduceRequestPayload,
+): Promise<StockMovementResponse[]> {
+  const { data } = await api.post<APIResponse<StockMovementResponse[]>>(
+    `/api/v1/bom/${bomId}/explode`,
+    payload,
+  );
+  return data.data ?? [];
+}
