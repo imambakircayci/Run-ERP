@@ -4,19 +4,20 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.schemas.permission_package import PackageQuoteRequest, PackageQuoteResponse
+
 
 class RegistrationCreate(BaseModel):
     company_name: str = Field(..., min_length=2, max_length=255)
     contact_name: str = Field(..., min_length=2, max_length=255)
     contact_email: EmailStr
     contact_phone: str | None = Field(None, max_length=20)
+    requested_user_count: int = Field(..., ge=1, le=500)
+    package_selection: PackageQuoteRequest
 
 
 class RegistrationStatusUpdate(BaseModel):
     status: Literal["approved", "rejected"]
-    seat_limit: int | None = Field(None, ge=1, le=10000)
-    admin_is_superuser: bool = True
-    admin_permissions: list[str] = Field(default_factory=list)
     admin_notes: str | None = None
 
 
@@ -26,9 +27,12 @@ class RegistrationResponse(BaseModel):
     contact_name: str
     contact_email: str
     contact_phone: str | None
+    requested_user_count: int
     status: str
     admin_notes: str | None
     tenant_id: uuid.UUID | None = None
+    selected_package_name: str | None = None
+    package_selection: PackageQuoteResponse | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -47,7 +51,6 @@ class TenantInfo(BaseModel):
     slug: str
     schema_name: str
     api_key: str
-    seat_limit: int
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -61,8 +64,11 @@ class RegistrationListItem(BaseModel):
     contact_name: str
     contact_email: str
     contact_phone: str | None
+    requested_user_count: int
     status: str
     tenant_id: uuid.UUID | None = None
+    selected_package_name: str | None = None
+    package_selection: PackageQuoteResponse | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

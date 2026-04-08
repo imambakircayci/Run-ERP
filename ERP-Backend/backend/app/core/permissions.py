@@ -245,6 +245,17 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         end=True,
     ),
     PermissionRouteItem(
+        id="dashboard-settings",
+        href="/dashboard/settings",
+        label="Ayarlar",
+        kind="screen",
+        required=(),
+        icon="settings",
+        order=100,
+        show_in_sidebar=True,
+        end=True,
+    ),
+    PermissionRouteItem(
         id="dashboard-cari-home",
         href="/dashboard/cari",
         label="Cari yönetimi",
@@ -482,11 +493,92 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="screen",
         required=(USERS_VIEW,),
         icon="users",
-        order=37,
+        order=39,
         show_in_sidebar=True,
         show_in_quick_actions=True,
         quick_action_title="Kullanıcıları yönet",
         quick_action_description="Erişimleri ve hesapları gözden geçirin.",
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-home",
+        href="/dashboard/license",
+        label="Lisans",
+        kind="screen",
+        required=(USERS_VIEW,),
+        icon="key-round",
+        order=40,
+        section_root="/dashboard/license",
+        show_in_sidebar=True,
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-management",
+        href="/dashboard/license/management",
+        label="Lisans yönetimi",
+        kind="tab",
+        required=(USERS_VIEW,),
+        icon="layout-dashboard",
+        order=41,
+        section_root="/dashboard/license",
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-history",
+        href="/dashboard/license/management/history",
+        label="Lisans geçmişi",
+        kind="tab",
+        required=(USERS_VIEW,),
+        icon="history",
+        order=42,
+        section_root="/dashboard/license",
+        parent_href="/dashboard/license/management",
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-payments",
+        href="/dashboard/license/management/payments",
+        label="Ödeme geçmişi",
+        kind="tab",
+        required=(USERS_VIEW,),
+        icon="clipboard-list",
+        order=43,
+        section_root="/dashboard/license",
+        parent_href="/dashboard/license/management",
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-users",
+        href="/dashboard/license/users",
+        label="Kullanıcı yönetimi",
+        kind="tab",
+        required=(USERS_VIEW,),
+        icon="users",
+        order=44,
+        section_root="/dashboard/license",
+        show_in_quick_actions=True,
+        quick_action_title="Kullanıcıları yönet",
+        quick_action_description="Paket kapsamında erişimleri atayın.",
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-users-create",
+        href="/dashboard/license/users/create",
+        label="Kullanıcı oluştur",
+        kind="tab",
+        required=(USERS_VIEW, USERS_CREATE),
+        icon="user-plus",
+        order=45,
+        section_root="/dashboard/license",
+        parent_href="/dashboard/license/users",
+    ),
+    PermissionRouteItem(
+        id="dashboard-license-users-permissions",
+        href="/dashboard/license/users/permissions",
+        label="Kullanıcılar ve yetkiler",
+        kind="tab",
+        required=(USERS_VIEW, USERS_UPDATE),
+        icon="settings-2",
+        order=46,
+        section_root="/dashboard/license",
+        parent_href="/dashboard/license/users",
     ),
 )
 
@@ -533,19 +625,9 @@ def normalize_permissions(values: Iterable[str] | None) -> list[str]:
 
     result: list[str] = []
     seen: set[str] = set()
-    explicit_material_view = False
 
     for raw in values:
         permission = raw.strip()
-        if permission == MATERIAL_VIEW:
-            explicit_material_view = True
         _append_permission_with_dependencies(permission, result, seen)
-
-    # Malzeme modülü ekranı verildiğinde BOM ve stok hub'ları aynı bölümde; yalnızca
-    # MATERIAL_VIEW atanmış kullanıcıların UI ve /me cevabında bom/stok rotalarına
-    # düşmesi için görüntüleme izinleri eklenir (BOM_CREATE vb. ayrı atanır).
-    if explicit_material_view:
-        _append_permission_with_dependencies(BOM_VIEW, result, seen)
-        _append_permission_with_dependencies(STOCK_VIEW, result, seen)
 
     return result

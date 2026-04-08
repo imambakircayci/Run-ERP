@@ -1,22 +1,63 @@
 'use client';
 
-import { Settings } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { RefreshCw, Settings } from 'lucide-react';
+import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { getMe } from '@/features/auth/services/userApi';
+import { useAuthStore } from '@/features/auth/store/authStore';
 
 export default function SettingsPage() {
+  const setUser = useAuthStore((s) => s.setUser);
+  const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
+  const [loading, setLoading] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [me] = await Promise.all([getMe(), loadCatalog(true)]);
+      setUser(me);
+    } finally {
+      setLoading(false);
+    }
+  }, [setUser, loadCatalog]);
+
   return (
     <div className="max-w-4xl space-y-6">
       <div className="page-banner rounded-[1.75rem] p-6 text-white">
-        <div className="relative z-10 space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3 py-1 text-xs font-medium text-white/78">
-            <Settings className="h-3.5 w-3.5" />
-            Ayarlar
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3 py-1 text-xs font-medium text-white/78">
+              <Settings className="h-3.5 w-3.5" />
+              Ayarlar
+            </div>
+            <h1 className="text-2xl font-semibold">Ayarlar</h1>
+            <p className="max-w-2xl text-sm font-medium text-white/88">
+              Genel şirket tercihleri için bu alan sonraki adımlarda doldurulacak. Yenile ile oturum ve menü izinleri
+              sunucudan tekrar alınır.
+            </p>
           </div>
-          <h1 className="text-2xl font-semibold">Ayarlar</h1>
+          <Button
+            type="button"
+            variant="secondary"
+            className="border-white/25 bg-white/15 text-white hover:bg-white/25"
+            onClick={() => void refresh()}
+            disabled={loading}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Yenile
+          </Button>
         </div>
       </div>
 
-      <Card className="rounded-[1.6rem] min-h-[320px]" />
+      <Card className="rounded-[1.6rem]">
+        <p className="text-sm text-text-body">
+          Kullanıcı ve lisans işlemleri{' '}
+          <span className="font-semibold text-text-heading">Lisans yönetimi</span> menüsünden yapılır. Genel şirket
+          tercihleri burada toplanacaktır.
+        </p>
+      </Card>
     </div>
   );
 }

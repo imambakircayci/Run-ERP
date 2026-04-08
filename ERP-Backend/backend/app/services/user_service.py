@@ -13,6 +13,7 @@ from app.repositories.tenant_repository import TenantRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import PasswordChange, UserCreate, UserUpdate
 from app.services.global_user_email_service import GlobalUserEmailService
+from app.services.tenant_license_service import TenantLicenseService
 
 
 class UserService:
@@ -35,15 +36,18 @@ class UserService:
         await GlobalUserEmailService(self._session).assert_email_unique_globally(
             email_norm,
         )
+        await self._ensure_company_license_allows_user_creation(
+            tenant_id=tenant_id,
+            schema_name=schema_name,
+        )
         await self._apply_tenant_search_path(schema_name)
-        await self._assert_active_seat_available(tenant_id=tenant_id, schema_name=schema_name)
 
-        effective_permissions = []
-        if not data.is_superuser:
-            effective_permissions = await self._cap_permissions_to_primary_access(
-                schema_name=schema_name,
-                permissions=normalize_permissions(data.permissions),
-            )
+        effective_permissions = await self._cap_permissions_to_allowed_access(
+            tenant_id=tenant_id,
+            schema_name=schema_name,
+            permissions=[] if data.is_superuser else normalize_permissions(data.permissions),
+            is_superuser=data.is_superuser,
+        )
 
         user = User(
             email=email_norm,
@@ -76,34 +80,70 @@ class UserService:
             return None
 
         update_data = data.model_dump(exclude_unset=True)
+        new_password = update_data.pop("new_password", None)
+
+        if user.is_primary_admin and (
+            new_password is not None
+            or (update_data.get("email") is not None)
+        ):
+            raise ForbiddenError(
+                "Şirket yöneticisi e-posta ve şifresini bu API ile değiştiremez; "
+                "hesap / güvenlik ekranını kullanın.",
+            )
+
+        password_applied = False
 
         if "email" in update_data:
             email_norm = normalize_email(str(update_data["email"]))
             update_data["email"] = email_norm
             if email_norm != user.email:
+                if not new_password:
+                    raise ForbiddenError(
+                        "E-posta değişikliği için yeni şifre zorunludur; "
+                        "eski e-posta ile giriş kapanır, kullanıcı yeni adres ve şifre kullanır.",
+                    )
+                if not validate_password_strength(new_password):
+                    raise ForbiddenError(
+                        "Yeni şifre en az 8 karakter olmalı; küçük harf, büyük harf, rakam ve "
+                        "özel karakter içermelidir.",
+                    )
                 await GlobalUserEmailService(self._session).assert_email_unique_globally(
                     email_norm,
                     allow_tenant_id=tenant_id,
                     allow_user_id=user_id,
                 )
                 await self._apply_tenant_search_path(schema_name)
+                update_data["hashed_password"] = hash_password(new_password)
+                update_data["email_verified"] = False
+                update_data["must_change_password"] = False
+                password_applied = True
+
+        if new_password is not None and not password_applied:
+            if not validate_password_strength(new_password):
+                raise ForbiddenError(
+                    "Yeni şifre en az 8 karakter olmalı; küçük harf, büyük harf, rakam ve "
+                    "özel karakter içermelidir.",
+                )
+            update_data["hashed_password"] = hash_password(new_password)
+            update_data["must_change_password"] = False
 
         if "permissions" in update_data:
-            update_data["permissions"] = await self._cap_permissions_to_primary_access(
+            update_data["permissions"] = await self._cap_permissions_to_allowed_access(
+                tenant_id=tenant_id,
                 schema_name=schema_name,
                 permissions=normalize_permissions(update_data["permissions"]),
+                is_superuser=bool(update_data.get("is_superuser", user.is_superuser)),
+            )
+
+        if update_data.get("is_active") is True and not user.is_active:
+            await self._ensure_activate_fits_seat_limit(
+                tenant_id=tenant_id,
+                schema_name=schema_name,
             )
 
         effective_superuser = update_data.get("is_superuser", user.is_superuser)
         if effective_superuser:
             update_data["permissions"] = []
-
-        next_is_active = update_data.get("is_active", user.is_active)
-        if not user.is_active and next_is_active:
-            await self._assert_active_seat_available(
-                tenant_id=tenant_id,
-                schema_name=schema_name,
-            )
 
         return await self._repo.update(user, update_data)
 
@@ -128,45 +168,89 @@ class UserService:
             "must_change_password": False,
         })
 
-    async def delete_user(self, user_id: uuid.UUID) -> bool:
+    async def delete_user(self, user_id: uuid.UUID, *, schema_name: str) -> bool:
+        await self._apply_tenant_search_path(schema_name)
         user = await self._repo.get_by_id(user_id)
         if not user:
             return False
+        if user.is_primary_admin:
+            raise ForbiddenError("Şirket yöneticisi silinemez.")
         await self._repo.delete(user)
         return True
 
-    async def _assert_active_seat_available(
-        self, *, tenant_id: uuid.UUID, schema_name: str,
-    ) -> None:
-        tenant = await self._tenant_repo.get_by_id(tenant_id)
-        if not tenant:
-            raise ERPException(status_code=404, detail="Tenant bulunamadı.")
-
+    async def _count_active_users(self, schema_name: str) -> int:
+        if not SCHEMA_NAME_PATTERN.match(schema_name):
+            raise TenantAccessDeniedError()
         result = await self._session.execute(
-            text(
-                f'SELECT COUNT(*) FROM "{schema_name}".users WHERE is_active = true'
-            ),
+            text(f'SELECT COUNT(*) AS c FROM "{schema_name}".users WHERE is_active = true'),
         )
-        active_user_count = int(result.scalar_one() or 0)
+        return int(result.mappings().one()["c"] or 0)
 
-        if active_user_count >= tenant.seat_limit:
-            raise ERPException(
-                status_code=400,
-                detail="Aktif kullanıcı hakkı dolu. Yeni kullanıcı eklemek veya aktife almak için hak artırılmalı ya da başka bir kullanıcı pasife alınmalıdır.",
-            )
-
-    async def _cap_permissions_to_primary_access(
-        self, *, schema_name: str, permissions: list[str],
+    async def _cap_permissions_to_allowed_access(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        schema_name: str,
+        permissions: list[str],
+        is_superuser: bool,
     ) -> list[str]:
-        result = await self._session.execute(
+        primary_row = await self._session.execute(
             text(
-                f'SELECT is_superuser, permissions FROM "{schema_name}".users '
-                'ORDER BY created_at ASC LIMIT 1'
+                f'SELECT id, is_superuser, permissions FROM "{schema_name}".users '
+                'WHERE is_primary_admin = true ORDER BY created_at ASC LIMIT 1'
             ),
         )
-        row = result.mappings().first()
-        if not row or row["is_superuser"]:
-            return permissions
+        primary = primary_row.mappings().first()
+        entitled_permissions = await TenantLicenseService(self._session).get_entitled_permissions_for_user(
+            tenant_id=tenant_id,
+            schema_name=schema_name,
+            user_id=primary["id"] if primary else uuid.UUID(int=0),
+        ) if primary else set()
+        requested_permissions = entitled_permissions if is_superuser else {
+            permission for permission in permissions if permission in entitled_permissions
+        }
+        if not primary or primary["is_superuser"]:
+            return list(requested_permissions)
 
-        allowed_set = set(normalize_permissions(list(row["permissions"] or [])))
-        return [permission for permission in permissions if permission in allowed_set]
+        # Şirket yöneticisinin paket kapsamı, kayıtlı permissions alanından değil
+        # aktif şirket lisansından hesaplanır. Aksi halde atanabilir paket izinleri
+        # burada yanlislikla bosaltilir.
+        allowed_set = set(normalize_permissions(list(entitled_permissions)))
+        return [permission for permission in requested_permissions if permission in allowed_set]
+
+    async def _ensure_company_license_allows_user_creation(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        schema_name: str,
+    ) -> None:
+        company_license = await TenantLicenseService(self._session).get_active_license(tenant_id)
+        if not company_license:
+            raise ForbiddenError("Lisans ödemesi tamamlanmadan kullanıcı oluşturulamaz.")
+        current_user_count = await self._get_tenant_user_count(schema_name)
+        if current_user_count >= int(company_license.seat_count or 0):
+            raise ForbiddenError("Satın alınan kullanıcı limitine ulaşıldı.")
+
+    async def _get_tenant_user_count(self, schema_name: str) -> int:
+        if not SCHEMA_NAME_PATTERN.match(schema_name):
+            raise TenantAccessDeniedError()
+        result = await self._session.execute(
+            text(f'SELECT COUNT(*) AS total_count FROM "{schema_name}".users'),
+        )
+        row = result.mappings().one()
+        return int(row["total_count"] or 0)
+
+    async def _ensure_activate_fits_seat_limit(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        schema_name: str,
+    ) -> None:
+        company_license = await TenantLicenseService(self._session).get_active_license(tenant_id)
+        if not company_license:
+            raise ForbiddenError("Lisans aktif olmadan kullanıcı aktifleştirilemez.")
+        active_now = await self._count_active_users(schema_name)
+        if active_now + 1 > int(company_license.seat_count or 0):
+            raise ForbiddenError(
+                "Aktif kullanıcı sayısı lisans kotasını aşamaz. Önce pasif kullanıcı azaltın veya lisansı yükseltin.",
+            )

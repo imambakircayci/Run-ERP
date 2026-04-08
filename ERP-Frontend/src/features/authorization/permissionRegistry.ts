@@ -2,6 +2,8 @@ import type { LucideIcon } from 'lucide-react';
 import {
   ClipboardList,
   ContactRound,
+  History,
+  KeyRound,
   LayoutDashboard,
   Layers,
   ListOrdered,
@@ -9,6 +11,7 @@ import {
   PackagePlus,
   Pencil,
   PanelsTopLeft,
+  Settings,
   Settings2,
   UserPlus,
   Users,
@@ -65,6 +68,8 @@ const EMPTY_ROUTES: PermissionRouteItem[] = [];
 
 const iconRegistry: Record<string, LucideIcon> = {
   'layout-dashboard': LayoutDashboard,
+  settings: Settings,
+  'key-round': KeyRound,
   'contact-round': ContactRound,
   'list-ordered': ListOrdered,
   'user-plus': UserPlus,
@@ -76,6 +81,7 @@ const iconRegistry: Record<string, LucideIcon> = {
   layers: Layers,
   warehouse: Warehouse,
   'clipboard-list': ClipboardList,
+  history: History,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {

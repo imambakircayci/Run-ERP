@@ -15,6 +15,8 @@ export interface UserUpdatePayload {
   is_active?: boolean;
   is_superuser?: boolean;
   permissions?: string[];
+  /** E-posta değişince zorunlu; sadece şifre sıfırlama için e-posta değişmeden de gönderilebilir. */
+  new_password?: string;
 }
 
 export async function getUsers(): Promise<UserResponse[]> {

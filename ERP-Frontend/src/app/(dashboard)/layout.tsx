@@ -9,7 +9,6 @@ import {
   LockKeyhole,
   LogOut,
   Menu,
-  Settings,
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -19,6 +18,7 @@ import {
   getRequiredPermissionsForPath,
   getSectionNavBranches,
   getSidebarRoutes,
+  normalizePermissionKeys,
 } from '@/features/authorization/permissionRegistry';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { usePermissions } from '@/features/authorization/usePermissions';
@@ -41,6 +41,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const { token, user, setUser, logout, hydrate } = useAuthStore();
+  /** Girişte token bayrağı true iken getMe gövdesinde alan yoksa bile şifre ekranına düşsün; katalog 403 göstermesin. */
+  const passwordGate = useAuthStore((s) => s.mustChangePassword || Boolean(s.user?.must_change_password));
   const {
     catalog,
     loading: catalogLoading,
@@ -61,12 +63,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const staticNavItems = useMemo(
     () => [
       {
-        href: '/dashboard/settings',
-        label: 'Ayarlar',
-        required: [] as string[],
-        icon: Settings,
-      },
-      {
         href: '/dashboard/security',
         label: 'Güvenlik',
         required: [] as string[],
@@ -83,16 +79,54 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => window.clearTimeout(timer);
   }, [hydrate]);
 
+  useEffect(() => {
+    if (!catalogLoading) return;
+    const timeoutId = window.setTimeout(() => {
+      const snap = useAuthorizationStore.getState();
+      if (snap.loading && !snap.loaded) {
+        useAuthorizationStore.setState({
+          loading: false,
+          error:
+            'Yetki kataloğu yanıt vermedi. API adresini (NEXT_PUBLIC_API_URL) kontrol edin; Docker kullanıyorsanız genelde http://localhost (Nginx :80) olmalıdır.',
+        });
+      }
+    }, 25000);
+    return () => window.clearTimeout(timeoutId);
+  }, [catalogLoading]);
+
   const refreshCurrentUser = useCallback(async () => {
     if (!token) return;
     try {
+      const previousPermissionSnapshot = JSON.stringify(
+        normalizePermissionKeys(user?.permissions),
+      );
+      const previousSuperuserFlag = Boolean(user?.is_superuser);
       const nextUser = await getMe();
       setUser(nextUser);
+      const nextPermissionSnapshot = JSON.stringify(
+        normalizePermissionKeys(nextUser.permissions),
+      );
+      if (
+        previousPermissionSnapshot !== nextPermissionSnapshot ||
+        previousSuperuserFlag !== Boolean(nextUser.is_superuser)
+      ) {
+        await loadCatalog(true).catch(() => undefined);
+      }
+      const nextMust =
+        typeof nextUser.must_change_password === 'boolean'
+          ? nextUser.must_change_password
+          : useAuthStore.getState().mustChangePassword;
+      if (!nextMust && nextUser.email_verified) {
+        const snap = useAuthorizationStore.getState();
+        if (!snap.loaded && !snap.loading && !snap.error) {
+          void snap.loadCatalog().catch(() => undefined);
+        }
+      }
     } catch {
       logout();
       router.replace('/login');
     }
-  }, [token, setUser, logout, router]);
+  }, [token, user, setUser, logout, router, loadCatalog]);
 
   useEffect(() => {
     if (!ready) return;
@@ -104,7 +138,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (!user) {
       void refreshCurrentUser();
     }
-    if (!user?.must_change_password && user?.email_verified && !catalogLoaded && !catalogLoading && !catalogError) {
+    if (!passwordGate && user?.email_verified && !catalogLoaded && !catalogLoading && !catalogError) {
       void loadCatalog().catch(() => undefined);
     }
   }, [
@@ -118,7 +152,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     catalogError,
     loadCatalog,
     clearCatalog,
+    passwordGate,
   ]);
+
+  /** Katalog 403 şifre mesajı: /users/me muaf, katalog değil; bayrak senkronu bozuksa yanlışlıkla buraya düşer — profili tazele. */
+  useEffect(() => {
+    if (!catalogError) return;
+    const lower = catalogError.toLowerCase();
+    if (!lower.includes('şifre')) return;
+    clearCatalog();
+    void refreshCurrentUser();
+  }, [catalogError, clearCatalog, refreshCurrentUser]);
 
   useEffect(() => {
     if (!ready || !token || !user) return;
@@ -159,17 +203,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     if (!ready || !token || !user) return;
-    if (user.must_change_password && pathname !== '/dashboard/change-password') {
+    if (passwordGate && pathname !== '/dashboard/change-password') {
       router.replace('/dashboard/change-password');
     }
-    if (!user.must_change_password && !user.email_verified && pathname !== '/dashboard/security') {
+    if (!passwordGate && !user.email_verified && pathname !== '/dashboard/security') {
       router.replace('/dashboard/security');
     }
-  }, [ready, token, user, pathname, router]);
+  }, [ready, token, user, pathname, router, passwordGate]);
 
-  const visibleNavItems = navItems.filter((item) => {
-    return hasAllPermissions(item.required);
-  });
+  const visibleNavItems = navItems.filter((item) => hasAllPermissions(item.required));
   const allNavItems = [...visibleNavItems, ...staticNavItems];
 
   const firstAllowedRoute = allNavItems[0]?.href ?? null;
@@ -183,12 +225,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     hasAllPermissions(requiredPermissions);
 
   useEffect(() => {
-    if (!ready || !token || !user || user.must_change_password || !user.email_verified) return;
+    if (!ready || !token || !user || passwordGate || !user.email_verified) return;
     if (pathAllowed) return;
     if (firstAllowedRoute && firstAllowedRoute !== pathname) {
       router.replace(firstAllowedRoute);
     }
-  }, [ready, token, user, pathAllowed, firstAllowedRoute, pathname, router]);
+  }, [ready, token, user, passwordGate, pathAllowed, firstAllowedRoute, pathname, router]);
 
   function handleLogout() {
     setLogoutConfirmOpen(true);
@@ -221,7 +263,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  if (user.must_change_password) {
+  if (passwordGate) {
     return (
       <>
         <div className="flex min-h-screen flex-col bg-background">
@@ -299,20 +341,29 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  if (!catalogLoaded || catalogLoading) {
+  /** Hata önce: başarısız yüklemede !catalogLoaded true kalır; aşağıdaki satır sonsuz "Yükleniyor" verirdi. */
+  if (catalogError && !passwordGate) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background">
-        <p className="text-sm text-text-muted">Yükleniyor...</p>
+      <div className="flex h-screen items-center justify-center bg-background p-6">
+        <div className="rounded-2xl border border-border bg-white px-6 py-5 text-center shadow-[var(--shadow-soft)] max-w-md">
+          <p className="text-lg font-semibold text-text-heading">Sayfa yüklenemedi</p>
+          <p className="mt-2 text-sm text-text-muted">{catalogError}</p>
+          <button
+            type="button"
+            className="mt-4 inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+            onClick={() => void loadCatalog(true)}
+          >
+            Tekrar dene
+          </button>
+        </div>
       </div>
     );
   }
 
-  if (catalogError) {
+  if (!catalogLoaded || catalogLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background p-6">
-        <div className="rounded-2xl border border-border bg-white px-6 py-5 text-center shadow-[var(--shadow-soft)]">
-          <p className="text-lg font-semibold text-text-heading">Sayfa yüklenemedi</p>
-        </div>
+      <div className="flex h-screen items-center justify-center bg-background">
+        <p className="text-sm text-text-muted">Yükleniyor...</p>
       </div>
     );
   }

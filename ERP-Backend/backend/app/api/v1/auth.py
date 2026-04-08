@@ -54,7 +54,7 @@ async def login(
         text(f'SET search_path TO "{tenant.schema_name}", public'),
     )
 
-    service = AuthService(session, tenant.id)
+    service = AuthService(session, tenant.id, tenant.schema_name)
     tokens = await service.login(body.email, body.password)
     return APIResponse(
         message="Giriş başarılı.",
@@ -79,7 +79,7 @@ async def refresh_token(
         text(f'SET search_path TO "{tenant.schema_name}", public'),
     )
 
-    service = AuthService(session, tenant.id)
+    service = AuthService(session, tenant.id, tenant.schema_name)
     tokens = await service.refresh(body.refresh_token)
     return APIResponse(
         message="Token yenilendi.",

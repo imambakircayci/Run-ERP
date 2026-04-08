@@ -14,11 +14,18 @@ function isValidPartnerCode(value: string): boolean {
   return /^[A-Z0-9]{10}$/.test(value) && /\d$/.test(value);
 }
 
-function createEmptyRow(groupCode = 'YIGI'): PartnerCodeSettingItem {
+function createEmptyRow(groupCode: string): PartnerCodeSettingItem {
   return {
     group_code: groupCode,
-    partner_code: `${groupCode}000001`,
+    partner_code: '',
   };
+}
+
+function firstUnusedGroup(existing: PartnerCodeSettingItem[]): string {
+  return (
+    PARTNER_CONTACT_GROUPS.find((code) => !existing.some((row) => row.group_code === code)) ??
+    PARTNER_CONTACT_GROUPS[0]
+  );
 }
 
 export default function AdminPartnerCodeSettingsPage() {
@@ -34,7 +41,7 @@ export default function AdminPartnerCodeSettingsPage() {
     return rows.reduce<Record<number, string>>((acc, row, index) => {
       const duplicates = rows.filter((item) => item.group_code === row.group_code).length;
       if (duplicates > 1) {
-        acc[index] = 'Aynı muhattap gruplaması birden fazla kez seçilemez.';
+        acc[index] = 'Aynı grup kodu birden fazla kez seçilemez.';
         return acc;
       }
       if (!isValidPartnerCode(row.partner_code)) {
@@ -51,7 +58,7 @@ export default function AdminPartnerCodeSettingsPage() {
     setSuccessMessage('');
     try {
       const data = await getPartnerCodeSettings(systemKey);
-      setRows(data.length > 0 ? data : [createEmptyRow()]);
+      setRows(data.length > 0 ? data : []);
     } catch (err) {
       setError(getAxiosErrorMessage(err, 'Partner kodu uyarlamaları yüklenemedi.'));
     } finally {
@@ -85,16 +92,11 @@ export default function AdminPartnerCodeSettingsPage() {
   }
 
   function addRow() {
-    const nextAvailableGroup =
-      PARTNER_CONTACT_GROUPS.find((groupCode) => !rows.some((row) => row.group_code === groupCode)) ?? 'YIGI';
-    setRows((prev) => [...prev, createEmptyRow(nextAvailableGroup)]);
+    setRows((prev) => [...prev, createEmptyRow(firstUnusedGroup(prev))]);
   }
 
   function removeRow(index: number) {
-    setRows((prev) => {
-      const next = prev.filter((_, currentIndex) => currentIndex !== index);
-      return next.length > 0 ? next : [createEmptyRow()];
-    });
+    setRows((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
   }
 
   return (
@@ -133,14 +135,17 @@ export default function AdminPartnerCodeSettingsPage() {
 
       <Card className="overflow-hidden rounded-[1.6rem] border-slate-200/90 p-0">
         <div className="border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-text-heading">Muhattap gruplaması ayarları</h2>
+          <h2 className="text-lg font-semibold text-text-heading">Grup bazlı partner kodları</h2>
+          <p className="mt-1 text-sm text-text-body">
+            Her satırda bir grup seçin ve o gruba ait 10 karakterlik başlangıç kodunu kendiniz girin.
+          </p>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-border bg-slate-50/80 text-text-muted">
               <tr>
-                <th className="px-6 py-3 font-semibold">Muhattap gruplaması</th>
+                <th className="px-6 py-3 font-semibold">Grup kodu</th>
                 <th className="px-4 py-3 font-semibold">Partner kodu</th>
                 <th className="w-[110px] px-4 py-3 text-right">
                   <button
@@ -162,6 +167,12 @@ export default function AdminPartnerCodeSettingsPage() {
                     Yükleniyor...
                   </td>
                 </tr>
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="px-6 py-12 text-center text-text-muted">
+                    Henüz kayıt yok. Sağ üstteki + ile satır ekleyerek grup ve partner kodunu tanımlayın.
+                  </td>
+                </tr>
               ) : (
                 rows.map((row, index) => (
                   <tr key={`${row.group_code}-${index}`} className="border-b border-border/80 align-top hover:bg-slate-50/40">
@@ -172,15 +183,7 @@ export default function AdminPartnerCodeSettingsPage() {
                           const nextGroupCode = event.target.value;
                           setRows((prev) =>
                             prev.map((item, currentIndex) =>
-                              currentIndex === index
-                                ? {
-                                    group_code: nextGroupCode,
-                                    partner_code:
-                                      item.partner_code === `${item.group_code}000001`
-                                        ? `${nextGroupCode}000001`
-                                        : item.partner_code,
-                                  }
-                                : item,
+                              currentIndex === index ? { ...item, group_code: nextGroupCode } : item,
                             ),
                           );
                         }}

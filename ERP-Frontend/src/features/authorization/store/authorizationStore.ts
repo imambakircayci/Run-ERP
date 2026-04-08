@@ -1,6 +1,8 @@
+import axios from 'axios';
 import { create } from 'zustand';
 import { getAuthorizationCatalog } from '@/features/authorization/services/authorizationApi';
 import type { AuthorizationCatalogResponse } from '@/types';
+import { getAxiosErrorMessage } from '@/utils/apiError';
 
 interface AuthorizationState {
   catalog: AuthorizationCatalogResponse | null;
@@ -44,13 +46,35 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
     if (!force && state.loaded) {
       return;
     }
-    if (!force && pendingLoad) {
-      return pendingLoad;
+    if (pendingLoad) {
+      if (!force) {
+        return pendingLoad;
+      }
+      await pendingLoad.catch(() => undefined);
+    }
+    if (!force && get().loaded) {
+      return;
     }
 
     set({ loading: true, error: null });
 
-    pendingLoad = getAuthorizationCatalog()
+    const fetchCatalog = async () => {
+      try {
+        return await getAuthorizationCatalog();
+      } catch (first: unknown) {
+        /** İlk girişte oturum/koşullar hazır olmadan gelen geçici 403 için tek tekrar. */
+        if (
+          axios.isAxiosError(first) &&
+          first.response?.status === 403
+        ) {
+          await new Promise((r) => setTimeout(r, 450));
+          return await getAuthorizationCatalog();
+        }
+        throw first;
+      }
+    };
+
+    pendingLoad = fetchCatalog()
       .then((catalog) => {
         set({
           catalog,
@@ -64,7 +88,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
           catalog: null,
           loading: false,
           loaded: false,
-          error: error instanceof Error ? error.message : 'Yetki kataloğu yüklenemedi.',
+          error: getAxiosErrorMessage(error, 'Yetki kataloğu yüklenemedi.'),
         });
         throw error;
       })

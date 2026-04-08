@@ -32,6 +32,7 @@ from app.core.security import decode_token
 from app.db.session import get_db_session
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.services.tenant_license_service import TenantLicenseService
 
 _settings = get_settings()
 _bearer_scheme = HTTPBearer()
@@ -135,17 +136,26 @@ async def require_superuser(
     return current_user
 
 
-def has_permission(user: User, permission: str) -> bool:
-    if user.is_superuser:
+def has_permission(user: User, permission: str, entitled_permissions: set[str] | None = None) -> bool:
+    if entitled_permissions is not None and permission not in entitled_permissions:
+        return False
+    if user.is_superuser or user.is_primary_admin:
         return True
     return permission in normalize_permissions(user.permissions)
 
 
 def require_permission(permission: str):
     async def dependency(
+        request: Request,
+        session: AsyncSession = Depends(get_tenant_session),
         current_user: User = Depends(get_current_user),
     ) -> User:
-        if not has_permission(current_user, permission):
+        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
+            tenant_id=uuid.UUID(request.state.tenant_id),
+            schema_name=request.state.schema_name,
+            user_id=current_user.id,
+        )
+        if not has_permission(current_user, permission, set(entitlements)):
             raise ForbiddenError("Bu işlem için yetkiniz yok.")
         return current_user
 

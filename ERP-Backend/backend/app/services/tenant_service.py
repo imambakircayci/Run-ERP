@@ -28,8 +28,43 @@ from app.schemas.tenant import (
     TenantPrimaryUserSummary,
     TenantResponse,
     TenantUsageStats,
+    TenantUserOverviewItem,
+    TenantUsersOverviewResponse,
 )
 from app.services.global_user_email_service import GlobalUserEmailService
+
+
+def _dedupe_preserve_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for v in values:
+        v = v.strip()
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+def _package_names_from_company_license(company) -> list[str]:
+    if not company:
+        return []
+    names: list[str] = []
+    for p in company.selected_packages or []:
+        if isinstance(p, dict):
+            n = (p.get("package_name") or "").strip()
+            if n:
+                names.append(n)
+    return _dedupe_preserve_order(names)
+
+
+def _groups_from_item_dicts(items: list | None) -> list[str]:
+    groups: list[str] = []
+    for it in items or []:
+        if isinstance(it, dict):
+            g = (it.get("group") or "").strip()
+            if g:
+                groups.append(g)
+    return _dedupe_preserve_order(groups)
 
 
 @dataclass(frozen=True)
@@ -71,7 +106,7 @@ class TenantService:
             slug=slug,
             schema_name=schema_name,
             api_key=secrets.token_urlsafe(32),
-            seat_limit=data.seat_limit,
+            seat_limit=0,
         )
         tenant = await self._repo.create(tenant)
 
@@ -82,6 +117,7 @@ class TenantService:
             full_name=data.admin_full_name,
             must_change_password=must_change_password,
             is_superuser=admin_is_superuser,
+            is_primary_admin=True,
             permissions=admin_permissions or [],
         )
 
@@ -106,10 +142,11 @@ class TenantService:
                     **base.model_dump(),
                     registration_contact_email=reg.contact_email if reg else None,
                     registration_contact_name=reg.contact_name if reg else None,
+                    registration_package_name=reg.selected_package_name if reg else None,
+                    requested_user_count=int(reg.requested_user_count) if reg else 0,
                     total_user_count=stats.total_user_count,
                     active_user_count=stats.active_user_count,
                     passive_user_count=stats.passive_user_count,
-                    remaining_seats=stats.remaining_seats,
                     primary_user=primary_user,
                 ),
             )
@@ -123,7 +160,6 @@ class TenantService:
         tenant_id: uuid.UUID,
         *,
         is_active: bool | None = None,
-        seat_limit: int | None = None,
         primary_user_is_superuser: bool | None = None,
         primary_user_permissions: list[str] | None = None,
     ) -> Tenant | None:
@@ -131,23 +167,7 @@ class TenantService:
         if not tenant:
             return None
 
-        counts = await self._get_user_counts(tenant.schema_name)
-        next_seat_limit = seat_limit if seat_limit is not None else tenant.seat_limit
-
-        if seat_limit is not None and seat_limit < counts.active:
-            raise ValueError(
-                "Kullanıcı hakkı aktif kullanıcı sayısından düşük olamaz.",
-            )
-
-        if is_active:
-            if counts.total > next_seat_limit:
-                raise ValueError(
-                    "Şirket aktifleştirilemedi. Toplam kullanıcı sayısı tanımlı kullanıcı hakkını aşıyor.",
-                )
-
         update_data: dict[str, object] = {}
-        if seat_limit is not None:
-            update_data["seat_limit"] = seat_limit
         if is_active is not None:
             update_data["is_active"] = is_active
 
@@ -182,12 +202,13 @@ class TenantService:
             id=tenant.id,
             name=tenant.name,
             slug=tenant.slug,
-            seat_limit=tenant.seat_limit,
+            license_package_name=tenant.license_package_name,
+            license_start_at=tenant.license_start_at,
+            license_end_at=tenant.license_end_at,
             is_active=tenant.is_active,
             total_user_count=stats.total_user_count,
             active_user_count=stats.active_user_count,
             passive_user_count=stats.passive_user_count,
-            remaining_seats=stats.remaining_seats,
         )
 
     async def get_tenant_usage_stats(self, tenant: Tenant) -> TenantUsageStats:
@@ -196,7 +217,6 @@ class TenantService:
             total_user_count=counts.total,
             active_user_count=counts.active,
             passive_user_count=counts.passive,
-            remaining_seats=max(tenant.seat_limit - counts.active, 0),
         )
 
     async def get_primary_user_summary(
@@ -248,6 +268,7 @@ class TenantService:
         full_name: str,
         must_change_password: bool = False,
         is_superuser: bool = True,
+        is_primary_admin: bool = False,
         permissions: list[str] | None = None,
     ) -> None:
         """Yeni tenant şemasında ilk admin kullanıcısını oluşturur."""
@@ -257,8 +278,8 @@ class TenantService:
         await self._session.execute(
             text(
                 f'INSERT INTO "{schema_name}".users '
-                "(id, email, hashed_password, full_name, is_active, is_superuser, permissions, must_change_password, email_verified) "
-                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, CAST(:permissions AS jsonb), :must_change_password, false)"
+                "(id, email, hashed_password, full_name, is_active, is_superuser, is_primary_admin, permissions, must_change_password, email_verified) "
+                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, :is_primary_admin, CAST(:permissions AS jsonb), :must_change_password, false)"
             ),
             {
                 "id": str(uuid.uuid4()),
@@ -266,6 +287,7 @@ class TenantService:
                 "hashed_password": hashed,
                 "full_name": full_name,
                 "is_superuser": is_superuser,
+                "is_primary_admin": is_primary_admin,
                 "permissions": json.dumps(normalized_permissions),
                 "must_change_password": must_change_password,
             },
@@ -398,3 +420,98 @@ class TenantService:
                     "permissions": json.dumps(capped_permissions),
                 },
             )
+
+    async def get_tenant_users_overview(
+        self,
+        tenant_id: uuid.UUID,
+    ) -> TenantUsersOverviewResponse | None:
+        """Admin panel: tenant kullanicilari ve yetki ozetleri."""
+        tenant = await self._repo.get_by_id(tenant_id)
+        if not tenant:
+            return None
+        if not SCHEMA_NAME_PATTERN.match(tenant.schema_name):
+            return None
+
+        from app.services.tenant_license_service import TenantLicenseService
+
+        tls = TenantLicenseService(self._session)
+        company = await tls.get_active_license(tenant_id)
+        company_pkg_names = _package_names_from_company_license(company)
+        company_groups = _groups_from_item_dicts(
+            list(company.selected_items) if company else None,
+        )
+
+        result = await self._session.execute(
+            text(
+                f'SELECT id, email, full_name, is_active, '
+                f'COALESCE(is_primary_admin, false) AS is_primary_admin, '
+                f'permissions '
+                f'FROM "{tenant.schema_name}".users ORDER BY created_at ASC'
+            ),
+        )
+        rows = result.mappings().all()
+
+        items: list[TenantUserOverviewItem] = []
+        active_n = 0
+        passive_n = 0
+        for row in rows:
+            uid = row["id"]
+            is_act = bool(row["is_active"])
+            if is_act:
+                active_n += 1
+            else:
+                passive_n += 1
+            is_primary = bool(row["is_primary_admin"])
+
+            if is_primary:
+                pkg_txt = ", ".join(company_pkg_names) if company_pkg_names else "Sirket sozlesmesi"
+                mod_txt = ", ".join(company_groups) if company_groups else "—"
+                lic_txt = (
+                    "Sirket lisansi aktif"
+                    if company
+                    else "Lisans baslatmayi bekliyor"
+                )
+            else:
+                assigned_permissions = list(row["permissions"] or [])
+                entitled_permissions = await tls.get_entitled_permissions_for_user(
+                    tenant_id=tenant_id,
+                    schema_name=tenant.schema_name,
+                    user_id=uid,
+                )
+                company_items = list(company.selected_items or []) if company else []
+                scoped_items = [
+                    item
+                    for item in company_items
+                    if str(item.get("permission_key") or "").strip() in entitled_permissions
+                ]
+                pkg_txt = ", ".join(_dedupe_preserve_order([
+                    str(item.get("package_name") or "").strip() for item in scoped_items
+                    if str(item.get("package_name") or "").strip()
+                ])) or "—"
+                mod_txt = ", ".join(_groups_from_item_dicts(scoped_items)) or "—"
+                if not company:
+                    lic_txt = "Sirket lisansi aktif degil"
+                elif assigned_permissions:
+                    lic_txt = "Yetki atanmis"
+                else:
+                    lic_txt = "Temel erisim"
+
+            items.append(
+                TenantUserOverviewItem(
+                    user_id=uid,
+                    email=str(row["email"] or ""),
+                    full_name=str(row["full_name"] or ""),
+                    is_active=is_act,
+                    is_primary_admin=is_primary,
+                    packages_text=pkg_txt,
+                    modules_text=mod_txt,
+                    license_status_text=lic_txt,
+                ),
+            )
+
+        return TenantUsersOverviewResponse(
+            total_users=len(items),
+            active_users=active_n,
+            passive_users=passive_n,
+            users=items,
+        )

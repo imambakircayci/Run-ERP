@@ -3,6 +3,7 @@
 #
 # Tarayıcıdan API adresi (build-time): http://localhost → Nginx :80
 #   cd ERP-Frontend
+#   docker compose pull
 #   docker compose up -d --build
 #
 # Ortam: .env içinde NEXT_PUBLIC_API_URL veya aşağıdaki varsayılan

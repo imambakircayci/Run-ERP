@@ -1,5 +1,7 @@
 FROM node:24-alpine AS base
 
+ENV NEXT_TELEMETRY_DISABLED=1
+
 # ── Dependencies ────────────────────────────────────
 FROM base AS deps
 RUN apk add --no-cache libc6-compat

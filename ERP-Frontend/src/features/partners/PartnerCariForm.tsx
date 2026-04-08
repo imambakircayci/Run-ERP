@@ -1007,7 +1007,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                 <div>
                   <Input
                     label="Partner kodu *"
-                    placeholder="YIGI000001"
+                    placeholder="2000000001"
                     value={form.code}
                     onChange={() => undefined}
                     error={errors.code}

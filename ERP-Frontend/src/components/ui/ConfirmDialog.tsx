@@ -10,6 +10,7 @@ interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
+  children?: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: ConfirmDialogTone;
@@ -22,6 +23,7 @@ export default function ConfirmDialog({
   open,
   title,
   description,
+  children,
   confirmLabel = 'Onayla',
   cancelLabel = 'Vazgeç',
   tone = 'primary',
@@ -46,6 +48,8 @@ export default function ConfirmDialog({
             </h2>
             <p className="mt-2 text-sm leading-6 text-text-body">{description}</p>
           </div>
+
+          {children}
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>

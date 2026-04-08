@@ -6,6 +6,7 @@ import {
   ArrowRight,
   BriefcaseBusiness,
   ContactRound,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -32,6 +33,7 @@ type DashboardData = {
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const catalogRoutes = useAuthorizationStore((state) => state.catalog?.routes);
+  const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
   const { hasAllPermissions } = usePermissions();
   const quickActionRoutes = useMemo(() => getQuickActionRoutes(catalogRoutes), [catalogRoutes]);
   const [loading, setLoading] = useState(true);
@@ -65,6 +67,13 @@ export default function DashboardPage() {
     setLoading(false);
   }, [canViewCari]);
 
+  const refreshDashboard = useCallback(async () => {
+    await Promise.all([
+      loadDashboard(),
+      loadCatalog(true).catch(() => undefined),
+    ]);
+  }, [loadDashboard, loadCatalog]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadDashboard();
@@ -74,14 +83,10 @@ export default function DashboardPage() {
   }, [loadDashboard]);
 
   const tenantSummary = dashboardData.tenantSummary;
-  const seatUsageRate = tenantSummary && tenantSummary.seat_limit > 0
-    ? Math.min(Math.round((tenantSummary.active_user_count / tenantSummary.seat_limit) * 100), 100)
-    : 0;
-
   const statCards = [
     {
-      label: 'Toplam kullanıcı hakkı',
-      value: tenantSummary?.seat_limit ?? null,
+      label: 'Aktif sözleşme',
+      value: tenantSummary?.license_package_name ?? null,
       icon: ShieldCheck,
       color: 'bg-primary-soft text-primary',
     },
@@ -109,10 +114,8 @@ export default function DashboardPage() {
     const items: string[] = [];
 
     if (tenantSummary) {
-      if (tenantSummary.remaining_seats === 0) {
-        items.push('Aktif kullanıcı hakkı dolu. Yeni kullanıcı açmadan önce pasif hesapları gözden geçirin.');
-      } else if (tenantSummary.remaining_seats <= 2) {
-        items.push(`Kalan kullanıcı hakkı ${tenantSummary.remaining_seats}. Ekip büyümesi için limit planlaması yapın.`);
+      if (tenantSummary.license_end_at) {
+        items.push(`Lisans sözleşmesi ${new Date(tenantSummary.license_end_at).toLocaleDateString('tr-TR')} tarihine kadar aktif.`);
       }
       if (tenantSummary.passive_user_count > 0) {
         items.push(`${tenantSummary.passive_user_count} pasif kullanıcı hesabı bulunuyor. Gerekli olanları tekrar aktifleştirebilirsiniz.`);
@@ -146,7 +149,7 @@ export default function DashboardPage() {
             </span>
             <div>
               <h1 className="text-3xl font-semibold tracking-tight">
-                Hos geldiniz{user ? `, ${user.full_name}` : ''}
+                Hoş geldiniz{user ? `, ${user.full_name}` : ''}
               </h1>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-white/82 sm:text-base">
                 Günlük durumu ve öne çıkan bilgileri tek bakışta izleyin.
@@ -154,46 +157,30 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="rounded-[1.7rem] border border-white/14 bg-white/10 p-5 backdrop-blur">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs uppercase tracking-[0.2em] text-white/58">Kullanici kapasitesi</p>
-                <p className="mt-2 text-3xl font-semibold text-white">
-                  {loading ? '…' : tenantSummary ? `%${seatUsageRate}` : '—'}
+          <div className="flex flex-col justify-between gap-4 rounded-[1.7rem] border border-white/14 bg-white/10 p-5 backdrop-blur">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-white/58">Lisans</p>
+              <p className="mt-2 line-clamp-2 text-lg font-semibold leading-snug text-white">
+                {loading ? '…' : tenantSummary?.license_package_name ?? '—'}
+              </p>
+              {tenantSummary?.license_end_at && (
+                <p className="mt-2 text-sm text-white/75">
+                  Bitiş: {new Date(tenantSummary.license_end_at).toLocaleDateString('tr-TR')}
                 </p>
-              </div>
-              <Button type="button" variant="secondary" onClick={() => void loadDashboard()} disabled={loading}>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="secondary" onClick={() => void refreshDashboard()} disabled={loading}>
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 Yenile
               </Button>
-            </div>
-
-            <div className="mt-5 h-3 rounded-full bg-white/15">
-              <div
-                className="h-3 rounded-full bg-white transition-all"
-                style={{ width: `${seatUsageRate}%` }}
-              />
-            </div>
-
-            <div className="mt-5 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-white/10 bg-white/10 px-4 py-3">
-                <p className="text-xs text-white/65">Aktif</p>
-                <p className="mt-1 text-xl font-semibold text-white">
-                  {loading ? '…' : tenantSummary?.active_user_count ?? '—'}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/10 px-4 py-3">
-                <p className="text-xs text-white/65">Pasif</p>
-                <p className="mt-1 text-xl font-semibold text-white">
-                  {loading ? '…' : tenantSummary?.passive_user_count ?? '—'}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/10 px-4 py-3">
-                <p className="text-xs text-white/65">Kalan hak</p>
-                <p className="mt-1 text-xl font-semibold text-white">
-                  {loading ? '…' : tenantSummary?.remaining_seats ?? '—'}
-                </p>
-              </div>
+              <Link
+                href="/dashboard/license/management"
+                className="inline-flex h-10 flex-1 items-center justify-center rounded-xl border border-white/25 bg-white/90 px-4 text-sm font-semibold text-primary shadow-sm transition hover:bg-white min-[380px]:flex-none"
+              >
+                <KeyRound className="mr-2 h-4 w-4" />
+                Lisans yönetimi
+              </Link>
             </div>
           </div>
         </div>
@@ -217,13 +204,13 @@ export default function DashboardPage() {
         <Card className="rounded-[1.6rem]">
           <div className="mb-5 flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-text-heading">Yonetim notlari</h2>
+              <h2 className="text-lg font-semibold text-text-heading">Yönetim notları</h2>
               <p className="mt-1 text-sm text-text-body">
-                Mevcut kullanici kapasitesi ve cari durumuna gore olusturulan operasyon onerileri.
+                Mevcut kullanıcı kapasitesi ve cari durumuna göre oluşturulan operasyon önerileri.
               </p>
             </div>
             <span className="rounded-2xl bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
-              Canli veri
+              Canlı veri
             </span>
           </div>
 
@@ -243,18 +230,18 @@ export default function DashboardPage() {
           <div className="mb-5">
             <h2 className="text-lg font-semibold text-text-heading">Operasyon dengesi</h2>
             <p className="mt-1 text-sm text-text-body">
-              Kullanici ve cari dagilimini tek alanda izleyin.
+              Kullanıcı ve cari dağılımını tek alanda izleyin.
             </p>
           </div>
 
           <div className="space-y-4">
             <div className="rounded-[1.35rem] border border-border bg-slate-50/70 p-4">
               <div className="mb-2 flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-text-heading">Kullanici kullanim orani</p>
-                <p className="text-sm font-semibold text-primary">{loading ? '…' : `%${seatUsageRate}`}</p>
+                <p className="text-sm font-semibold text-text-heading">Kullanıcı dağılımı</p>
+                <p className="text-sm font-semibold text-primary">{loading ? '…' : `${tenantSummary?.active_user_count ?? 0} aktif`}</p>
               </div>
               <div className="h-2.5 rounded-full bg-slate-200">
-                <div className="h-2.5 rounded-full bg-primary transition-all" style={{ width: `${seatUsageRate}%` }} />
+                <div className="h-2.5 rounded-full bg-primary transition-all" style={{ width: `${Math.min(((tenantSummary?.active_user_count ?? 0) / Math.max((tenantSummary?.total_user_count ?? 1), 1)) * 100, 100)}%` }} />
               </div>
             </div>
 
@@ -284,9 +271,9 @@ export default function DashboardPage() {
 
       <Card className="rounded-[1.6rem]">
         <div className="mb-5">
-          <h2 className="text-lg font-semibold text-text-heading">Hizli islemler</h2>
+          <h2 className="text-lg font-semibold text-text-heading">Hızlı işlemler</h2>
           <p className="mt-1 text-sm text-text-body">
-            Siklikla kullanilan yonetim adimlarina dogrudan gecin.
+            Sık kullanılan yönetim adımlarına doğrudan geçin.
           </p>
         </div>
 
@@ -309,7 +296,7 @@ export default function DashboardPage() {
             ))
           ) : (
             <div className="rounded-[1.3rem] border border-dashed border-border bg-slate-50 px-4 py-4 text-sm text-text-body">
-              Bu hesap icin gosterilecek hizli islem bulunmuyor.
+              Bu hesap için gösterilecek hızlı işlem bulunmuyor.
             </div>
           )}
         </div>

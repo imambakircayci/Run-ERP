@@ -8,6 +8,7 @@ name: erp-frontend-dev
 services:
   frontend:
     image: node:24-alpine
+    pull_policy: always
     working_dir: /app
     command: sh -c "npm ci && npm run dev"
     environment:

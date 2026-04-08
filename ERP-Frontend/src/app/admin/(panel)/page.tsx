@@ -1,39 +1,34 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Check,
+  Building2,
   CheckCircle,
-  XCircle,
+  ChevronDown,
+  ChevronUp,
   Clock,
-  RefreshCw,
   Copy,
   KeyRound,
+  Layers3,
+  Package2,
+  RefreshCw,
   Sparkles,
+  XCircle,
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import {
-  getRegistrations,
-  getSystemAuthorizationCatalog,
-  updateRegistrationStatus,
-} from '@/features/admin/services/adminApi';
-import {
-  getAssignablePermissionGroups,
-  normalizePermissionKeys,
-} from '@/features/authorization/permissionRegistry';
-import type { AuthorizationCatalogResponse, RegistrationApprovalResult } from '@/types';
+import { getRegistrations, updateRegistrationStatus } from '@/features/admin/services/adminApi';
+import type { RegistrationApprovalResult, RegistrationQuoteSummary, RegistrationResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
-interface Registration {
-  id: string;
-  company_name: string;
-  contact_name: string;
-  contact_email: string;
-  contact_phone: string | null;
-  status: string;
-  created_at: string;
+/** Paket teklifindeki total_amount tek kullanıcı için modül toplamıdır (birim); sözleşme tutarı = birim × talep edilen kullanıcı (backend start_license ile aynı). */
+function registrationPricing(quote: RegistrationQuoteSummary | null | undefined, requestedUserCount: number) {
+  if (!quote) return null;
+  const perSeat = Math.round((Number(quote.total_amount) || 0) * 100) / 100;
+  const users = Math.max(0, requestedUserCount);
+  const contractTotal = users > 0 ? Math.round(perSeat * users * 100) / 100 : 0;
+  return { perSeat, contractTotal, currency: quote.currency, users };
 }
 
 const statusConfig: Record<string, { label: string; color: string; icon: typeof Clock }> = {
@@ -46,64 +41,38 @@ type RegistrationTab = 'pending' | 'approved' | 'rejected';
 
 export default function AdminRegistrationsPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
-  const [registrations, setRegistrations] = useState<Registration[]>([]);
-  const [seatLimits, setSeatLimits] = useState<Record<string, number>>({});
-  const [approvalPermissions, setApprovalPermissions] = useState<Record<string, string[]>>({});
-  const [approvalIsSuperuser, setApprovalIsSuperuser] = useState<Record<string, boolean>>({});
-  const [selectedPermissionGroup, setSelectedPermissionGroup] = useState<Record<string, string | null>>({});
-  const [authorizationCatalog, setAuthorizationCatalog] = useState<AuthorizationCatalogResponse | null>(null);
+  const [registrations, setRegistrations] = useState<RegistrationResponse[]>([]);
   const [activeTab, setActiveTab] = useState<RegistrationTab>('pending');
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [loading, setLoading] = useState(true);
+  const [listRefreshing, setListRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [approvalResult, setApprovalResult] = useState<RegistrationApprovalResult | null>(null);
   const [passwordCopied, setPasswordCopied] = useState(false);
   const [listError, setListError] = useState('');
   const [actionError, setActionError] = useState('');
-  const permissionGroups = useMemo(
-    () => getAssignablePermissionGroups(authorizationCatalog?.permissions),
-    [authorizationCatalog?.permissions],
-  );
+  const [expandedRegistrationId, setExpandedRegistrationId] = useState<string | null>(null);
+  /** Başvuru kartında "İçerik özeti" permission listesi açık/kapalı */
+  const [contentSummaryOpenByReg, setContentSummaryOpenByReg] = useState<Record<string, boolean>>({});
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts?: { background?: boolean }) => {
     if (!systemKey) return;
-    setLoading(true);
+    const background = opts?.background === true;
+    if (background) setListRefreshing(true);
+    else setLoading(true);
     setListError('');
     try {
-      const [data, catalog] = await Promise.all([
-        getRegistrations(systemKey),
-        getSystemAuthorizationCatalog(systemKey),
-      ]);
-      setRegistrations(data);
-      setAuthorizationCatalog(catalog);
-      setApprovalIsSuperuser((prev) => {
-        const next = { ...prev };
-        for (const item of data) {
-          if (!(item.id in next)) {
-            next[item.id] = true;
-          }
-        }
-        return next;
-      });
-      setSelectedPermissionGroup((prev) => {
-        const next = { ...prev };
-        const firstGroup = getAssignablePermissionGroups(catalog.permissions)[0]?.group ?? null;
-        for (const item of data) {
-          if (!(item.id in next)) {
-            next[item.id] = firstGroup;
-          }
-        }
-        return next;
-      });
+      setRegistrations(await getRegistrations(systemKey));
     } catch (err) {
       setListError(getAxiosErrorMessage(err, 'Başvurular yüklenemedi.'));
     } finally {
-      setLoading(false);
+      if (background) setListRefreshing(false);
+      else setLoading(false);
     }
   }, [systemKey]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
   async function handleAction(id: string, status: 'approved' | 'rejected') {
@@ -113,23 +82,11 @@ export default function AdminRegistrationsPage() {
     setPasswordCopied(false);
     setActionError('');
     try {
-      const seatLimit = Math.max(1, seatLimits[id] ?? 5);
-      const isSuperuser = approvalIsSuperuser[id] ?? true;
-      const permissions = isSuperuser
-        ? []
-        : normalizePermissionKeys(approvalPermissions[id] ?? [], authorizationCatalog?.permissions);
-      const result = await updateRegistrationStatus(
-        systemKey,
-        id,
-        status,
-        status === 'approved' ? seatLimit : undefined,
-        status === 'approved' ? isSuperuser : undefined,
-        status === 'approved' ? permissions : undefined,
-      );
+      const result = await updateRegistrationStatus(systemKey, id, status);
       if (status === 'approved' && result.generated_password) {
         setApprovalResult(result);
       }
-      await fetchData();
+      await fetchData({ background: true });
     } catch (err) {
       setActionError(getAxiosErrorMessage(err, 'İşlem tamamlanamadı.'));
     } finally {
@@ -142,25 +99,6 @@ export default function AdminRegistrationsPage() {
     void navigator.clipboard.writeText(approvalResult.generated_password);
     setPasswordCopied(true);
     setTimeout(() => setPasswordCopied(false), 2000);
-  }
-
-  function toggleApprovalPermission(registrationId: string, permissionKey: string) {
-    setApprovalPermissions((prev) => {
-      const currentPermissions = prev[registrationId] ?? [];
-      const nextPermissions = currentPermissions.includes(permissionKey)
-        ? currentPermissions.filter((item) => item !== permissionKey)
-        : [...currentPermissions, permissionKey];
-
-      return {
-        ...prev,
-        [registrationId]: normalizePermissionKeys(nextPermissions, authorizationCatalog?.permissions),
-      };
-    });
-  }
-
-  function getActivePermissionGroup(registrationId: string) {
-    const currentGroup = selectedPermissionGroup[registrationId];
-    return permissionGroups.find((item) => item.group === currentGroup) ?? permissionGroups[0] ?? null;
   }
 
   const yearOptions = useMemo(() => {
@@ -190,6 +128,14 @@ export default function AdminRegistrationsPage() {
     { id: 'rejected', label: 'Reddedilenler', count: rejected.length },
   ];
 
+  const approvalResultPricing = useMemo(() => {
+    if (!approvalResult?.registration.package_selection) return null;
+    return registrationPricing(
+      approvalResult.registration.package_selection,
+      approvalResult.registration.requested_user_count,
+    );
+  }, [approvalResult]);
+
   const activeList =
     activeTab === 'pending' ? pending : activeTab === 'approved' ? approved : rejected;
 
@@ -208,253 +154,249 @@ export default function AdminRegistrationsPage() {
     );
   }
 
-  function renderRegistrationList() {
-    if (activeList.length === 0) {
-      return renderEmptyState();
-    }
+  function toggleExpanded(registrationId: string) {
+    setExpandedRegistrationId((current) => (current === registrationId ? null : registrationId));
+  }
 
-    if (activeTab === 'pending') {
+  function toggleContentSummary(registrationId: string) {
+    setContentSummaryOpenByReg((prev) => ({
+      ...prev,
+      [registrationId]: !prev[registrationId],
+    }));
+  }
+
+  function renderSelectionOverview(reg: RegistrationResponse) {
+    const quote = reg.package_selection;
+    if (!quote) {
       return (
-        <div className="space-y-3">
-          {pending.map((reg) => {
-            const isSuperuser = approvalIsSuperuser[reg.id] ?? true;
-            const activePermissionGroup = getActivePermissionGroup(reg.id);
-
-            return (
-              <Card
-                key={reg.id}
-                className="metric-card flex flex-col gap-5 rounded-[1.6rem]"
-              >
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-text-heading">{reg.company_name}</p>
-                    <p className="text-sm text-text-body">
-                      {reg.contact_name} &middot; {reg.contact_email}
-                      {reg.contact_phone && ` · ${reg.contact_phone}`}
-                    </p>
-                    <p className="mt-1 text-xs text-text-muted">
-                      {new Date(reg.created_at).toLocaleDateString('tr-TR', {
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => handleAction(reg.id, 'approved')}
-                      loading={actionLoading === reg.id}
-                      disabled={!!actionLoading}
-                    >
-                      <CheckCircle className="h-3.5 w-3.5" />
-                      Onayla
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleAction(reg.id, 'rejected')}
-                      disabled={!!actionLoading}
-                      className="text-error hover:bg-error/8 hover:text-error"
-                    >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Reddet
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-                  <div className="space-y-4 rounded-[1.3rem] border border-border bg-slate-50/70 p-4">
-                    <div>
-                      <label className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                        Kullanıcı hakkı
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={seatLimits[reg.id] ?? 5}
-                        onChange={(e) =>
-                          setSeatLimits((prev) => ({
-                            ...prev,
-                            [reg.id]: Math.max(1, Number(e.target.value || 1)),
-                          }))
-                        }
-                        className="mt-2 w-full rounded-lg border border-border bg-white px-3 py-2 text-sm text-text-heading"
-                      />
-                    </div>
-
-                    <label className="flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text-body">
-                      <input
-                        type="checkbox"
-                        checked={isSuperuser}
-                        onChange={(e) =>
-                          setApprovalIsSuperuser((prev) => ({
-                            ...prev,
-                            [reg.id]: e.target.checked,
-                          }))
-                        }
-                      />
-                      İlk kullanıcı yönetici olsun
-                    </label>
-
-                    <div className="rounded-xl border border-primary/10 bg-primary-soft/35 px-4 py-3 text-xs leading-5 text-text-body">
-                      Buradaki izin isimleri müşteri tarafındaki kullanıcı düzenleme ekranıyla aynıdır.
-                    </div>
-                  </div>
-
-                  <div className="rounded-[1.3rem] border border-border bg-white/70 p-4">
-                    <div className="mb-3">
-                      <p className="font-semibold text-text-heading">Sekme ve işlem izinleri</p>
-                      <p className="mt-1 text-sm text-text-body">
-                        İlk oluşturulacak müşteri hesabının göreceği ekran ve işlemleri buradan belirleyin.
-                      </p>
-                    </div>
-
-                    {isSuperuser ? (
-                      <div className="rounded-xl border border-primary/15 bg-primary-soft/40 px-4 py-3 text-sm text-primary">
-                        Yönetici seçiliyse müşteri hesabı tüm ekran ve işlemlere otomatik erişir.
-                      </div>
-                    ) : permissionGroups.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-body">
-                        Yetki kataloğu yükleniyor.
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap gap-2">
-                          {permissionGroups.map((group) => (
-                            <button
-                              key={`${reg.id}-${group.group}`}
-                              type="button"
-                              onClick={() =>
-                                setSelectedPermissionGroup((prev) => ({
-                                  ...prev,
-                                  [reg.id]: group.group,
-                                }))
-                              }
-                              className={
-                                activePermissionGroup?.group === group.group
-                                  ? 'rounded-xl border border-primary/20 bg-primary-soft px-3 py-2 text-sm font-semibold text-primary'
-                                  : 'rounded-xl border border-border bg-white px-3 py-2 text-sm font-medium text-text-body'
-                              }
-                            >
-                              {group.group}
-                            </button>
-                          ))}
-                        </div>
-
-                        {activePermissionGroup && (
-                          <div className="space-y-4">
-                            {[{
-                              title: 'Ekranlar',
-                              items: activePermissionGroup.screens,
-                            }, {
-                              title: 'Sekmeler',
-                              items: activePermissionGroup.tabs,
-                            }, {
-                              title: 'İşlemler',
-                              items: activePermissionGroup.actions,
-                            }]
-                              .filter((section) => section.items.length > 0)
-                              .map((section) => (
-                                <div key={`${reg.id}-${section.title}`} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                                  <p className="mb-3 text-sm font-semibold text-text-heading">{section.title}</p>
-                                  <div className="space-y-3">
-                                    {section.items.map((permission) => (
-                                      <label key={`${reg.id}-${permission.key}`} className="flex items-start gap-3 text-sm text-text-body">
-                                        <input
-                                          type="checkbox"
-                                          checked={(approvalPermissions[reg.id] ?? []).includes(permission.key)}
-                                          onChange={() => toggleApprovalPermission(reg.id, permission.key)}
-                                          className="mt-1"
-                                        />
-                                        <span>
-                                          <span className="block font-medium text-text-heading">{permission.label}</span>
-                                          <span className="block text-xs text-text-muted">{permission.description}</span>
-                                        </span>
-                                      </label>
-                                    ))}
-                                  </div>
-                                </div>
-                              ))}
-
-                            {activePermissionGroup.screens.length === 0 &&
-                              activePermissionGroup.tabs.length === 0 &&
-                              activePermissionGroup.actions.length === 0 && (
-                                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-body">
-                                  Bu modül için gösterilecek izin bulunamadı.
-                                </div>
-                              )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {!isSuperuser && (approvalPermissions[reg.id] ?? []).length > 0 && (
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {(approvalPermissions[reg.id] ?? []).slice(0, 6).map((permissionKey) => (
-                          <span
-                            key={`${reg.id}-${permissionKey}-chip`}
-                            className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary"
-                          >
-                            <Check className="h-3 w-3" />
-                            {authorizationCatalog?.permissions.find((item) => item.key === permissionKey)?.label ?? permissionKey}
-                          </span>
-                        ))}
-                        {(approvalPermissions[reg.id] ?? []).length > 6 && (
-                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-                            +{(approvalPermissions[reg.id] ?? []).length - 6} izin
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
+        <div className="rounded-[1.3rem] border border-dashed border-slate-200 bg-slate-50/80 px-4 py-5 text-sm text-text-muted">
+          Paket seçimi bulunamadı.
         </div>
       );
     }
 
     return (
-      <div className="space-y-3">
-        {activeList.map((reg) => {
-          const cfg = statusConfig[reg.status] ?? statusConfig.pending;
-          const StatusIcon = cfg.icon;
+      <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
+        <div className="rounded-[1.35rem] border border-slate-200 bg-white/95 p-5 shadow-[0_18px_40px_rgba(8,31,72,0.06)]">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-soft text-primary">
+              <Package2 className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text-heading">Seçilen paketler</p>
+              <p className="text-xs text-text-muted">
+                  {quote.selected_packages.length} paket · {quote.duration_months} ay · {reg.requested_user_count} kullanıcı
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {quote.selected_packages.map((item) => (
+              <div key={`${reg.id}-${item.package_id}`} className="rounded-[1.15rem] border border-slate-200 bg-slate-50/80 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-text-heading">{item.package_name}</p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      {(item.selected_groups?.length ?? 0)} modül seçildi
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
+                    {item.duration_months} ay
+                  </span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {(item.selected_groups ?? []).map((group) => (
+                    <span
+                      key={`${reg.id}-${item.package_id}-${group}`}
+                      className="rounded-full border border-primary/10 bg-white px-3 py-1 text-xs font-medium text-text-heading"
+                    >
+                      {group}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
 
-          return (
-            <Card
-              key={reg.id}
-              className="flex flex-col gap-4 rounded-[1.6rem] sm:flex-row sm:items-center"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold text-text-heading">{reg.company_name}</p>
-                <p className="text-sm text-text-body">
-                  {reg.contact_name} &middot; {reg.contact_email}
-                  {reg.contact_phone && ` · ${reg.contact_phone}`}
-                </p>
-                <p className="mt-1 text-xs text-text-muted">
-                  {new Date(reg.created_at).toLocaleDateString('tr-TR', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+        <div className="rounded-[1.35rem] border border-primary/10 bg-[linear-gradient(180deg,rgba(239,246,255,0.9),rgba(248,250,252,0.96))] p-5">
+          <button
+            type="button"
+            onClick={() => toggleContentSummary(reg.id)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl text-left transition hover:bg-white/40"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-primary shadow-sm">
+                <Layers3 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-text-heading">İçerik özeti</p>
+                <p className="text-xs text-text-muted">
+                  Toplam {quote.selected_items.length} modül kalemi
+                  {contentSummaryOpenByReg[reg.id] ? '' : ' · Detay için tıklayın'}
                 </p>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${cfg.color}`}
-              >
-                <StatusIcon className="h-3.5 w-3.5" />
-                {cfg.label}
-              </span>
-            </Card>
-          );
-        })}
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-primary/15 bg-white/90 px-3 py-1.5 text-xs font-semibold text-primary">
+              {contentSummaryOpenByReg[reg.id] ? 'Gizle' : 'Detayı aç'}
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${contentSummaryOpenByReg[reg.id] ? 'rotate-180' : ''}`}
+              />
+            </span>
+          </button>
+          {contentSummaryOpenByReg[reg.id] ? (
+            <div className="mt-4 space-y-3">
+              {quote.selected_packages.map((selectedPackage) => {
+                const packageItems = quote.selected_items.filter(
+                  (item) => item.package_id === selectedPackage.package_id,
+                );
+                return (
+                  <div
+                    key={`${reg.id}-summary-${selectedPackage.package_id}`}
+                    className="rounded-[1.15rem] border border-white/70 bg-white/80 p-4 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="font-semibold text-text-heading">{selectedPackage.package_name}</p>
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+                        {packageItems.length} kalem
+                      </span>
+                    </div>
+                    <ul className="mt-3 space-y-2 text-sm text-text-body">
+                      {packageItems.map((item) => (
+                        <li key={`${reg.id}-${selectedPackage.package_id}-${item.item_id}`}>
+                          {item.label}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       </div>
+    );
+  }
+
+  function renderRegistrationCard(reg: RegistrationResponse) {
+    const quote = reg.package_selection;
+    const pricing = registrationPricing(quote, reg.requested_user_count);
+    const cfg = statusConfig[reg.status] ?? statusConfig.pending;
+    const StatusIcon = cfg.icon;
+    const isExpanded = expandedRegistrationId === reg.id;
+    const canReview = reg.status === 'pending';
+
+    return (
+      <Card key={reg.id} className="overflow-hidden rounded-[1.7rem] border-slate-200/90 p-0">
+        <div className="p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-soft text-primary">
+                  <Building2 className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-lg font-semibold text-text-heading">{reg.company_name}</p>
+                  <p className="truncate text-sm text-text-body">
+                    {reg.contact_name} · {reg.contact_email}
+                    {reg.contact_phone && ` · ${reg.contact_phone}`}
+                  </p>
+                </div>
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${cfg.color}`}>
+                  <StatusIcon className="h-3.5 w-3.5" />
+                  {cfg.label}
+                </span>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/75 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Paket</p>
+                  <p className="mt-1 text-lg font-semibold text-text-heading">
+                    {quote?.selected_packages.length ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/75 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Sözleşme</p>
+                  <p className="mt-1 text-lg font-semibold text-text-heading">
+                    {quote?.duration_months ?? 0} ay
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/75 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Birim (1 kullanıcı)</p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums text-text-heading">
+                    {pricing
+                      ? `${pricing.perSeat.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${pricing.currency}`
+                      : '—'}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/75 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Kullanıcı</p>
+                  <p className="mt-1 text-lg font-semibold text-text-heading">
+                    {reg.requested_user_count}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-primary/15 bg-primary-soft/35 px-4 py-3 sm:col-span-2 xl:col-span-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Toplam sözleşme</p>
+                  <p className="mt-1 text-lg font-semibold tabular-nums text-primary">
+                    {pricing
+                      ? `${pricing.contractTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${pricing.currency}`
+                      : '—'}
+                  </p>
+                  <p className="mt-1 text-[11px] text-text-muted">Birim × kullanıcı sayısı</p>
+                </div>
+              </div>
+              <p className="mt-4 text-xs text-text-muted">
+                {new Date(reg.created_at).toLocaleDateString('tr-TR', {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => toggleExpanded(reg.id)}
+              >
+                {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                {isExpanded ? 'Detayı kapat' : 'Detaya bak'}
+              </Button>
+              {canReview && (
+                <>
+                  <Button
+                    size="sm"
+                    onClick={() => handleAction(reg.id, 'approved')}
+                    loading={actionLoading === reg.id}
+                    disabled={!!actionLoading}
+                  >
+                    <CheckCircle className="h-3.5 w-3.5" />
+                    Onayla
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => handleAction(reg.id, 'rejected')}
+                    disabled={!!actionLoading}
+                    className="text-error hover:bg-error/8 hover:text-error"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    Reddet
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {isExpanded && (
+          <div className="border-t border-slate-200 bg-slate-50/65 p-5">
+            {renderSelectionOverview(reg)}
+          </div>
+        )}
+      </Card>
     );
   }
 
@@ -468,10 +410,9 @@ export default function AdminRegistrationsPage() {
               Başvuru yönetimi
             </span>
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Şirket Başvuruları</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">Şirket başvuruları</h1>
               <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                Gelen başvuruları onaylayın veya reddedin. Onay sonrası üretilen giriş bilgilerini
-                aynı panelden güvenli şekilde yönetin.
+                Müşterinin seçtiği paket ve lisans detaylarını görüp başvuruyu onaylayın veya reddedin.
               </p>
             </div>
           </div>
@@ -495,29 +436,14 @@ export default function AdminRegistrationsPage() {
       </div>
 
       <div className="flex items-center justify-end">
-        <Button variant="secondary" onClick={fetchData} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        <Button variant="secondary" onClick={() => void fetchData({ background: true })} disabled={loading || listRefreshing}>
+          <RefreshCw className={`h-4 w-4 ${loading || listRefreshing ? 'animate-spin' : ''}`} />
           Yenile
         </Button>
       </div>
 
-      {listError && (
-        <div
-          className="rounded-lg bg-error/8 border border-error/20 px-4 py-3 text-sm text-error"
-          role="alert"
-        >
-          {listError}
-        </div>
-      )}
-
-      {actionError && (
-        <div
-          className="rounded-lg bg-error/8 border border-error/20 px-4 py-3 text-sm text-error"
-          role="alert"
-        >
-          {actionError}
-        </div>
-      )}
+      {listError && <div className="rounded-lg bg-error/8 border border-error/20 px-4 py-3 text-sm text-error">{listError}</div>}
+      {actionError && <div className="rounded-lg bg-error/8 border border-error/20 px-4 py-3 text-sm text-error">{actionError}</div>}
 
       {approvalResult?.generated_password && (
         <Card className="space-y-4 rounded-[1.6rem] border border-success/25 bg-success/5">
@@ -528,9 +454,7 @@ export default function AdminRegistrationsPage() {
             <div className="min-w-0 flex-1 space-y-2">
               <h2 className="text-lg font-semibold text-text-heading">Hesap oluşturuldu</h2>
               <p className="text-sm text-text-body">
-                Geçici şifre <span className="font-medium text-text-heading">yalnızca bu ekranda</span>{' '}
-                gösterilir; kaybolursa sıfırlama için sistem yöneticisi gerekir. Yetkiliye güvenli bir
-                kanalla iletin.
+                Geçici şifre yalnızca bu ekranda gösterilir. Yetkiliye güvenli bir kanalla iletin.
               </p>
               <p className="text-sm text-text-body">
                 <span className="text-text-muted">Giriş e-postası:</span>{' '}
@@ -538,72 +462,79 @@ export default function AdminRegistrationsPage() {
                   {approvalResult.registration.contact_email}
                 </span>
               </p>
-              {approvalResult.tenant && (
+              {approvalResult.registration.package_selection && (
                 <p className="text-sm text-text-body">
-                  <span className="text-text-muted">Tanımlanan kullanıcı hakkı:</span>{' '}
-                  <span className="font-semibold text-text-heading">{approvalResult.tenant.seat_limit}</span>
+                  <span className="text-text-muted">Seçilen paketler:</span>{' '}
+                  <span className="font-semibold text-text-heading">
+                    {approvalResult.registration.package_selection.selected_packages.map((item) => item.package_name).join(', ')}
+                  </span>
                 </p>
               )}
+              <p className="text-sm text-text-body">
+                <span className="text-text-muted">Kullanıcı sayısı:</span>{' '}
+                <span className="font-semibold text-text-heading">
+                  {approvalResult.registration.requested_user_count}
+                </span>
+              </p>
+              {approvalResultPricing ? (
+                <p className="text-sm text-text-body">
+                  <span className="text-text-muted">Tutarlar:</span> birim{' '}
+                  <span className="font-semibold text-text-heading">
+                    {approvalResultPricing.perSeat.toLocaleString('tr-TR', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    {approvalResultPricing.currency}
+                  </span>
+                  {' · '}
+                  toplam{' '}
+                  <span className="font-semibold text-text-heading">
+                    {approvalResultPricing.contractTotal.toLocaleString('tr-TR', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    {approvalResultPricing.currency}
+                  </span>
+                </p>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2">
                 <code className="flex-1 min-w-[12rem] rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-text-heading break-all">
                   {approvalResult.generated_password}
                 </code>
-                <Button type="button" size="sm" variant="secondary" onClick={copyGeneratedPassword}>
-                  {passwordCopied ? (
-                    <CheckCircle className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                  {passwordCopied ? 'Kopyalandı' : 'Şifreyi kopyala'}
+                <Button variant="secondary" size="sm" onClick={copyGeneratedPassword}>
+                  <Copy className="h-4 w-4" />
+                  {passwordCopied ? 'Kopyalandı' : 'Kopyala'}
                 </Button>
               </div>
-              <p className="text-xs text-text-muted">
-                Giriş: müşteri uygulamasında bu e-posta ve şifre ile oturum açar. İlk girişte şifre
-                değiştirmesi istenir.
-              </p>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setApprovalResult(null)}>
-                Bu bildirimi kapat
-              </Button>
             </div>
           </div>
         </Card>
       )}
 
-      <section>
-        <div className="mb-5 flex flex-wrap gap-3">
-          {tabItems.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={
-                activeTab === tab.id
-                  ? 'rounded-2xl border border-primary/20 bg-primary-soft px-4 py-2 text-sm font-semibold text-primary shadow-[0_12px_30px_rgba(0,102,204,0.12)]'
-                  : 'rounded-2xl border border-border bg-white px-4 py-2 text-sm font-medium text-text-body transition hover:border-primary/20 hover:text-primary'
-              }
-            >
-              {tab.label} ({tab.count})
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap gap-2">
+        {tabItems.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === tab.id
+                ? 'bg-primary text-white shadow-[0_12px_26px_rgba(0,102,204,0.28)]'
+                : 'bg-white text-text-body hover:bg-primary-soft'
+            }`}
+          >
+            {tab.label} ({tab.count})
+          </button>
+        ))}
+      </div>
 
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold text-text-heading">
-            {tabItems.find((tab) => tab.id === activeTab)?.label}
-          </h2>
-          <p className="mt-1 text-sm text-text-body">
-            Başvurular durumlarına göre sekmeler altında düzenli şekilde listelenir.
-          </p>
+      {activeList.length === 0 ? (
+        renderEmptyState()
+      ) : (
+        <div className="space-y-3">
+          {activeList.map(renderRegistrationCard)}
         </div>
-
-        {loading ? (
-          <Card className="rounded-[1.6rem]">
-            <p className="py-4 text-center text-sm text-text-muted">Yükleniyor...</p>
-          </Card>
-        ) : (
-          renderRegistrationList()
-        )}
-      </section>
+      )}
     </div>
   );
 }

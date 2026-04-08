@@ -1,36 +1,45 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  Building2,
-  RefreshCw,
-  Copy,
-  CheckCircle,
-  XCircle,
   AlertTriangle,
-  Sparkles,
-  ChevronDown,
+  Building2,
+  CreditCard,
+  Landmark,
   Power,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
-import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { useAdminStore } from '@/features/admin/store/adminStore';
+import Input from '@/components/ui/Input';
 import {
-  getSystemAuthorizationCatalog,
+  getLicenseActivationRequests,
   getTenants,
+  getTenantUsersOverview,
+  reviewLicenseActivationRequest,
   updateTenantStatus,
 } from '@/features/admin/services/adminApi';
-import {
-  getAssignablePermissionGroups,
-  normalizePermissionKeys,
-} from '@/features/authorization/permissionRegistry';
-import type { AxiosError } from 'axios';
-import type { AuthorizationCatalogResponse, TenantAdminListItem } from '@/types';
+import { useAdminStore } from '@/features/admin/store/adminStore';
+import { describeLicenseActivationRequest } from '@/features/licenses/utils/licenseActivationRequestLabels';
+import type {
+  CompanyLicenseActivationGroup,
+  LicenseActivationRequestResponse,
+  TenantAdminListItem,
+  TenantUsersOverviewResponse,
+} from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { cn } from '@/utils/cn';
 
-type CompanyTab = 'active' | 'passive';
-
+type CompanyFilter = 'active' | 'passive';
+type DetailTab = 'license' | 'users' | 'payments' | 'past_licenses';
+type ReviewState = {
+  request: LicenseActivationRequestResponse;
+  status: 'approved' | 'rejected';
+} | null;
 type ConfirmState = {
   title: string;
   description: string;
@@ -39,8 +48,9 @@ type ConfirmState = {
   onConfirm: () => Promise<void> | void;
 };
 
-function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString('tr-TR', {
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return '—';
+  return new Date(value).toLocaleString('tr-TR', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -49,99 +59,191 @@ function formatDateTime(iso: string) {
   });
 }
 
+function formatCurrency(amount: number, currency = 'TRY') {
+  return amount.toLocaleString('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }) + ` ${currency}`;
+}
+
+function requestStatusLabel(status: string) {
+  if (status === 'approved') return 'Onaylandı';
+  if (status === 'rejected') return 'Reddedildi';
+  return 'Bekliyor';
+}
+
+/** Talep satırındaki paket seçimlerinden ve kalem satırlarından modül (grup) adları — sırayı koruyarak tekil. */
+function moduleGroupsForLicenseRequest(request: LicenseActivationRequestResponse): string[] {
+  const fromPackages = (request.selected_packages ?? []).flatMap((p) => p.selected_groups ?? []);
+  const fromItems = (request.selected_items ?? []).map((i) => i.group).filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const g of [...fromPackages, ...fromItems]) {
+    if (!seen.has(g)) {
+      seen.add(g);
+      out.push(g);
+    }
+  }
+  return out;
+}
+
 export default function AdminCompaniesPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const systemKey = useAdminStore((s) => s.systemKey);
   const [tenants, setTenants] = useState<TenantAdminListItem[]>([]);
-  const [authorizationCatalog, setAuthorizationCatalog] = useState<AuthorizationCatalogResponse | null>(null);
-  const [seatDrafts, setSeatDrafts] = useState<Record<string, string>>({});
-  const [permissionDrafts, setPermissionDrafts] = useState<Record<string, string[]>>({});
-  const [superuserDrafts, setSuperuserDrafts] = useState<Record<string, boolean>>({});
-  const [selectedPermissionGroup, setSelectedPermissionGroup] = useState<Record<string, string | null>>({});
-  const [openTenantId, setOpenTenantId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<CompanyTab>('active');
+  const [groups, setGroups] = useState<CompanyLicenseActivationGroup[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>('license');
+  const [filter, setFilter] = useState<CompanyFilter>('active');
+  const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
+  const [listRefreshing, setListRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
-  const permissionGroups = useMemo(
-    () => getAssignablePermissionGroups(authorizationCatalog?.permissions),
-    [authorizationCatalog?.permissions],
-  );
+  const [reviewState, setReviewState] = useState<ReviewState>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [usersOverviewByTenant, setUsersOverviewByTenant] = useState<Record<string, TenantUsersOverviewResponse | null>>({});
+  const [usersLoadingId, setUsersLoadingId] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts?: { background?: boolean }) => {
     if (!systemKey) return;
-    setLoading(true);
+    const background = opts?.background === true;
+    if (background) setListRefreshing(true);
+    else setLoading(true);
     setError('');
     try {
-      const [data, catalog] = await Promise.all([
+      const [tenantRows, requestRows] = await Promise.all([
         getTenants(systemKey),
-        getSystemAuthorizationCatalog(systemKey),
+        getLicenseActivationRequests(systemKey),
       ]);
-      setTenants(data);
-      setAuthorizationCatalog(catalog);
-      setSeatDrafts((prev) => {
-        const next = { ...prev };
-        for (const tenant of data) {
-          next[tenant.id] = String(tenant.seat_limit);
-        }
-        return next;
-      });
-      setPermissionDrafts((prev) => {
-        const next = { ...prev };
-        for (const tenant of data) {
-          next[tenant.id] = tenant.primary_user?.permissions ?? [];
-        }
-        return next;
-      });
-      setSuperuserDrafts((prev) => {
-        const next = { ...prev };
-        for (const tenant of data) {
-          next[tenant.id] = tenant.primary_user?.is_superuser ?? true;
-        }
-        return next;
-      });
-      setSelectedPermissionGroup((prev) => {
-        const next = { ...prev };
-        const firstGroup = getAssignablePermissionGroups(catalog.permissions)[0]?.group ?? null;
-        for (const tenant of data) {
-          next[tenant.id] = next[tenant.id] ?? firstGroup;
-        }
-        return next;
-      });
+      setTenants(tenantRows);
+      setGroups(requestRows);
     } catch (err) {
-      const axiosErr = err as AxiosError<{ detail?: string; message?: string }>;
-      const msg =
-        axiosErr.response?.data?.message ??
-        axiosErr.response?.data?.detail ??
-        axiosErr.message ??
-        'Şirketler yüklenemedi.';
-      setError(msg);
+      setError(getAxiosErrorMessage(err, 'Şirket lisans verileri yüklenemedi.'));
     } finally {
-      setLoading(false);
+      if (background) setListRefreshing(false);
+      else setLoading(false);
     }
   }, [systemKey]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
-  function handleCopy(key: string, value: string) {
-    void navigator.clipboard.writeText(value);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
+  const visibleTenants = useMemo(() => {
+    const query = searchTerm.trim().toLocaleLowerCase('tr');
+    return tenants
+      .filter((tenant) => (filter === 'active' ? tenant.is_active : !tenant.is_active))
+      .filter((tenant) => {
+        if (!query) return true;
+        const haystacks = [
+          tenant.name,
+          tenant.registration_contact_name ?? '',
+          tenant.registration_contact_email ?? '',
+          tenant.registration_package_name ?? '',
+          tenant.primary_user?.full_name ?? '',
+          tenant.primary_user?.email ?? '',
+        ];
+        return haystacks.some((value) => value.toLocaleLowerCase('tr').includes(query));
+      });
+  }, [filter, searchTerm, tenants]);
+
+  useEffect(() => {
+    if (!selectedTenantId) return;
+    if (!visibleTenants.some((tenant) => tenant.id === selectedTenantId)) {
+      setSelectedTenantId(null);
+    }
+  }, [selectedTenantId, visibleTenants]);
+
+  const selectedTenant = useMemo(
+    () => tenants.find((tenant) => tenant.id === selectedTenantId) ?? null,
+    [selectedTenantId, tenants],
+  );
+
+  const selectedGroup = useMemo(
+    () => groups.find((group) => group.tenant_id === selectedTenantId) ?? null,
+    [groups, selectedTenantId],
+  );
+
+  useEffect(() => {
+    if (!systemKey || !selectedTenantId || detailTab !== 'users' || usersOverviewByTenant[selectedTenantId] !== undefined) {
+      return;
+    }
+    let cancelled = false;
+    setUsersLoadingId(selectedTenantId);
+    void getTenantUsersOverview(systemKey, selectedTenantId)
+      .then((data) => {
+        if (!cancelled) {
+          setUsersOverviewByTenant((prev) => ({ ...prev, [selectedTenantId]: data }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUsersOverviewByTenant((prev) => ({ ...prev, [selectedTenantId]: null }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setUsersLoadingId(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailTab, selectedTenantId, systemKey, usersOverviewByTenant]);
+
+  const syncDetailToUrl = useCallback(
+    (tab: DetailTab, tenantId: string | null) => {
+      const params = new URLSearchParams();
+      if (tenantId) params.set('tenant', tenantId);
+      params.set('tab', tab);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [router, pathname],
+  );
+
+  useEffect(() => {
+    const tenantId = searchParams.get('tenant');
+    const tab = searchParams.get('tab');
+    if (tenantId) {
+      const matchedTenant = tenants.find((tenant) => tenant.id === tenantId);
+      if (matchedTenant) {
+        setFilter(matchedTenant.is_active ? 'active' : 'passive');
+      }
+      setSelectedTenantId(tenantId);
+    }
+    if (tab === 'license' || tab === 'users' || tab === 'payments' || tab === 'past_licenses') {
+      setDetailTab(tab);
+    }
+  }, [searchParams, tenants]);
+
+  async function handleReview() {
+    if (!systemKey || !reviewState) return;
+    setReviewLoading(true);
+    setError('');
+    try {
+      await reviewLicenseActivationRequest(systemKey, reviewState.request.id, reviewState.status);
+      setReviewState(null);
+      await fetchData({ background: true });
+    } catch (err) {
+      setError(getAxiosErrorMessage(err, 'Ödeme talebi güncellenemedi.'));
+    } finally {
+      setReviewLoading(false);
+    }
   }
 
   async function handleToggleTenant(tenant: TenantAdminListItem) {
     if (!systemKey) return;
-
     const nextStatus = !tenant.is_active;
     setConfirmState({
       title: nextStatus ? 'Şirket aktife alınsın mı?' : 'Şirket pasife alınsın mı?',
       description: nextStatus
-        ? 'Bu şirket yeniden aktif olacak ve tüm kullanıcıları tekrar giriş yapabilecektir. İşlemi onaylıyor musunuz?'
-        : 'Bu şirket pasife alınacak, bağlı tüm kullanıcılar da pasife düşecek ve giriş yapamayacaktır. İşlemi onaylıyor musunuz?',
+        ? 'Bu şirket yeniden aktif olacak ve bağlı kullanıcılar tekrar giriş yapabilecektir.'
+        : 'Bu şirket pasife alınacak ve bağlı tüm kullanıcıların erişimi kapanacaktır.',
       confirmLabel: nextStatus ? 'Aktife al' : 'Pasife al',
       tone: nextStatus ? 'primary' : 'danger',
       onConfirm: async () => {
@@ -149,23 +251,12 @@ export default function AdminCompaniesPage() {
         setError('');
         try {
           await updateTenantStatus(systemKey, tenant.id, { is_active: nextStatus });
-          setTenants((prev) =>
-            prev.map((item) =>
-              item.id === tenant.id
-                ? {
-                    ...item,
-                    is_active: nextStatus,
-                    active_user_count: nextStatus ? item.total_user_count : 0,
-                    passive_user_count: nextStatus ? 0 : item.total_user_count,
-                    remaining_seats: nextStatus ? Math.max(item.seat_limit - item.total_user_count, 0) : item.seat_limit,
-                  }
-                : item,
-            ),
-          );
-          if (nextStatus) {
-            setActiveTab('active');
-          }
-          await fetchData();
+          await fetchData({ background: true });
+          setUsersOverviewByTenant((prev) => {
+            const next = { ...prev };
+            delete next[tenant.id];
+            return next;
+          });
           setConfirmState(null);
         } catch (err) {
           setError(getAxiosErrorMessage(err, 'Şirket durumu güncellenemedi.'));
@@ -186,549 +277,539 @@ export default function AdminCompaniesPage() {
     }
   }
 
-  async function handleUpdateSeatLimit(tenant: TenantAdminListItem) {
-    if (!systemKey) return;
-
-    const nextSeatLimit = Number(seatDrafts[tenant.id] ?? tenant.seat_limit);
-    if (!Number.isFinite(nextSeatLimit) || nextSeatLimit < 1) {
-      setError('Kullanıcı hakkı en az 1 olmalıdır.');
-      return;
-    }
-
-    setActionLoading(`seat:${tenant.id}`);
-    setError('');
-    try {
-      await updateTenantStatus(systemKey, tenant.id, { seat_limit: nextSeatLimit });
-      await fetchData();
-    } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Kullanıcı hakkı güncellenemedi.'));
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  function togglePermission(tenantId: string, permissionKey: string) {
-    setPermissionDrafts((prev) => {
-      const currentPermissions = prev[tenantId] ?? [];
-      const nextPermissions = currentPermissions.includes(permissionKey)
-        ? currentPermissions.filter((item) => item !== permissionKey)
-        : [...currentPermissions, permissionKey];
-
-      return {
-        ...prev,
-        [tenantId]: normalizePermissionKeys(nextPermissions, authorizationCatalog?.permissions),
-      };
-    });
-  }
-
-  async function handleUpdatePrimaryUserAccess(tenant: TenantAdminListItem) {
-    if (!systemKey || !tenant.primary_user) return;
-
-    const isSuperuser = superuserDrafts[tenant.id] ?? tenant.primary_user.is_superuser;
-    const permissions = isSuperuser
-      ? []
-      : normalizePermissionKeys(permissionDrafts[tenant.id] ?? [], authorizationCatalog?.permissions);
-
-    setActionLoading(`permissions:${tenant.id}`);
-    setError('');
-    try {
-      await updateTenantStatus(systemKey, tenant.id, {
-        primary_user_is_superuser: isSuperuser,
-        primary_user_permissions: permissions,
-      });
-      localStorage.setItem('runerp-permissions-updated', String(Date.now()));
-      await fetchData();
-    } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Kullanıcı izinleri güncellenemedi.'));
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  const activeTenants = useMemo(() => tenants.filter((tenant) => tenant.is_active), [tenants]);
-  const passiveTenants = useMemo(() => tenants.filter((tenant) => !tenant.is_active), [tenants]);
-  const visibleTenants = activeTab === 'active' ? activeTenants : passiveTenants;
+  const selectedUsersOverview = selectedTenantId ? usersOverviewByTenant[selectedTenantId] : null;
 
   return (
     <>
-      <div className="space-y-8 max-w-5xl">
+      <div className="max-w-7xl space-y-8">
         <div className="page-banner rounded-[1.75rem] p-6 text-white">
-        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
-              <Sparkles className="h-3.5 w-3.5" />
-              Tenant envanteri
-            </span>
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Şirketler</h1>
-              <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                Kayıtlı tüm şirketler burada listelenir. Teknik alanlar API ve destek içindir; API
-                anahtarını paylaşmayın.
-              </p>
+          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
+                <Sparkles className="h-3.5 w-3.5" />
+                Lisans yönetimi
+              </span>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">Şirketler</h1>
+                <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
+                  Şirketleri soldan seçin; sağ tarafta lisans geçmişi, kullanıcılar ve ödeme geçmişi sekmeleriyle tüm lisans akışlarını yönetin.
+                </p>
+              </div>
             </div>
+            <Button variant="secondary" onClick={() => void fetchData({ background: true })} disabled={loading || listRefreshing}>
+              <RefreshCw className={`h-4 w-4 ${loading || listRefreshing ? 'animate-spin' : ''}`} />
+              Yenile
+            </Button>
           </div>
         </div>
-        </div>
 
-        <div className="flex items-center justify-end">
-          <Button variant="secondary" onClick={fetchData} disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Yenile
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: 'active' as CompanyTab, label: 'Aktif', count: activeTenants.length },
-            { id: 'passive' as CompanyTab, label: 'Pasif', count: passiveTenants.length },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={
-                activeTab === tab.id
-                  ? 'rounded-xl border border-primary/20 bg-primary-soft px-4 py-2 text-sm font-semibold text-primary'
-                  : 'rounded-xl border border-border bg-white px-4 py-2 text-sm font-medium text-text-body'
-              }
-            >
-              {tab.label} ({tab.count})
-            </button>
-          ))}
+        <div className="grid gap-4 md:grid-cols-4">
+          <Card className="rounded-[1.35rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Aktif şirket</p>
+            <p className="mt-2 text-2xl font-semibold text-text-heading">
+              {tenants.filter((tenant) => tenant.is_active).length}
+            </p>
+          </Card>
+          <Card className="rounded-[1.35rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Pasif şirket</p>
+            <p className="mt-2 text-2xl font-semibold text-text-heading">
+              {tenants.filter((tenant) => !tenant.is_active).length}
+            </p>
+          </Card>
+          <Card className="rounded-[1.35rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Bekleyen ödeme</p>
+            <p className="mt-2 text-2xl font-semibold text-text-heading">
+              {groups.reduce(
+                (sum, group) => sum + group.requests.filter((request) => request.status === 'pending').length,
+                0,
+              )}
+            </p>
+          </Card>
+          <Card className="rounded-[1.35rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Toplam kullanıcı hakkı</p>
+            <p className="mt-2 text-2xl font-semibold text-text-heading">
+              {tenants.reduce((sum, tenant) => sum + tenant.requested_user_count, 0)}
+            </p>
+          </Card>
         </div>
 
         {error && (
-          <div className="flex items-start gap-3 rounded-lg bg-error/8 border border-error/20 px-4 py-3" role="alert">
-            <AlertTriangle className="h-5 w-5 text-error shrink-0 mt-0.5" />
+          <div className="flex items-start gap-3 rounded-lg border border-error/20 bg-error/8 px-4 py-3" role="alert">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-error" />
             <div>
               <p className="text-sm font-medium text-error">Veri yüklenirken hata oluştu</p>
-              <p className="text-xs text-error/80 mt-0.5">{error}</p>
+              <p className="mt-0.5 text-xs text-error/80">{error}</p>
             </div>
           </div>
         )}
 
-        {loading ? (
+        <div className="grid gap-6 xl:grid-cols-[0.36fr_0.64fr]">
           <Card className="rounded-[1.6rem]">
-            <p className="text-sm text-text-muted text-center py-4">Yükleniyor...</p>
-          </Card>
-        ) : !error && visibleTenants.length === 0 ? (
-          <Card className="rounded-[1.6rem]">
-            <p className="text-sm text-text-muted text-center py-8">
-              {activeTab === 'active' ? 'Aktif şirket yok.' : 'Pasif şirket yok.'}
-            </p>
-          </Card>
-        ) : (
-          <div className="space-y-4">
-            {visibleTenants.map((tenant) => {
-            const isOpen = openTenantId === tenant.id;
-            const primaryUser = tenant.primary_user ?? null;
-            const isPrimaryUserSuperuser = superuserDrafts[tenant.id] ?? primaryUser?.is_superuser ?? true;
-            const activePermissionGroup =
-              permissionGroups.find((item) => item.group === selectedPermissionGroup[tenant.id])
-              ?? permissionGroups[0]
-              ?? null;
-
-            return (
-              <Card key={tenant.id} className="overflow-hidden rounded-[1.6rem]">
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'active' as const, label: 'Aktif', count: tenants.filter((tenant) => tenant.is_active).length },
+                { id: 'passive' as const, label: 'Pasif', count: tenants.filter((tenant) => !tenant.is_active).length },
+              ].map((tab) => (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => setOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))}
-                  className="flex w-full flex-col gap-4 text-left sm:flex-row sm:items-center sm:justify-between"
+                  onClick={() => setFilter(tab.id)}
+                  className={
+                    filter === tab.id
+                      ? 'rounded-xl border border-primary/20 bg-primary-soft px-4 py-2 text-sm font-semibold text-primary'
+                      : 'rounded-xl border border-border bg-white px-4 py-2 text-sm font-medium text-text-body'
+                  }
                 >
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                      <Building2 className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-lg font-semibold text-text-heading">{tenant.name}</h2>
-                        {tenant.is_active ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
-                            <CheckCircle className="h-3 w-3" />
-                            Aktif
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-error/10 px-2 py-0.5 text-xs font-medium text-error">
-                            <XCircle className="h-3 w-3" />
-                            Pasif
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-sm text-text-body">
-                        {tenant.registration_contact_name || 'Kayıt iletişimi yok'}
-                        {tenant.registration_contact_email ? ` · ${tenant.registration_contact_email}` : ''}
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <span className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
-                          Hak: {tenant.seat_limit}
-                        </span>
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                          Aktif: {tenant.active_user_count}
-                        </span>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          Pasif: {tenant.passive_user_count}
-                        </span>
-                        <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                          Kalan: {tenant.remaining_seats}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-text-muted">
-                        Kayıt: {formatDateTime(tenant.created_at)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 self-end sm:self-auto">
-                    <span className="text-xs font-medium uppercase tracking-[0.2em] text-text-muted">
-                      {isOpen ? 'Daralt' : 'Detay'}
-                    </span>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary-soft/70 text-primary">
-                      <ChevronDown className={`h-5 w-5 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-                    </span>
-                  </div>
+                  {tab.label} ({tab.count})
                 </button>
+              ))}
+            </div>
 
-                {isOpen && (
-                  <div className="mt-5 border-t border-border pt-5">
-                    <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                      <div className="rounded-2xl border border-primary/10 bg-primary-soft/30 p-4">
-                        <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Kullanıcı hakkı düzenle
-                        </p>
-                        <div className="mt-3 flex flex-wrap items-center gap-3">
-                          <input
-                            type="number"
-                            min={1}
-                            value={seatDrafts[tenant.id] ?? String(tenant.seat_limit)}
-                            onChange={(e) =>
-                              setSeatDrafts((prev) => ({
-                                ...prev,
-                                [tenant.id]: e.target.value,
-                              }))
-                            }
-                            className="w-28 rounded-xl border border-border bg-white px-3 py-2 text-sm text-text-heading"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => handleUpdateSeatLimit(tenant)}
-                            loading={actionLoading === `seat:${tenant.id}`}
-                            disabled={Number(seatDrafts[tenant.id] ?? tenant.seat_limit) === tenant.seat_limit}
-                          >
-                            Hakkı Kaydet
-                          </Button>
+            <div className="mt-4">
+              <Input
+                label="Müşteri ara"
+                placeholder="Şirket adı, yetkili veya e-posta ile ara"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm">
+              <span className="text-text-body">Listelenen şirket</span>
+              <span className="font-semibold text-text-heading">{visibleTenants.length}</span>
+            </div>
+
+            <div className="mt-5 max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+              {loading && tenants.length === 0 ? (
+                <p className="py-4 text-center text-sm text-text-muted">Yükleniyor...</p>
+              ) : visibleTenants.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-muted">
+                  {searchTerm.trim()
+                    ? 'Arama kriterine uygun şirket bulunamadı.'
+                    : filter === 'active'
+                      ? 'Aktif şirket yok.'
+                      : 'Pasif şirket yok.'}
+                </div>
+              ) : (
+                visibleTenants.map((tenant) => {
+                  const selected = selectedTenantId === tenant.id;
+                  const pendingCount = groups
+                    .find((group) => group.tenant_id === tenant.id)
+                    ?.requests.filter((request) => request.status === 'pending').length ?? 0;
+                  return (
+                    <button
+                      key={tenant.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTenantId(tenant.id);
+                        syncDetailToUrl(detailTab, tenant.id);
+                      }}
+                      className={cn(
+                        'w-full rounded-2xl border p-4 text-left transition-all',
+                        selected
+                          ? 'border-primary/30 bg-primary-soft/35 shadow-[0_12px_30px_rgba(0,102,204,0.14)]'
+                          : 'border-slate-200 bg-white hover:border-primary/15 hover:bg-slate-50',
+                      )}
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                          <Building2 className="h-5 w-5" />
                         </div>
-                        <p className="mt-2 text-xs text-text-muted">
-                          Limit aktif kullanıcı sayısından küçük olamaz.
-                        </p>
-                      </div>
-
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={tenant.is_active ? 'ghost' : 'secondary'}
-                        onClick={() => handleToggleTenant(tenant)}
-                        loading={actionLoading === tenant.id}
-                        className={
-                          tenant.is_active
-                            ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
-                            : 'text-emerald-800'
-                        }
-                      >
-                        <Power className="h-4 w-4" />
-                        {tenant.is_active ? 'Pasife al' : 'Aktife al'}
-                      </Button>
-                    </div>
-                    <dl className="grid gap-4 sm:grid-cols-2">
-                      <div className="rounded-2xl border border-primary/10 bg-primary-soft/35 p-4">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Kullanıcı hakkı
-                        </dt>
-                        <dd className="mt-2 text-2xl font-semibold text-text-heading">{tenant.seat_limit}</dd>
-                      </div>
-                      <div className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-4">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Aktif kullanıcı
-                        </dt>
-                        <dd className="mt-2 text-2xl font-semibold text-emerald-800">{tenant.active_user_count}</dd>
-                      </div>
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Pasif kullanıcı
-                        </dt>
-                        <dd className="mt-2 text-2xl font-semibold text-slate-800">{tenant.passive_user_count}</dd>
-                      </div>
-                      <div className="rounded-2xl border border-amber-100 bg-amber-50/70 p-4">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Kalan hak
-                        </dt>
-                        <dd className="mt-2 text-2xl font-semibold text-amber-800">{tenant.remaining_seats}</dd>
-                      </div>
-
-                      <div className="rounded-2xl border border-border bg-white/80 p-4 sm:col-span-2">
-                        <div className="mb-3">
-                          <p className="text-sm font-semibold text-text-heading">İlk kullanıcı erişimleri</p>
-                          <p className="mt-1 text-xs text-text-body">
-                            Başvuru onayında verilen izinler burada görünür ve düzenlenebilir.
-                          </p>
-                        </div>
-
-                        {primaryUser ? (
-                          <div className="space-y-4">
-                            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                              <p className="font-medium text-text-heading">{primaryUser.full_name}</p>
-                              <p className="mt-1 text-sm text-text-body">{primaryUser.email}</p>
-                              <p className="mt-1 text-xs text-text-muted">
-                                {primaryUser.is_active ? 'Aktif kullanıcı' : 'Pasif kullanıcı'}
-                              </p>
-                            </div>
-
-                            <label className="flex items-center gap-2 rounded-xl border border-border bg-slate-50/70 px-4 py-3 text-sm text-text-body">
-                              <input
-                                type="checkbox"
-                                checked={isPrimaryUserSuperuser}
-                                onChange={(e) =>
-                                  setSuperuserDrafts((prev) => ({
-                                    ...prev,
-                                    [tenant.id]: e.target.checked,
-                                  }))
-                                }
-                              />
-                              Bu kullanıcı yönetici olsun
-                            </label>
-
-                            {isPrimaryUserSuperuser ? (
-                              <div className="rounded-xl border border-primary/15 bg-primary-soft/40 px-4 py-3 text-sm text-primary">
-                                Yönetici seçiliyse bu kullanıcı tüm ekran ve işlemlere otomatik erişir.
-                              </div>
-                            ) : permissionGroups.length === 0 ? (
-                              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-body">
-                                Yetki kataloğu yükleniyor.
-                              </div>
-                            ) : (
-                              <div className="space-y-4">
-                                <div className="flex flex-wrap gap-2">
-                                  {permissionGroups.map((group) => (
-                                    <button
-                                      key={`${tenant.id}-${group.group}`}
-                                      type="button"
-                                      onClick={() =>
-                                        setSelectedPermissionGroup((prev) => ({
-                                          ...prev,
-                                          [tenant.id]: group.group,
-                                        }))
-                                      }
-                                      className={
-                                        activePermissionGroup?.group === group.group
-                                          ? 'rounded-xl border border-primary/20 bg-primary-soft px-3 py-2 text-sm font-semibold text-primary'
-                                          : 'rounded-xl border border-border bg-white px-3 py-2 text-sm font-medium text-text-body'
-                                      }
-                                    >
-                                      {group.group}
-                                    </button>
-                                  ))}
-                                </div>
-
-                                {activePermissionGroup && (
-                                  <div className="space-y-4">
-                                    {[{
-                                      title: 'Ekranlar',
-                                      items: activePermissionGroup.screens,
-                                    }, {
-                                      title: 'Sekmeler',
-                                      items: activePermissionGroup.tabs,
-                                    }, {
-                                      title: 'İşlemler',
-                                      items: activePermissionGroup.actions,
-                                    }]
-                                      .filter((section) => section.items.length > 0)
-                                      .map((section) => (
-                                        <div key={`${tenant.id}-${section.title}`} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                                          <p className="mb-3 text-sm font-semibold text-text-heading">{section.title}</p>
-                                          <div className="space-y-3">
-                                            {section.items.map((permission) => (
-                                              <label key={`${tenant.id}-${permission.key}`} className="flex items-start gap-3 text-sm text-text-body">
-                                                <input
-                                                  type="checkbox"
-                                                  checked={(permissionDrafts[tenant.id] ?? []).includes(permission.key)}
-                                                  onChange={() => togglePermission(tenant.id, permission.key)}
-                                                  className="mt-1"
-                                                />
-                                                <span>
-                                                  <span className="block font-medium text-text-heading">{permission.label}</span>
-                                                  <span className="block text-xs text-text-muted">{permission.description}</span>
-                                                </span>
-                                              </label>
-                                            ))}
-                                          </div>
-                                        </div>
-                                      ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => handleUpdatePrimaryUserAccess(tenant)}
-                                loading={actionLoading === `permissions:${tenant.id}`}
-                              >
-                                İzinleri Kaydet
-                              </Button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-body">
-                            Bu şirkette düzenlenebilir ilk kullanıcı bulunamadı.
-                          </div>
-                        )}
-                      </div>
-
-                      {(tenant.registration_contact_email || tenant.registration_contact_name) && (
-                        <div className="space-y-1 border-b border-border pb-2 sm:col-span-2">
-                          <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                            Başvuru / kayıt oluşturan
-                          </dt>
-                          <dd className="text-sm text-text-heading">
-                            {tenant.registration_contact_name && (
-                              <span className="font-medium">{tenant.registration_contact_name}</span>
-                            )}
-                            {tenant.registration_contact_name && tenant.registration_contact_email && (
-                              <span className="text-text-muted"> · </span>
-                            )}
-                            {tenant.registration_contact_email && (
-                              <span className="font-mono text-text-body">
-                                {tenant.registration_contact_email}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate font-semibold text-text-heading">{tenant.name}</p>
+                            <span className={cn(
+                              'rounded-full px-2.5 py-0.5 text-xs font-medium',
+                              tenant.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700',
+                            )}>
+                              {tenant.is_active ? 'Aktif' : 'Pasif'}
+                            </span>
+                            {pendingCount > 0 && (
+                              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                                {pendingCount} bekleyen ödeme
                               </span>
                             )}
-                          </dd>
-                          <p className="text-xs text-text-muted">
-                            Şirket başvurusu üzerinden açıldıysa iletişim bilgisi burada görünür; panelden
-                            elle oluşturulan tenant&apos;ta boş olabilir.
+                          </div>
+                          <p className="mt-1 truncate text-sm text-text-body">
+                            {tenant.registration_contact_name || 'Kayıt iletişimi yok'}
+                            {tenant.registration_contact_email ? ` · ${tenant.registration_contact_email}` : ''}
+                          </p>
+                          <p className="mt-2 text-xs text-text-muted">
+                            Kullanıcı hakkı: {tenant.requested_user_count}
                           </p>
                         </div>
-                      )}
-
-                      <div className="space-y-1">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Tenant ID
-                        </dt>
-                        <dd className="flex min-w-0 items-start gap-2">
-                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
-                            {tenant.id}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(`${tenant.id}-tid`, tenant.id)}
-                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
-                            aria-label="Tenant ID kopyala"
-                          >
-                            {copiedKey === `${tenant.id}-tid` ? (
-                              <CheckCircle className="h-4 w-4 text-success" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </button>
-                        </dd>
-                        <p className="text-xs text-text-muted">API isteklerinde X-Tenant-ID başlığı.</p>
                       </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </Card>
 
-                      <div className="space-y-1">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Slug (teknik)
-                        </dt>
-                        <dd className="flex min-w-0 items-start gap-2">
-                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
-                            {tenant.slug}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(`${tenant.id}-slug`, tenant.slug)}
-                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
-                            aria-label="Slug kopyala"
-                          >
-                            {copiedKey === `${tenant.id}-slug` ? (
-                              <CheckCircle className="h-4 w-4 text-success" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </button>
-                        </dd>
+          <div className="space-y-6">
+            {!selectedTenant ? (
+              <Card className="rounded-[1.6rem]">
+                <div className="py-10 text-center">
+                  <p className="text-base font-semibold text-text-heading">Henüz şirket seçilmedi</p>
+                  <p className="mt-2 text-sm text-text-muted">
+                    Soldaki listeden bir müşteri seçin. Seçim yapılmadan herhangi bir şirket bilgisi burada gösterilmez.
+                  </p>
+                </div>
+              </Card>
+            ) : (
+              <>
+                <Card className="rounded-[1.6rem]">
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-2xl font-semibold text-text-heading">{selectedTenant.name}</h2>
+                        <span className={cn(
+                          'rounded-full px-3 py-1 text-xs font-semibold',
+                          selectedTenant.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700',
+                        )}>
+                          {selectedTenant.is_active ? 'Aktif' : 'Pasif'}
+                        </span>
                       </div>
+                      <p className="text-sm text-text-body">
+                        {selectedTenant.registration_contact_name || 'Kayıt iletişimi yok'}
+                        {selectedTenant.registration_contact_email ? ` · ${selectedTenant.registration_contact_email}` : ''}
+                      </p>
+                    </div>
 
-                      <div className="space-y-1 sm:col-span-2">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Veritabanı şeması
-                        </dt>
-                        <dd className="flex min-w-0 items-start gap-2">
-                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
-                            {tenant.schema_name}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(`${tenant.id}-schema`, tenant.schema_name)}
-                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
-                            aria-label="Şema adı kopyala"
-                          >
-                            {copiedKey === `${tenant.id}-schema` ? (
-                              <CheckCircle className="h-4 w-4 text-success" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </button>
-                        </dd>
+                    <Button
+                      type="button"
+                      variant={selectedTenant.is_active ? 'ghost' : 'secondary'}
+                      size="sm"
+                      loading={actionLoading === selectedTenant.id}
+                      onClick={() => void handleToggleTenant(selectedTenant)}
+                    >
+                      <Power className="h-4 w-4" />
+                      {selectedTenant.is_active ? 'Pasife al' : 'Aktife al'}
+                    </Button>
+                  </div>
+
+                  <div className="mt-5 grid gap-3 md:grid-cols-4">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Paket</p>
+                      <p className="mt-2 text-base font-semibold text-text-heading">
+                        {selectedTenant.license_package_name ?? selectedTenant.registration_package_name ?? '—'}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Kullanıcı hakkı</p>
+                      <p className="mt-2 text-base font-semibold text-text-heading">{selectedTenant.requested_user_count}</p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Aktif kullanıcı</p>
+                      <p className="mt-2 text-base font-semibold text-text-heading">{selectedTenant.active_user_count}</p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Bekleyen ödeme</p>
+                      <p className="mt-2 text-base font-semibold text-text-heading">
+                        {selectedGroup?.requests.filter((request) => request.status === 'pending').length ?? 0}
+                      </p>
+                    </div>
+                  </div>
+                </Card>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'license' as const, label: 'Aktif lisans' },
+                    { id: 'past_licenses' as const, label: 'Geçmiş lisanslar' },
+                    { id: 'users' as const, label: 'Kullanıcılar' },
+                    { id: 'payments' as const, label: 'Ödeme geçmişi' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setDetailTab(tab.id);
+                        syncDetailToUrl(tab.id, selectedTenantId);
+                      }}
+                      className={
+                        detailTab === tab.id
+                          ? 'rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white shadow-[0_12px_26px_rgba(0,102,204,0.28)]'
+                          : 'rounded-full border border-border bg-white px-4 py-2 text-sm font-medium text-text-body hover:bg-primary-soft'
+                      }
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {detailTab === 'license' && (
+                  <Card className="rounded-[1.6rem] space-y-5">
+                    <div>
+                      <p className="text-lg font-semibold text-text-heading">Aktif lisans bilgileri</p>
+                      <p className="mt-1 text-sm text-text-muted">
+                        Güncel lisans dönemi ve kullanıcı özetini burada görürsünüz. Geçmiş dönem ve talepler için{' '}
+                        <span className="font-medium text-text-heading">Geçmiş lisanslar</span> sekmesine geçin.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Lisans baslangici</p>
+                        <p className="mt-2 text-base font-semibold text-text-heading">{formatDateTime(selectedTenant.license_start_at)}</p>
                       </div>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Lisans bitisi</p>
+                        <p className="mt-2 text-base font-semibold text-text-heading">{formatDateTime(selectedTenant.license_end_at)}</p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Toplam kullanıcı</p>
+                        <p className="mt-2 text-base font-semibold text-text-heading">{selectedTenant.total_user_count}</p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Pasif kullanıcı</p>
+                        <p className="mt-2 text-base font-semibold text-text-heading">{selectedTenant.passive_user_count}</p>
+                      </div>
+                    </div>
+                  </Card>
+                )}
 
-                      <div className="space-y-1 sm:col-span-2">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Tenant API anahtarı
-                        </dt>
-                        <dd className="flex min-w-0 items-start gap-2">
-                          <code className="flex-1 break-all rounded-md border border-border bg-background px-2 py-1.5 text-sm font-mono text-text-heading">
-                            {tenant.api_key}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(`${tenant.id}-api`, tenant.api_key)}
-                            className="mt-0.5 shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-primary-soft/50 hover:text-primary"
-                            aria-label="API anahtarı kopyala"
-                          >
-                            {copiedKey === `${tenant.id}-api` ? (
-                              <CheckCircle className="h-4 w-4 text-success" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </button>
-                        </dd>
-                        <p className="text-xs text-text-muted">
-                          Şirkete özel entegrasyon anahtarı; güvenli saklayın.
+                {detailTab === 'past_licenses' && (
+                  <Card className="rounded-[1.6rem] space-y-4">
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <p className="text-lg font-semibold text-text-heading">Geçmiş lisanslar</p>
+                        <p className="mt-1 text-sm text-text-muted">
+                          Onaylanmış veya reddedilmiş tüm lisans talepleri tabloda listelenir; çok kayıt olduğunda alan kaydırılır.
                         </p>
                       </div>
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+                        {(selectedGroup?.requests ?? []).length} kayıt
+                      </span>
+                    </div>
 
-                      <div className="space-y-1">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Oluşturulma
-                        </dt>
-                        <dd className="text-sm text-text-heading">{formatDateTime(tenant.created_at)}</dd>
+                    {(selectedGroup?.requests ?? []).length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-muted">
+                        Bu şirket için geçmiş lisans kaydı bulunamadı.
                       </div>
-
-                      <div className="space-y-1">
-                        <dt className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                          Son güncelleme
-                        </dt>
-                        <dd className="text-sm text-text-heading">{formatDateTime(tenant.updated_at)}</dd>
+                    ) : (
+                      <div className="max-h-[min(520px,70vh)] overflow-auto rounded-xl border border-slate-200">
+                        <table className="w-full min-w-[1040px] text-left text-sm">
+                          <thead className="sticky top-0 z-[1] border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                            <tr>
+                              <th className="whitespace-nowrap px-3 py-2.5">Paket</th>
+                              <th className="min-w-[200px] px-3 py-2.5">Modüller</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Kullanıcı</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Tutar</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Durum</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Dönem başı</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Dönem sonu</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Talep</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-text-body">
+                            {selectedGroup?.requests.map((request) => {
+                              const mods = moduleGroupsForLicenseRequest(request);
+                              return (
+                              <tr key={request.id} className="bg-white hover:bg-slate-50/80">
+                                <td className="px-3 py-2.5 align-top font-medium text-text-heading">{request.package_name}</td>
+                                <td className="max-w-[min(320px,40vw)] px-3 py-2.5 align-top">
+                                  {!mods.length ? (
+                                    <span className="text-text-muted">—</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1" title={mods.join(', ')}>
+                                      {mods.map((g) => (
+                                        <span
+                                          key={g}
+                                          className="inline-block max-w-full truncate rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                                        >
+                                          {g}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 align-top">{request.seat_count}</td>
+                                <td className="px-3 py-2.5 align-top tabular-nums">{formatCurrency(request.total_amount, request.currency)}</td>
+                                <td className="px-3 py-2.5 align-top">
+                                  <span
+                                    className={cn(
+                                      'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                                      request.status === 'approved'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : request.status === 'rejected'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-amber-100 text-amber-800',
+                                    )}
+                                  >
+                                    {requestStatusLabel(request.status)}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 align-top text-xs">{formatDateTime(request.starts_at)}</td>
+                                <td className="px-3 py-2.5 align-top text-xs">{formatDateTime(request.ends_at)}</td>
+                                <td className="px-3 py-2.5 align-top text-xs text-text-muted">{formatDateTime(request.created_at)}</td>
+                              </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
-                    </dl>
-                  </div>
+                    )}
+                  </Card>
                 )}
-              </Card>
-            );
-            })}
+
+                {detailTab === 'users' && (
+                  <Card className="rounded-[1.6rem]">
+                    <div>
+                      <p className="text-lg font-semibold text-text-heading">Kullanıcı listesi</p>
+                      <p className="mt-1 text-sm text-text-muted">Şirket altındaki kullanıcıların rol, modül ve lisans durumlarını buradan izleyin.</p>
+                    </div>
+
+                    <div className="mt-5">
+                      {usersLoadingId === selectedTenant.id ? (
+                        <p className="text-sm text-text-muted">Yükleniyor...</p>
+                      ) : selectedUsersOverview ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[760px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                                <th className="pb-2 pr-3">Ad</th>
+                                <th className="pb-2 pr-3">E-posta</th>
+                                <th className="pb-2 pr-3">Durum</th>
+                                <th className="pb-2 pr-3">Rol</th>
+                                <th className="pb-2 pr-3">Paketler</th>
+                                <th className="pb-2 pr-3">Modüller</th>
+                                <th className="pb-2">Lisans</th>
+                              </tr>
+                            </thead>
+                            <tbody className="text-text-body">
+                              {selectedUsersOverview.users.map((item) => (
+                                <tr key={item.user_id} className="border-b border-border/80 last:border-0">
+                                  <td className="py-2.5 pr-3 align-top font-medium text-text-heading">{item.full_name || '—'}</td>
+                                  <td className="py-2.5 pr-3 align-top break-all">{item.email}</td>
+                                  <td className="py-2.5 pr-3 align-top">{item.is_active ? 'Aktif' : 'Pasif'}</td>
+                                  <td className="py-2.5 pr-3 align-top">
+                                    {item.is_primary_admin ? (
+                                      <span className="rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
+                                        İlk yönetici
+                                      </span>
+                                    ) : (
+                                      'Kullanıcı'
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 pr-3 align-top text-xs">{item.packages_text}</td>
+                                  <td className="py-2.5 pr-3 align-top text-xs text-text-muted">{item.modules_text}</td>
+                                  <td className="py-2.5 align-top text-xs">{item.license_status_text}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-text-muted">Kullanıcı listesi yüklenemedi.</p>
+                      )}
+                    </div>
+                  </Card>
+                )}
+
+                {detailTab === 'payments' && (
+                  <Card className="rounded-[1.6rem] space-y-4">
+                    <div>
+                      <p className="text-lg font-semibold text-text-heading">Ödeme geçmişi</p>
+                      <p className="mt-1 text-sm text-text-muted">
+                        Tüm ödeme onayları için{' '}
+                        <Link href="/admin/companies/approvals" className="font-semibold text-primary hover:underline">
+                          Ödeme onayı
+                        </Link>{' '}
+                        sayfasını kullanın. Burada yalnızca bu şirketin kayıtları tabloda listelenir; çok satırda dikey kaydırma kullanılır.
+                      </p>
+                    </div>
+
+                    {(selectedGroup?.requests ?? []).length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-sm text-text-muted">
+                        Bu şirket için ödeme kaydı bulunamadı.
+                      </div>
+                    ) : (
+                      <div className="max-h-[min(520px,70vh)] overflow-auto rounded-xl border border-slate-200">
+                        <table className="w-full min-w-[1080px] text-left text-sm">
+                          <thead className="sticky top-0 z-[1] border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                            <tr>
+                              <th className="whitespace-nowrap px-3 py-2.5">Paket</th>
+                              <th className="min-w-[10rem] px-3 py-2.5">İşlem türü</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Kullanıcı</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Tutar</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Ödeme</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Durum</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">Talep</th>
+                              <th className="whitespace-nowrap px-3 py-2.5 text-right">İşlem</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-text-body">
+                            {selectedGroup?.requests.map((request) => {
+                              const op = describeLicenseActivationRequest(request);
+                              return (
+                              <tr key={request.id} className="bg-white align-top hover:bg-slate-50/80">
+                                <td className="px-3 py-2.5">
+                                  <p className="font-medium text-text-heading">{request.package_name}</p>
+                                  {request.admin_notes ? (
+                                    <p className="mt-1 text-xs text-text-muted">
+                                      <span className="font-semibold text-text-heading">Not:</span> {request.admin_notes}
+                                    </p>
+                                  ) : null}
+                                </td>
+                                <td className="max-w-[14rem] px-3 py-2.5">
+                                  <p className="text-xs font-semibold text-primary">{op.title}</p>
+                                  <p className="mt-0.5 text-[11px] leading-snug text-text-muted">{op.periodLine}</p>
+                                </td>
+                                <td className="px-3 py-2.5 tabular-nums">{request.seat_count}</td>
+                                <td className="px-3 py-2.5 tabular-nums">{formatCurrency(request.total_amount, request.currency)}</td>
+                                <td className="px-3 py-2.5">
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                                      request.payment_method === 'bank' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800',
+                                    )}
+                                  >
+                                    {request.payment_method === 'bank' ? <Landmark className="h-3.5 w-3.5" /> : <CreditCard className="h-3.5 w-3.5" />}
+                                    {request.payment_method === 'bank' ? 'Nakit / IBAN' : 'Kredi kartı'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span
+                                    className={cn(
+                                      'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                                      request.status === 'approved'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : request.status === 'rejected'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-amber-100 text-amber-800',
+                                    )}
+                                  >
+                                    {requestStatusLabel(request.status)}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 text-xs text-text-muted">{formatDateTime(request.created_at)}</td>
+                                <td className="px-3 py-2.5 text-right">
+                                  {request.status === 'pending' ? (
+                                    <div className="flex flex-wrap justify-end gap-2">
+                                      <Button size="sm" onClick={() => setReviewState({ request, status: 'approved' })}>
+                                        Onayla
+                                      </Button>
+                                      <Button size="sm" variant="ghost" onClick={() => setReviewState({ request, status: 'rejected' })}>
+                                        Reddet
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-text-muted">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </Card>
+                )}
+              </>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
       <ConfirmDialog
@@ -738,12 +819,28 @@ export default function AdminCompaniesPage() {
         confirmLabel={confirmState?.confirmLabel ?? 'Onayla'}
         tone={confirmState?.tone ?? 'primary'}
         loading={confirmLoading}
-        onConfirm={handleConfirmAction}
-        onClose={() => {
-          if (!confirmLoading) {
-            setConfirmState(null);
-          }
-        }}
+        onClose={() => setConfirmState(null)}
+        onConfirm={() => void handleConfirmAction()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(reviewState)}
+        title={reviewState?.status === 'approved' ? 'Ödeme onaylansın mı?' : 'Ödeme reddedilsin mi?'}
+        description={
+          reviewState
+            ? reviewState.status === 'approved'
+              ? (() => {
+                  const op = describeLicenseActivationRequest(reviewState.request);
+                  return `${op.title}. ${op.periodLine} Onay sonrası lisans kaydı güncellenir.`;
+                })()
+              : 'Talep reddedilecek. Müşteri yöneticisi yeni bir ödeme talebi oluşturabilir; lisans ancak onay sonrası başlar.'
+            : ''
+        }
+        confirmLabel={reviewState?.status === 'approved' ? 'Onayla' : 'Reddet'}
+        tone={reviewState?.status === 'approved' ? 'primary' : 'danger'}
+        loading={reviewLoading}
+        onClose={() => setReviewState(null)}
+        onConfirm={() => void handleReview()}
       />
     </>
   );

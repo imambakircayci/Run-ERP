@@ -43,7 +43,7 @@ export default function CariDashboardPage() {
               Cari yönetimi
             </div>
             <p className="max-w-2xl text-sm leading-6 text-white/82">
-              Musteri ve tedarikci kayitlarini tek alandan yonetin, listeleyin ve yeni cari kartlari olusturun.
+              Müşteri ve tedarikçi kayıtlarını tek alandan yönetin, listeleyin ve yeni cari kartları oluşturun.
             </p>
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">

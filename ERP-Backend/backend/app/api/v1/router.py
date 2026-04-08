@@ -6,6 +6,7 @@ from app.api.v1 import (
     authorization,
     bom,
     health,
+    licenses,
     material_groups,
     material_suppliers,
     materials,
@@ -29,6 +30,7 @@ api_v1_router.include_router(registrations.router, prefix="/registrations", tags
 api_v1_router.include_router(tenants.router, prefix="/tenants", tags=["Tenants"])
 api_v1_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_v1_router.include_router(authorization.router, prefix="/authorization", tags=["Authorization"])
+api_v1_router.include_router(licenses.router, prefix="/licenses", tags=["Licenses"])
 api_v1_router.include_router(partners.router, prefix="/partners", tags=["Partners"])
 api_v1_router.include_router(
     material_groups.router, prefix="/material-groups", tags=["Material groups"],

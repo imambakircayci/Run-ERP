@@ -52,6 +52,22 @@ async def list_tenants(
     )
 
 
+@router.get(
+    "/{tenant_id}/users-overview",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def get_tenant_users_overview(
+    tenant_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    service = TenantService(session)
+    overview = await service.get_tenant_users_overview(tenant_id)
+    if not overview:
+        raise ERPException(status_code=404, detail="Tenant bulunamadı.")
+    return APIResponse(data=overview.model_dump(mode="json"))
+
+
 @router.patch(
     "/{tenant_id}",
     response_model=APIResponse,
@@ -65,7 +81,6 @@ async def update_tenant_status(
     service = TenantService(session)
     if (
         body.is_active is None
-        and body.seat_limit is None
         and body.primary_user_is_superuser is None
         and body.primary_user_permissions is None
     ):
@@ -75,7 +90,6 @@ async def update_tenant_status(
         tenant = await service.update_tenant(
             tenant_id,
             is_active=body.is_active,
-            seat_limit=body.seat_limit,
             primary_user_is_superuser=body.primary_user_is_superuser,
             primary_user_permissions=body.primary_user_permissions,
         )
@@ -85,10 +99,6 @@ async def update_tenant_status(
         raise ERPException(status_code=404, detail="Tenant bulunamadı.")
     if body.primary_user_is_superuser is not None or body.primary_user_permissions is not None:
         message = "Şirket kullanıcısının erişimleri güncellendi."
-    elif body.is_active is not None and body.seat_limit is not None:
-        message = "Şirket durumu ve kullanıcı hakkı güncellendi."
-    elif body.seat_limit is not None:
-        message = "Kullanıcı hakkı güncellendi."
     else:
         message = (
             "Şirket ve bağlı kullanıcıları aktife alındı."
