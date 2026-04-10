@@ -15,7 +15,8 @@ from app.schemas.partner import (
     PartnerResponse,
 )
 
-_CODE_RE = re.compile(r"^[A-Z0-9._-]{3,32}$")
+_LEGACY_CODE_RE = re.compile(r"^[A-Z0-9._-]{3,32}$")
+_AUTO_CODE_RE = re.compile(r"^[A-Z0-9]{10}$")
 
 
 class PartnerService:
@@ -25,6 +26,12 @@ class PartnerService:
 
     def _normalize_code(self, code: str) -> str:
         return code.strip().upper()
+
+    def _validate_partner_code(self, code: str, *, allow_legacy: bool) -> None:
+        if allow_legacy and _LEGACY_CODE_RE.match(code):
+            return
+        if not _AUTO_CODE_RE.match(code) or code[-1].isalpha():
+            raise ValueError("Partner kodu 10 karakter olmalı, yalnızca harf/rakam içermeli ve son karakteri rakam olmalıdır.")
 
     def _normalize_tax_id(self, tax_id: str | None) -> str | None:
         if not tax_id:
@@ -114,6 +121,7 @@ class PartnerService:
             roles={
                 "is_customer": p.is_customer,
                 "is_supplier": p.is_supplier,
+                "is_personnel": p.is_personnel,
             },
             customer=p.customer_json,
             supplier=p.supplier_json,
@@ -141,8 +149,7 @@ class PartnerService:
 
     async def create_partner(self, data: PartnerCreate, *, user_id: uuid.UUID) -> PartnerResponse:
         code = self._normalize_code(data.code)
-        if not _CODE_RE.match(code):
-            raise ValueError("Partner kodu 3–32 karakter; yalnızca A–Z, 0–9, . _ -")
+        self._validate_partner_code(code, allow_legacy=False)
 
         existing = await self._repo.get_by_code(code)
         if existing:
@@ -187,6 +194,7 @@ class PartnerService:
             contacts=contacts,
             is_customer=data.roles.is_customer,
             is_supplier=data.roles.is_supplier,
+            is_personnel=data.roles.is_personnel,
             customer_json=customer_json,
             supplier_json=supplier_json,
             created_by=user_id,
@@ -207,8 +215,7 @@ class PartnerService:
             return None
 
         code = self._normalize_code(data.code)
-        if not _CODE_RE.match(code):
-            raise ValueError("Partner kodu 3–32 karakter; yalnızca A–Z, 0–9, . _ -")
+        self._validate_partner_code(code, allow_legacy=code == p.code)
 
         if code != p.code:
             existing = await self._repo.get_by_code(code)
@@ -253,6 +260,7 @@ class PartnerService:
         p.contacts = contacts
         p.is_customer = data.roles.is_customer
         p.is_supplier = data.roles.is_supplier
+        p.is_personnel = data.roles.is_personnel
         p.customer_json = customer_json
         p.supplier_json = supplier_json
         p.updated_by = user_id

@@ -2,22 +2,23 @@ import api from '@/services/api';
 import type {
   APIResponse,
   AuthorizationCatalogResponse,
+  CompanyLicenseActivationGroup,
+  LicenseActivationRequestResponse,
+  PartnerCodeSettingItem,
+  PermissionPackageDto,
+  PermissionPackageItemPayload,
+  AdminFinanceCalendarResponse,
+  AdminFinanceDayDetailResponse,
+  AdminFinanceOverviewResponse,
   RegistrationApprovalResult,
+  RegistrationResponse,
   TenantAdminListItem,
   TenantStatusUpdatePayload,
   TenantResponse,
+  TenantUsersOverviewResponse,
 } from '@/types';
 
-interface RegistrationListItem {
-  id: string;
-  company_name: string;
-  contact_name: string;
-  contact_email: string;
-  contact_phone: string | null;
-  status: string;
-  tenant_id?: string | null;
-  created_at: string;
-}
+type RegistrationListItem = RegistrationResponse;
 
 export async function adminLogin(systemKey: string): Promise<string> {
   const { data } = await api.post<APIResponse<{ access_token: string }>>(
@@ -39,18 +40,12 @@ export async function updateRegistrationStatus(
   token: string,
   id: string,
   status: 'approved' | 'rejected',
-  seatLimit?: number,
-  adminIsSuperuser?: boolean,
-  adminPermissions?: string[],
   adminNotes?: string,
 ): Promise<RegistrationApprovalResult> {
   const { data } = await api.patch<APIResponse<RegistrationApprovalResult>>(
     `/api/v1/registrations/${id}`,
     {
       status,
-      seat_limit: seatLimit,
-      admin_is_superuser: adminIsSuperuser,
-      admin_permissions: adminPermissions,
       admin_notes: adminNotes,
     },
     { headers: { 'X-System-API-Key': token } },
@@ -76,6 +71,17 @@ export async function getTenants(token: string): Promise<TenantAdminListItem[]> 
   return data.data!;
 }
 
+export async function getTenantUsersOverview(
+  token: string,
+  tenantId: string,
+): Promise<TenantUsersOverviewResponse> {
+  const { data } = await api.get<APIResponse<TenantUsersOverviewResponse>>(
+    `/api/v1/tenants/${tenantId}/users-overview`,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
 export async function updateTenantStatus(
   token: string,
   tenantId: string,
@@ -84,6 +90,142 @@ export async function updateTenantStatus(
   const { data } = await api.patch<APIResponse<TenantResponse>>(
     `/api/v1/tenants/${tenantId}`,
     payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function getPartnerCodeSettings(token: string): Promise<PartnerCodeSettingItem[]> {
+  const { data } = await api.get<APIResponse<PartnerCodeSettingItem[]>>(
+    '/api/v1/admin/partner-code-settings',
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
+}
+
+export async function savePartnerCodeSettings(
+  token: string,
+  items: PartnerCodeSettingItem[],
+): Promise<PartnerCodeSettingItem[]> {
+  const { data } = await api.put<APIResponse<PartnerCodeSettingItem[]>>(
+    '/api/v1/admin/partner-code-settings',
+    { items },
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
+}
+
+export async function getPermissionPackages(token: string): Promise<PermissionPackageDto[]> {
+  const { data } = await api.get<APIResponse<PermissionPackageDto[]>>('/api/v1/admin/packages', {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data ?? [];
+}
+
+export async function getPermissionPackage(
+  token: string,
+  packageId: string,
+): Promise<PermissionPackageDto> {
+  const { data } = await api.get<APIResponse<PermissionPackageDto>>(`/api/v1/admin/packages/${packageId}`, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function createPermissionPackage(
+  token: string,
+  payload: {
+    name: string;
+    description?: string | null;
+    currency: string;
+    duration_months: number;
+    base_price: number;
+    is_active: boolean;
+    items: PermissionPackageItemPayload[];
+  },
+): Promise<PermissionPackageDto> {
+  const { data } = await api.post<APIResponse<PermissionPackageDto>>(
+    '/api/v1/admin/packages',
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function updatePermissionPackage(
+  token: string,
+  packageId: string,
+  payload: {
+    name?: string;
+    description?: string | null;
+    currency?: string;
+    duration_months?: number;
+    base_price?: number;
+    is_active?: boolean;
+    items?: PermissionPackageItemPayload[];
+  },
+): Promise<PermissionPackageDto> {
+  const { data } = await api.put<APIResponse<PermissionPackageDto>>(
+    `/api/v1/admin/packages/${packageId}`,
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function deletePermissionPackage(token: string, packageId: string): Promise<void> {
+  await api.delete(`/api/v1/admin/packages/${packageId}`, {
+    headers: { 'X-System-API-Key': token },
+  });
+}
+
+export async function getAdminFinanceOverview(
+  token: string,
+  params: { date_from: string; date_to: string; bucket: 'day' | 'month' },
+): Promise<AdminFinanceOverviewResponse> {
+  const { data } = await api.get<APIResponse<AdminFinanceOverviewResponse>>('/api/v1/admin/finance-overview', {
+    params,
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function getAdminFinanceCalendar(
+  token: string,
+  params: { year: number; month: number },
+): Promise<AdminFinanceCalendarResponse> {
+  const { data } = await api.get<APIResponse<AdminFinanceCalendarResponse>>('/api/v1/admin/finance-calendar', {
+    params,
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function getAdminFinanceDayDetail(token: string, date: string): Promise<AdminFinanceDayDetailResponse> {
+  const { data } = await api.get<APIResponse<AdminFinanceDayDetailResponse>>('/api/v1/admin/finance-day', {
+    params: { date },
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function getLicenseActivationRequests(token: string): Promise<CompanyLicenseActivationGroup[]> {
+  const { data } = await api.get<APIResponse<CompanyLicenseActivationGroup[]>>(
+    '/api/v1/admin/license-activation-requests',
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
+}
+
+export async function reviewLicenseActivationRequest(
+  token: string,
+  requestId: string,
+  status: 'approved' | 'rejected',
+  adminNotes?: string,
+): Promise<LicenseActivationRequestResponse> {
+  const { data } = await api.patch<APIResponse<LicenseActivationRequestResponse>>(
+    `/api/v1/admin/license-activation-requests/${requestId}`,
+    { status, admin_notes: adminNotes },
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data!;

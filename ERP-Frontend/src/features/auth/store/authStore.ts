@@ -33,7 +33,7 @@ interface AuthState {
   hydrate: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   refreshToken: null,
   tenantId: null,
@@ -52,18 +52,27 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   setUser: (user) => {
+    const prevMust = get().mustChangePassword;
+    /** Sunucu açık boolean gönderdiyse ona güven; undefined ise önceki oturum bayrağını koru (eski API uyumu). */
+    const mustChangePassword =
+      typeof user.must_change_password === 'boolean' ? user.must_change_password : prevMust;
+    /** Şifre zorunluluğu kalkınca eski katalog 403 hatası (aynı mesaj) ekranda kalmasın; taze yükleme layout tetikler. */
+    if (prevMust && !mustChangePassword) {
+      useAuthorizationStore.getState().clearCatalog();
+    }
+    const emailVerified = Boolean(user.email_verified);
     if (typeof window !== 'undefined') {
-      if (user.must_change_password) {
+      if (mustChangePassword) {
         localStorage.setItem(MUST_CHANGE_KEY, '1');
       } else {
         localStorage.removeItem(MUST_CHANGE_KEY);
       }
-      localStorage.setItem(EMAIL_VERIFIED_KEY, user.email_verified ? '1' : '0');
+      localStorage.setItem(EMAIL_VERIFIED_KEY, emailVerified ? '1' : '0');
     }
     set({
-      user,
-      mustChangePassword: Boolean(user.must_change_password),
-      emailVerified: Boolean(user.email_verified),
+      user: { ...user, must_change_password: mustChangePassword, email_verified: emailVerified },
+      mustChangePassword,
+      emailVerified,
     });
   },
 

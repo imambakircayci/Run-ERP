@@ -17,7 +17,6 @@ WEBSITE_RE = re.compile(r"^https?://", re.IGNORECASE)
 SWIFT_RE = re.compile(r"^[A-Z0-9]{8}([A-Z0-9]{3})?$")
 MERSIS_RE = re.compile(r"^\d{16}$")
 TR_IBAN_RE = re.compile(r"^TR\d{24}$")
-TAX_ID_RE = re.compile(r"^\d{10}$|^\d{11}$")
 
 
 def _clean_text(value: Any) -> str | None:
@@ -75,6 +74,7 @@ def _validate_number_range(
 class PartnerRolesCreate(BaseModel):
     is_customer: bool = False
     is_supplier: bool = False
+    is_personnel: bool = False
 
 
 class PartnerAddressCreate(BaseModel):
@@ -399,13 +399,6 @@ class PartnerCreate(BaseModel):
     def normalize_tax_id(cls, value: Any) -> str | None:
         return _clean_digits(value)
 
-    @field_validator("tax_id")
-    @classmethod
-    def validate_tax_id(cls, value: str | None) -> str | None:
-        if value and not TAX_ID_RE.match(value):
-            raise ValueError("VKN 10 veya TCKN 11 hane olmalıdır.")
-        return value
-
     @field_validator("mersis_no", mode="before")
     @classmethod
     def normalize_mersis_no(cls, value: Any) -> str | None:
@@ -446,14 +439,16 @@ class PartnerCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_business_rules(self) -> "PartnerCreate":
-        if not self.roles.is_customer and not self.roles.is_supplier:
-            raise ValueError("En az bir rol seçilmelidir (müşteri veya satıcı).")
+        if not self.roles.is_customer and not self.roles.is_supplier and not self.roles.is_personnel:
+            raise ValueError("En az bir rol seçilmelidir (müşteri, satıcı veya personel).")
 
         if self.partner_type == "ORGANIZATION":
             if not self.legal_name:
                 raise ValueError("Kurum tipinde ünvan (legal_name) zorunludur.")
             if self.first_name or self.last_name:
                 raise ValueError("Kurum tipinde ad ve soyad alanları gönderilmemelidir.")
+            if self.tax_id and len(self.tax_id) != 10:
+                raise ValueError("Kurum tipinde VKN 10 hane olmalıdır.")
         else:
             if not self.first_name:
                 raise ValueError("Şahıs tipinde ad zorunludur.")
@@ -461,6 +456,8 @@ class PartnerCreate(BaseModel):
                 raise ValueError("Şahıs tipinde soyad zorunludur.")
             if self.legal_name:
                 raise ValueError("Şahıs tipinde ünvan alanı gönderilmemelidir.")
+            if self.tax_id and len(self.tax_id) != 11:
+                raise ValueError("Şahıs tipinde TCKN 11 hane olmalıdır.")
 
         if not self.addresses:
             raise ValueError("En az bir adres zorunludur.")

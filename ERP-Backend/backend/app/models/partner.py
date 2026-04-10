@@ -55,6 +55,7 @@ class Partner(TenantBase):
 
     is_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_supplier: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_personnel: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     customer_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     supplier_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 

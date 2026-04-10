@@ -9,10 +9,20 @@ export function usePermissions() {
   const user = useAuthStore((state) => state.user);
   const catalogPermissions = useAuthorizationStore((state) => state.catalog?.permissions);
 
-  const grantedPermissions = useMemo(
-    () => normalizePermissionKeys(user?.permissions, catalogPermissions),
-    [user?.permissions, catalogPermissions],
-  );
+  const grantedPermissions = useMemo(() => {
+    const catalog = catalogPermissions ?? [];
+    // Backend /authorization/catalog cevabı zaten lisans (şirket sözleşmesi / kullanıcı lisansı)
+    // kapsamındaki permission_key listesine göre filtrelenir. Tenant users.permissions alanı
+    // bazen bu kapsamla eşleşmez (özellikle ilk yönetici); menü ve hasPermission için kaynak
+    // olarak yüklenen katalog kullanılır.
+    if (catalog.length > 0) {
+      return normalizePermissionKeys(
+        catalog.map((p) => p.key),
+        catalog,
+      );
+    }
+    return normalizePermissionKeys(user?.permissions, catalog);
+  }, [user?.permissions, catalogPermissions]);
 
   const isSuperuser = Boolean(user?.is_superuser);
 

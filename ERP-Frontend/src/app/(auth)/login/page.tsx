@@ -38,6 +38,7 @@ export default function LoginPage() {
       const forcePw = Boolean(tokens.must_change_password);
       const emailVerified = Boolean(tokens.email_verified);
       setAuth(tokens.access_token, tokens.refresh_token, forcePw, emailVerified);
+      /** Yetki kataloğu yalnızca dashboard layout'ta getMe() sonrası yüklenir; giriş anında loadCatalog 403 ile yarışmasın. */
       router.push(forcePw ? '/dashboard/change-password' : emailVerified ? '/dashboard' : '/dashboard/security');
     } catch (err) {
       const axiosErr = err as AxiosError<APIResponse>;

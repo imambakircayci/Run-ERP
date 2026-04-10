@@ -95,13 +95,20 @@ async def update_user(
 
     updates_identity = any(
         value is not None
-        for value in (body.email, body.full_name, body.permissions)
+        for value in (body.email, body.full_name, body.permissions, body.new_password)
     )
     if updates_identity and not has_permission(current_user, USERS_UPDATE):
         raise ForbiddenError("Kullanıcı düzenleme yetkiniz yok.")
 
     if body.is_superuser is not None and not current_user.is_superuser:
         raise ForbiddenError("Yönetici yetkisi verme yetkiniz yok.")
+
+    if user_id == current_user.id and (
+        body.email is not None or body.new_password is not None
+    ):
+        raise ForbiddenError(
+            "Kendi e-posta veya şifrenizi bu uçtan değiştiremezsiniz; hesap / güvenlik ekranını kullanın.",
+        )
 
     tenant_id = uuid.UUID(request.state.tenant_id)
     service = UserService(session)
@@ -127,6 +134,8 @@ async def change_password(
 ) -> APIResponse:
     service = UserService(session)
     await service.change_password(current_user.id, body)
+    # Yanıt dönmeden önce commit: istemci ardından getMe/catalog atınca eski must_change satırı görünmesin.
+    await session.commit()
     return APIResponse(message="Şifre başarıyla değiştirildi.")
 
 
@@ -182,6 +191,7 @@ async def confirm_email_change(
 @router.delete("/{user_id}", response_model=APIResponse)
 async def delete_user(
     user_id: uuid.UUID,
+    request: Request,
     session: AsyncSession = Depends(get_tenant_session),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -190,7 +200,7 @@ async def delete_user(
     if user_id == current_user.id:
         raise ForbiddenError("Kendi hesabınızı silemezsiniz.")
     service = UserService(session)
-    deleted = await service.delete_user(user_id)
+    deleted = await service.delete_user(user_id, schema_name=request.state.schema_name)
     if not deleted:
         raise ERPException(status_code=404, detail="Kullanıcı bulunamadı.")
     return APIResponse(message="Kullanıcı silindi.")

@@ -28,6 +28,9 @@ class Tenant(Base):
     seat_limit: Mapped[int] = mapped_column(
         Integer, nullable=False, default=999, server_default=text("999"),
     )
+    license_package_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    license_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    license_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(),

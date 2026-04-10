@@ -13,9 +13,27 @@ import {
   sendEmailVerification,
   verifyEmailToken,
 } from '@/features/security/services/securityApi';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
+import type { UserResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+
+/** Doğrulama sonrası geçici 502/503 veya ağ gürültüsünde profil çekimini birkaç kez dener. */
+async function getMeWithRetry(attempts = 4): Promise<UserResponse> {
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await getMe();
+    } catch (err) {
+      last = err;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 350 * (i + 1)));
+      }
+    }
+  }
+  throw last;
+}
 
 export default function SecurityPage() {
   const user = useAuthStore((state) => state.user);
@@ -57,10 +75,22 @@ export default function SecurityPage() {
     setVerificationLoading(true);
     try {
       await verifyEmailToken({ token: verificationToken.trim() });
-      const freshUser = await getMe();
-      setUser(freshUser);
-      setVerificationMessage('E-posta adresiniz doğrulandı.');
       setVerificationToken('');
+      try {
+        const freshUser = await getMeWithRetry();
+        useAuthorizationStore.getState().clearCatalog();
+        setUser(freshUser);
+        setVerificationMessage('E-posta adresiniz doğrulandı.');
+      } catch {
+        const current = useAuthStore.getState().user;
+        if (current) {
+          useAuthorizationStore.getState().clearCatalog();
+          setUser({ ...current, email_verified: true });
+        }
+        setVerificationMessage(
+          'E-posta adresiniz doğrulandı. Profil sunucudan bir süre gecikmeyle yüklendi; gerekirse sayfayı yenileyin.',
+        );
+      }
     } catch (err) {
       setVerificationError(getAxiosErrorMessage(err, 'Doğrulama tamamlanamadı.'));
     } finally {

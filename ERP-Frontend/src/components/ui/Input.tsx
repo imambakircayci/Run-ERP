@@ -14,6 +14,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
     const [showPassword, setShowPassword] = useState(false);
     const isPassword = type === 'password';
     const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const isDisabled = Boolean(props.disabled);
 
     return (
       <div className="space-y-1.5">
@@ -31,6 +32,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
               'block w-full h-11 px-4 rounded-xl border bg-white/88 text-text-heading placeholder:text-text-muted text-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)]',
               'transition-all focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary focus:bg-white',
               error ? 'border-error focus:ring-error/30 focus:border-error' : 'border-border',
+              isDisabled && 'cursor-not-allowed bg-slate-100 text-slate-500 shadow-none',
               isPassword && 'pr-10',
               className,
             )}

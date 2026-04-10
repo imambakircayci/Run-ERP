@@ -2,16 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Pencil, RefreshCw } from 'lucide-react';
+import { Eye, Pencil, RefreshCw } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import {
-  CARI_STATUS,
-  CARI_UPDATE,
-} from '@/features/authorization/permissionRegistry';
+import { CARI_UPDATE } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
-import { getPartners, patchPartner } from '@/features/partners/services/partnerApi';
+import { getPartners } from '@/features/partners/services/partnerApi';
 import {
   partnerDisplayName,
   partnerTypeLabel,
@@ -19,23 +15,11 @@ import {
 } from '@/features/partners/partnerLabels';
 import type { PartnerResponse } from '@/types';
 
-type ConfirmState = {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  tone?: 'primary' | 'danger';
-  onConfirm: () => Promise<void> | void;
-};
-
 export default function CariListePage() {
   const { hasAllPermissions } = usePermissions();
   const [list, setList] = useState<PartnerResponse[]>([]);
   const [loading, setLoading] = useState(true);
-  const [patchLoading, setPatchLoading] = useState<string | null>(null);
-  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [confirmLoading, setConfirmLoading] = useState(false);
   const canUpdate = hasAllPermissions([CARI_UPDATE]);
-  const canToggleStatus = hasAllPermissions([CARI_STATUS]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -52,57 +36,6 @@ export default function CariListePage() {
   useEffect(() => {
     fetchList();
   }, [fetchList]);
-
-  async function handlePassive(id: string) {
-    setConfirmState({
-      title: 'Cari pasife alınsın mı?',
-      description: 'Kayıt silinmez, sadece pasif duruma geçer. İşlemi onaylıyor musunuz?',
-      confirmLabel: 'Pasife al',
-      tone: 'danger',
-      onConfirm: async () => {
-        setPatchLoading(id);
-        try {
-          await patchPartner(id, { status: 'PASSIVE' });
-          await fetchList();
-        } catch {
-          /* interceptor */
-        } finally {
-          setPatchLoading(null);
-        }
-      },
-    });
-  }
-
-  async function handleActivate(id: string) {
-    setConfirmState({
-      title: 'Cari aktife alınsın mı?',
-      description: 'Bu kayıt yeniden aktif duruma geçecek. İşlemi onaylıyor musunuz?',
-      confirmLabel: 'Aktife al',
-      tone: 'primary',
-      onConfirm: async () => {
-        setPatchLoading(id);
-        try {
-          await patchPartner(id, { status: 'ACTIVE' });
-          await fetchList();
-        } catch {
-          /* interceptor */
-        } finally {
-          setPatchLoading(null);
-        }
-      },
-    });
-  }
-
-  async function handleConfirmAction() {
-    if (!confirmState) return;
-    setConfirmLoading(true);
-    try {
-      await confirmState.onConfirm();
-      setConfirmState(null);
-    } finally {
-      setConfirmLoading(false);
-    }
-  }
 
   return (
     <div className="space-y-6">
@@ -163,6 +96,11 @@ export default function CariListePage() {
                             Satıcı
                           </span>
                         )}
+                        {row.roles.is_personnel && (
+                          <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-800">
+                            Personel
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-4">
@@ -181,6 +119,13 @@ export default function CariListePage() {
                     </td>
                     <td className="px-4 py-4 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Link
+                          href={`/dashboard/cari/goruntule/${row.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden />
+                          Görüntüle
+                        </Link>
                         {canUpdate && (
                           <Link
                             href={`/dashboard/cari/duzenle/${row.id}`}
@@ -190,26 +135,6 @@ export default function CariListePage() {
                             Düzenle
                           </Link>
                         )}
-                        {canToggleStatus &&
-                          (row.status === 'ACTIVE' ? (
-                            <button
-                              type="button"
-                              onClick={() => handlePassive(row.id)}
-                              disabled={patchLoading === row.id}
-                              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-                            >
-                              {patchLoading === row.id ? '…' : 'Pasife al'}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleActivate(row.id)}
-                              disabled={patchLoading === row.id}
-                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
-                            >
-                              {patchLoading === row.id ? '…' : 'Aktife al'}
-                            </button>
-                          ))}
                       </div>
                     </td>
                   </tr>
@@ -220,20 +145,6 @@ export default function CariListePage() {
         </div>
       </Card>
 
-      <ConfirmDialog
-        open={Boolean(confirmState)}
-        title={confirmState?.title ?? ''}
-        description={confirmState?.description ?? ''}
-        confirmLabel={confirmState?.confirmLabel ?? 'Onayla'}
-        tone={confirmState?.tone ?? 'primary'}
-        loading={confirmLoading}
-        onConfirm={handleConfirmAction}
-        onClose={() => {
-          if (!confirmLoading) {
-            setConfirmState(null);
-          }
-        }}
-      />
     </div>
   );
 }

@@ -1,12 +1,23 @@
+import uuid
+from datetime import date
+from typing import Literal
+
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import verify_system_api_key
 from app.core.security import create_access_token
 from app.db.session import get_db_session
 from app.schemas.common import APIResponse
+from app.schemas.license import LicenseActivationRequestReview
+from app.schemas.partner_code_setting import PartnerCodeSettingsUpdateRequest
+from app.schemas.permission_package import PermissionPackageCreate, PermissionPackageUpdate
 from app.schemas.tenant import TenantCreate, TenantResponse
+from app.services.partner_code_setting_service import PartnerCodeSettingService
+from app.services.permission_package_service import PermissionPackageService
+from app.services.admin_finance_service import AdminFinanceService
+from app.services.tenant_license_service import TenantLicenseService
 from app.services.tenant_service import TenantService
 
 router = APIRouter()
@@ -50,4 +61,181 @@ async def admin_create_tenant(
     return APIResponse(
         message="Tenant başarıyla oluşturuldu.",
         data=TenantResponse.model_validate(tenant).model_dump(mode="json"),
+    )
+
+
+@router.get(
+    "/partner-code-settings",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_partner_code_settings(
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await PartnerCodeSettingService(session).list_settings()
+    return APIResponse(data=[row.model_dump(mode="json") for row in rows])
+
+
+@router.put(
+    "/partner-code-settings",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def save_partner_code_settings(
+    body: PartnerCodeSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await PartnerCodeSettingService(session).save_settings(body.items)
+    return APIResponse(
+        message="Partner kodu uyarlamaları güncellendi.",
+        data=[row.model_dump(mode="json") for row in rows],
+    )
+
+
+@router.get(
+    "/packages",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_permission_packages(
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await PermissionPackageService(session).list_packages(active_only=False)
+    return APIResponse(data=[row.model_dump(mode="json") for row in rows])
+
+
+@router.post(
+    "/packages",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def create_permission_package(
+    body: PermissionPackageCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    row = await PermissionPackageService(session).create_package(body)
+    return APIResponse(message="Paket oluşturuldu.", data=row.model_dump(mode="json"))
+
+
+@router.get(
+    "/packages/{package_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def get_permission_package(
+    package_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    row = await PermissionPackageService(session).get_package(package_id)
+    return APIResponse(data=row.model_dump(mode="json"))
+
+
+@router.put(
+    "/packages/{package_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def update_permission_package(
+    package_id: uuid.UUID,
+    body: PermissionPackageUpdate,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    row = await PermissionPackageService(session).update_package(package_id, body)
+    return APIResponse(message="Paket güncellendi.", data=row.model_dump(mode="json"))
+
+
+@router.delete(
+    "/packages/{package_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def delete_permission_package(
+    package_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    await PermissionPackageService(session).delete_package(package_id)
+    return APIResponse(message="Paket silindi.", data=None)
+
+
+@router.get(
+    "/finance-overview",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def admin_finance_overview(
+    date_from: date = Query(..., description="Aralık başlangıcı (UTC gün)"),
+    date_to: date = Query(..., description="Aralık sonu dahil (UTC gün)"),
+    bucket: Literal["day", "month"] = Query(
+        "day",
+        description="Gruplama: gün veya ay",
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Ödeme onaylarına göre tahsilat serisi ve bekleyen talep özeti."""
+    data = await AdminFinanceService(session).get_overview(
+        date_from=date_from,
+        date_to=date_to,
+        bucket=bucket,
+    )
+    return APIResponse(data=data.model_dump(mode="json"))
+
+
+@router.get(
+    "/finance-calendar",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def admin_finance_calendar(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Ay bazında günlük tahsil / yeni bekleyen talep hücreleri + anlık bekleyen özet."""
+    data = await AdminFinanceService(session).get_calendar_month(year=year, month=month)
+    return APIResponse(data=data.model_dump(mode="json"))
+
+
+@router.get(
+    "/finance-day",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def admin_finance_day(
+    report_date: date = Query(..., alias="date", description="YYYY-MM-DD (UTC gün)"),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Seçilen gün için şirket bazında onaylanan ve bekleyen ödeme kalemleri."""
+    data = await AdminFinanceService(session).get_day_detail(report_date)
+    return APIResponse(data=data.model_dump(mode="json"))
+
+
+@router.get(
+    "/license-activation-requests",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_license_activation_requests(
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await TenantLicenseService(session).list_all_activation_requests_grouped()
+    return APIResponse(data=[row.model_dump(mode="json") for row in rows])
+
+
+@router.patch(
+    "/license-activation-requests/{request_id}",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def review_license_activation_request(
+    request_id: uuid.UUID,
+    body: LicenseActivationRequestReview,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    row = await TenantLicenseService(session).review_activation_request(
+        request_id,
+        body=body,
+    )
+    return APIResponse(
+        message="Lisans odeme talebi guncellendi.",
+        data=row.model_dump(mode="json"),
     )

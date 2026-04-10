@@ -38,11 +38,12 @@ def test_normalize_empty() -> None:
     assert normalize_permissions([]) == []
 
 
-def test_normalize_material_view_adds_bom_and_stock_view() -> None:
+def test_normalize_material_view_does_not_implicitly_add_bom_or_stock() -> None:
+    """Yalnızca malzeme modülü seçildiğinde BOM/Stok ayrı paket kalemi değilse eklenmez."""
     out = normalize_permissions([MATERIAL_VIEW])
     assert MATERIAL_VIEW in out
-    assert BOM_VIEW in out
-    assert STOCK_VIEW in out
+    assert BOM_VIEW not in out
+    assert STOCK_VIEW not in out
 
 
 def test_normalize_stock_view_alone_does_not_add_bom_via_material_bundle() -> None:

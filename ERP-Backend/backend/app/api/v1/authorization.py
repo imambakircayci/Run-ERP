@@ -1,6 +1,10 @@
-from fastapi import APIRouter, Depends
+import uuid
 
-from app.api.deps import get_current_user, verify_system_api_key
+from fastapi import APIRouter, Depends, Request
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user, get_tenant_session, verify_system_api_key
 from app.core.permissions import get_permission_catalog
 from app.models.user import User
 from app.schemas.authorization import (
@@ -9,12 +13,21 @@ from app.schemas.authorization import (
     PermissionRouteResponseItem,
 )
 from app.schemas.common import APIResponse
+from app.services.tenant_license_service import TenantLicenseService
 
 router = APIRouter()
 
 
-def _build_catalog_response() -> AuthorizationCatalogResponse:
+def _build_catalog_response(entitled_permissions: set[str] | None = None) -> AuthorizationCatalogResponse:
     catalog = get_permission_catalog()
+    permission_items = catalog["permissions"]
+    route_items = catalog["routes"]
+    if entitled_permissions is not None:
+        permission_items = [item for item in permission_items if item.key in entitled_permissions]
+        route_items = [
+            item for item in route_items
+            if not item.required or all(required in entitled_permissions for required in item.required)
+        ]
 
     return AuthorizationCatalogResponse(
         permissions=[
@@ -27,7 +40,7 @@ def _build_catalog_response() -> AuthorizationCatalogResponse:
                 assignable=item.assignable,
                 requires=list(item.requires),
             )
-            for item in catalog["permissions"]
+            for item in permission_items
         ],
         routes=[
             PermissionRouteResponseItem(
@@ -47,16 +60,23 @@ def _build_catalog_response() -> AuthorizationCatalogResponse:
                 quick_action_description=item.quick_action_description,
                 parent_href=item.parent_href,
             )
-            for item in catalog["routes"]
+            for item in route_items
         ],
     )
 
 
 @router.get("/catalog", response_model=APIResponse)
 async def get_authorization_catalog(
-    _current_user: User = Depends(get_current_user),
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
-    data = _build_catalog_response()
+    entitled_permissions = await TenantLicenseService(session).get_entitled_permissions_for_user(
+        tenant_id=uuid.UUID(request.state.tenant_id),
+        schema_name=request.state.schema_name,
+        user_id=current_user.id,
+    )
+    data = _build_catalog_response(set(entitled_permissions))
 
     return APIResponse(data=data.model_dump(mode="json"))
 
