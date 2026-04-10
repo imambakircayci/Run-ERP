@@ -22,6 +22,12 @@ BOM_PRODUCE = "dashboard.bom.produce"
 STOCK_VIEW = "dashboard.stock.view"
 STOCK_POST = "dashboard.stock.post"
 
+ACCOUNTING_GL_VIEW = "dashboard.accounting.gl.view"
+ACCOUNTING_GL_MANAGE = "dashboard.accounting.gl.manage"
+ACCOUNTING_FI_VIEW = "dashboard.accounting.fi.view"
+ACCOUNTING_FI_POST = "dashboard.accounting.fi.post"
+ACCOUNTING_SETUP_MANAGE = "dashboard.accounting.setup.manage"
+
 USERS_VIEW = "dashboard.users.view"
 USERS_CREATE = "dashboard.users.create"
 USERS_UPDATE = "dashboard.users.update"
@@ -185,6 +191,50 @@ PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
         kind="action",
         assignable=True,
         requires=(STOCK_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=ACCOUNTING_GL_VIEW,
+        label="Hesap planını görüntüle",
+        description="GL hesap listesi ve eşlemeleri görüntüler.",
+        group="Muhasebe",
+        kind="screen",
+        assignable=True,
+    ),
+    PermissionCatalogItem(
+        key=ACCOUNTING_GL_MANAGE,
+        label="Hesap planı yönet",
+        description="Hesap oluşturma, içe aktarma ve hesap eşlemesi tanımlama.",
+        group="Muhasebe",
+        kind="action",
+        assignable=True,
+        requires=(ACCOUNTING_GL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=ACCOUNTING_FI_VIEW,
+        label="Muhasebe belgelerini görüntüle",
+        description="FI belge ve satırlarını listeler.",
+        group="Muhasebe",
+        kind="screen",
+        assignable=True,
+        requires=(ACCOUNTING_GL_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=ACCOUNTING_FI_POST,
+        label="Muhasebe post işlemleri",
+        description="Taslak fiş, post, ters kayıt ve kasa/banka/cari post uçları.",
+        group="Muhasebe",
+        kind="action",
+        assignable=True,
+        requires=(ACCOUNTING_FI_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=ACCOUNTING_SETUP_MANAGE,
+        label="Muhasebe tanımları (şube, kasa, banka)",
+        description="Şube, banka hesabı ve kasa defteri oluşturur.",
+        group="Muhasebe",
+        kind="action",
+        assignable=True,
+        requires=(ACCOUNTING_GL_VIEW,),
     ),
     PermissionCatalogItem(
         key=USERS_VIEW,

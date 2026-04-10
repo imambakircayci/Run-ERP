@@ -127,6 +127,15 @@ class TenantSchemaSyncService:
             # Tevkifat kodu ayarları seed
             await _seed_withholding_codes(connection, schema_name)
 
+            # Varsayılan şube (mizan kırılımı)
+            await connection.execute(
+                text(
+                    f'INSERT INTO "{schema_name}".branches (id, code, name, is_active) '
+                    "SELECT gen_random_uuid(), 'MAIN', 'Merkez', true "
+                    f'WHERE NOT EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
+
 
 async def _seed_withholding_codes(connection: AsyncConnection, schema_name: str) -> None:
     """withholding_code_settings tablosu boşsa 25 kodu is_enabled=true olarak ekler."""

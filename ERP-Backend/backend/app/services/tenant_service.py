@@ -237,6 +237,13 @@ class TenantService:
             await conn.execute(text(f'SET search_path TO "{schema_name}"'))
             await conn.run_sync(TenantBase.metadata.create_all)
             await ensure_system_units_of_measure(conn, schema_name)
+            await conn.execute(
+                text(
+                    f'INSERT INTO "{schema_name}".branches (id, code, name, is_active) '
+                    "SELECT gen_random_uuid(), 'MAIN', 'Merkez', true "
+                    f'WHERE NOT EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
             await conn.execute(text("SET search_path TO public"))
 
     async def _create_admin_user(

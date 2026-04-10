@@ -1,10 +1,14 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    accounting_postings,
+    accounting_setup,
     admin,
     auth,
     authorization,
     bom,
+    fi_documents,
+    gl_accounts,
     health,
     material_groups,
     material_suppliers,
@@ -43,6 +47,14 @@ api_v1_router.include_router(material_suppliers.router, prefix="/materials", tag
 api_v1_router.include_router(materials.router, prefix="/materials", tags=["Materials"])
 api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
 api_v1_router.include_router(stock.router, prefix="/stock", tags=["Stock"])
+api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
+api_v1_router.include_router(
+    accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],
+)
+api_v1_router.include_router(fi_documents.router, prefix="/fi-documents", tags=["FI documents"])
+api_v1_router.include_router(
+    accounting_postings.router, prefix="/accounting/postings", tags=["Accounting postings"],
+)
 api_v1_router.include_router(vat_rates.router, prefix="/vat-rates", tags=["VAT rates"])
 api_v1_router.include_router(
     withholding_codes.router, prefix="/withholding-codes", tags=["Withholding codes"],
