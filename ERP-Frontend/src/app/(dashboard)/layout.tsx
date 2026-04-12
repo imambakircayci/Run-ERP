@@ -9,6 +9,7 @@ import {
   LockKeyhole,
   LogOut,
   Menu,
+  Settings,
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -24,6 +25,8 @@ import { useAuthorizationStore } from '@/features/authorization/store/authorizat
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { cn } from '@/utils/cn';
 
+const SETTINGS_HUB_PATHS = ['/dashboard/settings', '/dashboard/license', '/dashboard/security'] as const;
+
 function navItemActive(pathname: string, href: string): boolean {
   if (href === '/dashboard') return pathname === '/dashboard';
   if (href === '/dashboard/materials') {
@@ -38,6 +41,10 @@ function navItemActive(pathname: string, href: string): boolean {
     return pathname === href || pathname.startsWith(`${href}/`);
   }
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function settingsHubActive(pathname: string): boolean {
+  return SETTINGS_HUB_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -61,20 +68,43 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [hubExpanded, setHubExpanded] = useState<Partial<Record<'/dashboard/bom' | '/dashboard/stock', boolean>>>(
     {},
   );
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(true);
   const [ready, setReady] = useState(false);
   const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
-  const staticNavItems = useMemo(
-    () => [
-      {
-        href: '/dashboard/security',
-        label: 'Güvenlik',
-        required: [] as string[],
-        icon: LockKeyhole,
-      },
-    ],
-    [],
+  const visibleNavItems = useMemo(
+    () => navItems.filter((item) => hasAllPermissions(item.required)),
+    [navItems, hasAllPermissions],
   );
+  const primaryNavItems = useMemo(
+    () => visibleNavItems.filter((item) => item.href !== '/dashboard/settings' && item.href !== '/dashboard/license'),
+    [visibleNavItems],
+  );
+  const settingsRouteEntry = useMemo(
+    () => visibleNavItems.find((i) => i.href === '/dashboard/settings'),
+    [visibleNavItems],
+  );
+  const licenseRouteEntry = useMemo(
+    () => visibleNavItems.find((i) => i.href === '/dashboard/license'),
+    [visibleNavItems],
+  );
+  const licenseBranches = useMemo(
+    () =>
+      licenseRouteEntry
+        ? getSectionNavBranches('/dashboard/license', catalog?.routes, hasAllPermissions, hasAnyPermission)
+        : [],
+    [licenseRouteEntry, catalog?.routes, hasAllPermissions, hasAnyPermission],
+  );
+  const SettingsLinkIcon = settingsRouteEntry?.icon;
+  const LicenseLinkIcon = licenseRouteEntry?.icon;
+  /** Ayarlar grubu: en az Güvenlik linki her zaman; lisans/ayarlar yetkiye bağlı. */
+  const showSettingsHub = true;
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (settingsHubActive(pathname)) {
+      setSettingsMenuOpen(true);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     hydrate();
@@ -214,10 +244,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [ready, token, user, pathname, router, passwordGate]);
 
-  const visibleNavItems = navItems.filter((item) => hasAllPermissions(item.required));
-  const allNavItems = [...visibleNavItems, ...staticNavItems];
-
-  const firstAllowedRoute = allNavItems[0]?.href ?? null;
+  const firstAllowedRoute =
+    primaryNavItems[0]?.href ?? settingsRouteEntry?.href ?? licenseRouteEntry?.href ?? '/dashboard/security';
   const pathAllowed =
     pathname === '/dashboard/change-password' ||
     isPathAllowed(pathname, catalog?.routes, hasAllPermissions, hasAnyPermission);
@@ -404,8 +432,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-[0.2em] text-text-muted">Menü</p>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
-          {allNavItems.map((item) => {
+        <div className="flex min-h-0 flex-1 flex-col">
+        <nav className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
+          {primaryNavItems.map((item) => {
             const branches = getSectionNavBranches(
               item.href,
               catalog?.routes,
@@ -549,6 +578,174 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             );
           })}
         </nav>
+
+        {showSettingsHub && (
+          <div className="shrink-0 border-t border-slate-200/80 px-4 pb-3 pt-2">
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                className={cn(
+                  'flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition-all',
+                  settingsHubActive(pathname)
+                    ? 'bg-gradient-to-r from-primary-strong to-primary text-white shadow-[0_18px_40px_rgba(0,102,204,0.26)]'
+                    : 'text-text-body hover:bg-primary-soft/80 hover:text-primary',
+                )}
+                onClick={() => setSettingsMenuOpen((o) => !o)}
+                aria-expanded={settingsMenuOpen}
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <Settings className="h-5 w-5 shrink-0" aria-hidden />
+                  <span className="truncate">Ayarlar</span>
+                </span>
+                <ChevronDown
+                  className={cn(
+                    'h-4 w-4 shrink-0 transition-transform',
+                    settingsMenuOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+
+              {settingsMenuOpen && (
+                <div className="ml-1 space-y-2 border-l border-slate-200/80 pl-3">
+                  {settingsRouteEntry && SettingsLinkIcon && (
+                    <Link
+                      href="/dashboard/settings"
+                      className={cn(
+                        'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                        navItemActive(pathname, '/dashboard/settings')
+                          ? 'bg-primary-soft text-primary font-semibold'
+                          : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                      )}
+                      onClick={() => setSidebarOpen(false)}
+                    >
+                      <SettingsLinkIcon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Genel ayarlar</span>
+                    </Link>
+                  )}
+
+                  {licenseRouteEntry && LicenseLinkIcon && (
+                    <div className="space-y-1">
+                      <Link
+                        href={licenseRouteEntry.href}
+                        className={cn(
+                          'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                          navItemActive(pathname, licenseRouteEntry.href)
+                            ? 'bg-primary-soft text-primary font-semibold'
+                            : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                        )}
+                        onClick={() => setSidebarOpen(false)}
+                      >
+                        <LicenseLinkIcon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{licenseRouteEntry.label}</span>
+                      </Link>
+                      {licenseBranches.length > 0 && (
+                        <div className="ml-2 space-y-1 border-l border-slate-200/70 pl-2.5">
+                          {licenseBranches.map((branch) => {
+                            const BranchIcon = branch.route.icon;
+                            const branchActive = navItemActive(pathname, branch.route.href);
+                            const href = branch.route.href;
+                            const isBomStockHub =
+                              branch.children.length > 0 &&
+                              (href === '/dashboard/bom' || href === '/dashboard/stock');
+                            const defaultHubOpen =
+                              branchActive ||
+                              branch.children.some((c) => navItemActive(pathname, c.href));
+                            const hubOpen = isBomStockHub
+                              ? (hubExpanded[href as '/dashboard/bom' | '/dashboard/stock'] ?? defaultHubOpen)
+                              : true;
+
+                            return (
+                              <div key={branch.route.href} className="space-y-1">
+                                <div className="flex items-stretch gap-0.5 rounded-xl">
+                                  {isBomStockHub && (
+                                    <button
+                                      type="button"
+                                      className="flex w-8 shrink-0 items-center justify-center rounded-l-xl text-text-body hover:bg-slate-100/90 transition-colors"
+                                      aria-expanded={hubOpen}
+                                      aria-label={hubOpen ? 'Alt menüyü kapat' : 'Alt menüyü aç'}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        setHubExpanded((prev) => {
+                                          const current =
+                                            prev[href as '/dashboard/bom' | '/dashboard/stock'] ?? defaultHubOpen;
+                                          return { ...prev, [href]: !current };
+                                        });
+                                      }}
+                                    >
+                                      <ChevronDown
+                                        className={cn(
+                                          'h-4 w-4 shrink-0 transition-transform duration-200',
+                                          hubOpen ? 'rotate-180' : 'rotate-0',
+                                        )}
+                                      />
+                                    </button>
+                                  )}
+                                  <Link
+                                    href={branch.route.href}
+                                    className={cn(
+                                      'flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                                      isBomStockHub ? 'rounded-l-none' : '',
+                                      branchActive
+                                        ? 'bg-primary-soft text-primary font-semibold'
+                                        : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                                    )}
+                                    onClick={() => setSidebarOpen(false)}
+                                  >
+                                    <BranchIcon className="h-4 w-4 shrink-0" />
+                                    <span className="truncate">{branch.route.label}</span>
+                                  </Link>
+                                </div>
+                                {branch.children.length > 0 && hubOpen && (
+                                  <div className="ml-2 space-y-0.5 border-l border-slate-200/70 pl-2.5">
+                                    {branch.children.map((child) => {
+                                      const ChildIcon = child.icon;
+                                      const childItemActive = navItemActive(pathname, child.href);
+                                      return (
+                                        <Link
+                                          key={child.href}
+                                          href={child.href}
+                                          className={cn(
+                                            'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',
+                                            childItemActive
+                                              ? 'bg-primary-soft/80 text-primary font-semibold'
+                                              : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                                          )}
+                                          onClick={() => setSidebarOpen(false)}
+                                        >
+                                          <ChildIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                                          <span className="truncate">{child.label}</span>
+                                        </Link>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <Link
+                    href="/dashboard/security"
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                      navItemActive(pathname, '/dashboard/security')
+                        ? 'bg-primary-soft text-primary font-semibold'
+                        : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                    )}
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    <LockKeyhole className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Güvenlik</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        </div>
 
         <div className="border-t border-white/70 p-4">
           <div className="rounded-[1.5rem] border border-primary/10 bg-white/72 p-4 shadow-[0_18px_45px_rgba(8,31,72,0.08)]">
