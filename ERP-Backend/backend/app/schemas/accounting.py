@@ -260,11 +260,24 @@ class BankAccountResponse(BaseModel):
 
 
 class CashJournalCreate(BaseModel):
-    journal_number: str = Field(..., max_length=32)
-    name: str = Field(..., max_length=255)
-    gl_account_id: uuid.UUID
+    """Kasa yaratma — muhasebe hesabı kasa uyarlamasından otomatik seçilir."""
+
+    company_code: str = Field(..., min_length=1, max_length=4)
+    journal_number: str = Field(..., min_length=1, max_length=4)
+    name: str = Field(..., min_length=1, max_length=30)
+    currency_code: str = Field(..., min_length=3, max_length=3)
     branch_id: uuid.UUID | None = None
     is_active: bool = True
+
+    @field_validator("branch_id", mode="before")
+    @classmethod
+    def empty_branch_id(cls, v: object) -> uuid.UUID | None:
+        """Boş string veya sadece boşluk JSON'dan gelirse doğrulama hatası oluşmasın."""
+        if v is None:
+            return None
+        if isinstance(v, str) and not str(v).strip():
+            return None
+        return v  # type: ignore[return-value]
 
 
 class CashJournalResponse(BaseModel):
@@ -272,10 +285,21 @@ class CashJournalResponse(BaseModel):
 
     id: uuid.UUID
     branch_id: uuid.UUID | None
+    company_code: str
     journal_number: str
+    currency_code: str
     name: str
     gl_account_id: uuid.UUID
+    gl_account_code: str | None = None
+    gl_account_name: str | None = None
     is_active: bool
+
+
+class CashJournalResolveResponse(BaseModel):
+    gl_account_id: uuid.UUID
+    gl_account_code: str
+    gl_account_name: str
+    adaptation_account_number: str
 
 
 class FiReverseRequest(BaseModel):

@@ -11,14 +11,21 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
-from app.core.permissions import CARI_CREATE, CARI_STATUS, CARI_UPDATE, CARI_VIEW
+from app.api.deps import get_tenant_session, require_any_permission, require_permission
+from app.core.permissions import (
+    CARI_CREATE,
+    CARI_STATUS,
+    CARI_UPDATE,
+    CARI_VIEW,
+    VOUCHER_ENTRY_VIEW,
+)
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.partner import PartnerCreate, PartnerPatch, PartnerResponse
 from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.partner_service import PartnerService
+from app.services.voucher_entry_service import VoucherEntryService
 
 router = APIRouter()
 
@@ -46,6 +53,26 @@ async def get_next_partner_code(
 ) -> APIResponse:
     preview = await PartnerCodeSettingService(session).preview_next_code(group_code)
     return APIResponse(data=preview.model_dump(mode="json"))
+
+
+@router.get("/voucher-balance-summary", response_model=APIResponse)
+async def partner_voucher_balance_summary(
+    partner_id: uuid.UUID | None = None,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(require_any_permission(CARI_VIEW, VOUCHER_ENTRY_VIEW)),
+) -> APIResponse:
+    """Onaylı fişler üzerinden cari bazında borç / alacak / net bakiye özetleri."""
+    raw = await VoucherEntryService(session).partner_voucher_balance_rows(partner_id=partner_id)
+    data = [
+        {
+            "partner_id": str(r["partner_id"]),
+            "borc_total": str(r["borc_total"]),
+            "alacak_total": str(r["alacak_total"]),
+            "bakiye": str(r["bakiye"]),
+        }
+        for r in raw
+    ]
+    return APIResponse(data=data)
 
 
 @router.get("/{partner_id}", response_model=APIResponse)

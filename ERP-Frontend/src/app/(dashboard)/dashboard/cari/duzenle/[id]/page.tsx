@@ -4,10 +4,14 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
+import { VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { getPartner } from '@/features/partners/services/partnerApi';
 import type { PartnerResponse } from '@/types';
 
 export default function CariDuzenlePage() {
+  const { hasAllPermissions } = usePermissions();
+  const canFinanceFis = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
   const params = useParams();
   const id = typeof params.id === 'string' ? params.id : '';
   const [partner, setPartner] = useState<PartnerResponse | null>(null);
@@ -60,5 +64,19 @@ export default function CariDuzenlePage() {
     );
   }
 
-  return <PartnerCariForm mode="edit" partnerId={id} initialPartner={partner} />;
+  return (
+    <div className="space-y-4">
+      {canFinanceFis && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <Link
+            href={`/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(id)}`}
+            className="text-sm font-semibold text-primary hover:underline"
+          >
+            Finans fişi oluştur (cari)
+          </Link>
+        </div>
+      )}
+      <PartnerCariForm mode="edit" partnerId={id} initialPartner={partner} />
+    </div>
+  );
 }

@@ -4,10 +4,12 @@ from app.core.permissions import (
     BOM_CREATE,
     BOM_VIEW,
     CARI_CREATE,
+    CARI_FIS_LIST,
     CARI_VIEW,
     MATERIAL_CREATE,
     MATERIAL_VIEW,
     STOCK_VIEW,
+    VOUCHER_ENTRY_VIEW,
     normalize_permissions,
 )
 
@@ -44,6 +46,12 @@ def test_normalize_material_view_does_not_implicitly_add_bom_or_stock() -> None:
     assert MATERIAL_VIEW in out
     assert BOM_VIEW not in out
     assert STOCK_VIEW not in out
+
+
+def test_normalize_cari_fis_list_implicit_when_cari_and_voucher() -> None:
+    """Eski atamalarda ayrı CARI_FIS_LIST yokken cari + fiş görüntüleme fiş listesini açar."""
+    out = normalize_permissions([CARI_VIEW, VOUCHER_ENTRY_VIEW])
+    assert CARI_FIS_LIST in out
 
 
 def test_normalize_stock_view_alone_does_not_add_bom_via_material_bundle() -> None:

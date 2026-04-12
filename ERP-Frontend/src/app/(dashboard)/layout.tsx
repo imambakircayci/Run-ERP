@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   ChevronDown,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
@@ -24,25 +25,67 @@ import { useAuthorizationStore } from '@/features/authorization/store/authorizat
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { cn } from '@/utils/cn';
 
-function navItemActive(pathname: string, href: string): boolean {
-  if (href === '/dashboard') return pathname === '/dashboard';
-  if (href === '/dashboard/materials') {
+function hrefPathOnly(href: string): string {
+  const i = href.indexOf('?');
+  return i === -1 ? href : href.slice(0, i);
+}
+
+function contextFromHref(href: string): string | null {
+  const i = href.indexOf('?');
+  if (i === -1) return null;
+  return new URLSearchParams(href.slice(i + 1)).get('context')?.trim().toLowerCase() ?? null;
+}
+
+/** `context` query: fiş sayfası hem Finans hem Cari akışında kullanılır; menü vurgusu buna göre ayrılır. */
+function navItemActive(pathname: string, href: string, fisContext: string | null): boolean {
+  const hrefPath = hrefPathOnly(href);
+  const ctxInHref = contextFromHref(href);
+  const onFisPage = pathname === '/dashboard/fis-giris' || pathname.startsWith('/dashboard/fis-giris/');
+  const isCariFis = fisContext === 'cari';
+
+  if (hrefPath === '/dashboard') return pathname === '/dashboard';
+
+  if (hrefPath === '/dashboard/cari/fis-yarat') {
+    if (onFisPage) return isCariFis;
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
+  }
+
+  if (hrefPath === '/dashboard/materials') {
     return (
-      pathname === href ||
-      pathname.startsWith(`${href}/`) ||
+      pathname === hrefPath ||
+      pathname.startsWith(`${hrefPath}/`) ||
       pathname.startsWith('/dashboard/bom') ||
       pathname.startsWith('/dashboard/stock')
     );
   }
-  if (href === '/dashboard/procurement') {
-    return pathname === href || pathname.startsWith(`${href}/`);
+  if (hrefPath === '/dashboard/procurement') {
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
-  return pathname === href || pathname.startsWith(`${href}/`);
+  if (hrefPath === '/dashboard/finance-management') {
+    if (onFisPage) return !isCariFis;
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
+  }
+  if (hrefPath === '/dashboard/cari') {
+    if (onFisPage) return isCariFis;
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
+  }
+  if (hrefPath === '/dashboard/fis-giris') {
+    if (!onFisPage) return false;
+    if (isCariFis) return false;
+    if (ctxInHref === null) return true;
+    if (ctxInHref === 'kasa') return fisContext === 'kasa' || fisContext === '' || fisContext === null;
+    if (ctxInHref === 'banka') return fisContext === 'banka';
+    if (ctxInHref === 'virman') return fisContext === 'virman';
+    return fisContext === ctxInHref;
+  }
+  return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
 }
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
   /** Girişte token bayrağı true iken getMe gövdesinde alan yoksa bile şifre ekranına düşsün; katalog 403 göstermesin. */
   const passwordGate = useAuthStore((s) => s.mustChangePassword || Boolean(s.user?.must_change_password));
@@ -63,6 +106,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   );
   const [ready, setReady] = useState(false);
   const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
+  /** `order` ana menü sırası; Ayarlar API’de 100 — Güvenlik 90 ile arada kalır. */
   const staticNavItems = useMemo(
     () => [
       {
@@ -70,6 +114,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         label: 'Güvenlik',
         required: [] as string[],
         icon: LockKeyhole,
+        order: 90,
       },
     ],
     [],
@@ -215,7 +260,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [ready, token, user, pathname, router, passwordGate]);
 
   const visibleNavItems = navItems.filter((item) => hasAllPermissions(item.required));
-  const allNavItems = [...visibleNavItems, ...staticNavItems];
+  const allNavItems = useMemo(
+    () =>
+      [...visibleNavItems, ...staticNavItems].sort(
+        (a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'),
+      ),
+    [visibleNavItems, staticNavItems],
+  );
 
   const firstAllowedRoute = allNavItems[0]?.href ?? null;
   const pathAllowed =
@@ -412,11 +463,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               hasAllPermissions,
               hasAnyPermission,
             );
-            const itemActive = navItemActive(pathname, item.href);
+            const itemActive = navItemActive(pathname, item.href, fisContext);
             const childActive = branches.some(
               (b) =>
-                navItemActive(pathname, b.route.href) ||
-                b.children.some((c) => navItemActive(pathname, c.href)),
+                navItemActive(pathname, b.route.href, fisContext) ||
+                b.children.some((c) => navItemActive(pathname, c.href, fisContext)),
             );
             const sectionExpanded = hoveredSection === item.href || itemActive || childActive;
 
@@ -463,14 +514,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
                     {branches.map((branch) => {
                       const BranchIcon = branch.route.icon;
-                      const branchActive = navItemActive(pathname, branch.route.href);
+                      const branchActive = navItemActive(pathname, branch.route.href, fisContext);
                       const href = branch.route.href;
                       const isBomStockHub =
                         branch.children.length > 0 &&
                         (href === '/dashboard/bom' || href === '/dashboard/stock');
                       const defaultHubOpen =
                         branchActive ||
-                        branch.children.some((c) => navItemActive(pathname, c.href));
+                        branch.children.some((c) => navItemActive(pathname, c.href, fisContext));
                       const hubOpen = isBomStockHub
                         ? (hubExpanded[href as '/dashboard/bom' | '/dashboard/stock'] ?? defaultHubOpen)
                         : true;
@@ -520,7 +571,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                             <div className="ml-2 space-y-0.5 border-l border-slate-200/70 pl-2.5">
                               {branch.children.map((child) => {
                                 const ChildIcon = child.icon;
-                                const childItemActive = navItemActive(pathname, child.href);
+                                const childItemActive = navItemActive(pathname, child.href, fisContext);
                                 return (
                                   <Link
                                     key={child.href}
@@ -588,7 +639,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <div className="mb-4">
+            <DashboardBackButton />
+          </div>
+          {children}
+        </main>
       </div>
 
       <ConfirmDialog
@@ -601,5 +657,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         onClose={() => setLogoutConfirmOpen(false)}
       />
     </div>
+  );
+}
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-slate-50/90 text-sm text-text-muted">
+          Yükleniyor…
+        </div>
+      }
+    >
+      <DashboardLayoutInner>{children}</DashboardLayoutInner>
+    </Suspense>
   );
 }

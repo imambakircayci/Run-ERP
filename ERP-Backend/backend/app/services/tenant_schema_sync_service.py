@@ -361,6 +361,71 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_journals '
+                    "ADD COLUMN IF NOT EXISTS company_code VARCHAR(4)",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_journals '
+                    "ADD COLUMN IF NOT EXISTS currency_code VARCHAR(3)",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".cash_journals '
+                    "SET currency_code = 'TRY' WHERE currency_code IS NULL",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".cash_journals '
+                    "SET company_code = '1000' WHERE company_code IS NULL",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_journals '
+                    "ALTER COLUMN company_code SET NOT NULL",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_journals '
+                    "ALTER COLUMN currency_code SET NOT NULL",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_journals '
+                    "DROP CONSTRAINT IF EXISTS cash_journals_journal_number_key",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE UNIQUE INDEX IF NOT EXISTS ux_cash_journals_co_jn_ccy '
+                    f'ON "{schema_name}".cash_journals (company_code, journal_number, currency_code)',
+                ),
+            )
+
+            await _seed_cash_transaction_types(connection, schema_name)
+            await _seed_kasa_currency_adaptations_defaults(connection, schema_name)
+            await _ensure_gl_accounts_for_kasa_adaptation_account_numbers(connection, schema_name)
+
+            for ddl in (
+                "ADD COLUMN IF NOT EXISTS user_bank_company_code VARCHAR(4)",
+                "ADD COLUMN IF NOT EXISTS user_bank_bankcode VARCHAR(5)",
+                "ADD COLUMN IF NOT EXISTS user_bank_bank VARCHAR(4)",
+                "ADD COLUMN IF NOT EXISTS user_bank_branch VARCHAR(5)",
+                "ADD COLUMN IF NOT EXISTS user_bank_acc_num VARCHAR(34)",
+                "ADD COLUMN IF NOT EXISTS bank_counterparty_label VARCHAR(255)",
+            ):
+                await connection.execute(
+                    text(f'ALTER TABLE "{schema_name}".voucher_entry_headers {ddl}'),
+                )
+
     @staticmethod
     async def _migrate_tenant_warehouse_stock(connection: AsyncConnection, schema_name: str) -> None:
         """Depo tablosu, stok bakiye/hareket warehouse_id ve mal kabul warehouse_id migrasyonu."""
@@ -451,6 +516,76 @@ class TenantSchemaSyncService:
                 f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
                 f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
             ),
+        )
+
+
+async def _seed_cash_transaction_types(connection: AsyncConnection, schema_name: str) -> None:
+    """Kasa işlem türleri (0001–0006)."""
+    rows = [
+        ("0001", "KASA GİRİŞ/BORÇ HAREKETİ", "B"),
+        ("0002", "KASA ÇIKIŞ/ALACAK HAREKETİ", "A"),
+        ("0003", "SATICIYA ÖDEME", "A"),
+        ("0004", "MÜŞTERİ TAHSİLAT", "B"),
+        ("0005", "MÜŞTERİ AVANS", "B"),
+        ("0006", "SATICI AVANS", "A"),
+    ]
+    for num, desc, dc in rows:
+        await connection.execute(
+            text(
+                f'INSERT INTO "{schema_name}".cash_transaction_types '
+                "(cash_trans_type_num, cash_trans_type, dc_indicator) "
+                "VALUES (:num, :desc, :dc) "
+                "ON CONFLICT (cash_trans_type_num) DO NOTHING"
+            ),
+            {"num": num, "desc": desc, "dc": dc},
+        )
+
+
+async def _seed_kasa_currency_adaptations_defaults(connection: AsyncConnection, schema_name: str) -> None:
+    """Görsel 3 — tablo boşsa varsayılan dört satır (kasa 100, şirket 1000)."""
+    cnt = await connection.execute(
+        text(f'SELECT COUNT(*) FROM "{schema_name}".kasa_currency_adaptations'),
+    )
+    if (cnt.scalar_one() or 0) > 0:
+        return
+    defaults = [
+        ("100", "1000", "001", "1001000001", "TRY"),
+        ("100", "1000", "002", "1001000002", "EUR"),
+        ("100", "1000", "003", "1001000003", "USD"),
+        ("100", "1000", "004", "1001000004", "GBP"),
+    ]
+    for kasa, co, seq, acc, lab in defaults:
+        await connection.execute(
+            text(
+                f'INSERT INTO "{schema_name}".kasa_currency_adaptations '
+                "(id, kasa_code, company_code, currency_seq, account_number, currency_label) "
+                "VALUES (gen_random_uuid(), :kasa, :co, :seq, :acc, :lab)"
+            ),
+            {"kasa": kasa, "co": co, "seq": seq, "acc": acc, "lab": lab},
+        )
+
+
+async def _ensure_gl_accounts_for_kasa_adaptation_account_numbers(
+    connection: AsyncConnection, schema_name: str,
+) -> None:
+    """Kasa uyarlamasındaki hesap numaraları hesap planında yoksa minimal (aktif) satır ekler."""
+    result = await connection.execute(
+        text(
+            f'SELECT DISTINCT trim(account_number) AS acc '
+            f'FROM "{schema_name}".kasa_currency_adaptations '
+            f"WHERE trim(account_number) <> ''"
+        ),
+    )
+    codes = [row[0] for row in result.fetchall() if row[0]]
+    for code in codes:
+        await connection.execute(
+            text(
+                f'INSERT INTO "{schema_name}".gl_accounts '
+                "(id, code, name, account_type, normal_balance, is_postable, is_active) "
+                "VALUES (gen_random_uuid(), :code, :name, 'ASSET', 'D', true, true) "
+                "ON CONFLICT (code) DO NOTHING"
+            ),
+            {"code": code, "name": f"Kasa — {code}"},
         )
 
 

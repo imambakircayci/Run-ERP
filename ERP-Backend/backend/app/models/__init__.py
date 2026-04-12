@@ -2,10 +2,17 @@ from app.models.finance import (
     BankAccount,
     Branch,
     CashJournal,
+    CashJournalCurrencyLine,
+    CashTransactionTypeRow,
+    DocumentNumberSequence,
     FiDocument,
     FiUniversalJournalLine,
     GlAccount,
     GlAccountMapping,
+    KasaCurrencyAdaptation,
+    UserBankCode,
+    VoucherEntryHeader,
+    VoucherEntryLine,
 )
 from app.models.inventory import (
     BomHeader,
@@ -28,6 +35,7 @@ from app.models.procurement import (
     PurchaseReceiptLine,
 )
 from app.models.partner import Partner
+from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
 from app.models.permission_package import PermissionPackage, PermissionPackageItem
 from app.models.registration import RegistrationRequest
@@ -40,10 +48,17 @@ __all__ = [
     "BankAccount",
     "Branch",
     "CashJournal",
+    "CashJournalCurrencyLine",
+    "CashTransactionTypeRow",
+    "DocumentNumberSequence",
     "FiDocument",
     "FiUniversalJournalLine",
     "GlAccount",
     "GlAccountMapping",
+    "KasaCurrencyAdaptation",
+    "UserBankCode",
+    "VoucherEntryHeader",
+    "VoucherEntryLine",
     "BomHeader",
     "BomLine",
     "MaterialGroup",
@@ -51,6 +66,7 @@ __all__ = [
     "MaterialSupplier",
     "LicenseActivationRequest",
     "Partner",
+    "GeneralBankCode",
     "PartnerCodeSetting",
     "PermissionPackage",
     "PermissionPackageItem",

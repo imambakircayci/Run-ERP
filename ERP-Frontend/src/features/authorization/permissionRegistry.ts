@@ -1,9 +1,15 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  ArrowLeftRight,
+  Banknote,
+  Building2,
   ClipboardList,
   ContactRound,
+  FileInput,
+  FileSpreadsheet,
   History,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   Layers,
   ListOrdered,
@@ -14,8 +20,10 @@ import {
   Settings,
   Settings2,
   ShoppingCart,
+  Table,
   UserPlus,
   Users,
+  Wallet,
   Warehouse,
 } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
@@ -26,8 +34,10 @@ import type {
 } from '@/types';
 
 export const CARI_VIEW = 'dashboard.cari.view';
+export const CARI_CREATE = 'dashboard.cari.create';
 export const CARI_UPDATE = 'dashboard.cari.update';
 export const CARI_STATUS = 'dashboard.cari.status';
+export const CARI_FIS_LIST = 'dashboard.cari.fis_list';
 export const USERS_VIEW = 'dashboard.users.view';
 export const USERS_CREATE = 'dashboard.users.create';
 export const USERS_UPDATE = 'dashboard.users.update';
@@ -63,6 +73,20 @@ export const ACCOUNTING_GL_MANAGE = 'dashboard.accounting.gl.manage';
 export const ACCOUNTING_FI_VIEW = 'dashboard.accounting.fi.view';
 export const ACCOUNTING_FI_POST = 'dashboard.accounting.fi.post';
 export const ACCOUNTING_SETUP_MANAGE = 'dashboard.accounting.setup.manage';
+export const VOUCHER_ENTRY_VIEW = 'dashboard.finance.voucher.view';
+export const VOUCHER_ENTRY_TAB_FIS = 'dashboard.finance.voucher.tab.fis';
+export const VOUCHER_ENTRY_TAB_ADAPTATIONS = 'dashboard.finance.voucher.tab.adaptations';
+export const VOUCHER_ENTRY_TAB_KASA_MASTER = 'dashboard.finance.voucher.tab.kasa_master';
+export const VOUCHER_ENTRY_TAB_BANK = 'dashboard.finance.voucher.tab.bank';
+export const VOUCHER_ENTRY_TAB_VIRMAN = 'dashboard.finance.voucher.tab.virman';
+export const VOUCHER_ENTRY_MANAGE = 'dashboard.finance.voucher.manage';
+export const VOUCHER_ENTRY_APPROVE = 'dashboard.finance.voucher.approve';
+export const VOUCHER_ENTRY_CANCEL = 'dashboard.finance.voucher.cancel';
+
+/** @deprecated Prefer ACCOUNTING_GL_VIEW */
+export const LEDGER_VIEW = ACCOUNTING_GL_VIEW;
+/** @deprecated Prefer ACCOUNTING_GL_MANAGE */
+export const LEDGER_MANAGE = ACCOUNTING_GL_MANAGE;
 
 type AppRouteDefinition = Omit<
   PermissionRouteItem,
@@ -103,6 +127,14 @@ const iconRegistry: Record<string, LucideIcon> = {
   'clipboard-list': ClipboardList,
   history: History,
   'shopping-cart': ShoppingCart,
+  wallet: Wallet,
+  banknote: Banknote,
+  table: Table,
+  landmark: Landmark,
+  'building-2': Building2,
+  'file-input': FileInput,
+  'file-spreadsheet': FileSpreadsheet,
+  'arrow-left-right': ArrowLeftRight,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {
@@ -276,21 +308,29 @@ export function getSectionNavBranches(
   }));
 }
 
+/** İzin eşlemesi yalnız pathname ile; `href` içinde `?context=` varsa yok sayılır. */
+function routeHrefPath(href: string): string {
+  const i = href.indexOf('?');
+  return i === -1 ? href : href.slice(0, i);
+}
+
 function routeMatchesPath(route: PermissionRouteItem, pathname: string): boolean {
+  const path = routeHrefPath(route.href);
   if (route.match_prefix) {
     return pathname.startsWith(route.match_prefix);
   }
   if (route.end) {
-    return pathname === route.href || pathname === `${route.href}/`;
+    return pathname === path || pathname === `${path}/`;
   }
-  return pathname === route.href || pathname.startsWith(`${route.href}/`);
+  return pathname === path || pathname.startsWith(`${path}/`);
 }
 
 export function getRequiredPermissionsForPath(pathname: string, routes?: PermissionRouteItem[]): string[] {
   const directRoute = [...getRoutesSnapshot(routes)]
     .sort(
       (a, b) =>
-        (b.match_prefix?.length ?? b.href.length) - (a.match_prefix?.length ?? a.href.length),
+        (b.match_prefix?.length ?? routeHrefPath(b.href).length) -
+        (a.match_prefix?.length ?? routeHrefPath(a.href).length),
     )
     .find((route) => routeMatchesPath(route, pathname));
 

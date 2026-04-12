@@ -3,20 +3,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Eye, Pencil } from 'lucide-react';
+import { Eye, FileSpreadsheet, Pencil } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
 import {
+  CARI_FIS_LIST,
   CARI_STATUS,
   CARI_UPDATE,
+  VOUCHER_ENTRY_VIEW,
 } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import {
   getPartner,
+  getPartnerVoucherBalanceSummary,
   patchPartner,
 } from '@/features/partners/services/partnerApi';
+import { formatTrAmount } from '@/features/partners/cariMoney';
 import {
   partnerDisplayName,
   partnerTypeLabel,
@@ -40,6 +44,8 @@ export default function CariGoruntulePage() {
   const { hasAllPermissions } = usePermissions();
   const canUpdate = hasAllPermissions([CARI_UPDATE]);
   const canToggleStatus = hasAllPermissions([CARI_STATUS]);
+  const canSeeFisBalance = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
+  const canOpenFisList = hasAllPermissions([CARI_FIS_LIST]);
 
   const [partner, setPartner] = useState<PartnerResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,6 +53,11 @@ export default function CariGoruntulePage() {
   const [actionError, setActionError] = useState('');
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const [balanceLine, setBalanceLine] = useState<{
+    borc: string;
+    alacak: string;
+    bakiye: string;
+  } | null>(null);
 
   const fetchPartner = useCallback(async () => {
     if (!id) {
@@ -71,6 +82,30 @@ export default function CariGoruntulePage() {
   useEffect(() => {
     void fetchPartner();
   }, [fetchPartner]);
+
+  useEffect(() => {
+    if (!id || !canSeeFisBalance) {
+      setBalanceLine(null);
+      return;
+    }
+    let cancelled = false;
+    void getPartnerVoucherBalanceSummary(id)
+      .then((rows) => {
+        if (cancelled) return;
+        const hit = rows[0];
+        if (hit) {
+          setBalanceLine({ borc: hit.borc_total, alacak: hit.alacak_total, bakiye: hit.bakiye });
+        } else {
+          setBalanceLine({ borc: '0', alacak: '0', bakiye: '0' });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBalanceLine(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, canSeeFisBalance]);
 
   const roleItems = useMemo(() => {
     if (!partner) return [];
@@ -109,9 +144,6 @@ export default function CariGoruntulePage() {
     return (
       <div className="space-y-4">
         <p className="text-error">{loadError || 'Kayıt bulunamadı.'}</p>
-        <Link href="/dashboard/cari/liste" className="font-semibold text-emerald-800 hover:underline">
-          Listeye dön
-        </Link>
       </div>
     );
   }
@@ -128,7 +160,8 @@ export default function CariGoruntulePage() {
             <div>
               <h1 className="text-2xl font-semibold text-text-heading">{partnerDisplayName(partner)}</h1>
               <p className="mt-1 text-sm text-text-body">
-                {partnerTypeLabel[partner.partner_type] ?? partner.partner_type} tipindeki cari kaydinin detaylari.
+                {partnerTypeLabel[partner.partner_type] ?? partner.partner_type} — cari kartı özeti ve iletişim
+                bilgileri.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -152,12 +185,21 @@ export default function CariGoruntulePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {canUpdate && (
               <Button type="button" variant="secondary" onClick={() => router.push(`/dashboard/cari/duzenle/${partner.id}`)}>
                 <Pencil className="h-4 w-4" />
                 Düzenle
               </Button>
+            )}
+            {canOpenFisList && (
+              <Link
+                href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(partner.id)}`}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-primary/20 bg-primary-soft/80 px-4 text-sm font-semibold text-primary shadow-sm transition hover:bg-primary-soft"
+              >
+                <FileSpreadsheet className="h-4 w-4 shrink-0" aria-hidden />
+                Fiş listesi
+              </Link>
             )}
             {canToggleStatus && (
               <Button
@@ -186,12 +228,6 @@ export default function CariGoruntulePage() {
                 {partner.status === 'ACTIVE' ? 'Pasife al' : 'Aktife al'}
               </Button>
             )}
-            <Link
-              href="/dashboard/cari/liste"
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-primary/15 bg-white/80 px-5 text-sm font-medium text-primary shadow-sm transition hover:border-primary/30 hover:bg-primary-soft/80"
-            >
-              Listeye dön
-            </Link>
           </div>
         </div>
       </Card>
@@ -201,6 +237,32 @@ export default function CariGoruntulePage() {
           {actionError}
         </div>
       )}
+
+      {canSeeFisBalance && balanceLine ? (
+        <Card className="rounded-2xl border-slate-200/90 p-5">
+          <h2 className="text-sm font-semibold text-text-heading">Tutar özeti</h2>
+          <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-xs text-text-muted">Borç tutarı</dt>
+              <dd className="font-mono text-lg font-semibold tabular-nums text-text-heading">
+                {formatTrAmount(balanceLine.borc)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-muted">Alacak tutarı</dt>
+              <dd className="font-mono text-lg font-semibold tabular-nums text-text-heading">
+                {formatTrAmount(balanceLine.alacak)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-text-muted">Kümüle tutar</dt>
+              <dd className="font-mono text-lg font-semibold tabular-nums text-text-heading">
+                {formatTrAmount(balanceLine.bakiye)}
+              </dd>
+            </div>
+          </dl>
+        </Card>
+      ) : null}
 
       <PartnerCariForm mode="view" partnerId={id} initialPartner={partner} />
 

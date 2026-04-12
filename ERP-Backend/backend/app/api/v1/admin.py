@@ -11,9 +11,16 @@ from app.core.security import create_access_token
 from app.db.session import get_db_session
 from app.schemas.common import APIResponse
 from app.schemas.license import LicenseActivationRequestReview
+from app.schemas.general_bank_code import (
+    GeneralBankCodeCreate,
+    GeneralBankCodeDeleteQuery,
+    GeneralBankCodePutBody,
+    GeneralBankCodeUpdate,
+)
 from app.schemas.partner_code_setting import PartnerCodeSettingsUpdateRequest
 from app.schemas.permission_package import PermissionPackageCreate, PermissionPackageUpdate
 from app.schemas.tenant import TenantCreate, TenantResponse
+from app.services.general_bank_code_service import GeneralBankCodeService
 from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.permission_package_service import PermissionPackageService
 from app.services.admin_finance_service import AdminFinanceService
@@ -90,6 +97,62 @@ async def save_partner_code_settings(
         message="Partner kodu uyarlamaları güncellendi.",
         data=[row.model_dump(mode="json") for row in rows],
     )
+
+
+@router.get(
+    "/general-bank-codes",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_general_bank_codes(
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    rows = await GeneralBankCodeService(session).list_all()
+    return APIResponse(data=[row.model_dump(mode="json") for row in rows])
+
+
+@router.post(
+    "/general-bank-codes",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def create_general_bank_code(
+    body: GeneralBankCodeCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    row = await GeneralBankCodeService(session).create(body)
+    return APIResponse(message="Banka kodu kaydı oluşturuldu.", data=row.model_dump(mode="json"))
+
+
+@router.put(
+    "/general-bank-codes",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def update_general_bank_code(
+    body: GeneralBankCodePutBody,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    patch = GeneralBankCodeUpdate.model_validate(
+        body.model_dump(exclude={"bankcode", "bank"}, exclude_unset=True),
+    )
+    row = await GeneralBankCodeService(session).update(body.bankcode, body.bank, patch)
+    return APIResponse(message="Banka kodu güncellendi.", data=row.model_dump(mode="json"))
+
+
+@router.delete(
+    "/general-bank-codes",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def delete_general_bank_code(
+    bankcode: str = Query(..., min_length=1, max_length=5),
+    bank: str = Query(..., min_length=1, max_length=4),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    key = GeneralBankCodeDeleteQuery(bankcode=bankcode, bank=bank)
+    await GeneralBankCodeService(session).delete(key.bankcode, key.bank)
+    return APIResponse(message="Banka kodu silindi.", data=None)
 
 
 @router.get(

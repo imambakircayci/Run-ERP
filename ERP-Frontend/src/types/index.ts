@@ -209,6 +209,17 @@ export interface PartnerCodeSettingItem {
   partner_code: string;
 }
 
+/** Admin — genel banka kodları (GENERAL_BANKCODE). */
+export interface GeneralBankCodeRow {
+  bankcode: string;
+  bank: string;
+  bankdesc: string;
+  bankacc: string | null;
+  currency: string;
+  checkacc: string | null;
+  swift: string | null;
+}
+
 export interface PartnerCodePreviewResponse {
   group_code: string;
   configured_partner_code: string;

@@ -21,6 +21,7 @@ import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { CompanyLicenseActivationGroup } from '@/types';
 import { cn } from '@/utils/cn';
 import BrandLogo from '@/components/BrandLogo';
+import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 
 const navItems = [
   { href: '/admin', label: 'Başvurular', icon: FileText },
@@ -47,7 +48,10 @@ const navItems = [
     href: '/admin/settings',
     label: 'Uyarlamalar',
     icon: Settings2,
-    children: [{ href: '/admin/settings/partner-code', label: 'Partner kodu' }],
+    children: [
+      { href: '/admin/settings/partner-code', label: 'Partner kodu' },
+      { href: '/admin/settings/bank-general', label: 'Banka (genel)' },
+    ],
   },
 ];
 
@@ -334,7 +338,12 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
           </button>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <div className="mb-4">
+            <DashboardBackButton hideOnExact={['/admin']} />
+          </div>
+          {children}
+        </main>
       </div>
 
       <aside

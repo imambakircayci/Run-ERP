@@ -3,6 +3,7 @@ import type {
   APIResponse,
   AuthorizationCatalogResponse,
   CompanyLicenseActivationGroup,
+  GeneralBankCodeRow,
   LicenseActivationRequestResponse,
   PartnerCodeSettingItem,
   PermissionPackageDto,
@@ -113,6 +114,63 @@ export async function savePartnerCodeSettings(
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data ?? [];
+}
+
+export async function getGeneralBankCodes(token: string): Promise<GeneralBankCodeRow[]> {
+  const { data } = await api.get<APIResponse<GeneralBankCodeRow[]>>('/api/v1/admin/general-bank-codes', {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data ?? [];
+}
+
+export async function createGeneralBankCode(
+  token: string,
+  payload: {
+    bankcode: string;
+    bank: string;
+    bankdesc?: string;
+    bankacc?: string | null;
+    currency: string;
+    checkacc?: string | null;
+    swift?: string | null;
+  },
+): Promise<GeneralBankCodeRow> {
+  const { data } = await api.post<APIResponse<GeneralBankCodeRow>>(
+    '/api/v1/admin/general-bank-codes',
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function updateGeneralBankCode(
+  token: string,
+  payload: {
+    bankcode: string;
+    bank: string;
+    bankdesc?: string;
+    bankacc?: string | null;
+    currency?: string;
+    checkacc?: string | null;
+    swift?: string | null;
+  },
+): Promise<GeneralBankCodeRow> {
+  const { data } = await api.put<APIResponse<GeneralBankCodeRow>>(
+    '/api/v1/admin/general-bank-codes',
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function deleteGeneralBankCode(
+  token: string,
+  key: { bankcode: string; bank: string },
+): Promise<void> {
+  await api.delete<APIResponse<null>>('/api/v1/admin/general-bank-codes', {
+    params: { bankcode: key.bankcode, bank: key.bank },
+    headers: { 'X-System-API-Key': token },
+  });
 }
 
 export async function getPermissionPackages(token: string): Promise<PermissionPackageDto[]> {

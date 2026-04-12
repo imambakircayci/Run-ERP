@@ -25,6 +25,7 @@ from app.api.v1 import (
     units_of_measure,
     users,
     vat_rates,
+    voucher_entries,
     withholding_codes,
 )
 
@@ -64,6 +65,9 @@ api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],
 )
 api_v1_router.include_router(fi_documents.router, prefix="/fi-documents", tags=["FI documents"])
+api_v1_router.include_router(
+    voucher_entries.router, prefix="/voucher-entries", tags=["Voucher entries"],
+)
 api_v1_router.include_router(
     accounting_postings.router, prefix="/accounting/postings", tags=["Accounting postings"],
 )

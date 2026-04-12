@@ -211,6 +211,9 @@ def require_permission(permission: str):
 def require_any_permission(*permissions: str):
     """Verilen yetkilerden en az biri yeterli (lisans kapsamı + kullanıcı izinleri)."""
 
+    if not permissions:
+        raise ValueError("require_any_permission en az bir izin anahtarı bekler.")
+
     async def dependency(
         request: Request,
         session: AsyncSession = Depends(get_tenant_session),
@@ -222,8 +225,8 @@ def require_any_permission(*permissions: str):
             user_id=current_user.id,
         )
         ent_set = set(entitlements)
-        for permission in permissions:
-            if has_permission(current_user, permission, ent_set):
+        for p in permissions:
+            if has_permission(current_user, p, ent_set):
                 return current_user
         raise ForbiddenError("Bu işlem için yetkiniz yok.")
 

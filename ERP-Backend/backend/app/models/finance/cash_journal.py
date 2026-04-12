@@ -1,4 +1,4 @@
-"""Kasa defteri — 100 grubu GL ile eşlenir."""
+"""Kasa defteri — kasa uyarlaması ve hesap planı ile GL hesabına bağlanır."""
 
 import uuid
 from datetime import datetime
@@ -11,6 +11,8 @@ from app.db.base import TenantBase
 
 
 class CashJournal(TenantBase):
+    """Benzersizlik: şirket kodu + kasa numarası + para birimi (senkronizasyonda indeks)."""
+
     __tablename__ = "cash_journals"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -24,9 +26,9 @@ class CashJournal(TenantBase):
         nullable=True,
         index=True,
     )
-    journal_number: Mapped[str] = mapped_column(
-        String(32), unique=True, nullable=False, index=True,
-    )
+    company_code: Mapped[str] = mapped_column(String(4), nullable=False)
+    journal_number: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, server_default="TRY")
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     gl_account_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

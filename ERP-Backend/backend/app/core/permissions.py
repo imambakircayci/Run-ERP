@@ -9,6 +9,7 @@ CARI_VIEW = "dashboard.cari.view"
 CARI_CREATE = "dashboard.cari.create"
 CARI_UPDATE = "dashboard.cari.update"
 CARI_STATUS = "dashboard.cari.status"
+CARI_FIS_LIST = "dashboard.cari.fis_list"
 
 MATERIAL_VIEW = "dashboard.material.view"
 MATERIAL_CREATE = "dashboard.material.create"
@@ -45,6 +46,16 @@ ACCOUNTING_GL_MANAGE = "dashboard.accounting.gl.manage"
 ACCOUNTING_FI_VIEW = "dashboard.accounting.fi.view"
 ACCOUNTING_FI_POST = "dashboard.accounting.fi.post"
 ACCOUNTING_SETUP_MANAGE = "dashboard.accounting.setup.manage"
+
+VOUCHER_ENTRY_VIEW = "dashboard.finance.voucher.view"
+VOUCHER_ENTRY_TAB_FIS = "dashboard.finance.voucher.tab.fis"
+VOUCHER_ENTRY_TAB_ADAPTATIONS = "dashboard.finance.voucher.tab.adaptations"
+VOUCHER_ENTRY_TAB_KASA_MASTER = "dashboard.finance.voucher.tab.kasa_master"
+VOUCHER_ENTRY_TAB_BANK = "dashboard.finance.voucher.tab.bank"
+VOUCHER_ENTRY_TAB_VIRMAN = "dashboard.finance.voucher.tab.virman"
+VOUCHER_ENTRY_MANAGE = "dashboard.finance.voucher.manage"
+VOUCHER_ENTRY_APPROVE = "dashboard.finance.voucher.approve"
+VOUCHER_ENTRY_CANCEL = "dashboard.finance.voucher.cancel"
 
 USERS_VIEW = "dashboard.users.view"
 USERS_CREATE = "dashboard.users.create"
@@ -131,6 +142,15 @@ PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
         kind="action",
         assignable=True,
         requires=(CARI_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=CARI_FIS_LIST,
+        label="Cari fiş listesi",
+        description="Cari modülünde fiş kayıtları listesini ve sekmesini açar.",
+        group="Cari Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(CARI_VIEW, VOUCHER_ENTRY_VIEW),
     ),
     PermissionCatalogItem(
         key=MATERIAL_VIEW,
@@ -365,6 +385,87 @@ PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
         requires=(ACCOUNTING_GL_VIEW,),
     ),
     PermissionCatalogItem(
+        key=VOUCHER_ENTRY_VIEW,
+        label="Finans yönetimi (ekran)",
+        description="KOBİ fiş girişi (voucher-entries) ve finans menüsü; GL/FI muhasebe belgelerinden ayrıdır.",
+        group="Finans Yönetimi",
+        kind="screen",
+        assignable=True,
+        requires=(),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_TAB_FIS,
+        label="Finans — Fiş girişi sekmesi",
+        description="Kasa altında fiş girişi menü ve sayfasını gösterir.",
+        group="Finans Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_TAB_ADAPTATIONS,
+        label="Finans — Kasa uyarlamaları sekmesi",
+        description="Kasa para birimi / GL uyarlamaları ekranını gösterir.",
+        group="Finans Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_TAB_KASA_MASTER,
+        label="Finans — Kasa yaratma sekmesi",
+        description="Finans menüsünde kasa defteri tanımlama ekranını gösterir (muhasebe tanımı ile birlikte).",
+        group="Finans Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_TAB_BANK,
+        label="Finans — Banka fiş girişi sekmesi",
+        description="Banka fiş girişi ekranını menüde gösterir.",
+        group="Finans Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_TAB_VIRMAN,
+        label="Finans — Kasa–Banka virman sekmesi",
+        description="Virman fiş ekranını menüde gösterir.",
+        group="Finans Yönetimi",
+        kind="tab",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_MANAGE,
+        label="Finans fiş — taslak kaydet / güncelle",
+        description="Taslak fiş oluşturma ve güncelleme.",
+        group="Finans Yönetimi",
+        kind="action",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_APPROVE,
+        label="Finans fiş — onayla",
+        description="Taslak fişi onaylama ve belge numarası alma.",
+        group="Finans Yönetimi",
+        kind="action",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=VOUCHER_ENTRY_CANCEL,
+        label="Finans fiş — iptal",
+        description="Fişi iptal etme.",
+        group="Finans Yönetimi",
+        kind="action",
+        assignable=True,
+        requires=(VOUCHER_ENTRY_VIEW,),
+    ),
+    PermissionCatalogItem(
         key=USERS_VIEW,
         label="Kullanıcı ekranı",
         description="Kullanıcı listesini görüntüler.",
@@ -459,17 +560,40 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         quick_action_description="Aktif ve pasif kayıtları kontrol edin.",
     ),
     PermissionRouteItem(
+        id="dashboard-cari-fis-kayitlari",
+        href="/dashboard/cari/fis-kayitlari",
+        label="Fiş listesi",
+        kind="tab",
+        required=(CARI_FIS_LIST,),
+        icon="file-spreadsheet",
+        order=22,
+        section_root="/dashboard/cari",
+        show_in_quick_actions=True,
+        quick_action_title="Cari fiş listesi",
+        quick_action_description="Cari fiş kayıtlarını görüntüleyin.",
+    ),
+    PermissionRouteItem(
         id="dashboard-cari-create",
         href="/dashboard/cari/yeni",
         label="Cari yaratma",
         kind="tab",
         required=(CARI_VIEW, CARI_CREATE),
         icon="user-plus",
-        order=22,
+        order=23,
         section_root="/dashboard/cari",
         show_in_quick_actions=True,
         quick_action_title="Yeni cari oluştur",
         quick_action_description="Yeni müşteri veya tedarikçi kartı ekleyin.",
+    ),
+    PermissionRouteItem(
+        id="dashboard-cari-fis-yarat",
+        href="/dashboard/cari/fis-yarat",
+        label="Fiş yaratma",
+        kind="tab",
+        required=(CARI_VIEW, VOUCHER_ENTRY_VIEW),
+        icon="file-spreadsheet",
+        order=24,
+        section_root="/dashboard/cari",
     ),
     PermissionRouteItem(
         id="dashboard-cari-edit",
@@ -478,7 +602,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="tab",
         required=(CARI_VIEW, CARI_UPDATE),
         icon="pencil",
-        order=23,
+        order=25,
         section_root="/dashboard/cari",
         match_prefix="/dashboard/cari/duzenle/",
     ),
@@ -489,7 +613,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="tab",
         required=(CARI_VIEW,),
         icon="contact-round",
-        order=24,
+        order=26,
         section_root="/dashboard/cari",
         match_prefix="/dashboard/cari/goruntule/",
     ),
@@ -500,7 +624,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="screen",
         required=(MATERIAL_VIEW,),
         icon="package",
-        order=25,
+        order=40,
         section_root="/dashboard/materials",
         show_in_sidebar=True,
         end=True,
@@ -811,19 +935,19 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         required=(USERS_VIEW,),
         icon="users",
         order=39,
-        show_in_sidebar=True,
-        show_in_quick_actions=True,
+        show_in_sidebar=False,
+        show_in_quick_actions=False,
         quick_action_title="Kullanıcıları yönet",
         quick_action_description="Erişimleri ve hesapları gözden geçirin.",
     ),
     PermissionRouteItem(
         id="dashboard-license-home",
         href="/dashboard/license",
-        label="Lisans",
+        label="Lisans yönetimi",
         kind="screen",
         required=(USERS_VIEW,),
         icon="key-round",
-        order=40,
+        order=50,
         section_root="/dashboard/license",
         show_in_sidebar=True,
         end=True,
@@ -831,7 +955,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
     PermissionRouteItem(
         id="dashboard-license-management",
         href="/dashboard/license/management",
-        label="Lisans yönetimi",
+        label="Lisans paneli",
         kind="tab",
         required=(USERS_VIEW,),
         icon="layout-dashboard",
@@ -897,6 +1021,147 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         section_root="/dashboard/license",
         parent_href="/dashboard/license/users",
     ),
+    PermissionRouteItem(
+        id="dashboard-finance-management",
+        href="/dashboard/finance-management",
+        label="Finans yönetimi",
+        kind="screen",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="wallet",
+        order=30,
+        section_root="/dashboard/finance-management",
+        show_in_sidebar=True,
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-hub",
+        href="/dashboard/finance-management/kasa",
+        label="Kasa",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="banknote",
+        order=48,
+        section_root="/dashboard/finance-management",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-hesaplar",
+        href="/dashboard/finance-management/kasa/liste",
+        label="Kasa hesapları",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, ACCOUNTING_GL_VIEW),
+        icon="list",
+        order=49,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/kasa",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-fis",
+        href="/dashboard/fis-giris?context=kasa",
+        label="Fiş girişi",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="file-spreadsheet",
+        order=50,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/kasa",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-fis-listesi",
+        href="/dashboard/finance-management/kasa/fis-listesi",
+        label="Fiş listesi",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="clipboard-list",
+        order=51,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/kasa",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-uyarlamalar",
+        href="/dashboard/finance-management/kasa/uyarlamalar",
+        label="Kasa uyarlamaları",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_ADAPTATIONS),
+        icon="table",
+        order=52,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/kasa",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-kasa-tanimlar",
+        href="/dashboard/finance-management/kasa/tanimlar",
+        label="Kasa yaratma",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_KASA_MASTER, ACCOUNTING_SETUP_MANAGE),
+        icon="landmark",
+        order=53,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/kasa",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-banka-hub",
+        href="/dashboard/finance-management/banka",
+        label="Banka",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="building-2",
+        order=54,
+        section_root="/dashboard/finance-management",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-banka-hesaplar",
+        href="/dashboard/finance-management/banka/liste",
+        label="Banka hesapları",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, ACCOUNTING_GL_VIEW),
+        icon="list",
+        order=55,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/banka",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-banka-kayit",
+        href="/dashboard/finance-management/banka/kayit",
+        label="Fiş girişi",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_BANK),
+        icon="file-input",
+        order=56,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/banka",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-banka-fis-listesi",
+        href="/dashboard/finance-management/banka/fis-listesi",
+        label="Fiş listesi",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW,),
+        icon="clipboard-list",
+        order=57,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/banka",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-banka-uyarlamalar",
+        href="/dashboard/finance-management/banka/uyarlamalar",
+        label="Banka uyarlamaları",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_ADAPTATIONS),
+        icon="table",
+        order=58,
+        section_root="/dashboard/finance-management",
+        parent_href="/dashboard/finance-management/banka",
+    ),
+    PermissionRouteItem(
+        id="dashboard-finance-virman",
+        href="/dashboard/finance-management/virman",
+        label="Kasa–Banka virman",
+        kind="tab",
+        required=(VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_VIRMAN),
+        icon="arrow-left-right",
+        order=59,
+        section_root="/dashboard/finance-management",
+    ),
 )
 
 PERMISSION_DEFINITION_BY_KEY = {
@@ -946,5 +1211,9 @@ def normalize_permissions(values: Iterable[str] | None) -> list[str]:
     for raw in values:
         permission = raw.strip()
         _append_permission_with_dependencies(permission, result, seen)
+
+    # Geriye dönük: CARI_FIS_LIST ayrı kalem olmadan önce cari + fiş görüntüleme fiş listesini ima ederdi.
+    if CARI_FIS_LIST not in seen and CARI_VIEW in seen and VOUCHER_ENTRY_VIEW in seen:
+        _append_permission_with_dependencies(CARI_FIS_LIST, result, seen)
 
     return result

@@ -8,10 +8,30 @@ import type {
   PartnerResponse,
 } from '@/types';
 
+export type PartnerVoucherBalanceRow = {
+  partner_id: string;
+  borc_total: string;
+  alacak_total: string;
+  bakiye: string;
+};
+
 export async function getPartners(status?: string): Promise<PartnerResponse[]> {
   const { data } = await api.get<APIResponse<PartnerResponse[]>>('/api/v1/partners', {
     ...(status ? { params: { status } } : {}),
   });
+  return data.data ?? [];
+}
+
+/** Onaylı fişlerden hesaplanan cari borç / alacak / bakiye (tüm cariler veya tek cari). */
+export async function getPartnerVoucherBalanceSummary(
+  partnerId?: string | null,
+): Promise<PartnerVoucherBalanceRow[]> {
+  const { data } = await api.get<APIResponse<PartnerVoucherBalanceRow[]>>(
+    '/api/v1/partners/voucher-balance-summary',
+    {
+      params: partnerId ? { partner_id: partnerId } : {},
+    },
+  );
   return data.data ?? [];
 }
 
