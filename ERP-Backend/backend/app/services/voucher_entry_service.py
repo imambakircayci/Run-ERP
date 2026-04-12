@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.partner import Partner
+from app.models.finance.bank_account import BankAccount
 from app.models.finance.branch import Branch
+from app.models.finance.cash_journal import CashJournal
 from app.models.finance.document_number_sequence import DocumentNumberSequence
 from app.models.finance.voucher_entry import VoucherEntryHeader, VoucherEntryLine
 from app.schemas.voucher_entry import (
@@ -144,6 +146,33 @@ class VoucherEntryService:
     async def _get_branch(self, branch_id: uuid.UUID) -> Branch | None:
         return await self._session.get(Branch, branch_id)
 
+    async def _assert_cash_bank_branch(
+        self,
+        branch_id: uuid.UUID,
+        *,
+        cash_journal_id: uuid.UUID | None,
+        bank_account_id: uuid.UUID | None,
+        counter_bank_account_id: uuid.UUID | None,
+    ) -> None:
+        if cash_journal_id:
+            cj = await self._session.get(CashJournal, cash_journal_id)
+            if not cj:
+                raise ValueError("Kasa defteri bulunamadı.")
+            if cj.branch_id != branch_id:
+                raise ValueError("Kasa defteri seçilen şubeye ait değil.")
+        if bank_account_id:
+            ba = await self._session.get(BankAccount, bank_account_id)
+            if not ba:
+                raise ValueError("Banka hesabı bulunamadı.")
+            if ba.branch_id != branch_id:
+                raise ValueError("Banka hesabı seçilen şubeye ait değil.")
+        if counter_bank_account_id:
+            cb = await self._session.get(BankAccount, counter_bank_account_id)
+            if not cb:
+                raise ValueError("Karşı banka hesabı bulunamadı.")
+            if cb.branch_id != branch_id:
+                raise ValueError("Karşı banka hesabı seçilen şubeye ait değil.")
+
     async def allocate_document_number(self, fiscal_year: int, series_code: str) -> str:
         series_code = series_code.strip().upper()[:4]
         stmt = (
@@ -203,6 +232,13 @@ class VoucherEntryService:
             cash_trans_type_num=body.cash_trans_type_num,
         )
         _validate_money(body.total_money)
+
+        await self._assert_cash_bank_branch(
+            body.branch_id,
+            cash_journal_id=body.cash_journal_id,
+            bank_account_id=body.bank_account_id,
+            counter_bank_account_id=body.counter_bank_account_id,
+        )
 
         hdr = VoucherEntryHeader(
             branch_id=body.branch_id,
@@ -322,6 +358,17 @@ class VoucherEntryService:
             voucher_type=vt,
             partner_id=partner_id,
             cash_trans_type_num=ctn,
+        )
+
+        eff_branch = body.branch_id if body.branch_id is not None else hdr.branch_id
+        br2 = await self._get_branch(eff_branch)
+        if not br2 or not br2.is_active:
+            raise ValueError("Şube bulunamadı veya pasif.")
+        await self._assert_cash_bank_branch(
+            eff_branch,
+            cash_journal_id=cash_id,
+            bank_account_id=bank_id,
+            counter_bank_account_id=c_bank,
         )
 
         if body.branch_id is not None:

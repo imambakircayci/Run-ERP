@@ -1,6 +1,10 @@
-# syntax=docker/dockerfile:1.7
-# Güncel taban: `docker compose build --pull backend` (BuildKit: DOCKER_BUILDKIT=1)
-FROM python:3.13-slim-trixie AS runtime-base
+# syntax=docker/dockerfile:1.14
+# Güncelleme: `docker compose build --pull backend` (BuildKit: DOCKER_BUILDKIT=1)
+# bookworm: kararlı Debian 12 tabanı
+FROM python:3.13-slim-bookworm AS runtime-base
+
+LABEL org.opencontainers.image.title="run-erp-backend" \
+      org.opencontainers.image.description="Run ERP FastAPI API"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -26,7 +30,20 @@ ENV PYTHONPATH=/app
 
 CMD ["python", "-m", "pytest", "-q", "tests"]
 
-# Üretim imajı (varsayılan)
+# Yerel / docker-compose ile ./backend:/app birimi: --reload, root (birim izinleri için)
+FROM runtime-base AS development
+
+COPY . .
+ENV PYTHONPATH=/app
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')" || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+# Üretim imajı (birim yok, çok işçili uvicorn)
 FROM runtime-base AS production
 
 RUN groupadd -r erp && useradd -r -g erp -d /app -s /sbin/nologin erp

@@ -49,6 +49,8 @@ import type {
 } from '@/types';
 import type { AxiosError } from 'axios';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { cn } from '@/utils/cn';
 
 const MATERIAL_TYPES = [
@@ -202,6 +204,10 @@ export default function MaterialForm({
   const [bomLoading, setBomLoading] = useState(false);
   const [bundleType, setBundleType] = useState<string | null>(null);
   const [manualMaterialNumber, setManualMaterialNumber] = useState(false);
+  const [allBranchesMaterial, setAllBranchesMaterial] = useState(false);
+  const [branchIdsMaterial, setBranchIdsMaterial] = useState<string[]>([]);
+  const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
 
   // Montaj Yap modal state (STATIC bundle)
   const [produceModalBomId, setProduceModalBomId] = useState<string | null>(null);
@@ -236,6 +242,28 @@ export default function MaterialForm({
   useEffect(() => {
     void loadRefs();
   }, [loadRefs]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const b = await listBranches();
+        setBranchCatalog(b.filter((x) => x.is_active));
+      } catch {
+        setBranchCatalog([]);
+      } finally {
+        setBranchesLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'create' || branchesLoading || branchCatalog.length === 0 || allBranchesMaterial) return;
+    setBranchIdsMaterial((prev) => {
+      if (prev.length > 0) return prev;
+      const def = branchCatalog.find((x) => x.is_default) || branchCatalog[0];
+      return def ? [def.id] : [];
+    });
+  }, [mode, branchesLoading, branchCatalog, allBranchesMaterial]);
 
   useEffect(() => {
     if (mode !== 'edit' || !initialMaterial) return;
@@ -275,6 +303,8 @@ export default function MaterialForm({
     setSourceSystem(m.source_system ?? '');
     setMigrationNotes(m.migration_notes ?? '');
     setBundleType(m.bundle_type ?? null);
+    setAllBranchesMaterial(Boolean(m.all_branches));
+    setBranchIdsMaterial(Array.isArray(m.branch_ids) ? [...m.branch_ids] : []);
   }, [mode, initialMaterial]);
 
   useEffect(() => {
@@ -501,6 +531,11 @@ export default function MaterialForm({
       setFormError('Temel ölçü birimi seçin.');
       return;
     }
+    if (!allBranchesMaterial && branchIdsMaterial.length === 0) {
+      setFormError('Şube kapsamı: en az bir şube seçin veya «Tüm şubeler»i işaretleyin.');
+      setTab('general');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -541,6 +576,8 @@ export default function MaterialForm({
           legacy_material_number: legacyNumber.trim() || undefined,
           source_system: sourceSystem.trim() || undefined,
           migration_notes: migrationNotes.trim() || undefined,
+          all_branches: allBranchesMaterial,
+          branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
         });
         setSuccess('Malzeme oluşturuldu.');
         const redirectTab = tab === 'bom' && canViewBom ? '&tab=bom' : '';
@@ -580,6 +617,8 @@ export default function MaterialForm({
           legacy_material_number: legacyNumber.trim() || null,
           source_system: sourceSystem.trim() || null,
           migration_notes: migrationNotes.trim() || null,
+          all_branches: allBranchesMaterial,
+          branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
         });
         setSuccess('Malzeme güncellendi.');
       }
@@ -670,6 +709,26 @@ export default function MaterialForm({
       <form onSubmit={handleSubmit} className="space-y-6">
         {tab === 'general' && (
           <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
+            <BranchScopeFields
+              branches={branchCatalog}
+              loading={branchesLoading}
+              allBranches={allBranchesMaterial}
+              selectedBranchIds={branchIdsMaterial}
+              onAllBranchesChange={(v) => {
+                setAllBranchesMaterial(v);
+                if (v) setBranchIdsMaterial([]);
+              }}
+              onToggleBranch={(id) => {
+                setAllBranchesMaterial(false);
+                setBranchIdsMaterial((prev) => {
+                  const s = new Set(prev);
+                  if (s.has(id)) s.delete(id);
+                  else s.add(id);
+                  return [...s];
+                });
+              }}
+              disabled={isReadOnly}
+            />
             <h2 className="text-lg font-semibold text-text-heading">Genel veriler</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">

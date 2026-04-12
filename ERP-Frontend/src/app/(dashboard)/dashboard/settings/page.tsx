@@ -1,17 +1,31 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { RefreshCw, Settings } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { getMe } from '@/features/auth/services/userApi';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import {
+  SETTINGS_HUB_SECTION_KEY,
+  buildSettingsHubShortcutCandidates,
+} from '@/features/ui-layout/shortcutCandidates';
 
 export default function SettingsPage() {
   const setUser = useAuthStore((s) => s.setUser);
   const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [loading, setLoading] = useState(false);
+
+  const candidates = useMemo(
+    () =>
+      buildSettingsHubShortcutCandidates(catalogRoutes, hasAllPermissions, hasAnyPermission),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -24,7 +38,7 @@ export default function SettingsPage() {
   }, [setUser, loadCatalog]);
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-5xl space-y-6">
       <div className="page-banner rounded-[1.75rem] p-6 text-white">
         <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
@@ -34,8 +48,8 @@ export default function SettingsPage() {
             </div>
             <h1 className="text-2xl font-semibold">Ayarlar</h1>
             <p className="max-w-2xl text-sm font-medium text-white/88">
-              Genel şirket tercihleri için bu alan sonraki adımlarda doldurulacak. Yenile ile oturum ve menü izinleri
-              sunucudan tekrar alınır.
+              Lisans, güvenlik ve kullanıcı işlemlerine aşağıdaki kısayollardan ulaşın. Yenile ile oturum ve
+              menü izinleri sunucudan tekrar alınır.
             </p>
           </div>
           <Button
@@ -51,11 +65,18 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <SectionShortcutGrid
+        sectionKey={SETTINGS_HUB_SECTION_KEY}
+        heading="Uygulama kısayolları"
+        description="Ayarlar menüsündeki uygulamalar. İstediğiniz sıra ve seçimle kişiselleştirin."
+        candidates={candidates}
+      />
+
       <Card className="rounded-[1.6rem]">
         <p className="text-sm text-text-body">
           Kullanıcı ve lisans işlemleri{' '}
-          <span className="font-semibold text-text-heading">Lisans yönetimi</span> menüsünden yapılır. Genel şirket
-          tercihleri burada toplanacaktır.
+          <span className="font-semibold text-text-heading">Lisans yönetimi</span> altından da
+          erişilebilir. Genel şirket tercihleri bu alanda toplanmaya devam edecektir.
         </p>
       </Card>
     </div>

@@ -7,6 +7,10 @@ import Card from '@/components/ui/Card';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { LEDGER_MANAGE, LEDGER_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
+import {
+  listBranches,
+  type AccountingBranch,
+} from '@/features/finance/services/accountingSetupApi';
 import { createKasa, listGlacc, listKasa, type FiGlacc, type FiKasa } from '@/features/finance/services/fiLedgerApi';
 
 export default function FinanceKasaPage() {
@@ -21,15 +25,21 @@ export default function FinanceKasaPage() {
   const [name, setName] = useState('');
   const [waers, setWaers] = useState('TRY');
   const [glaccId, setGlaccId] = useState('');
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
+  const [branchId, setBranchId] = useState('');
   const [err, setErr] = useState('');
 
   const load = useCallback(async () => {
     if (!canView) return;
     setLoading(true);
     try {
-      const [a, g] = await Promise.all([listKasa(), listGlacc()]);
+      const [a, g, br] = await Promise.all([listKasa(), listGlacc(), listBranches().catch(() => [])]);
       setRows(a);
       setGlacc(g);
+      const active = br.filter((b) => b.is_active);
+      setBranches(active);
+      const def = active.find((b) => b.is_default) ?? active[0];
+      setBranchId((prev) => prev || def?.id || '');
     } catch {
       setRows([]);
     } finally {
@@ -56,6 +66,7 @@ export default function FinanceKasaPage() {
         name: name.trim(),
         waers: waers.trim().toUpperCase(),
         glacc_id: glaccId,
+        branch_id: branchId.trim() || undefined,
       });
       setCode('');
       setName('');
@@ -127,6 +138,26 @@ export default function FinanceKasaPage() {
                     {g.code} — {g.name}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="text-xs text-text-muted">Şube</label>
+              <select
+                className="mt-1 w-full rounded-xl border border-border px-3 py-2 text-sm"
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                required
+              >
+                {branches.length === 0 ? (
+                  <option value="">Şube yükleniyor…</option>
+                ) : (
+                  branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} — {b.name}
+                      {b.is_default ? ' (Merkez)' : ''}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
             <div className="sm:col-span-2">

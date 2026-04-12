@@ -53,6 +53,10 @@ class Partner(TenantBase):
     addresses: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
     contacts: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
+    all_branches: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+    )
+
     is_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_supplier: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_personnel: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))

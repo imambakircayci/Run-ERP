@@ -2,15 +2,19 @@ import re
 import uuid
 from decimal import Decimal
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.core.inventory_constants import MaterialType
+from app.models.finance.branch import Branch
+from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
 from app.repositories.material_group_repository import MaterialGroupRepository
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.schemas.material import MaterialCreate, MaterialPatch
+from app.services.accounting_setup_service import AccountingSetupService
 
 # Kategori → önek (malzeme türü + paket türleri)
 _MATERIAL_NUMBER_CATEGORY_PREFIX: dict[str, str] = {
@@ -35,6 +39,41 @@ class MaterialService:
         self._repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
         self._group_repo = MaterialGroupRepository(session)
+
+    async def material_branch_ids_map(self, material_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+        if not material_ids:
+            return {}
+        stmt = select(MaterialBranch.material_id, MaterialBranch.branch_id).where(
+            MaterialBranch.material_id.in_(material_ids),
+        )
+        r = await self._session.execute(stmt)
+        out: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for mid, bid in r.all():
+            out.setdefault(mid, []).append(bid)
+        return out
+
+    async def _apply_material_branches(
+        self,
+        material_id: uuid.UUID,
+        *,
+        all_branches: bool,
+        branch_ids: list[uuid.UUID],
+    ) -> None:
+        await self._session.execute(delete(MaterialBranch).where(MaterialBranch.material_id == material_id))
+        if all_branches:
+            return
+        ids = list(dict.fromkeys(branch_ids))
+        if not ids:
+            def_br = await AccountingSetupService(self._session).get_default_branch()
+            if not def_br:
+                raise ERPException(status_code=400, detail="Şube tanımı yok; varsayılan şube atanamadı.")
+            ids = [def_br.id]
+        for bid in ids:
+            br = await self._session.get(Branch, bid)
+            if not br or not br.is_active:
+                raise ERPException(status_code=400, detail="Geçersiz veya pasif şube seçildi.")
+            self._session.add(MaterialBranch(material_id=material_id, branch_id=bid))
+        await self._session.flush()
 
     async def create(self, data: MaterialCreate, *, user_id: uuid.UUID | None = None) -> MaterialMaster:
         number = data.material_number.strip()
@@ -107,10 +146,18 @@ class MaterialService:
             legacy_material_number=data.legacy_material_number,
             source_system=data.source_system,
             migration_notes=data.migration_notes,
+            all_branches=data.all_branches,
             created_by=user_id,
             updated_by=user_id,
         )
-        return await self._repo.create(entity)
+        created = await self._repo.create(entity)
+        await self._apply_material_branches(
+            created.id,
+            all_branches=data.all_branches,
+            branch_ids=data.branch_ids,
+        )
+        await self._session.refresh(created)
+        return created
 
     async def get(self, material_id: uuid.UUID) -> MaterialMaster | None:
         return await self._repo.get_by_id(material_id)
@@ -245,6 +292,11 @@ class MaterialService:
         if "bundle_type" in data.model_fields_set:
             payload["bundle_type"] = data.bundle_type
 
+        if "all_branches" in data.model_fields_set and data.all_branches is not None:
+            payload["all_branches"] = data.all_branches
+        if "branch_ids" in data.model_fields_set and "all_branches" not in data.model_fields_set:
+            payload["all_branches"] = False
+
         if entity.material_type == MaterialType.SERVICE:
             payload["stock_management_enabled"] = False
             payload["batch_tracking_enabled"] = False
@@ -254,9 +306,15 @@ class MaterialService:
         if user_id is not None:
             payload["updated_by"] = user_id
 
-        if not payload:
+        if not payload and "all_branches" not in data.model_fields_set and "branch_ids" not in data.model_fields_set:
             return entity
-        return await self._repo.update(entity, payload)
+        out = await self._repo.update(entity, payload) if payload else entity
+        if "all_branches" in data.model_fields_set or "branch_ids" in data.model_fields_set:
+            ab = out.all_branches
+            bids = list(data.branch_ids) if "branch_ids" in data.model_fields_set and data.branch_ids is not None else []
+            await self._apply_material_branches(out.id, all_branches=ab, branch_ids=bids)
+            await self._session.refresh(out)
+        return out
 
 
 def _float(v: Decimal) -> float:

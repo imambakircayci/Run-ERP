@@ -1,26 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import {
-  ArrowRight,
-  ClipboardList,
-  ContactRound,
-  FileSpreadsheet,
-  Receipt,
-  UserPlus,
-} from 'lucide-react';
-import Card from '@/components/ui/Card';
-import { CARI_FIS_LIST, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ContactRound } from 'lucide-react';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { getPartners } from '@/features/partners/services/partnerApi';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function CariDashboardPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canFinanceFis = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  const canFisList = hasAllPermissions([CARI_FIS_LIST]);
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const candidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/cari',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -60,7 +63,7 @@ export default function CariDashboardPage() {
           <div className="space-y-2">
             <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Özet</h2>
             <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-              Tanımlı cari sayısı aşağıdadır. Detaylı liste ve fiş hareketleri için ilgili menüyü kullanın.
+              Tanımlı cari sayısı aşağıdadır. Detaylı liste ve fiş hareketleri için kısayollardan geçin.
             </p>
           </div>
           <div className="rounded-2xl border border-emerald-200/60 bg-white px-5 py-4 shadow-sm">
@@ -72,88 +75,11 @@ export default function CariDashboardPage() {
         </div>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-emerald-200 hover:shadow-md">
-          <div className="flex items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
-              <ClipboardList className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">Cari listesi</h3>
-              <p className="mt-1 text-sm text-slate-600">Kod, ünvan ve bakiye özetleri.</p>
-              <Link
-                href="/dashboard/cari/liste"
-                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-900"
-              >
-                Listeyi aç
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-emerald-200 hover:shadow-md">
-          <div className="flex items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
-              <UserPlus className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">Yeni cari</h3>
-              <p className="mt-1 text-sm text-slate-600">Ünvan, kod ve roller ile kayıt açın.</p>
-              <Link
-                href="/dashboard/cari/yeni"
-                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-900"
-              >
-                Formu aç
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </Card>
-
-        {canFisList && (
-          <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-emerald-200 hover:shadow-md">
-            <div className="flex items-start gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
-                <Receipt className="h-5 w-5" aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-slate-900">Fiş kayıtları</h3>
-                <p className="mt-1 text-sm text-slate-600">Cariye bağlı fiş dökümü.</p>
-                <Link
-                  href="/dashboard/cari/fis-kayitlari"
-                  className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-900"
-                >
-                  Fiş kayıtlarına git
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-            </div>
-          </Card>
-        )}
-
-        {canFinanceFis && (
-          <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-emerald-200 hover:shadow-md sm:col-span-2 lg:col-span-1">
-            <div className="flex items-start gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
-                <FileSpreadsheet className="h-5 w-5" aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-slate-900">Cari fişi</h3>
-                <p className="mt-1 text-sm text-slate-600">Borç veya alacak fişi oluşturma.</p>
-                <Link
-                  href="/dashboard/fis-giris?context=cari"
-                  className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 hover:text-emerald-900"
-                >
-                  Fiş ekranına git
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-            </div>
-          </Card>
-        )}
-      </div>
-
+      <SectionShortcutGrid
+        sectionKey="/dashboard/cari"
+        description="Cari modülündeki menü uygulamaları; sıra ve görünürlüğü buradan kişiselleştirebilirsiniz."
+        candidates={candidates}
+      />
     </div>
   );
 }

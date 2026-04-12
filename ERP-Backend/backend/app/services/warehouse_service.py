@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
@@ -18,16 +19,36 @@ class WarehouseService:
         self._session = session
         self._repo = WarehouseRepository(session)
 
+    async def _resolve_default_branch_id(self) -> uuid.UUID | None:
+        stmt = (
+            select(Branch.id)
+            .where(Branch.is_default.is_(True), Branch.is_active.is_(True))
+            .order_by(Branch.sort_order, Branch.code)
+            .limit(1)
+        )
+        r = await self._session.execute(stmt)
+        bid = r.scalar_one_or_none()
+        if bid:
+            return bid
+        stmt2 = select(Branch.id).where(Branch.is_active.is_(True)).order_by(Branch.sort_order, Branch.code).limit(1)
+        return (await self._session.execute(stmt2)).scalar_one_or_none()
+
     async def ensure_default_warehouse(self) -> None:
         """Her zaman tam bir varsayılan depo olsun; stok ve malzeme hareketleri buna bağlanır."""
         rows = await self._repo.list_all(active_only=False)
         if not rows:
+            branch_id = await self._resolve_default_branch_id()
+            if branch_id is None:
+                raise ERPException(
+                    status_code=503,
+                    detail="Tenant şemasında şube tanımı yok; önce şube senkronizasyonunu tamamlayın.",
+                )
             wh = Warehouse(
                 code="MAIN",
                 name="Merkez depo",
                 is_active=True,
                 is_default=True,
-                branch_id=None,
+                branch_id=branch_id,
                 address=None,
                 sort_order=0,
             )
@@ -77,10 +98,9 @@ class WarehouseService:
             raise ERPException(status_code=400, detail="MAIN kodu sistem merkez deposu için ayrılmıştır.")
         if await self._repo.get_by_code(code):
             raise ERPException(status_code=409, detail="Bu depo kodu zaten kullanılıyor.")
-        if body.branch_id is not None:
-            br = await self._session.get(Branch, body.branch_id)
-            if not br:
-                raise ERPException(status_code=400, detail="Şube bulunamadı.")
+        br = await self._session.get(Branch, body.branch_id)
+        if not br or not br.is_active:
+            raise ERPException(status_code=400, detail="Şube bulunamadı veya pasif.")
 
         wh = Warehouse(
             code=code,
@@ -111,8 +131,8 @@ class WarehouseService:
             wh.is_active = body.is_active
         if body.branch_id is not None:
             br = await self._session.get(Branch, body.branch_id)
-            if not br:
-                raise ERPException(status_code=400, detail="Şube bulunamadı.")
+            if not br or not br.is_active:
+                raise ERPException(status_code=400, detail="Şube bulunamadı veya pasif.")
             wh.branch_id = body.branch_id
         if body.address is not None:
             wh.address = body.address.strip() or None

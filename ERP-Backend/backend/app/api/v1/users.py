@@ -19,6 +19,7 @@ from app.schemas.security import (
     SendEmailChangeVerificationRequest,
     VerifyEmailRequest,
 )
+from app.schemas.ui_layout import UiLayoutPatchRequest
 from app.schemas.user import PasswordChange, UserCreate, UserResponse, UserUpdate
 from app.services.security_service import SecurityService
 from app.services.user_service import UserService
@@ -30,6 +31,27 @@ router = APIRouter()
 async def get_me(current_user: User = Depends(get_current_user)) -> APIResponse:
     return APIResponse(
         data=UserResponse.model_validate(current_user).model_dump(mode="json"),
+    )
+
+
+@router.patch("/me/ui-layout", response_model=APIResponse)
+async def patch_my_ui_layout(
+    request: Request,
+    body: UiLayoutPatchRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    service = UserService(session)
+    user = await service.update_my_ui_layout(
+        current_user,
+        body,
+        tenant_id=uuid.UUID(request.state.tenant_id),
+        schema_name=request.state.schema_name,
+    )
+    await session.commit()
+    return APIResponse(
+        message="Arayüz düzeni güncellendi.",
+        data=UserResponse.model_validate(user).model_dump(mode="json"),
     )
 
 

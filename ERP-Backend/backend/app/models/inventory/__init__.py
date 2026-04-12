@@ -1,6 +1,7 @@
 from app.models.inventory.bom_header import BomHeader
 from app.models.inventory.bom_line import BomLine
 from app.models.inventory.material_group import MaterialGroup
+from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.material_supplier import MaterialSupplier
 from app.models.inventory.stock_balance import StockBalance
@@ -14,6 +15,7 @@ __all__ = [
     "BomHeader",
     "BomLine",
     "MaterialGroup",
+    "MaterialBranch",
     "MaterialMaster",
     "MaterialSupplier",
     "StockBalance",

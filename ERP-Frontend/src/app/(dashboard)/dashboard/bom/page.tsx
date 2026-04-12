@@ -1,18 +1,31 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { ArrowRight, ClipboardList, Layers, PackagePlus, Sparkles } from 'lucide-react';
-import Card from '@/components/ui/Card';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Layers, Sparkles } from 'lucide-react';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { BOM_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { listBoms } from '@/features/bom/services/bomApi';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function BomHubPage() {
-  const { hasAllPermissions } = usePermissions();
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const canView = hasAllPermissions([BOM_VIEW]);
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const candidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/materials',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,7 +79,7 @@ export default function BomHubPage() {
             </span>
             <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Ürün ağacı</h2>
             <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-              Listeleme ve yeni BOM tanımına buradan geçin.
+              Kısayollar malzeme menüsü ile ortaktır; BOM ve stok uygulamalarına buradan da geçebilirsiniz.
             </p>
           </div>
           <div className="rounded-2xl border border-sky-200/60 bg-white px-5 py-4 shadow-sm">
@@ -76,45 +89,11 @@ export default function BomHubPage() {
         </div>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md">
-          <div className="flex items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
-              <ClipboardList className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">BOM listesi</h3>
-              <p className="mt-1 text-sm text-slate-600">Tüm ürün ağaçlarını tabloda görüntüleyin.</p>
-              <Link
-                href="/dashboard/bom/liste"
-                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-900 hover:text-sky-950"
-              >
-                Listeye git
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md">
-          <div className="flex items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
-              <PackagePlus className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">Yeni BOM</h3>
-              <p className="mt-1 text-sm text-slate-600">Mamul ve bileşen satırları ile yeni kayıt oluşturun.</p>
-              <Link
-                href="/dashboard/bom/yeni"
-                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-900 hover:text-sky-950"
-              >
-                Formu aç
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </Card>
-      </div>
+      <SectionShortcutGrid
+        sectionKey="/dashboard/materials"
+        description="Malzeme menüsü kısayolları (BOM, stok, malzeme kartları vb.)."
+        candidates={candidates}
+      />
     </div>
   );
 }

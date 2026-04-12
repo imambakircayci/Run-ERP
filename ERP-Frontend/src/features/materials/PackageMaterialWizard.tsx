@@ -16,6 +16,8 @@ import { createMaterial, getNextMaterialNumber, listMaterials } from '@/features
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import type { APIResponse, MaterialResponse, UnitOfMeasureResponse } from '@/types';
 import type { AxiosError } from 'axios';
+import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { cn } from '@/utils/cn';
 
 const selectClass =
@@ -60,6 +62,10 @@ export default function PackageMaterialWizard() {
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
+  const [allBranchesPkg, setAllBranchesPkg] = useState(false);
+  const [branchIdsPkg, setBranchIdsPkg] = useState<string[]>([]);
+  const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
 
   const categoryForNumber = useMemo((): MaterialNumberCategory | null => {
     if (bundleKind === 'STATIC') return 'static_package';
@@ -90,21 +96,37 @@ export default function PackageMaterialWizard() {
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
     try {
-      const [u, mats] = await Promise.all([listUnitsOfMeasure(), listMaterials({ limit: 500 })]);
+      const [u, mats, branches] = await Promise.all([
+        listUnitsOfMeasure(),
+        listMaterials({ limit: 500 }),
+        listBranches().catch(() => []),
+      ]);
       setUnits(u);
       setCatalog(mats);
+      setBranchCatalog(branches.filter((x) => x.is_active));
       setBaseUnitId((prev) => prev || u[0]?.id || '');
     } catch {
       setUnits([]);
       setCatalog([]);
+      setBranchCatalog([]);
     } finally {
       setLoadingRefs(false);
+      setBranchesLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadRefs();
   }, [loadRefs]);
+
+  useEffect(() => {
+    if (branchesLoading || branchCatalog.length === 0 || allBranchesPkg) return;
+    setBranchIdsPkg((prev) => {
+      if (prev.length > 0) return prev;
+      const def = branchCatalog.find((x) => x.is_default) || branchCatalog[0];
+      return def ? [def.id] : [];
+    });
+  }, [branchesLoading, branchCatalog, allBranchesPkg]);
 
   useEffect(() => {
     if (!categoryForNumber || manualNumber) return;
@@ -180,6 +202,10 @@ export default function PackageMaterialWizard() {
       setFormError('Temel ölçü birimi seçin.');
       return;
     }
+    if (!allBranchesPkg && branchIdsPkg.length === 0) {
+      setFormError('Şube kapsamı: en az bir şube seçin veya «Tüm şubeler»i işaretleyin.');
+      return;
+    }
     if (lines.length === 0) {
       setFormError('En az bir bileşen satırı ekleyin.');
       return;
@@ -226,6 +252,8 @@ export default function PackageMaterialWizard() {
         critical_stock_level: 0,
         is_active: true,
         bundle_type: bundleKind,
+        all_branches: allBranchesPkg,
+        branch_ids: allBranchesPkg ? [] : branchIdsPkg,
       });
 
       const bomPayload = {
@@ -332,7 +360,31 @@ export default function PackageMaterialWizard() {
         </Card>
 
         <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-text-heading">2. Kart bilgileri</h2>
+          <h2 className="text-lg font-semibold text-text-heading">2. Şube kapsamı</h2>
+          <BranchScopeFields
+            branches={branchCatalog}
+            loading={branchesLoading}
+            allBranches={allBranchesPkg}
+            selectedBranchIds={branchIdsPkg}
+            onAllBranchesChange={(v) => {
+              setAllBranchesPkg(v);
+              if (v) setBranchIdsPkg([]);
+            }}
+            onToggleBranch={(id) => {
+              setAllBranchesPkg(false);
+              setBranchIdsPkg((prev) => {
+                const s = new Set(prev);
+                if (s.has(id)) s.delete(id);
+                else s.add(id);
+                return [...s];
+              });
+            }}
+            disabled={loadingRefs}
+          />
+        </Card>
+
+        <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-text-heading">3. Kart bilgileri</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
               <span className="block text-sm font-semibold text-slate-800">Malzeme numarası</span>
@@ -456,7 +508,7 @@ export default function PackageMaterialWizard() {
 
         <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-text-heading">3. Bileşenler (BOM)</h2>
+            <h2 className="text-lg font-semibold text-text-heading">4. Bileşenler (BOM)</h2>
             <Button type="button" variant="secondary" size="sm" className="gap-1" onClick={addLine}>
               <Plus className="h-4 w-4" />
               Satır

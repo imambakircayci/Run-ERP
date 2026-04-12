@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 class WarehouseCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=32)
     name: str = Field(..., min_length=1, max_length=255)
-    branch_id: uuid.UUID | None = None
+    branch_id: uuid.UUID
     address: str | None = Field(None, max_length=2000)
     sort_order: int = 0
 
@@ -26,7 +26,7 @@ class WarehouseResponse(BaseModel):
     name: str
     is_active: bool
     is_default: bool
-    branch_id: uuid.UUID | None
+    branch_id: uuid.UUID
     address: str | None
     sort_order: int
     created_at: datetime

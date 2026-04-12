@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -68,6 +69,7 @@ class UserResponse(BaseModel):
     must_change_password: bool = False
     email_verified: bool = False
     created_at: datetime
+    ui_layout: dict[str, Any] | None = None
 
     model_config = {"from_attributes": True}
 

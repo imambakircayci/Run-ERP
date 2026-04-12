@@ -15,6 +15,10 @@ import {
 } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { getTenantStockSettings, patchTenantStockSettings } from '@/features/stock/services/stockApi';
+import {
+  listBranches,
+  type AccountingBranch,
+} from '@/features/finance/services/accountingSetupApi';
 import { createWarehouse, listWarehouses, updateWarehouse } from '@/features/stock/services/warehouseApi';
 import type { WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -46,8 +50,22 @@ export default function DepolarPage() {
   const [deactivateBusy, setDeactivateBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+  const [createBranchId, setCreateBranchId] = useState('');
+  const [listBranchFilter, setListBranchFilter] = useState('');
 
   const centralWarehouse = useMemo(() => rows.find((w) => w.is_default) ?? null, [rows]);
+
+  const branchLabel = useCallback(
+    (id: string) => branches.find((b) => b.id === id)?.code ?? id.slice(0, 8),
+    [branches],
+  );
+
+  const filteredRows = useMemo(() => {
+    if (!listBranchFilter) return rows;
+    return rows.filter((w) => w.branch_id === listBranchFilter);
+  }, [rows, listBranchFilter]);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -84,6 +102,25 @@ export default function DepolarPage() {
   }, [load]);
 
   useEffect(() => {
+    void (async () => {
+      try {
+        const b = await listBranches();
+        setBranches(b.filter((x) => x.is_active));
+      } catch {
+        setBranches([]);
+      } finally {
+        setBranchesLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (branchesLoading || branches.length === 0) return;
+    const def = branches.find((x) => x.is_default) ?? branches[0];
+    setCreateBranchId((prev) => prev || def.id);
+  }, [branchesLoading, branches]);
+
+  useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
 
@@ -118,6 +155,10 @@ export default function DepolarPage() {
       setFormError('Kod ve ad zorunludur.');
       return;
     }
+    if (!createBranchId.trim()) {
+      setFormError('Şube seçimi zorunludur.');
+      return;
+    }
     setCreateConfirmOpen(true);
   };
 
@@ -129,11 +170,13 @@ export default function DepolarPage() {
     const c = code.trim();
     const n = name.trim();
     if (!c || !n) return;
+    if (!createBranchId.trim()) return;
     setCreateBusy(true);
     try {
       await createWarehouse({
         code: c,
         name: n,
+        branch_id: createBranchId.trim(),
         address: address.trim() || null,
       });
       setSuccess('Depo oluşturuldu.');
@@ -296,6 +339,10 @@ export default function DepolarPage() {
               </p>
               <dl className="grid gap-2 sm:grid-cols-3 text-sm">
                 <div>
+                  <dt className="text-xs font-medium text-text-muted">Şube</dt>
+                  <dd className="font-semibold text-text-heading">{branchLabel(centralWarehouse.branch_id)}</dd>
+                </div>
+                <div>
                   <dt className="text-xs font-medium text-text-muted">Kod</dt>
                   <dd className="font-mono font-semibold text-text-heading">{centralWarehouse.code}</dd>
                 </div>
@@ -331,6 +378,27 @@ export default function DepolarPage() {
             Merkez depo dışında şube / ek depo eklemek için kullanın. Kod <span className="font-mono">MAIN</span> ayrılmıştır.
           </p>
           <form onSubmit={onCreateRequest} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-800">Şube</label>
+              <select
+                className={selectClass}
+                value={createBranchId}
+                onChange={(e) => setCreateBranchId(e.target.value)}
+                required
+                disabled={branchesLoading || branches.length === 0}
+              >
+                {branches.length === 0 ? (
+                  <option value="">{branchesLoading ? 'Yükleniyor…' : 'Şube tanımı yok'}</option>
+                ) : (
+                  branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} — {b.name}
+                      {b.is_default ? ' (Merkez)' : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
             <Input label="Kod" value={code} onChange={(e) => setCode(e.target.value)} maxLength={32} required />
             <Input label="Ad" value={name} onChange={(e) => setName(e.target.value)} required />
             <div className="sm:col-span-2">
@@ -346,9 +414,26 @@ export default function DepolarPage() {
       )}
 
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
-        <div className="border-b border-slate-100 bg-slate-50/90 px-5 py-3">
-          <h2 className="text-base font-semibold text-text-heading">Tüm depolar</h2>
-          <p className="mt-0.5 text-xs text-text-muted">Merkez satırı kilitlidir; yalnızca diğer depolar pasifleştirilebilir.</p>
+        <div className="border-b border-slate-100 bg-slate-50/90 px-5 py-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-text-heading">Tüm depolar</h2>
+            <p className="mt-0.5 text-xs text-text-muted">Merkez satırı kilitlidir; yalnızca diğer depolar pasifleştirilebilir.</p>
+          </div>
+          <div className="min-w-[200px] space-y-1">
+            <label className="text-xs font-medium text-text-muted">Şubeye göre filtre</label>
+            <select
+              className={selectClass}
+              value={listBranchFilter}
+              onChange={(e) => setListBranchFilter(e.target.value)}
+            >
+              <option value="">Tüm şubeler</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.code} — {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
@@ -356,6 +441,7 @@ export default function DepolarPage() {
               <tr className="border-b border-slate-100 bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
                 <th className="px-5 py-3">Kod</th>
                 <th className="px-5 py-3">Ad</th>
+                <th className="px-5 py-3">Şube</th>
                 <th className="px-5 py-3">Durum</th>
                 <th className="px-5 py-3">Varsayılan</th>
                 <th className="px-5 py-3 text-right">İşlemler</th>
@@ -364,18 +450,18 @@ export default function DepolarPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-text-muted">
+                  <td colSpan={6} className="px-5 py-12 text-center text-text-muted">
                     <Loader2 className="mx-auto h-6 w-6 animate-spin" />
                   </td>
                 </tr>
-              ) : rows.length === 0 ? (
+              ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-text-muted">
-                    Kayıt yok.
+                  <td colSpan={6} className="px-5 py-12 text-center text-text-muted">
+                    {rows.length === 0 ? 'Kayıt yok.' : 'Bu şube için depo yok.'}
                   </td>
                 </tr>
               ) : (
-                rows.map((w) => (
+                filteredRows.map((w) => (
                   <tr
                     key={w.id}
                     className={cn(
@@ -392,6 +478,7 @@ export default function DepolarPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3">{w.name}</td>
+                    <td className="px-5 py-3 text-xs">{branchLabel(w.branch_id)}</td>
                     <td className="px-5 py-3">
                       <span
                         className={cn(

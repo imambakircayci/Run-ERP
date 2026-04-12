@@ -343,6 +343,8 @@ class PartnerCreate(BaseModel):
     roles: PartnerRolesCreate
     customer: CustomerRoleCreate | None = None
     supplier: SupplierRoleCreate | None = None
+    all_branches: bool = False
+    branch_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @field_validator("code", mode="before")
     @classmethod
@@ -481,6 +483,9 @@ class PartnerCreate(BaseModel):
         if not self.roles.is_supplier and self.supplier is not None:
             raise ValueError("Satıcı rolü kapalıysa supplier alanı gönderilmemelidir.")
 
+        if self.all_branches and self.branch_ids:
+            raise ValueError("Tüm şubeler seçiliyken branch_ids gönderilmemelidir.")
+
         return self
 
 
@@ -549,5 +554,7 @@ class PartnerResponse(BaseModel):
     updated_at: datetime
     created_by: uuid.UUID | None
     updated_by: uuid.UUID | None
+    all_branches: bool = False
+    branch_ids: list[uuid.UUID] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}

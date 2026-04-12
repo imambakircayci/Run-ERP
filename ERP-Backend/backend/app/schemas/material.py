@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.inventory_constants import MaterialType, ProcurementType
 from app.core.turkey_vat_rates import normalize_and_validate_kdv_rate
@@ -51,6 +51,8 @@ class MaterialCreate(BaseModel):
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
+    all_branches: bool = False
+    branch_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @field_validator("bundle_type")
     @classmethod
@@ -105,6 +107,12 @@ class MaterialCreate(BaseModel):
             return v
         return normalize_and_validate_kdv_rate(v)
 
+    @model_validator(mode="after")
+    def validate_branch_scope_create(cls, data: "MaterialCreate") -> "MaterialCreate":
+        if data.all_branches and data.branch_ids:
+            raise ValueError("Tüm şubeler seçiliyken branch_ids gönderilmemelidir.")
+        return data
+
 
 class MaterialPatch(BaseModel):
     name: str | None = Field(None, max_length=200)
@@ -139,6 +147,8 @@ class MaterialPatch(BaseModel):
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
+    all_branches: bool | None = None
+    branch_ids: list[uuid.UUID] | None = None
 
     @field_validator("bundle_type")
     @classmethod
@@ -173,6 +183,12 @@ class MaterialPatch(BaseModel):
         if v is None:
             return v
         return normalize_and_validate_kdv_rate(v)
+
+    @model_validator(mode="after")
+    def validate_branch_scope_patch(cls, data: "MaterialPatch") -> "MaterialPatch":
+        if data.all_branches is True and data.branch_ids:
+            raise ValueError("Tüm şubeler seçiliyken branch_ids gönderilmemelidir.")
+        return data
 
 
 class MaterialMovementAnalytics(BaseModel):
@@ -231,5 +247,7 @@ class MaterialResponse(BaseModel):
     created_by: uuid.UUID | None
     updated_by: uuid.UUID | None
     movement_analytics: MaterialMovementAnalytics | None = None
+    all_branches: bool = False
+    branch_ids: list[uuid.UUID] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}

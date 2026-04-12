@@ -6,6 +6,9 @@ export type AccountingBranch = {
   code: string;
   name: string;
   is_active: boolean;
+  is_default: boolean;
+  sort_order: number;
+  description?: string | null;
 };
 
 export type GlAccountRow = {
@@ -20,7 +23,7 @@ export type GlAccountRow = {
 
 export type CashJournalRow = {
   id: string;
-  branch_id: string | null;
+  branch_id: string;
   company_code: string;
   journal_number: string;
   currency_code: string;
@@ -40,7 +43,7 @@ export type CashJournalResolveResult = {
 
 export type BankAccountRow = {
   id: string;
-  branch_id: string | null;
+  branch_id: string;
   code: string;
   name: string;
   gl_account_id: string;
@@ -51,6 +54,35 @@ export type BankAccountRow = {
 export async function listBranches(): Promise<AccountingBranch[]> {
   const { data } = await api.get<APIResponse<AccountingBranch[]>>('/api/v1/accounting/branches');
   return data.data ?? [];
+}
+
+export async function createBranch(payload: {
+  code: string;
+  name: string;
+  is_active?: boolean;
+  is_default?: boolean;
+  sort_order?: number;
+  description?: string | null;
+}): Promise<AccountingBranch> {
+  const { data } = await api.post<APIResponse<AccountingBranch>>('/api/v1/accounting/branches', payload);
+  return data.data!;
+}
+
+export async function updateBranch(
+  branchId: string,
+  payload: {
+    name?: string;
+    is_active?: boolean;
+    is_default?: boolean;
+    sort_order?: number;
+    description?: string | null;
+  },
+): Promise<AccountingBranch> {
+  const { data } = await api.patch<APIResponse<AccountingBranch>>(
+    `/api/v1/accounting/branches/${branchId}`,
+    payload,
+  );
+  return data.data!;
 }
 
 export async function listGlAccounts(): Promise<GlAccountRow[]> {
@@ -112,7 +144,7 @@ export async function createCashJournal(payload: {
   journal_number: string;
   name: string;
   currency_code: string;
-  branch_id?: string | null;
+  branch_id: string;
   is_active?: boolean;
 }): Promise<CashJournalRow> {
   const { data } = await api.post<APIResponse<CashJournalRow>>('/api/v1/accounting/cash-journals', payload);

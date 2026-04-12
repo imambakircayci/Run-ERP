@@ -18,10 +18,10 @@ class BankAccount(TenantBase):
         primary_key=True,
         default=uuid.uuid4,
     )
-    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+    branch_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("branches.id", ondelete="SET NULL"),
-        nullable=True,
+        ForeignKey("branches.id", ondelete="RESTRICT"),
+        nullable=False,
         index=True,
     )
     code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)

@@ -379,7 +379,8 @@ export default function FisGirisForm({
       setBankAccounts(ba);
       setUserBankRows(ub);
       if (br.length > 0) {
-        setBranchId((prev) => prev || br[0].id);
+        const def = br.find((x) => x.is_default) ?? br[0];
+        setBranchId((prev) => prev || def.id);
       }
     } catch {
       setErr('Tanımlar yüklenemedi.');
@@ -602,6 +603,29 @@ export default function FisGirisForm({
     virmanFromBank,
     linesPayload,
   ]);
+
+  const cashJournalsForBranch = useMemo(
+    () => (branchId ? cashJournals.filter((c) => c.branch_id === branchId) : cashJournals),
+    [cashJournals, branchId],
+  );
+
+  const bankAccountsForBranch = useMemo(
+    () => (branchId ? bankAccounts.filter((b) => b.branch_id === branchId) : bankAccounts),
+    [bankAccounts, branchId],
+  );
+
+  useEffect(() => {
+    if (!branchId) return;
+    if (cashJournalId && !cashJournalsForBranch.some((c) => c.id === cashJournalId)) {
+      setCashJournalId('');
+    }
+    if (bankAccountId && !bankAccountsForBranch.some((b) => b.id === bankAccountId)) {
+      setBankAccountId('');
+    }
+    if (counterBankId && !bankAccountsForBranch.some((b) => b.id === counterBankId)) {
+      setCounterBankId('');
+    }
+  }, [branchId, cashJournalsForBranch, bankAccountsForBranch, cashJournalId, bankAccountId, counterBankId]);
 
   const partnersForPartnerSelect = useMemo(() => {
     const q = partnerQuery.trim().toLowerCase();
@@ -1138,7 +1162,7 @@ export default function FisGirisForm({
                     onChange={(e) => setCashJournalId(e.target.value)}
                   >
                     <option value="">—</option>
-                    {cashJournals.map((c) => (
+                    {cashJournalsForBranch.map((c) => (
                       <option key={c.id} value={c.id}>
                         {[c.company_code, c.journal_number, c.currency_code].filter(Boolean).join(' · ')} —{' '}
                         {c.name}
@@ -1186,7 +1210,7 @@ export default function FisGirisForm({
                     }}
                   >
                     <option value="">—</option>
-                    {bankAccounts.map((b) => (
+                    {bankAccountsForBranch.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.code} — {b.name}
                       </option>
@@ -1203,7 +1227,7 @@ export default function FisGirisForm({
                       onChange={(e) => setCounterBankId(e.target.value)}
                     >
                       <option value="">— Seçin —</option>
-                      {bankAccounts.map((b) => (
+                      {bankAccountsForBranch.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.code} — {b.name}
                         </option>
@@ -1233,7 +1257,7 @@ export default function FisGirisForm({
                   onChange={(e) => setBankAccountId(e.target.value)}
                 >
                   <option value="">—</option>
-                  {bankAccounts.map((b) => (
+                  {bankAccountsForBranch.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.code} — {b.name}
                     </option>

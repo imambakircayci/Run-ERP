@@ -1,7 +1,7 @@
 # RUN ERP — Entegrasyon / Senaryo test raporu
 
-**Tarih:** 2026-04-11  
-**Kapsam:** Cari, malzeme, paket (dinamik/statik), mal kabul, stok transferi, depo; backend düzeltmeleri, otomatik testler, Docker.
+**Tarih:** 2026-04-12  
+**Kapsam:** Cari, malzeme, paket, mal kabul, stok, depo, **şube (branch_id) kapsamı**, muhasebe kasa/banka/fiş; backend birim testleri, frontend doğrulama, Docker.
 
 ---
 
@@ -9,37 +9,50 @@
 
 | Alan | Sonuç |
 |------|--------|
-| Backend birim testleri (Docker `test` profili) | **34 passed** |
-| Dinamik paket + mal kabul kuralı | **Eksikti; eklendi** (taslak oluşturma + tüm stok etkili hareketler) |
-| Depolar arası transfer + dinamik paket | **Eksikti; eklendi** |
-| Mal kabul UI | Dinamik paketler listeden **çıkarıldı** + açıklama metni |
-| Tam E2E (tarayıcı + gerçek tenant DB) | Bu oturumda **manuel senaryo listesi** olarak dokümante edildi; otomasyon API login/tenant ile genişletilebilir |
+| Backend birim testleri (`pytest tests`) | **58 passed** |
+| Şube şeması + fiş kasa/banka hizası (yeni) | `test_branch_scope_and_finance.py` — **14** senaryo |
+| Dinamik paket + mal kabul / stok kuralları | Önceki rapor ile uyumlu; testler yeşil |
+| Frontend `npm run lint` | **1 error** (`dashboard/layout.tsx` — effect içinde setState); **uyarılar** (`FisGirisForm`, stok transfer sayfası) |
+| Tam E2E (tarayıcı + gerçek tenant DB) | Manuel senaryo listesi aşağıda; Playwright/API zinciri önerilir |
 
 ---
 
-## Yapılan kod düzeltmeleri
+## Şube (branch) mimarisi — süreç özeti
 
-1. **`PurchaseReceiptService.create_draft`**  
-   Satır malzemesi `bundle_type == "DYNAMIC"` ise **400** — taslak oluşturulmaz.
+| Katman | Davranış |
+|--------|----------|
+| **Master** | `branches`: `is_default`, `sort_order`, açıklama; tenant’ta **Merkez** varsayılan şube. CRUD + `PATCH` güncelleme. Menü: muhasebe → **Şube yönetimi** (`dashboard-accounting-branches`). |
+| **Cari** | `partners.all_branches` + `partner_branches` ilişki tablosu. API: `all_branches`, `branch_ids`. `all_branches=true` iken `branch_ids` gönderilmemeli (şema reddeder). |
+| **Malzeme / paket** | `material_master.all_branches` + `material_branches`. Aynı kural; stokta depo şubesine göre **malzeme şube kapsamı** kontrolü. |
+| **Depo** | `warehouses.branch_id` zorunlu; oluşturma/güncellemede şube doğrulanır. UI: depo formu + liste şube filtresi. |
+| **Mal kabul** | Önce **şube**, sonra o şubeye bağlı **depolar**; `warehouse_id` ile uyum. |
+| **Kasa / banka** | `cash_journals.branch_id`, `bank_accounts.branch_id` zorunlu; tanım ekranlarında şube seçimi. |
+| **Fiş (KOBİ)** | `VoucherEntryHeader.branch_id`; kasa ve GL banka satırları header şubesi ile **aynı** olmalı (`_assert_cash_bank_branch`). UI: şube seçilince kasa/banka listeleri filtrelenir. |
 
-2. **`StockService._post_movement_internal`**  
-   Dinamik paket için `stock_effect != 0` olan tüm hareketler reddedilir (manuel giriş, sayım, transfer parçaları vb.).
+**Ayrım:** Banka hesabındaki **şube adı** (`branch_name`, fiziksel şube) ile ERP **şube master** (`branch_id`) farklı kavramlardır.
 
-3. **`StockService.post_warehouse_transfer`**  
-   Dinamik paket malzemesi için depo transferi **400**.
+---
 
-4. **Mevcut:** `transfer_stock` (malzeme arası) zaten dinamiği reddediyordu.
+## Yapılan kod / test referansları (şube)
 
-5. **Frontend `MalKabulScreen.tsx`**  
-   Malzeme seçiminde `bundle_type !== 'DYNAMIC'` filtresi; statik paket etiketi.
-
-6. **Yeni testler:** `tests/test_dynamic_bundle_procurement.py`
+- **Backend şema:** `MaterialCreate` / `MaterialPatch`, `PartnerCreate`, `WarehouseCreate`, `BankAccountCreate`, `CashJournalCreate`, `BranchCreate`.
+- **Backend servis:** `VoucherEntryService._assert_cash_bank_branch`, `create_draft` şube + kasa/banka hizası.
+- **Frontend:** `BranchScopeFields`, `PartnerCariForm` (Şube kapsamı sekmesi), `MaterialForm` / `PackageMaterialWizard`, `depolar` sayfası, `MalKabulScreen`, `FisGirisForm`, kasa/banka tanım sayfaları, `accountingSetupApi` / `fiLedgerApi`.
 
 ---
 
 ## Docker güncelleme komutları
 
-Backend (API + Postgres + Redis + Nginx):
+**Tek yığın (Run-ERP kökü):**
+
+```bash
+cd Run-ERP
+docker compose pull
+docker compose build --pull
+docker compose up -d
+```
+
+Backend yalnızca:
 
 ```bash
 cd Run-ERP/ERP-Backend
@@ -48,9 +61,12 @@ docker compose build --pull
 docker compose up -d --build
 ```
 
-Sadece birim testler:
+Birim testler:
 
 ```bash
+cd Run-ERP/ERP-Backend/backend
+python -m pytest tests -q
+# veya Docker:
 cd Run-ERP/ERP-Backend
 docker compose --profile test run --rm test
 ```
@@ -67,74 +83,75 @@ docker compose up -d --build
 
 ## Test senaryoları ve akışlar (manuel / E2E rehberi)
 
-Aşağıdaki akışlar **yetki** gerektirir: cari, malzeme, stok, satınalma mal kabul, depo yönetimi vb. Lisans paketinde ilgili `dashboard.*` anahtarları tanımlı olmalıdır.
+Önceki senaryolar **S1–S10** geçerlidir. Aşağıdakiler **şube** odaklıdır; yetki ve lisans katalog anahtarları gerekir.
 
-### S1 — Cari oluşturma ve listeleme
+### S11 — Şube yönetimi (master)
 
-1. **Giriş** → Dashboard.  
-2. **Cari** → Yeni cari (veya liste).  
-3. **Beklenen:** Kayıt oluşur, listede görünür.  
-4. **API:** `POST/GET` partner uçları (X-Tenant-ID ile).
+1. **Muhasebe** → **Şube yönetimi** (`/dashboard/accounting/subeler`).  
+2. Yeni şube oluştur; **Merkez** (`is_default`) tekil kalsın.  
+3. Pasifleştirme / sıralama / güncelleme.  
+4. **Beklenen:** Listede kod, ad, Merkez etiketi; API `GET/PATCH` branch uçları.
 
-### S2 — Normal malzeme (paket değil)
+### S12 — Cari şube kapsamı
 
-1. **Malzeme yönetimi** → Yeni malzeme.  
-2. Paket alanı: “normal malzeme”.  
-3. Stok yönetimi açık, birim seçimi.  
-4. **Beklenen:** Kayıt + stok bakiyesi ekranlarında kullanılabilir.
+1. **Cari** → yeni veya düzenle → **Şube kapsamı** sekmesi.  
+2. Varsayılan: **Merkez** seçili (oluşturma).  
+3. Çoklu şube seç veya **Tüm şubeler**.  
+4. **Beklenen:** `all_branches=true` iken ayrı `branch_ids` gönderilmez; kayıt sonrası API yanıtında `branch_ids` / `all_branches` tutarlı.
 
-### S3 — Statik paket malzeme
+### S13 — Malzeme / paket şube kapsamı
 
-1. Aynı formda **Statik paket** seç.  
-2. Kaydet.  
-3. **Mal kabul** → Malzeme listesinde **(statik paket)** ile görünür, seçilebilir.  
-4. Taslak oluştur → Post.  
-5. **Beklenen:** 101 hareketi, stok artışı (stok yönetimi açıksa).
+1. **Malzeme** formunda üstte şube kapsamı; paket sihirbazında aynı model.  
+2. **Tüm şubeler** veya seçili şubeler.  
+3. **Beklenen:** Mal kabul / stok, malzemenin **kapsam dışı** şube deposunda reddedilir (backend stok doğrulaması).
 
-### S4 — Dinamik paket malzeme
+### S14 — Depo + şube
 
-1. Formda **Dinamik paket** seç, kaydet.  
-2. **Mal kabul** → Bu malzeme **dropdown’da yok** (UI).  
-3. API ile zorla taslak denemesi: **400**, mesajda “Dinamik paket”.  
-4. **Stok → Siparişsiz mal girişi (501)** veya benzeri manuel artış: **400**.  
-5. **Malzeme transferi** kaynak/hedef dinamik: **400** (önceden vardı).  
-6. **Depolar arası transfer** dinamik malzeme: **400** (yeni).
+1. **Depolar** → yeni depo: **şube zorunlu**.  
+2. Listede **Şubeye göre filtre**.  
+3. **Beklenen:** `POST /warehouses` `branch_id` olmadan 422; merkez depo kartında şube kodu görünür.
 
-### S5 — Mal kabul (statik + normal bileşen)
+### S15 — Mal kabul: şube → depo
 
-1. Tedarikçi (opsiyonel), tarih, para birimi.  
-2. Satır: **normal** veya **statik paket** malzeme, miktar, net birim fiyat.  
-3. Taslak kaydet → Post.  
-4. **Beklenen:** Stok bakiyeleri güncellenir; dinamik paket satırı kabul edilmez.
+1. **Mal kabul** → önce **şube**, sonra o şubedeki **giriş deposu**.  
+2. Çoklu depo kapalıyken bile şube filtresi uygulanır.  
+3. **Beklenen:** Seçilen depo `branch_id` ile şube uyumlu; uyumsuz kombinasyon yok.
 
-### S6 — Stok: malzeme arası transfer
+### S16 — Kasa tanımı + şube
 
-1. İki normal (veya statik, stoğu olan) malzeme; kaynakta yeterli stok.  
-2. **Stok → Malzeme transferi**.  
-3. **Beklenen:** 711/712 hareketleri.
+1. **Finans / Kasa yaratma** (veya legacy kasa sayfası): **şube zorunlu**, varsayılan Merkez.  
+2. **Beklenen:** `createCashJournal` `branch_id` ile kayıt.
 
-### S7 — Çoklu depo: depo ayarı ve transfer
+### S17 — Banka hesabı tanımı + şube
 
-1. **Depo yönetimi** → Çoklu depo aç (stok ayarı yetkisi gerekir).  
-2. En az iki depo; birinde stok.  
-3. **Depolar arası transfer** → kaynak/hedef seç, post.  
-4. **Beklenen:** 301/303 çifti.
+1. **Banka tanım** ekranında şube seçimi.  
+2. **Beklenen:** `createBnkacc` / API `branch_id` dolu.
 
-### S8 — Stok sıfırlama
+### S18 — Fiş girişi: şube ve kasa/banka listesi
 
-1. Malzeme + depo seç, sıfırla (yetkili kullanıcı).  
-2. **Beklenen:** Pozitif bakiye 562 ile kapanır.  
-3. Dinamik paket için anlamlı bakiye olmaması gerekir; hareket denemesi reddedilir.
+1. **Fiş girişi** → **şube** seç (varsayılan Merkez).  
+2. Kasa veya banka fişi: açılır listede **yalnızca o şubeye** ait kasa defteri / GL banka.  
+3. Şubeyi değiştir: önceki şubeye ait kasa/banka seçimi temizlenir.  
+4. **Beklenen:** Taslakta kasa/banka `branch_id` = header `branch_id`; aksi halde backend **400/ValueError**.
 
-### S9 — BOM / dinamik paket patlatma (varsa)
+### S19 — Fiş: kasa/banka şube uyumsuzluğu (API / negatif)
 
-1. Dinamik paket için BOM ve satış patlatma API’si (`explode_bundle_for_sale`) dokümantasyona göre.  
-2. **Beklenen:** Stok hareketleri **bileşen** malzemelerde; paket kaleminde tutulmaz.
+1. Header `branch_id` = A, kasa defteri `branch_id` = B ile taslak oluşturmayı dene.  
+2. **Beklenen:** “Kasa defteri seçilen şubeye ait değil.” (veya banka için eşdeğer mesaj).
 
-### S10 — Yetkisiz kullanıcı
+### S20 — Depolar arası transfer (çok şube)
 
-1. Sadece malzeme görüntüle olan kullanıcı ile stok post ekranları.  
-2. **Beklenen:** UI’da menü yok veya 403; katalog filtreli.
+1. Kaynak depo şube X, hedef şube Y (farklı şubeler).  
+2. **Beklenen:** İş kuralına göre transfer kabul veya anlamlı hata; malzeme şube kapsamı her iki depo için geçerli olmalı.
+
+### S21 — Yetkisiz / menü
+
+1. Şube yönetimi izni olmayan kullanıcıda menü ve route.  
+2. **Beklenen:** Katalog ile uyumlu gizleme veya 403.
+
+### S10 (önceki) — Yetkisiz kullanıcı
+
+Değişmedi; stok/mal kabul için ayrı izinler geçerli.
 
 ---
 
@@ -149,13 +166,15 @@ Aşağıdaki akışlar **yetki** gerektirir: cari, malzeme, stok, satınalma mal
 | `test_stock_reversal_map.py` | İptal eşlemesi |
 | `test_license_renewal.py` | Lisans |
 | `test_fi_posting_service.py` | Muhasebe |
-
-**Not:** Tam API E2E (login → JWT → tenant → CRUD zinciri) için ayrı test klasörü veya Playwright önerilir; mevcut suite birim + servis odaklıdır.
+| `test_voucher_entry_validation.py` | Fiş tipi / tutar kuralları |
+| `test_general_bank_code_schema.py` | Banka kodu şeması |
+| **`test_branch_scope_and_finance.py`** | **Malzeme/cari şube şeması; depo/kasa/banka `branch_id`; kasa/boş branch_id; fiş kasa-banka şube hizası (mock)** |
 
 ---
 
 ## Sonuç
 
-- Dinamik paketler için **mal kabul ve stok girişi** artık backend’de tutarlı şekilde **engelleniyor**; UI tarafında mal kabul listesi de filtreleniyor.  
-- **34** pytest senaryosu Docker içinde yeşil.  
-- Üretim için `docker compose build --pull && up -d --build` ile imajların güncellenmesi önerilir.
+- **Şube master**, **cari/malzeme kapsamı**, **depo**, **mal kabul**, **kasa/banka** ve **fiş** uçları tek bir iş kuralı çizgisinde hizalanmış durumda; backend’de şema ve fiş hizası **birim testleriyle** doğrulanıyor.  
+- **58** pytest senaryosu geçti (`python -m pytest tests -q`).  
+- Frontend lint: **layout.tsx** hatası ve birkaç uyarı teknik borç olarak kaldı; şube filtrelemesi için `FisGirisForm` uyarıları ileride `useEffect` bağımlılıkları ile sadeleştirilebilir.  
+- Üretim için imaj güncellemesi: `docker compose build --pull` (bkz. üst bölüm).

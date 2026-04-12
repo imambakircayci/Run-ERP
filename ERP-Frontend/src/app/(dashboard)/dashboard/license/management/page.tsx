@@ -18,7 +18,10 @@ import {
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { usePermissions } from '@/features/authorization/usePermissions';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 import { useLicenseStatePoll } from '@/features/licenses/hooks/useLicenseStatePoll';
 import { getCurrentLicenseState, startCompanyLicense } from '@/features/licenses/services/licenseApi';
 import type { LicenseCurrentStateResponse } from '@/types';
@@ -44,6 +47,18 @@ function formatDateTime(value?: string | null) {
 export default function LicenseManagementPage() {
   const user = useAuthStore((s) => s.user);
   const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
+  const licenseShortcutCandidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/license',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
   const [state, setState] = useState<LicenseCurrentStateResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<'card' | 'bank' | null>(null);
@@ -149,6 +164,12 @@ export default function LicenseManagementPage() {
 
   return (
     <div className="space-y-8">
+      <SectionShortcutGrid
+        sectionKey="/dashboard/license"
+        heading="Lisans uygulama kısayolları"
+        description="Lisans menüsündeki ekranlar; sırayı buradan kişiselleştirebilirsiniz."
+        candidates={licenseShortcutCandidates}
+      />
       <div className="page-banner rounded-[1.9rem] p-8 text-white">
         <div className="relative z-10 flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
           <div className="space-y-3">

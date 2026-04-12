@@ -11,6 +11,8 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.repositories.tenant_repository import TenantRepository
 from app.repositories.user_repository import UserRepository
+from app.core.ui_layout import filter_pinned_route_ids_for_user
+from app.schemas.ui_layout import UiLayoutPatchRequest
 from app.schemas.user import PasswordChange, UserCreate, UserUpdate
 from app.services.global_user_email_service import GlobalUserEmailService
 from app.services.tenant_license_service import TenantLicenseService
@@ -146,6 +148,32 @@ class UserService:
             update_data["permissions"] = []
 
         return await self._repo.update(user, update_data)
+
+    async def update_my_ui_layout(
+        self,
+        user: User,
+        body: UiLayoutPatchRequest,
+        *,
+        tenant_id: uuid.UUID,
+        schema_name: str,
+    ) -> User:
+        existing: dict = dict(user.ui_layout) if isinstance(user.ui_layout, dict) else {}
+        if not existing.get("version"):
+            existing["version"] = 1
+        sections: dict = dict(existing.get("sections") or {})
+
+        for section_key, sec in body.sections.items():
+            filtered = await filter_pinned_route_ids_for_user(
+                session=self._session,
+                tenant_id=tenant_id,
+                schema_name=schema_name,
+                user=user,
+                route_ids=list(sec.pinned_route_ids),
+            )
+            sections[section_key] = {"pinned_route_ids": filtered}
+
+        existing["sections"] = sections
+        return await self._repo.update(user, {"ui_layout": existing})
 
     async def change_password(
         self, user_id: uuid.UUID, data: PasswordChange,

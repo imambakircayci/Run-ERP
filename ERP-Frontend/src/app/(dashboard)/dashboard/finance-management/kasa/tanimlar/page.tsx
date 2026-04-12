@@ -82,6 +82,14 @@ export default function FinanceManagementKasaYaratmaPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (branches.length === 0) return;
+    const active = branches.filter((b) => b.is_active);
+    const def = active.find((b) => b.is_default) ?? active[0];
+    if (!def) return;
+    setBranchId((prev) => prev || def.id);
+  }, [branches]);
+
   const currencyOptions = useMemo(() => {
     const cc = companyCode.trim();
     const set = new Set<string>();
@@ -155,12 +163,16 @@ export default function FinanceManagementKasaYaratmaPage() {
     }
     try {
       const bid = branchId.trim();
+      if (!bid) {
+        setErr('Şube seçimi zorunludur.');
+        return;
+      }
       await createCashJournal({
         company_code: companyCode.trim(),
         journal_number: journalNumber.trim(),
         name: name.trim(),
         currency_code: currencyCode.trim().toUpperCase(),
-        branch_id: bid ? bid : null,
+        branch_id: bid,
         is_active: true,
       });
       setName('');
@@ -270,18 +282,25 @@ export default function FinanceManagementKasaYaratmaPage() {
               {resolveErr ? <p className="mt-1 text-xs text-amber-800">{resolveErr}</p> : null}
             </div>
             <div className="sm:col-span-2">
-              <label className="text-xs text-text-muted">Şube (isteğe bağlı)</label>
+              <label className="text-xs text-text-muted">Şube</label>
               <select
                 className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
+                required
               >
-                <option value="">—</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.code} — {b.name}
-                  </option>
-                ))}
+                {branches.length === 0 ? (
+                  <option value="">Şube yükleniyor…</option>
+                ) : (
+                  branches
+                    .filter((b) => b.is_active)
+                    .map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} — {b.name}
+                        {b.is_default ? ' (Merkez)' : ''}
+                      </option>
+                    ))
+                )}
               </select>
             </div>
             {duplicateRow ? (

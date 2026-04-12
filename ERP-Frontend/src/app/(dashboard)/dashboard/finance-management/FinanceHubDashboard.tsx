@@ -1,41 +1,30 @@
 'use client';
 
+import { useMemo } from 'react';
 import Link from 'next/link';
-import {
-  ArrowLeftRight,
-  Banknote,
-  Building2,
-  FileSpreadsheet,
-  LayoutDashboard,
-  Settings2,
-  Sparkles,
-} from 'lucide-react';
+import { FileSpreadsheet, LayoutDashboard, Settings2, Sparkles } from 'lucide-react';
 import Card from '@/components/ui/Card';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { usePermissions } from '@/features/authorization/usePermissions';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 /**
  * Finans yönetimi özet panosu — Kasa / Banka / Virman ve fiş girişlerine kısayol.
  */
 export default function FinanceHubDashboard() {
-  const cards = [
-    {
-      href: '/dashboard/finance-management/kasa',
-      label: 'Kasa',
-      desc: 'Kasa fişi, tanımlar ve uyarlamalar',
-      icon: Banknote,
-    },
-    {
-      href: '/dashboard/finance-management/banka',
-      label: 'Banka',
-      desc: 'Banka fişi ve banka hareketleri',
-      icon: Building2,
-    },
-    {
-      href: '/dashboard/fis-giris?context=virman',
-      label: 'Kasa–Banka virman',
-      desc: 'Hesaplar arası virman fişi',
-      icon: ArrowLeftRight,
-    },
-  ] as const;
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
+  const candidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/finance-management',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   const tips = [
     'Fiş kaydı onaylandığında sistem belge numarası üretir; taslakta numara atanmaz.',
@@ -76,26 +65,11 @@ export default function FinanceHubDashboard() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((c) => {
-          const Icon = c.icon;
-          return (
-            <Link key={c.href} href={c.href} className="group block">
-              <Card className="h-full rounded-2xl border-slate-200/90 p-5 transition-shadow hover:shadow-md">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary">
-                    <Icon className="h-5 w-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="font-semibold text-text-heading group-hover:text-primary">{c.label}</p>
-                    <p className="mt-1 text-sm text-text-muted">{c.desc}</p>
-                  </div>
-                </div>
-              </Card>
-            </Link>
-          );
-        })}
-      </div>
+      <SectionShortcutGrid
+        sectionKey="/dashboard/finance-management"
+        description="Finans menüsündeki uygulamalar; kasa, banka, virman ve fiş ekranları."
+        candidates={candidates}
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="rounded-2xl border-slate-200/90 p-5 lg:col-span-2">

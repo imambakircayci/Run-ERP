@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -91,6 +92,10 @@ class MaterialMaster(TenantBase):
     gtin: Mapped[str | None] = mapped_column(String(14), nullable=True)
     gl_account_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+    all_branches: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+    )
 
     bundle_type: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 

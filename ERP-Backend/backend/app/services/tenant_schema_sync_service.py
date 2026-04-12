@@ -288,8 +288,40 @@ class TenantSchemaSyncService:
             )
             await connection.execute(
                 text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS ui_layout JSONB"
+                ),
+            )
+            await connection.execute(
+                text(
                     f'ALTER TABLE "{schema_name}".partners '
                     "ADD COLUMN IF NOT EXISTS is_personnel BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".partners '
+                    "ADD COLUMN IF NOT EXISTS all_branches BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+
+            # Şube master genişletme (SAP şirket kodu / organizasyon şubesi)
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".branches '
+                    "ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".branches '
+                    "ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".branches '
+                    "ADD COLUMN IF NOT EXISTS description TEXT"
                 ),
             )
 
@@ -352,12 +384,37 @@ class TenantSchemaSyncService:
             # Tevkifat kodu ayarları seed
             await _seed_withholding_codes(connection, schema_name)
 
-            # Varsayılan şube (mizan kırılımı)
+            # Varsayılan şube (mizan kırılımı) — Merkez, tek varsayılan
             await connection.execute(
                 text(
-                    f'INSERT INTO "{schema_name}".branches (id, code, name, is_active) '
-                    "SELECT gen_random_uuid(), 'MAIN', 'Merkez', true "
+                    f'INSERT INTO "{schema_name}".branches '
+                    "(id, code, name, is_active, is_default, sort_order) "
+                    "SELECT gen_random_uuid(), 'MAIN', 'Merkez', true, true, 0 "
                     f'WHERE NOT EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".branches SET is_default = true, sort_order = 0 '
+                    f"WHERE code = 'MAIN' AND NOT EXISTS ("
+                    f'SELECT 1 FROM "{schema_name}".branches b2 WHERE b2.is_default = true'
+                    f")",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".branches SET is_default = true '
+                    f'WHERE id = (SELECT id FROM "{schema_name}".branches '
+                    f"ORDER BY sort_order, code LIMIT 1) AND NOT EXISTS ("
+                    f'SELECT 1 FROM "{schema_name}".branches b2 WHERE b2.is_default = true'
+                    f")",
+                ),
+            )
+
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS all_branches BOOLEAN NOT NULL DEFAULT false"
                 ),
             )
 
@@ -426,6 +483,62 @@ class TenantSchemaSyncService:
                     text(f'ALTER TABLE "{schema_name}".voucher_entry_headers {ddl}'),
                 )
 
+            await connection.execute(
+                text(f'SET search_path TO "{schema_name}", public'),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".warehouses w SET branch_id = b.id '
+                    f'FROM (SELECT id FROM "{schema_name}".branches '
+                    f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
+                    f"WHERE w.branch_id IS NULL "
+                    f'AND EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".cash_journals c SET branch_id = b.id '
+                    f'FROM (SELECT id FROM "{schema_name}".branches '
+                    f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
+                    f"WHERE c.branch_id IS NULL "
+                    f'AND EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'UPDATE "{schema_name}".bank_accounts ba SET branch_id = b.id '
+                    f'FROM (SELECT id FROM "{schema_name}".branches '
+                    f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
+                    f"WHERE ba.branch_id IS NULL "
+                    f'AND EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'INSERT INTO "{schema_name}".partner_branches (id, partner_id, branch_id) '
+                    f'SELECT gen_random_uuid(), p.id, b.id '
+                    f'FROM "{schema_name}".partners p '
+                    f'CROSS JOIN (SELECT id FROM "{schema_name}".branches '
+                    f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
+                    f"WHERE p.all_branches = false "
+                    f'AND NOT EXISTS (SELECT 1 FROM "{schema_name}".partner_branches pb '
+                    f"WHERE pb.partner_id = p.id)",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'INSERT INTO "{schema_name}".material_branches (id, material_id, branch_id) '
+                    f'SELECT gen_random_uuid(), m.id, b.id '
+                    f'FROM "{schema_name}".material_master m '
+                    f'CROSS JOIN (SELECT id FROM "{schema_name}".branches '
+                    f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
+                    f"WHERE m.all_branches = false "
+                    f'AND NOT EXISTS (SELECT 1 FROM "{schema_name}".material_branches mb '
+                    f"WHERE mb.material_id = m.id)",
+                ),
+            )
+            await connection.execute(text("SET search_path TO public"))
+
     @staticmethod
     async def _migrate_tenant_warehouse_stock(connection: AsyncConnection, schema_name: str) -> None:
         """Depo tablosu, stok bakiye/hareket warehouse_id ve mal kabul warehouse_id migrasyonu."""
@@ -434,8 +547,44 @@ class TenantSchemaSyncService:
             return
         await connection.execute(
             text(
+                f'ALTER TABLE "{sn}".branches '
+                "ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT false",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".branches '
+                "ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".branches '
+                "ADD COLUMN IF NOT EXISTS description TEXT",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'INSERT INTO "{sn}".branches '
+                "(id, code, name, is_active, is_default, sort_order) "
+                "SELECT gen_random_uuid(), 'MAIN', 'Merkez', true, true, 0 "
+                f'WHERE NOT EXISTS (SELECT 1 FROM "{sn}".branches LIMIT 1)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".branches SET is_default = true, sort_order = 0 '
+                f"WHERE code = 'MAIN' AND NOT EXISTS ("
+                f'SELECT 1 FROM "{sn}".branches b2 WHERE b2.is_default = true'
+                f")",
+            ),
+        )
+        await connection.execute(
+            text(
                 f'INSERT INTO "{sn}".warehouses (id, code, name, is_active, is_default, branch_id, address, sort_order) '
-                f"SELECT gen_random_uuid(), 'MAIN', 'Merkez depo', true, true, NULL, NULL, 0 "
+                f"SELECT gen_random_uuid(), 'MAIN', 'Merkez depo', true, true, b.id, NULL, 0 "
+                f'FROM (SELECT id FROM "{sn}".branches '
+                f"WHERE is_default = true ORDER BY sort_order, code LIMIT 1) AS b "
                 f'WHERE NOT EXISTS (SELECT 1 FROM "{sn}".warehouses LIMIT 1)',
             ),
         )

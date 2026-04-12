@@ -1,7 +1,10 @@
-# syntax=docker/dockerfile:1.7
-# Güncel taban: `docker compose build --pull` (BuildKit: DOCKER_BUILDKIT=1)
-# Node 22 LTS — Next.js 16 için minimum Node 20.9+ ile uyumlu
+# syntax=docker/dockerfile:1.14
+# Güncelleme: `docker compose build --pull frontend` (BuildKit: DOCKER_BUILDKIT=1)
+# Node 22 — Next.js 16 / React 19
 FROM node:22-alpine AS base
+
+LABEL org.opencontainers.image.title="run-erp-frontend" \
+      org.opencontainers.image.description="Run ERP Next.js"
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -23,6 +26,7 @@ COPY . .
 
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NODE_ENV=production
 
 RUN npm run build
 

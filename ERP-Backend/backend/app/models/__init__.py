@@ -35,6 +35,7 @@ from app.models.procurement import (
     PurchaseReceiptLine,
 )
 from app.models.partner import Partner
+from app.models.partner_branch import PartnerBranch
 from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
 from app.models.permission_package import PermissionPackage, PermissionPackageItem
@@ -62,10 +63,12 @@ __all__ = [
     "BomHeader",
     "BomLine",
     "MaterialGroup",
+    "MaterialBranch",
     "MaterialMaster",
     "MaterialSupplier",
     "LicenseActivationRequest",
     "Partner",
+    "PartnerBranch",
     "GeneralBankCode",
     "PartnerCodeSetting",
     "PermissionPackage",

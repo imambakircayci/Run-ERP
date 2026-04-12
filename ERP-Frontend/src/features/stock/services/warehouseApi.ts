@@ -11,6 +11,7 @@ export async function listWarehouses(activeOnly = false): Promise<WarehouseRespo
 export type WarehouseCreatePayload = {
   code: string;
   name: string;
+  branch_id: string;
   address?: string | null;
   sort_order?: number;
 };
@@ -19,7 +20,7 @@ export async function createWarehouse(payload: WarehouseCreatePayload): Promise<
   const { data } = await api.post<APIResponse<WarehouseResponse>>('/api/v1/warehouses', {
     code: payload.code,
     name: payload.name,
-    branch_id: null,
+    branch_id: payload.branch_id,
     address: payload.address?.trim() ? payload.address.trim() : null,
     sort_order: payload.sort_order ?? 0,
   });
@@ -28,7 +29,13 @@ export async function createWarehouse(payload: WarehouseCreatePayload): Promise<
 
 export async function updateWarehouse(
   id: string,
-  patch: { name?: string; is_active?: boolean; address?: string | null; sort_order?: number },
+  patch: {
+    name?: string;
+    is_active?: boolean;
+    branch_id?: string;
+    address?: string | null;
+    sort_order?: number;
+  },
 ): Promise<WarehouseResponse> {
   const { data } = await api.patch<APIResponse<WarehouseResponse>>(`/api/v1/warehouses/${id}`, patch);
   return data.data!;

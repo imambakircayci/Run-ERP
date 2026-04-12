@@ -2,10 +2,12 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
 from app.core.movement_types import MOVEMENT_TYPE_CATALOG, get_movement_def
+from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.stock_balance import StockBalance
 from app.models.inventory.stock_movement import StockMovement
@@ -61,6 +63,27 @@ class StockService:
         wh = await self._wh_repo.get_by_id(warehouse_id)
         if not wh or not wh.is_active:
             raise ERPException(status_code=400, detail="Geçersiz veya pasif depo.")
+
+    async def _assert_material_allowed_in_warehouse(self, mat: MaterialMaster, warehouse_id: uuid.UUID) -> None:
+        if getattr(mat, "all_branches", False):
+            return
+        wh = await self._wh_repo.get_by_id(warehouse_id)
+        if not wh:
+            return
+        stmt = (
+            select(MaterialBranch.id)
+            .where(
+                MaterialBranch.material_id == mat.id,
+                MaterialBranch.branch_id == wh.branch_id,
+            )
+            .limit(1)
+        )
+        r = await self._session.execute(stmt)
+        if r.scalar_one_or_none() is None:
+            raise ERPException(
+                status_code=400,
+                detail="Bu malzeme seçilen deponun şubesinde tanımlı değil.",
+            )
 
     async def _resolve_warehouse_id(self, body: StockMovementCreate, *, for_reversal_orig: StockMovement | None) -> uuid.UUID:
         if for_reversal_orig is not None:
@@ -277,6 +300,9 @@ class StockService:
                 detail="Dinamik paket malzemesi için depolar arası transfer yapılamaz.",
             )
 
+        await self._assert_material_allowed_in_warehouse(mat, from_warehouse_id)
+        await self._assert_material_allowed_in_warehouse(mat, to_warehouse_id)
+
         balance = await self._get_or_create_balance(mat, from_warehouse_id)
         available = balance.on_hand_quantity - balance.reserved_quantity
         if quantity > available and not mat.allow_negative_stock:
@@ -377,6 +403,8 @@ class StockService:
             orig_for_reversal = orig
 
         wh_id = await self._resolve_warehouse_id(body, for_reversal_orig=orig_for_reversal)
+
+        await self._assert_material_allowed_in_warehouse(mat, wh_id)
 
         balance = await self._get_or_create_balance(mat, wh_id)
         if balance.unit_of_measure_id != body.unit_of_measure_id:

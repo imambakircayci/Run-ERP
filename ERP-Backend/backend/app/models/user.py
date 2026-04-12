@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, DateTime, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -52,3 +53,4 @@ class User(TenantBase):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(),
     )
+    ui_layout: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

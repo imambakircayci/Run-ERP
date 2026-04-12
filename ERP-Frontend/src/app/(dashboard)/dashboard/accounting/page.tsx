@@ -1,20 +1,30 @@
 'use client';
 
-import Link from 'next/link';
-import { ArrowRight, ClipboardList, LayoutDashboard, ListOrdered, Settings2, Sparkles } from 'lucide-react';
-import Card from '@/components/ui/Card';
+import { useMemo } from 'react';
+import { LayoutDashboard, Sparkles } from 'lucide-react';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import {
-  ACCOUNTING_FI_VIEW,
   ACCOUNTING_GL_VIEW,
-  ACCOUNTING_SETUP_MANAGE,
 } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function AccountingHubPage() {
-  const { hasAllPermissions } = usePermissions();
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const canGl = hasAllPermissions([ACCOUNTING_GL_VIEW]);
-  const canFi = hasAllPermissions([ACCOUNTING_FI_VIEW]);
-  const canSetup = hasAllPermissions([ACCOUNTING_SETUP_MANAGE]);
+
+  const candidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/accounting',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   if (!canGl) {
     return (
@@ -43,68 +53,11 @@ export default function AccountingHubPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md">
-          <div className="flex items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
-              <ListOrdered className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-slate-900">Hesap planı</h3>
-              <p className="mt-1 text-sm text-slate-600">GL hesapları ve eşlemeler (API hazır).</p>
-              <Link
-                href="/dashboard/accounting/hesap-plani"
-                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-900 hover:text-sky-950"
-              >
-                Git
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </Card>
-
-        {canFi && (
-          <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md">
-            <div className="flex items-start gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-900">
-                <ClipboardList className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-slate-900">Muhasebe belgeleri</h3>
-                <p className="mt-1 text-sm text-slate-600">FI belge listesi ve detay (API hazır).</p>
-                <Link
-                  href="/dashboard/accounting/belgeler"
-                  className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-900 hover:text-emerald-950"
-                >
-                  Git
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-            </div>
-          </Card>
-        )}
-
-        {canSetup && (
-          <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md sm:col-span-2">
-            <div className="flex items-start gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-900">
-                <Settings2 className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-slate-900">Tanımlar</h3>
-                <p className="mt-1 text-sm text-slate-600">Şube, kasa defteri ve banka hesabı (API hazır).</p>
-                <Link
-                  href="/dashboard/accounting/tanimlar"
-                  className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-amber-900 hover:text-amber-950"
-                >
-                  Git
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-            </div>
-          </Card>
-        )}
-      </div>
+      <SectionShortcutGrid
+        sectionKey="/dashboard/accounting"
+        description="Muhasebe menüsündeki uygulamalar; sıra ve görünürlüğü kişiselleştirin."
+        candidates={candidates}
+      />
     </div>
   );
 }

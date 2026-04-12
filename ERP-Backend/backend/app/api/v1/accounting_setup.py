@@ -1,5 +1,7 @@
 """Şube, banka hesabı ve kasa defteri tanımları."""
 
+import uuid
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +15,7 @@ from app.schemas.accounting import (
     BankAccountResponse,
     BranchCreate,
     BranchResponse,
+    BranchUpdate,
     CashJournalCreate,
     CashJournalResolveResponse,
     CashJournalResponse,
@@ -45,6 +48,23 @@ async def create_branch(
         raise ERPException(status_code=400, detail=str(e)) from e
     return APIResponse(
         message="Şube oluşturuldu.",
+        data=BranchResponse.model_validate(row).model_dump(mode="json"),
+    )
+
+
+@router.patch("/branches/{branch_id}", response_model=APIResponse)
+async def update_branch(
+    branch_id: uuid.UUID,
+    body: BranchUpdate,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(require_permission(ACCOUNTING_SETUP_MANAGE)),
+) -> APIResponse:
+    try:
+        row = await AccountingSetupService(session).update_branch(branch_id, body)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(
+        message="Şube güncellendi.",
         data=BranchResponse.model_validate(row).model_dump(mode="json"),
     )
 

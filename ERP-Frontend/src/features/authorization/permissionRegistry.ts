@@ -17,6 +17,7 @@ import {
   PackagePlus,
   Pencil,
   PanelsTopLeft,
+  RotateCcw,
   Settings,
   Settings2,
   ShoppingCart,
@@ -88,7 +89,7 @@ export const LEDGER_VIEW = ACCOUNTING_GL_VIEW;
 /** @deprecated Prefer ACCOUNTING_GL_MANAGE */
 export const LEDGER_MANAGE = ACCOUNTING_GL_MANAGE;
 
-type AppRouteDefinition = Omit<
+export type AppRouteDefinition = Omit<
   PermissionRouteItem,
   | 'section_root'
   | 'show_in_sidebar'
@@ -135,6 +136,7 @@ const iconRegistry: Record<string, LucideIcon> = {
   'file-input': FileInput,
   'file-spreadsheet': FileSpreadsheet,
   'arrow-left-right': ArrowLeftRight,
+  'rotate-ccw': RotateCcw,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {
@@ -149,7 +151,7 @@ function buildPermissionMap(permissions: PermissionCatalogItem[]) {
   return new Map(permissions.map((item) => [item.key, item] as const));
 }
 
-function sortRoutes(routes: PermissionRouteItem[]) {
+export function sortRoutes(routes: PermissionRouteItem[]) {
   return [...routes].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, "tr"));
 }
 
@@ -164,6 +166,11 @@ function mapRoute(route: PermissionRouteItem): AppRouteDefinition {
     quickActionTitle: route.quick_action_title ?? null,
     quickActionDescription: route.quick_action_description ?? null,
   };
+}
+
+/** Sidebar dışı rotalar (ör. `show_in_sidebar: false`) için ikon + etiket eşlemesi. */
+export function mapPermissionRoute(route: PermissionRouteItem): AppRouteDefinition {
+  return mapRoute(route);
 }
 
 export function normalizePermissionKeys(
@@ -265,7 +272,7 @@ export type SidebarSectionBranch = {
   children: AppRouteDefinition[];
 };
 
-function routeVisibleForUser(
+export function isRouteVisibleForUser(
   route: PermissionRouteItem,
   hasAllPermissions: (required: string[]) => boolean,
   hasAnyPermission: (required: string[]) => boolean,
@@ -288,7 +295,7 @@ export function getSectionNavBranches(
     }
     return route.href === sectionRootHref || route.section_root === sectionRootHref;
   });
-  const visible = raw.filter((r) => routeVisibleForUser(r, hasAllPermissions, hasAnyPermission));
+  const visible = raw.filter((r) => isRouteVisibleForUser(r, hasAllPermissions, hasAnyPermission));
   const roots = visible.filter((r) => r.href !== sectionRootHref && !r.parent_href);
   const childrenByParent = new Map<string, PermissionRouteItem[]>();
   for (const r of visible) {
@@ -354,5 +361,5 @@ export function isPathAllowed(
   if (!directRoute) {
     return true;
   }
-  return routeVisibleForUser(directRoute, hasAllPermissions, hasAnyPermission);
+  return isRouteVisibleForUser(directRoute, hasAllPermissions, hasAnyPermission);
 }

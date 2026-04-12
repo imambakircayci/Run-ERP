@@ -9,6 +9,8 @@ import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import { cn } from '@/utils/cn';
+import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import {
   createPartner,
   getNextPartnerCode,
@@ -35,6 +37,7 @@ const E_DOC_SEND_METHODS: PartnerEDocSendMethod[] = ['NONE', 'EMAIL', 'PORTAL'];
 type TabId =
   | 'identity'
   | 'roles'
+  | 'branches'
   | 'communication'
   | 'tax'
   | 'addresses'
@@ -126,11 +129,14 @@ type FormState = {
   contacts: ContactForm[];
   customer: CustomerForm;
   supplier: SupplierForm;
+  all_branches: boolean;
+  branch_ids: string[];
 };
 
 const TAB_LABELS: Record<TabId, string> = {
   identity: 'Kimlik',
   roles: 'Roller',
+  branches: 'Şube kapsamı',
   communication: 'İletişim',
   tax: 'Vergi',
   addresses: 'Adresler',
@@ -223,6 +229,8 @@ function emptyForm(): FormState {
       purchasing_block_reason: '',
       bank_accounts: [emptyBankAccount()],
     },
+    all_branches: false,
+    branch_ids: [],
   };
 }
 
@@ -341,6 +349,8 @@ function mapPartnerToFormState(p: PartnerResponse): FormState {
             }))
           : [emptyBankAccount()],
     },
+    all_branches: Boolean(p.all_branches),
+    branch_ids: Array.isArray(p.branch_ids) ? [...p.branch_ids] : [],
   };
 }
 
@@ -389,6 +399,30 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
   const [openAddressIndex, setOpenAddressIndex] = useState<number>(mode === 'view' ? -1 : 0);
   const [openContactIndex, setOpenContactIndex] = useState<number>(mode === 'view' ? -1 : 0);
   const [openBankIndex, setOpenBankIndex] = useState<number>(mode === 'view' ? -1 : 0);
+  const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const b = await listBranches();
+        setBranchCatalog(b.filter((x) => x.is_active));
+      } catch {
+        setBranchCatalog([]);
+      } finally {
+        setBranchesLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'create' || branchesLoading || branchCatalog.length === 0) return;
+    setForm((prev) => {
+      if (prev.all_branches || prev.branch_ids.length > 0) return prev;
+      const def = branchCatalog.find((x) => x.is_default) || branchCatalog[0];
+      return { ...prev, branch_ids: def ? [def.id] : [] };
+    });
+  }, [mode, branchesLoading, branchCatalog]);
 
   useEffect(() => {
     if (mode !== 'create' && initialPartner) {
@@ -429,7 +463,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
   }, [mode, form.group_code]);
 
   const visibleTabs = useMemo<TabId[]>(() => {
-    const tabs: TabId[] = ['identity', 'roles', 'communication', 'tax', 'addresses', 'contacts'];
+    const tabs: TabId[] = ['identity', 'roles', 'branches', 'communication', 'tax', 'addresses', 'contacts'];
     if (form.roles.is_customer) tabs.push('customer');
     if (form.roles.is_supplier) tabs.push('supplier');
     if (form.roles.is_supplier) tabs.push('banking');
@@ -646,6 +680,10 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
 
     if (!form.roles.is_customer && !form.roles.is_supplier && !form.roles.is_personnel) {
       addError('roles', 'En az bir rol seçilmelidir.', 'roles');
+    }
+
+    if (!form.all_branches && form.branch_ids.length === 0) {
+      addError('branch_ids', 'En az bir şube seçin veya “Tüm şubeler”i işaretleyin.', 'branches');
     }
 
     if (email1 && !isEmail(email1)) addError('email1', 'Geçerli bir e-posta girin.', 'communication');
@@ -890,6 +928,8 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         },
         customer,
         supplier,
+        all_branches: form.all_branches,
+        branch_ids: form.all_branches ? [] : form.branch_ids,
       },
     };
   }
@@ -973,6 +1013,34 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
               </button>
             ))}
           </div>
+
+          {activeTab === 'branches' && (
+            <section className="space-y-4">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">Şube kapsamı</h3>
+              <BranchScopeFields
+                branches={branchCatalog}
+                loading={branchesLoading}
+                allBranches={form.all_branches}
+                selectedBranchIds={form.branch_ids}
+                onAllBranchesChange={(v) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    all_branches: v,
+                    branch_ids: v ? [] : prev.branch_ids.length ? prev.branch_ids : [],
+                  }))
+                }
+                onToggleBranch={(id) =>
+                  setForm((prev) => {
+                    const s = new Set(prev.branch_ids);
+                    if (s.has(id)) s.delete(id);
+                    else s.add(id);
+                    return { ...prev, branch_ids: [...s], all_branches: false };
+                  })
+                }
+                disabled={isReadOnly}
+              />
+            </section>
+          )}
 
           {activeTab === 'identity' && (
             <section className="space-y-5">

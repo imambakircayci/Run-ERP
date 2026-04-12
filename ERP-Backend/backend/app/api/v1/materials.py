@@ -47,9 +47,13 @@ async def list_materials(
     rows = await service.list_materials(
         skip=skip, limit=limit, bundle_type=bundle_type, bundles_only=bundles_only
     )
-    return APIResponse(
-        data=[MaterialResponse.model_validate(r).model_dump(mode="json") for r in rows],
-    )
+    bmap = await service.material_branch_ids_map([r.id for r in rows])
+    out: list[dict] = []
+    for r in rows:
+        d = MaterialResponse.model_validate(r).model_dump(mode="json")
+        d["branch_ids"] = bmap.get(r.id, [])
+        out.append(d)
+    return APIResponse(data=out)
 
 
 @router.get("/{material_id}", response_model=APIResponse)
@@ -63,7 +67,9 @@ async def get_material(
     if not row:
         raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
     analytics_raw = await service.get_movement_quantity_analytics(material_id)
+    bmap = await service.material_branch_ids_map([material_id])
     payload = MaterialResponse.model_validate(row).model_dump(mode="json")
+    payload["branch_ids"] = bmap.get(material_id, [])
     payload["movement_analytics"] = MaterialMovementAnalytics.model_validate(analytics_raw).model_dump(
         mode="json",
     )
@@ -81,9 +87,14 @@ async def create_material(
         row = await service.create(body, user_id=current_user.id)
     except DuplicateRecordError:
         raise
+    except ERPException as e:
+        raise ERPException(status_code=e.status_code, detail=e.detail) from e
+    bmap = await service.material_branch_ids_map([row.id])
+    d = MaterialResponse.model_validate(row).model_dump(mode="json")
+    d["branch_ids"] = bmap.get(row.id, [])
     return APIResponse(
         message="Malzeme oluşturuldu.",
-        data=MaterialResponse.model_validate(row).model_dump(mode="json"),
+        data=d,
     )
 
 
@@ -99,9 +110,14 @@ async def patch_material(
         row = await service.patch(material_id, body, user_id=current_user.id)
     except DuplicateRecordError:
         raise
+    except ERPException as e:
+        raise ERPException(status_code=e.status_code, detail=e.detail) from e
     if not row:
         raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+    bmap = await service.material_branch_ids_map([row.id])
+    d = MaterialResponse.model_validate(row).model_dump(mode="json")
+    d["branch_ids"] = bmap.get(row.id, [])
     return APIResponse(
         message="Malzeme güncellendi.",
-        data=MaterialResponse.model_validate(row).model_dump(mode="json"),
+        data=d,
     )

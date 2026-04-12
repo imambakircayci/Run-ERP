@@ -1,6 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  listBranches,
+  type AccountingBranch,
+} from '@/features/finance/services/accountingSetupApi';
 import Link from 'next/link';
 import { ArrowLeft, Loader2, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -134,11 +138,27 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   const [multiWh, setMultiWh] = useState(false);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [receiptWarehouseId, setReceiptWarehouseId] = useState('');
+  const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
+  const [receiptBranchId, setReceiptBranchId] = useState('');
 
   const materialsForReceipt = useMemo(
     () => materials.filter((m) => m.bundle_type !== 'DYNAMIC'),
     [materials],
   );
+
+  const warehousesForBranch = useMemo(() => {
+    if (!receiptBranchId) return warehouses;
+    return warehouses.filter((w) => w.branch_id === receiptBranchId);
+  }, [warehouses, receiptBranchId]);
+
+  useEffect(() => {
+    if (warehousesForBranch.length === 0) return;
+    setReceiptWarehouseId((prev) => {
+      if (prev && warehousesForBranch.some((w) => w.id === prev)) return prev;
+      const def = warehousesForBranch.find((w) => w.is_default) ?? warehousesForBranch[0];
+      return def?.id ?? '';
+    });
+  }, [receiptBranchId, warehousesForBranch]);
 
   const draftTotals = useMemo(() => {
     let net = 0;
@@ -162,20 +182,35 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
       setMaterials(m);
       setUnits(u);
       try {
-        const [settings, whs] = await Promise.all([getTenantStockSettings(), listWarehouses(true)]);
+        const [settings, whs, brs] = await Promise.all([
+          getTenantStockSettings(),
+          listWarehouses(true),
+          listBranches().catch(() => [] as AccountingBranch[]),
+        ]);
         setMultiWh(settings.stock_multi_warehouse_enabled);
         const sortedWh = [...whs].sort((a, b) => {
           if (a.is_default === b.is_default) return a.code.localeCompare(b.code, 'tr');
           return a.is_default ? -1 : 1;
         });
         setWarehouses(sortedWh);
-        const def = sortedWh.find((w) => w.is_default);
+        const activeBranches = brs.filter((b) => b.is_active);
+        setBranchCatalog(activeBranches);
+        const defBranch = activeBranches.find((b) => b.is_default) ?? activeBranches[0];
+        setReceiptBranchId((prev) =>
+          prev && activeBranches.some((b) => b.id === prev) ? prev : defBranch?.id ?? '',
+        );
+        const branchIdForWh = defBranch?.id ?? '';
+        const inBranch = branchIdForWh
+          ? sortedWh.filter((w) => w.branch_id === branchIdForWh)
+          : sortedWh;
+        const def = inBranch.find((w) => w.is_default) ?? inBranch[0] ?? sortedWh.find((w) => w.is_default);
         setReceiptWarehouseId((prev) =>
           prev && sortedWh.some((w) => w.id === prev) ? prev : def?.id ?? sortedWh[0]?.id ?? '',
         );
       } catch {
         setMultiWh(false);
         setWarehouses([]);
+        setBranchCatalog([]);
       }
     } catch {
       setSuppliers([]);
@@ -475,9 +510,9 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
               />
             </div>
 
-            <div className="space-y-2 rounded-xl border border-violet-200/80 bg-violet-50/40 p-4">
+            <div className="space-y-3 rounded-xl border border-violet-200/80 bg-violet-50/40 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-sm font-semibold text-slate-800">Giriş deposu (warehouse_id)</label>
+                <label className="block text-sm font-semibold text-slate-800">Şube ve giriş deposu</label>
                 <Link
                   href="/dashboard/materials/depolar"
                   className="text-xs font-semibold text-violet-800 underline-offset-2 hover:underline"
@@ -486,36 +521,70 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                 </Link>
               </div>
               <p className="text-xs text-text-muted">
+                Önce şubeyi seçin; liste yalnızca o şubeye bağlı depoları gösterir.{' '}
                 {multiWh
                   ? 'Çoklu depo açık: mal kabul hangi depoya stok yazacaksa seçin.'
-                  : 'Tek depo modu: merkez depo otomatik; seçim salt okunur.'}
+                  : 'Tek depo modunda genelde merkez depo kullanılır; şube filtresi yine uygulanır.'}
               </p>
               {loadingRefs ? (
-                <p className="text-xs text-text-muted">Depolar yükleniyor…</p>
+                <p className="text-xs text-text-muted">Şube ve depolar yükleniyor…</p>
               ) : warehouses.length === 0 ? (
                 <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
-              ) : multiWh ? (
-                <select
-                  className={selectClass}
-                  value={receiptWarehouseId}
-                  onChange={(e) => setReceiptWarehouseId(e.target.value)}
-                  disabled={loadingRefs}
-                >
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code} — {w.name}
-                      {w.is_default ? ' (merkez)' : ''}
-                    </option>
-                  ))}
-                </select>
               ) : (
-                <select className={selectClass} value={receiptWarehouseId} disabled>
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code} — {w.name} (merkez)
-                    </option>
-                  ))}
-                </select>
+                <>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">Şube</label>
+                    <select
+                      className={selectClass}
+                      value={receiptBranchId}
+                      onChange={(e) => setReceiptBranchId(e.target.value)}
+                      disabled={loadingRefs || branchCatalog.length === 0}
+                    >
+                      {branchCatalog.length === 0 ? (
+                        <option value="">Şube tanımı yok</option>
+                      ) : (
+                        branchCatalog.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.code} — {b.name}
+                            {b.is_default ? ' (Merkez)' : ''}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  {warehousesForBranch.length === 0 ? (
+                    <p className="text-xs text-amber-800">Bu şubede tanımlı depo yok.</p>
+                  ) : multiWh ? (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">Giriş deposu</label>
+                      <select
+                        className={selectClass}
+                        value={receiptWarehouseId}
+                        onChange={(e) => setReceiptWarehouseId(e.target.value)}
+                        disabled={loadingRefs}
+                      >
+                        {warehousesForBranch.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.code} — {w.name}
+                            {w.is_default ? ' (merkez)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">Giriş deposu</label>
+                      <select className={selectClass} value={receiptWarehouseId} disabled>
+                        {warehousesForBranch.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.code} — {w.name}
+                            {w.is_default ? ' (merkez)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 

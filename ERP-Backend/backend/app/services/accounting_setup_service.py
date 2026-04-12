@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+import uuid
+
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.finance.bank_account import BankAccount
@@ -11,6 +13,7 @@ from app.models.finance.kasa_currency_adaptation import KasaCurrencyAdaptation
 from app.schemas.accounting import (
     BankAccountCreate,
     BranchCreate,
+    BranchUpdate,
     CashJournalCreate,
 )
 
@@ -30,18 +33,82 @@ class AccountingSetupService:
         self._session = session
 
     async def list_branches(self) -> list[Branch]:
-        stmt = select(Branch).order_by(Branch.code)
+        stmt = select(Branch).order_by(Branch.sort_order, Branch.code)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_default_branch(self) -> Branch | None:
+        stmt = (
+            select(Branch)
+            .where(Branch.is_default.is_(True), Branch.is_active.is_(True))
+            .order_by(Branch.sort_order, Branch.code)
+            .limit(1)
+        )
+        r = await self._session.execute(stmt)
+        row = r.scalar_one_or_none()
+        if row:
+            return row
+        stmt2 = select(Branch).where(Branch.is_active.is_(True)).order_by(Branch.sort_order, Branch.code).limit(1)
+        return (await self._session.execute(stmt2)).scalar_one_or_none()
+
+    async def _clear_default_except(self, keep_id: uuid.UUID | None) -> None:
+        q = update(Branch).values(is_default=False)
+        if keep_id is not None:
+            q = q.where(Branch.id != keep_id)
+        await self._session.execute(q)
+
     async def create_branch(self, body: BranchCreate) -> Branch:
-        code = body.code.strip()
+        code = body.code.strip().upper()
         stmt = select(Branch).where(Branch.code == code)
         r = await self._session.execute(stmt)
         if r.scalar_one_or_none():
             raise ValueError(f"Şube kodu zaten var: {code}")
-        b = Branch(code=code, name=body.name.strip(), is_active=body.is_active)
+
+        total = int(await self._session.scalar(select(func.count()).select_from(Branch)) or 0)
+        make_default = body.is_default or total == 0
+
+        if make_default:
+            await self._clear_default_except(None)
+
+        b = Branch(
+            code=code,
+            name=body.name.strip(),
+            is_active=body.is_active,
+            is_default=make_default,
+            sort_order=body.sort_order,
+            description=(body.description.strip() if body.description else None),
+        )
         self._session.add(b)
+        await self._session.flush()
+        await self._session.refresh(b)
+        return b
+
+    async def update_branch(self, branch_id: uuid.UUID, body: BranchUpdate) -> Branch:
+        b = await self._session.get(Branch, branch_id)
+        if not b:
+            raise ValueError("Şube bulunamadı.")
+        if body.name is not None:
+            b.name = body.name.strip()
+        if body.is_active is not None:
+            b.is_active = body.is_active
+        if body.sort_order is not None:
+            b.sort_order = body.sort_order
+        if body.description is not None:
+            b.description = body.description.strip() or None
+        if body.is_default is True:
+            await self._clear_default_except(b.id)
+            b.is_default = True
+        elif body.is_default is False and b.is_default:
+            b.is_default = False
+            others = await self._session.execute(
+                select(Branch).where(Branch.id != b.id, Branch.is_active.is_(True)),
+            )
+            rest = list(others.scalars().all())
+            if rest:
+                pick = min(rest, key=lambda x: (x.sort_order, x.code))
+                pick.is_default = True
+            else:
+                b.is_default = True
         await self._session.flush()
         await self._session.refresh(b)
         return b
@@ -60,10 +127,9 @@ class AccountingSetupService:
         r = await self._session.execute(stmt)
         if r.scalar_one_or_none():
             raise ValueError(f"Banka hesap kodu zaten var: {code}")
-        if body.branch_id:
-            br = await self._session.get(Branch, body.branch_id)
-            if not br:
-                raise ValueError("Şube bulunamadı.")
+        br = await self._session.get(Branch, body.branch_id)
+        if not br or not br.is_active:
+            raise ValueError("Şube bulunamadı veya pasif.")
         row = BankAccount(
             branch_id=body.branch_id,
             code=code,
@@ -156,10 +222,9 @@ class AccountingSetupService:
         if r.scalar_one_or_none():
             raise ValueError("Bu şirket, kasa numarası ve para birimiyle kayıt zaten var.")
 
-        if body.branch_id:
-            br = await self._session.get(Branch, body.branch_id)
-            if not br:
-                raise ValueError("Şube bulunamadı.")
+        br = await self._session.get(Branch, body.branch_id)
+        if not br or not br.is_active:
+            raise ValueError("Şube bulunamadı veya pasif.")
 
         row = CashJournal(
             branch_id=body.branch_id,

@@ -7,6 +7,7 @@ import type { APIResponse } from '@/types';
 import {
   createCashJournal,
   listBankAccounts,
+  listBranches,
   listCashJournals,
   listGlAccounts,
   type BankAccountRow,
@@ -83,12 +84,24 @@ export async function createKasa(payload: {
   name: string;
   waers: string;
   glacc_id: string;
+  /** Şube; verilmezse aktif şubelerden varsayılan (Merkez) seçilir. */
+  branch_id?: string;
 }): Promise<FiKasa> {
+  let branchId = payload.branch_id?.trim();
+  if (!branchId) {
+    const branches = await listBranches();
+    const active = branches.filter((b) => b.is_active);
+    branchId = (active.find((b) => b.is_default) ?? active[0])?.id ?? '';
+  }
+  if (!branchId) {
+    throw new Error('Şube tanımı bulunamadı; önce muhasebe şube yönetiminden Merkez şubesini oluşturun.');
+  }
   const row = await createCashJournal({
     company_code: '1000',
     journal_number: payload.code.trim().slice(0, 4),
     name: payload.name.trim(),
     currency_code: (payload.waers || 'TRY').toUpperCase().slice(0, 3),
+    branch_id: branchId,
     is_active: true,
   });
   return mapKasa(row, row.currency_code);
@@ -113,11 +126,13 @@ export async function createBnkacc(payload: {
   name: string;
   waers: string;
   glacc_id: string;
+  branch_id: string;
 }): Promise<FiBnkacc> {
   const { data } = await api.post<APIResponse<BankAccountRow>>('/api/v1/accounting/bank-accounts', {
     code: payload.code,
     name: payload.name,
     gl_account_id: payload.glacc_id,
+    branch_id: payload.branch_id,
     is_active: true,
   });
   return mapBnk(data.data!);

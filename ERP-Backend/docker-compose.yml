@@ -1,11 +1,13 @@
 # Stack: erp-backend — API + Nginx (80) + PostgreSQL + Redis
-# Arayüz ayrı projede: ../ERP-Frontend (erp-frontend stack, port 3000)
+# Arayüz: ../ERP-Frontend veya tek dosyada ../docker-compose.yml (Run-ERP kökü)
 #
 #   cd ERP-Backend
 #   DOCKER_BUILDKIT=1 önerilir (pip önbellek mount; Docker Desktop genelde açık)
 #   docker compose pull                    # postgres/redis taban imajları
 #   docker compose build --pull            # Dockerfile FROM imajlarını yenile
 #   docker compose up -d --build
+#
+# Tüm yığın (frontend dahil): Run-ERP klasöründe `docker compose up -d --build`
 #
 # Birim testleri (DB gerekmez):
 #   docker compose --profile test run --rm test
@@ -26,6 +28,7 @@ services:
     command: ["python", "-m", "pytest", "-q", "tests"]
 
   nginx:
+    image: run-erp-nginx:latest
     platform: linux/amd64
     build:
       context: ./nginx
@@ -40,10 +43,11 @@ services:
       - erp_network
 
   backend:
+    image: run-erp-backend:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
-      target: production
+      target: development
       pull: true
     init: true
     env_file:
@@ -71,16 +75,6 @@ services:
       - erp_network
     volumes:
       - ./backend:/app
-    command:
-      [
-        "uvicorn",
-        "app.main:app",
-        "--host",
-        "0.0.0.0",
-        "--port",
-        "8000",
-        "--reload",
-      ]
 
   # Not: PostgreSQL ana sürüm yükseltmesinde (17→18 vb.) mevcut volume ile uyumsuzluk olabilir; pg_upgrade veya yedekten restore.
   db:

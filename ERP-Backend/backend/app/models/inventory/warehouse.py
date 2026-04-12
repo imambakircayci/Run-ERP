@@ -25,10 +25,10 @@ class Warehouse(TenantBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+    branch_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("branches.id", ondelete="SET NULL"),
-        nullable=True,
+        ForeignKey("branches.id", ondelete="RESTRICT"),
+        nullable=False,
         index=True,
     )
     address: Mapped[str | None] = mapped_column(Text, nullable=True)

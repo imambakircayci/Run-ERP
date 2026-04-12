@@ -227,6 +227,17 @@ class BranchCreate(BaseModel):
     code: str = Field(..., max_length=32)
     name: str = Field(..., max_length=255)
     is_active: bool = True
+    is_default: bool = False
+    sort_order: int = 0
+    description: str | None = Field(None, max_length=2000)
+
+
+class BranchUpdate(BaseModel):
+    name: str | None = Field(None, max_length=255)
+    is_active: bool | None = None
+    is_default: bool | None = None
+    sort_order: int | None = Field(None, ge=0)
+    description: str | None = Field(None, max_length=2000)
 
 
 class BranchResponse(BaseModel):
@@ -236,13 +247,16 @@ class BranchResponse(BaseModel):
     code: str
     name: str
     is_active: bool
+    is_default: bool
+    sort_order: int
+    description: str | None
 
 
 class BankAccountCreate(BaseModel):
     code: str = Field(..., max_length=64)
     name: str = Field(..., max_length=255)
     gl_account_id: uuid.UUID
-    branch_id: uuid.UUID | None = None
+    branch_id: uuid.UUID
     iban: str | None = Field(None, max_length=34)
     is_active: bool = True
 
@@ -251,7 +265,7 @@ class BankAccountResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    branch_id: uuid.UUID | None
+    branch_id: uuid.UUID
     code: str
     name: str
     gl_account_id: uuid.UUID
@@ -266,17 +280,17 @@ class CashJournalCreate(BaseModel):
     journal_number: str = Field(..., min_length=1, max_length=4)
     name: str = Field(..., min_length=1, max_length=30)
     currency_code: str = Field(..., min_length=3, max_length=3)
-    branch_id: uuid.UUID | None = None
+    branch_id: uuid.UUID
     is_active: bool = True
 
     @field_validator("branch_id", mode="before")
     @classmethod
-    def empty_branch_id(cls, v: object) -> uuid.UUID | None:
+    def empty_branch_id(cls, v: object) -> uuid.UUID:
         """Boş string veya sadece boşluk JSON'dan gelirse doğrulama hatası oluşmasın."""
         if v is None:
-            return None
+            raise ValueError("branch_id zorunludur.")
         if isinstance(v, str) and not str(v).strip():
-            return None
+            raise ValueError("branch_id zorunludur.")
         return v  # type: ignore[return-value]
 
 
@@ -284,7 +298,7 @@ class CashJournalResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    branch_id: uuid.UUID | None
+    branch_id: uuid.UUID
     company_code: str
     journal_number: str
     currency_code: str

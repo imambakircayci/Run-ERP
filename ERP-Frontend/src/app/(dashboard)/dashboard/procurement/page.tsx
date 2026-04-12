@@ -1,29 +1,28 @@
 'use client';
 
-import Link from 'next/link';
-import {
-  ArrowRight,
-  ClipboardList,
-  ListOrdered,
-  PackagePlus,
-  ShoppingCart,
-  Sparkles,
-  Truck,
-} from 'lucide-react';
-import Card from '@/components/ui/Card';
-import {
-  PROCUREMENT_INVOICE_VIEW,
-  PROCUREMENT_ORDER_VIEW,
-  PROCUREMENT_RECEIPT_VIEW,
-  PROCUREMENT_REQUEST_VIEW,
-  PROCUREMENT_REQUIREMENTS_VIEW,
-  PROCUREMENT_SUITE_VIEW,
-} from '@/features/authorization/permissionRegistry';
+import { useMemo } from 'react';
+import { ShoppingCart, Sparkles } from 'lucide-react';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { PROCUREMENT_SUITE_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function ProcurementHubPage() {
-  const { hasAllPermissions } = usePermissions();
+  const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const canSuite = hasAllPermissions([PROCUREMENT_SUITE_VIEW]);
+
+  const candidates = useMemo(
+    () =>
+      buildSectionShortcutCandidates(
+        '/dashboard/procurement',
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
 
   if (!canSuite) {
     return (
@@ -34,50 +33,6 @@ export default function ProcurementHubPage() {
       </div>
     );
   }
-
-  const cards: {
-    href: string;
-    title: string;
-    desc: string;
-    icon: typeof ClipboardList;
-    can: boolean;
-  }[] = [
-    {
-      href: '/dashboard/procurement/talep',
-      title: 'Satınalma talebi',
-      desc: 'Talep oluşturma ve onay akışı (yakında).',
-      icon: ClipboardList,
-      can: hasAllPermissions([PROCUREMENT_REQUEST_VIEW]),
-    },
-    {
-      href: '/dashboard/procurement/satin-alma-siparis',
-      title: 'Satınalma siparişi',
-      desc: 'SAS oluşturma ve satır kimlikleri.',
-      icon: PackagePlus,
-      can: hasAllPermissions([PROCUREMENT_ORDER_VIEW]),
-    },
-    {
-      href: '/dashboard/procurement/mal-kabul',
-      title: 'Mal kabul',
-      desc: 'Taslak ve post (101, MAP).',
-      icon: Truck,
-      can: hasAllPermissions([PROCUREMENT_RECEIPT_VIEW]),
-    },
-    {
-      href: '/dashboard/procurement/fatura',
-      title: 'Fatura girişi',
-      desc: 'Satınalma faturası kaydı (yakında).',
-      icon: ClipboardList,
-      can: hasAllPermissions([PROCUREMENT_INVOICE_VIEW]),
-    },
-    {
-      href: '/dashboard/procurement/ihtiyac-planlamasi',
-      title: 'İhtiyaç planlaması',
-      desc: 'MRP / ihtiyaç önerileri (yakında).',
-      icon: ListOrdered,
-      can: hasAllPermissions([PROCUREMENT_REQUIREMENTS_VIEW]),
-    },
-  ];
 
   return (
     <div className="space-y-6">
@@ -98,39 +53,11 @@ export default function ProcurementHubPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        {cards
-          .filter((c) => c.can)
-          .map((c) => (
-            <Card
-              key={c.href}
-              className="rounded-2xl border-slate-200/90 p-6 transition hover:border-sky-200 hover:shadow-md"
-            >
-              <div className="flex items-start gap-4">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
-                  <c.icon className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-semibold text-slate-900">{c.title}</h3>
-                  <p className="mt-1 text-sm text-slate-600">{c.desc}</p>
-                  <Link
-                    href={c.href}
-                    className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-900 hover:text-sky-950"
-                  >
-                    Git
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                </div>
-              </div>
-            </Card>
-          ))}
-      </div>
-      {cards.every((c) => !c.can) && (
-        <p className="text-sm text-text-muted">
-          Alt modül yetkileriniz tanımlı değil. Lisans paketinde talep / fatura / ihtiyaç / SAS / mal kabul izinlerini
-          etkinleştirin.
-        </p>
-      )}
+      <SectionShortcutGrid
+        sectionKey="/dashboard/procurement"
+        description="Satınalma menüsündeki uygulamalar; sıra ve görünürlüğü kişiselleştirin."
+        candidates={candidates}
+      />
     </div>
   );
 }

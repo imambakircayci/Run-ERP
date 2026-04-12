@@ -2,11 +2,15 @@ import re
 import uuid
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DuplicateRecordError
+from app.models.finance.branch import Branch
 from app.models.partner import Partner
+from app.models.partner_branch import PartnerBranch
 from app.repositories.partner_repository import PartnerRepository
+from app.services.accounting_setup_service import AccountingSetupService
 from app.schemas.partner import (
     PartnerAddressCreate,
     PartnerContactCreate,
@@ -90,10 +94,10 @@ class PartnerService:
             account["id"] = self._ensure_sub_id(incoming)
         return data
 
-    def _to_response(self, p: Partner) -> PartnerResponse:
+    def _to_response(self, p: Partner, *, branch_ids: list[uuid.UUID] | None = None) -> PartnerResponse:
         tags = p.tags if isinstance(p.tags, list) else []
-        addr = p.addresses if isinstance(p.addresses, list) else []
-        cont = p.contacts if isinstance(p.contacts, list) else []
+        addresses = p.addresses if isinstance(p.addresses, list) else []
+        contacts = p.contacts if isinstance(p.contacts, list) else []
         return PartnerResponse(
             id=p.id,
             code=p.code,
@@ -116,12 +120,12 @@ class PartnerService:
             email1=p.email1,
             email2=p.email2,
             website=p.website,
-            addresses=addr,
-            contacts=cont,
+            addresses=addresses,
+            contacts=contacts,
             roles={
-                "is_customer": p.is_customer,
-                "is_supplier": p.is_supplier,
-                "is_personnel": p.is_personnel,
+                "is_customer": bool(p.is_customer),
+                "is_supplier": bool(p.is_supplier),
+                "is_personnel": bool(p.is_personnel),
             },
             customer=p.customer_json,
             supplier=p.supplier_json,
@@ -129,7 +133,44 @@ class PartnerService:
             updated_at=p.updated_at,
             created_by=p.created_by,
             updated_by=p.updated_by,
+            all_branches=bool(p.all_branches),
+            branch_ids=branch_ids or [],
         )
+
+    async def _branch_ids_map(self, partner_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+        if not partner_ids:
+            return {}
+        stmt = select(PartnerBranch.partner_id, PartnerBranch.branch_id).where(
+            PartnerBranch.partner_id.in_(partner_ids),
+        )
+        r = await self._session.execute(stmt)
+        out: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for pid, bid in r.all():
+            out.setdefault(pid, []).append(bid)
+        return out
+
+    async def _apply_partner_branches(
+        self,
+        partner_id: uuid.UUID,
+        *,
+        all_branches: bool,
+        branch_ids: list[uuid.UUID],
+    ) -> None:
+        await self._session.execute(delete(PartnerBranch).where(PartnerBranch.partner_id == partner_id))
+        if all_branches:
+            return
+        ids = list(dict.fromkeys(branch_ids))
+        if not ids:
+            def_br = await AccountingSetupService(self._session).get_default_branch()
+            if not def_br:
+                raise ValueError("Şube tanımı yok; varsayılan şube atanamadı.")
+            ids = [def_br.id]
+        for bid in ids:
+            br = await self._session.get(Branch, bid)
+            if not br or not br.is_active:
+                raise ValueError("Geçersiz veya pasif şube seçildi.")
+            self._session.add(PartnerBranch(partner_id=partner_id, branch_id=bid))
+        await self._session.flush()
 
     async def list_partners(
         self,
@@ -139,13 +180,15 @@ class PartnerService:
         status: str | None = None,
     ) -> list[PartnerResponse]:
         rows = await self._repo.list_ordered(skip=skip, limit=limit, status=status)
-        return [self._to_response(p) for p in rows]
+        bmap = await self._branch_ids_map([p.id for p in rows])
+        return [self._to_response(p, branch_ids=bmap.get(p.id, [])) for p in rows]
 
     async def get_partner(self, partner_id: uuid.UUID) -> PartnerResponse | None:
         p = await self._repo.get_by_id(partner_id)
         if not p:
             return None
-        return self._to_response(p)
+        bmap = await self._branch_ids_map([p.id])
+        return self._to_response(p, branch_ids=bmap.get(p.id, []))
 
     async def create_partner(self, data: PartnerCreate, *, user_id: uuid.UUID) -> PartnerResponse:
         code = self._normalize_code(data.code)
@@ -173,6 +216,7 @@ class PartnerService:
             code=code,
             partner_type=data.partner_type,
             status="ACTIVE",
+            all_branches=data.all_branches,
             legal_name=data.legal_name.strip() if data.legal_name else None,
             first_name=data.first_name.strip() if data.first_name else None,
             last_name=data.last_name.strip() if data.last_name else None,
@@ -201,7 +245,13 @@ class PartnerService:
             updated_by=user_id,
         )
         created = await self._repo.create(row)
-        return self._to_response(created)
+        await self._apply_partner_branches(
+            created.id,
+            all_branches=data.all_branches,
+            branch_ids=data.branch_ids,
+        )
+        bmap = await self._branch_ids_map([created.id])
+        return self._to_response(created, branch_ids=bmap.get(created.id, []))
 
     async def replace_partner(
         self,
@@ -263,11 +313,18 @@ class PartnerService:
         p.is_personnel = data.roles.is_personnel
         p.customer_json = customer_json
         p.supplier_json = supplier_json
+        p.all_branches = data.all_branches
         p.updated_by = user_id
 
         await self._session.flush()
+        await self._apply_partner_branches(
+            p.id,
+            all_branches=data.all_branches,
+            branch_ids=data.branch_ids,
+        )
         await self._session.refresh(p)
-        return self._to_response(p)
+        bmap = await self._branch_ids_map([p.id])
+        return self._to_response(p, branch_ids=bmap.get(p.id, []))
 
     async def patch_partner(
         self,
@@ -301,4 +358,5 @@ class PartnerService:
             p.updated_by = user_id
         await self._session.flush()
         await self._session.refresh(p)
-        return self._to_response(p)
+        bmap = await self._branch_ids_map([p.id])
+        return self._to_response(p, branch_ids=bmap.get(p.id, []))

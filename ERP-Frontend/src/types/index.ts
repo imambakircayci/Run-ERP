@@ -417,6 +417,15 @@ export interface CompanyLicenseActivationGroup {
 }
 
 // User
+export interface UiLayoutSectionState {
+  pinned_route_ids: string[];
+}
+
+export interface UiLayoutState {
+  version?: number;
+  sections?: Record<string, UiLayoutSectionState>;
+}
+
 export interface UserResponse {
   id: string;
   email: string;
@@ -428,6 +437,7 @@ export interface UserResponse {
   must_change_password?: boolean;
   email_verified?: boolean;
   created_at: string;
+  ui_layout?: UiLayoutState | null;
 }
 
 export interface ForgotPasswordRequest {
@@ -592,6 +602,8 @@ export interface PartnerResponse {
   updated_at: string;
   created_by: string | null;
   updated_by: string | null;
+  all_branches?: boolean;
+  branch_ids?: string[];
 }
 
 export interface PartnerCreatePayload {
@@ -667,6 +679,8 @@ export interface PartnerCreatePayload {
       is_default?: boolean | null;
     }>;
   } | null;
+  all_branches?: boolean;
+  branch_ids?: string[];
 }
 
 /** PUT /partners/:id — oluşturma ile aynı gövde. */
@@ -765,6 +779,8 @@ export interface MaterialResponse {
   created_by: string | null;
   updated_by: string | null;
   movement_analytics?: MaterialMovementAnalytics | null;
+  all_branches?: boolean;
+  branch_ids?: string[];
 }
 
 /** PATCH /api/v1/materials/:id — alanların çoğu opsiyonel */
@@ -801,6 +817,8 @@ export interface MaterialPatchPayload {
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
+  all_branches?: boolean;
+  branch_ids?: string[];
 }
 
 export interface NextMaterialNumberResponse {
@@ -862,6 +880,8 @@ export interface MaterialCreatePayload {
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
+  all_branches?: boolean;
+  branch_ids?: string[];
 }
 
 export interface UnitOfMeasureCreatePayload {
@@ -1015,7 +1035,7 @@ export interface WarehouseResponse {
   name: string;
   is_active: boolean;
   is_default: boolean;
-  branch_id: string | null;
+  branch_id: string;
   address: string | null;
   sort_order: number;
   created_at: string;

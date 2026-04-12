@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight,
   BriefcaseBusiness,
-  ContactRound,
   KeyRound,
   RefreshCw,
   ShieldCheck,
@@ -15,10 +13,15 @@ import {
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import { CARI_VIEW, getQuickActionRoutes } from '@/features/authorization/permissionRegistry';
+import { CARI_VIEW } from '@/features/authorization/permissionRegistry';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
+import {
+  DASHBOARD_HOME_SECTION_KEY,
+  buildDashboardHomeShortcutCandidates,
+} from '@/features/ui-layout/shortcutCandidates';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { getCurrentTenantSummary } from '@/features/tenant/services/tenantApi';
 import type { TenantCurrentSummary } from '@/types';
@@ -34,8 +37,16 @@ export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const catalogRoutes = useAuthorizationStore((state) => state.catalog?.routes);
   const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
-  const { hasAllPermissions } = usePermissions();
-  const quickActionRoutes = useMemo(() => getQuickActionRoutes(catalogRoutes), [catalogRoutes]);
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
+  const homeShortcutCandidates = useMemo(
+    () =>
+      buildDashboardHomeShortcutCandidates(
+        catalogRoutes,
+        hasAllPermissions,
+        hasAnyPermission,
+      ),
+    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+  );
   const [loading, setLoading] = useState(true);
   const [dashboardData, setDashboardData] = useState<DashboardData>({
     tenantSummary: null,
@@ -135,8 +146,6 @@ export default function DashboardPage() {
 
     return items;
   }, [dashboardData.activePartners, dashboardData.passivePartners, tenantSummary]);
-
-  const quickActions = quickActionRoutes.filter((route) => hasAllPermissions(route.required));
 
   return (
     <div className="max-w-7xl space-y-8">
@@ -269,45 +278,12 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <Card className="rounded-[1.6rem]">
-        <div className="mb-5">
-          <h2 className="text-lg font-semibold text-text-heading">Hızlı işlemler</h2>
-          <p className="mt-1 text-sm text-text-body">
-            Sık kullanılan yönetim adımlarına doğrudan geçin.
-          </p>
-        </div>
-
-        <div className="grid gap-3 lg:grid-cols-3">
-          {quickActions.length > 0 ? (
-            quickActions.map((route) => (
-              <Link
-                key={route.id}
-                href={route.href}
-                className="flex items-center justify-between rounded-[1.3rem] border border-border bg-white px-4 py-4 transition hover:border-primary/20 hover:bg-primary-soft/20"
-              >
-                <div>
-                  <p className="font-semibold text-text-heading">{route.quickActionTitle ?? route.label}</p>
-                  <p className="mt-1 text-sm text-text-body">
-                    {route.quickActionDescription ?? route.label}
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-primary" />
-              </Link>
-            ))
-          ) : (
-            <div className="rounded-[1.3rem] border border-dashed border-border bg-slate-50 px-4 py-4 text-sm text-text-body">
-              Bu hesap için gösterilecek hızlı işlem bulunmuyor.
-            </div>
-          )}
-        </div>
-
-        <div className="mt-4 rounded-[1.3rem] border border-dashed border-border bg-slate-50/70 px-4 py-4 text-sm text-text-body">
-          <div className="flex items-center gap-2 font-medium text-text-heading">
-            <ContactRound className="h-4 w-4 text-primary" />
-            Günlük işlemlere buradan hızlıca ulaşabilirsiniz.
-          </div>
-        </div>
-      </Card>
+      <SectionShortcutGrid
+        sectionKey={DASHBOARD_HOME_SECTION_KEY}
+        heading="Hızlı işlemler"
+        description="Sık kullanılan yönetim adımları; sırayı ve seçimi kişiselleştirebilirsiniz."
+        candidates={homeShortcutCandidates}
+      />
     </div>
   );
 }
