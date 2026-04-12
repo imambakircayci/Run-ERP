@@ -175,6 +175,17 @@ class MaterialPatch(BaseModel):
         return normalize_and_validate_kdv_rate(v)
 
 
+class MaterialMovementAnalytics(BaseModel):
+    """Stok hareketlerinden türetilen salt okunur miktar özetleri (101 / 601)."""
+
+    last_purchase_quantity: Decimal | None = None
+    average_purchase_quantity: Decimal | None = None
+    purchase_receipt_movement_count: int = 0
+    last_sales_quantity: Decimal | None = None
+    average_sales_quantity: Decimal | None = None
+    sales_delivery_movement_count: int = 0
+
+
 class MaterialResponse(BaseModel):
     id: uuid.UUID
     material_number: str
@@ -190,6 +201,9 @@ class MaterialResponse(BaseModel):
     stock_unit_of_measure_id: uuid.UUID | None
     purchase_price: Decimal
     sales_price: Decimal
+    last_purchase_unit_price: Decimal | None = None
+    last_purchase_at: datetime | None = None
+    average_purchase_unit_price: Decimal | None = None
     currency: str
     vat_rate: Decimal
     purchase_vat_rate: Decimal | None
@@ -216,5 +230,6 @@ class MaterialResponse(BaseModel):
     updated_at: datetime
     created_by: uuid.UUID | None
     updated_by: uuid.UUID | None
+    movement_analytics: MaterialMovementAnalytics | None = None
 
     model_config = {"from_attributes": True}

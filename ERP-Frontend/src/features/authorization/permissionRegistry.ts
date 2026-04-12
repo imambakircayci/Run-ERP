@@ -13,6 +13,7 @@ import {
   PanelsTopLeft,
   Settings,
   Settings2,
+  ShoppingCart,
   UserPlus,
   Users,
   Warehouse,
@@ -43,6 +44,25 @@ export const BOM_PRODUCE = 'dashboard.bom.produce';
 
 export const STOCK_VIEW = 'dashboard.stock.view';
 export const STOCK_POST = 'dashboard.stock.post';
+export const STOCK_SETTINGS_MANAGE = 'dashboard.stock.settings.manage';
+export const WAREHOUSE_VIEW = 'dashboard.warehouse.view';
+export const WAREHOUSE_MANAGE = 'dashboard.warehouse.manage';
+
+export const PROCUREMENT_RECEIPT_VIEW = 'dashboard.procurement.receipt.view';
+export const PROCUREMENT_RECEIPT_CREATE = 'dashboard.procurement.receipt.create';
+export const PROCUREMENT_RECEIPT_POST = 'dashboard.procurement.receipt.post';
+export const PROCUREMENT_ORDER_VIEW = 'dashboard.procurement.order.view';
+export const PROCUREMENT_ORDER_CREATE = 'dashboard.procurement.order.create';
+export const PROCUREMENT_SUITE_VIEW = 'dashboard.procurement.suite.view';
+export const PROCUREMENT_REQUEST_VIEW = 'dashboard.procurement.request.view';
+export const PROCUREMENT_INVOICE_VIEW = 'dashboard.procurement.invoice.view';
+export const PROCUREMENT_REQUIREMENTS_VIEW = 'dashboard.procurement.requirements.view';
+
+export const ACCOUNTING_GL_VIEW = 'dashboard.accounting.gl.view';
+export const ACCOUNTING_GL_MANAGE = 'dashboard.accounting.gl.manage';
+export const ACCOUNTING_FI_VIEW = 'dashboard.accounting.fi.view';
+export const ACCOUNTING_FI_POST = 'dashboard.accounting.fi.post';
+export const ACCOUNTING_SETUP_MANAGE = 'dashboard.accounting.setup.manage';
 
 type AppRouteDefinition = Omit<
   PermissionRouteItem,
@@ -82,6 +102,7 @@ const iconRegistry: Record<string, LucideIcon> = {
   warehouse: Warehouse,
   'clipboard-list': ClipboardList,
   history: History,
+  'shopping-cart': ShoppingCart,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {
@@ -212,10 +233,22 @@ export type SidebarSectionBranch = {
   children: AppRouteDefinition[];
 };
 
+function routeVisibleForUser(
+  route: PermissionRouteItem,
+  hasAllPermissions: (required: string[]) => boolean,
+  hasAnyPermission: (required: string[]) => boolean,
+): boolean {
+  if (route.required_any && route.required_any.length > 0) {
+    return hasAnyPermission(route.required_any);
+  }
+  return hasAllPermissions(route.required);
+}
+
 export function getSectionNavBranches(
   sectionRootHref: string,
   routes: PermissionRouteItem[] | undefined,
   hasAllPermissions: (required: string[]) => boolean,
+  hasAnyPermission: (required: string[]) => boolean,
 ): SidebarSectionBranch[] {
   const raw = sortRoutes(getRoutesSnapshot(routes)).filter((route) => {
     if (route.match_prefix) {
@@ -223,7 +256,7 @@ export function getSectionNavBranches(
     }
     return route.href === sectionRootHref || route.section_root === sectionRootHref;
   });
-  const visible = raw.filter((r) => hasAllPermissions(r.required));
+  const visible = raw.filter((r) => routeVisibleForUser(r, hasAllPermissions, hasAnyPermission));
   const roots = visible.filter((r) => r.href !== sectionRootHref && !r.parent_href);
   const childrenByParent = new Map<string, PermissionRouteItem[]>();
   for (const r of visible) {
@@ -262,4 +295,24 @@ export function getRequiredPermissionsForPath(pathname: string, routes?: Permiss
     .find((route) => routeMatchesPath(route, pathname));
 
   return directRoute?.required ?? [];
+}
+
+/** Sayfa erişim kontrolü: `required_any` varsa en az biri, yoksa `required` hepsi. */
+export function isPathAllowed(
+  pathname: string,
+  routes: PermissionRouteItem[] | undefined,
+  hasAllPermissions: (required: string[]) => boolean,
+  hasAnyPermission: (required: string[]) => boolean,
+): boolean {
+  const directRoute = [...getRoutesSnapshot(routes)]
+    .sort(
+      (a, b) =>
+        (b.match_prefix?.length ?? b.href.length) - (a.match_prefix?.length ?? a.href.length),
+    )
+    .find((route) => routeMatchesPath(route, pathname));
+
+  if (!directRoute) {
+    return true;
+  }
+  return routeVisibleForUser(directRoute, hasAllPermissions, hasAnyPermission);
 }

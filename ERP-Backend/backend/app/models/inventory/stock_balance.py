@@ -1,4 +1,4 @@
-"""Malzeme bazlı stok bakiyesi (tek depo senaryosu)."""
+"""Malzeme + depo bazlı stok bakiyesi."""
 
 import uuid
 from datetime import datetime
@@ -13,12 +13,18 @@ from app.db.base import TenantBase
 
 class StockBalance(TenantBase):
     __tablename__ = "stock_balances"
-    __table_args__ = (UniqueConstraint("material_id", name="uq_stock_balance_material"),)
+    __table_args__ = (UniqueConstraint("material_id", "warehouse_id", name="uq_stock_balance_material_warehouse"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     material_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("material_master.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )

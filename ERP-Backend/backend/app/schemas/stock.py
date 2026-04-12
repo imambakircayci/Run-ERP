@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class StockBalanceResponse(BaseModel):
     id: uuid.UUID
     material_id: uuid.UUID
+    warehouse_id: uuid.UUID
     on_hand_quantity: Decimal
     reserved_quantity: Decimal
     available_quantity: Decimal
@@ -23,6 +24,10 @@ class StockMovementCreate(BaseModel):
     material_id: uuid.UUID
     quantity: Decimal = Field(..., gt=0)
     unit_of_measure_id: uuid.UUID
+    warehouse_id: uuid.UUID | None = Field(
+        None,
+        description="Çoklu depo modunda hareket deposu; boşsa merkez depo.",
+    )
     reference_type: str | None = Field(None, max_length=40)
     reference_id: uuid.UUID | None = None
     bom_header_id: uuid.UUID | None = None
@@ -35,6 +40,7 @@ class StockMovementCreate(BaseModel):
 
 class StockResetRequest(BaseModel):
     material_id: uuid.UUID
+    warehouse_id: uuid.UUID | None = Field(None, description="Boşsa merkez depo (tek depo modunda da merkez).")
     note: str | None = None
 
 
@@ -42,12 +48,25 @@ class StockTransferRequest(BaseModel):
     source_material_id: uuid.UUID
     target_material_id: uuid.UUID
     quantity: Decimal = Field(..., gt=0)
+    warehouse_id: uuid.UUID | None = Field(
+        None,
+        description="Her iki malzeme için aynı depo; boşsa merkez depo.",
+    )
+    note: str | None = None
+
+
+class StockWarehouseTransferRequest(BaseModel):
+    from_warehouse_id: uuid.UUID
+    to_warehouse_id: uuid.UUID
+    material_id: uuid.UUID
+    quantity: Decimal = Field(..., gt=0)
     note: str | None = None
 
 
 class StockMovementResponse(BaseModel):
     id: uuid.UUID
     material_id: uuid.UUID
+    warehouse_id: uuid.UUID
     movement_type: str
     movement_type_label_tr: str | None = None
     quantity: Decimal

@@ -10,8 +10,15 @@ import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegis
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { getMaterial, listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
-import { getBalance, listMovementTypes, postMovement } from '@/features/stock/services/stockApi';
-import type { MaterialResponse, MovementTypeInfo, StockBalanceResponse, UnitOfMeasureResponse } from '@/types';
+import { getBalance, getTenantStockSettings, listMovementTypes, postMovement } from '@/features/stock/services/stockApi';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import type {
+  MaterialResponse,
+  MovementTypeInfo,
+  StockBalanceResponse,
+  UnitOfMeasureResponse,
+  WarehouseResponse,
+} from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
@@ -27,7 +34,7 @@ const REVERSAL_MOVEMENT_CODES = new Set([
   '202',
 ]);
 
-const WAREHOUSE_TRANSFER_CODES = new Set(['301', '302']);
+const WAREHOUSE_TRANSFER_CODES = new Set(['301', '302', '303', '304']);
 
 const selectClass =
   'block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
@@ -40,6 +47,9 @@ export default function StockHareketYeniPage() {
   const [types, setTypes] = useState<MovementTypeInfo[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [multiWh, setMultiWh] = useState(false);
+  const [warehouseId, setWarehouseId] = useState('');
   const [loadingRefs, setLoadingRefs] = useState(true);
 
   const [materialId, setMaterialId] = useState('');
@@ -67,10 +77,24 @@ export default function StockHareketYeniPage() {
       setTypes(t);
       setMaterials(m);
       setUnits(u);
+      try {
+        const [settings, whs] = await Promise.all([getTenantStockSettings(), listWarehouses(true)]);
+        setMultiWh(settings.stock_multi_warehouse_enabled);
+        setWarehouses(whs);
+        const def = whs.find((w) => w.is_default);
+        setWarehouseId((prev) =>
+          prev && whs.some((w) => w.id === prev) ? prev : def?.id ?? whs[0]?.id ?? '',
+        );
+      } catch {
+        setMultiWh(false);
+        setWarehouses([]);
+      }
     } catch {
       setTypes([]);
       setMaterials([]);
       setUnits([]);
+      setWarehouses([]);
+      setMultiWh(false);
     } finally {
       setLoadingRefs(false);
     }
@@ -80,21 +104,27 @@ export default function StockHareketYeniPage() {
     void loadRefs();
   }, [loadRefs]);
 
-  const refreshBalance = useCallback(async (id: string) => {
-    if (!id || !canView) {
-      setStockBalance(null);
-      return;
-    }
-    setBalanceLoading(true);
-    try {
-      const b = await getBalance(id);
-      setStockBalance(b);
-    } catch {
-      setStockBalance(null);
-    } finally {
-      setBalanceLoading(false);
-    }
-  }, [canView]);
+  const refreshBalance = useCallback(
+    async (id: string) => {
+      if (!id || !canView) {
+        setStockBalance(null);
+        return;
+      }
+      setBalanceLoading(true);
+      try {
+        const b = await getBalance(
+          id,
+          multiWh && warehouseId ? { warehouse_id: warehouseId } : undefined,
+        );
+        setStockBalance(b);
+      } catch {
+        setStockBalance(null);
+      } finally {
+        setBalanceLoading(false);
+      }
+    },
+    [canView, multiWh, warehouseId],
+  );
 
   const onMaterialChange = useCallback(
     async (id: string) => {
@@ -138,7 +168,7 @@ export default function StockHareketYeniPage() {
       return;
     }
     if (isTransferBlocked) {
-      setFormError('Tek depo modunda 301/302 depolar arası transfer kullanılamaz.');
+      setFormError('301–304 depo hareketleri manuel girilemez; Depolar arası transfer ekranını kullanın.');
       return;
     }
 
@@ -149,6 +179,7 @@ export default function StockHareketYeniPage() {
         material_id: materialId,
         quantity: quantity.trim(),
         unit_of_measure_id: unitId,
+        warehouse_id: multiWh && warehouseId ? warehouseId : null,
         reference_type: referenceType.trim() || null,
         reference_id: null,
         bom_header_id: null,
@@ -212,7 +243,8 @@ export default function StockHareketYeniPage() {
 
           {isTransferBlocked && (
             <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              Bu kurulumda çoklu depo yok; 301/302 transfer hareketleri backend tarafından reddedilir.
+              Depo transfer hareketleri (301–304) yalnızca servis üzerinden kaydedilir; &quot;Depolar arası
+              transfer&quot; ekranını kullanın.
             </p>
           )}
 
@@ -251,6 +283,53 @@ export default function StockHareketYeniPage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="space-y-2 sm:col-span-2 rounded-xl border border-violet-200/80 bg-violet-50/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-sm font-semibold text-slate-800">Depo (warehouse_id)</label>
+                <Link
+                  href="/dashboard/materials/depolar"
+                  className="text-xs font-semibold text-violet-800 underline-offset-2 hover:underline"
+                >
+                  Depo ayarları
+                </Link>
+              </div>
+              <p className="text-xs text-text-muted">
+                {multiWh
+                  ? 'Çoklu depo açık: hareket hangi depoya yazılacağını seçin. API’ye warehouse_id gönderilir.'
+                  : 'Çoklu depo kapalı: hareketler otomatik merkez depoya yazılır; aşağıda salt okunur gösterilir.'}
+              </p>
+              {loadingRefs ? (
+                <p className="text-xs text-text-muted">Depolar yükleniyor…</p>
+              ) : warehouses.length === 0 ? (
+                <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
+              ) : multiWh ? (
+                <select
+                  className={selectClass}
+                  value={warehouseId}
+                  onChange={(e) => {
+                    setWarehouseId(e.target.value);
+                    if (materialId) void refreshBalance(materialId);
+                  }}
+                  disabled={loadingRefs}
+                >
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name}
+                      {w.is_default ? ' (merkez)' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select className={selectClass} value={warehouseId} disabled aria-readonly>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name} (merkez depo — seçim kapalı)
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             {materialId && (

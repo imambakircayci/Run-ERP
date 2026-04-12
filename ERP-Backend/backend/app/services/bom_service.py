@@ -10,7 +10,6 @@ from app.models.inventory.bom_line import BomLine
 from app.repositories.bom_header_repository import BomHeaderRepository
 from app.repositories.bom_line_repository import BomLineRepository
 from app.repositories.material_repository import MaterialRepository
-from app.repositories.stock_balance_repository import StockBalanceRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.schemas.bom import (
     BomHeaderCreate,
@@ -24,14 +23,13 @@ from app.services.stock_service import StockService
 
 
 class BomService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, tenant_id: uuid.UUID) -> None:
         self._session = session
         self._header_repo = BomHeaderRepository(session)
         self._line_repo = BomLineRepository(session)
         self._material_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
-        self._balance_repo = StockBalanceRepository(session)
-        self._stock = StockService(session)
+        self._stock = StockService(session, tenant_id=tenant_id)
 
     async def _lines_to_response(self, bom_id: uuid.UUID) -> list[BomLineResponse]:
         lines = await self._line_repo.list_by_bom(bom_id)
@@ -338,7 +336,7 @@ class BomService:
             if not leaf_mat.stock_management_enabled:
                 continue
             leaf_uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
-            bal = await self._balance_repo.get_by_material(leaf_id)
+            bal = await self._stock.fetch_balance_entity(leaf_id)
             on_hand = bal.on_hand_quantity if bal else Decimal("0")
             reserved = bal.reserved_quantity if bal else Decimal("0")
             available = on_hand - reserved
@@ -418,7 +416,7 @@ class BomService:
             if not leaf_mat.stock_management_enabled:
                 continue
             leaf_uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
-            bal = await self._balance_repo.get_by_material(leaf_id)
+            bal = await self._stock.fetch_balance_entity(leaf_id)
             on_hand = bal.on_hand_quantity if bal else Decimal("0")
             reserved = bal.reserved_quantity if bal else Decimal("0")
             available = on_hand - reserved

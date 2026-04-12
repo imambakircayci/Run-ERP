@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Layers, Package, RefreshCw, TrendingUp } from 'lucide-react';
+import { Info, Layers, Package, RefreshCw, TrendingUp } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { STOCK_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
-import { listBalances } from '@/features/stock/services/stockApi';
+import { getTenantStockSettings, listBalances } from '@/features/stock/services/stockApi';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
-import type { MaterialResponse, StockBalanceResponse, UnitOfMeasureResponse } from '@/types';
+import type { MaterialResponse, StockBalanceResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 import { cn } from '@/utils/cn';
 
 function fmtQty(v: string): string {
@@ -26,27 +27,53 @@ export default function StockBakiyelerPage() {
   const [balances, setBalances] = useState<StockBalanceResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [multiWh, setMultiWh] = useState(false);
+  const [filterWarehouseId, setFilterWarehouseId] = useState('');
+  const [filterUnitId, setFilterUnitId] = useState('');
   const [loading, setLoading] = useState(true);
 
   const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
   const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units]);
+  const whById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
+  const defaultWh = useMemo(
+    () => warehouses.find((w) => w.is_default) ?? warehouses[0] ?? null,
+    [warehouses],
+  );
+
+  const filteredBalances = useMemo(() => {
+    if (!filterUnitId) return balances;
+    return balances.filter((b) => b.unit_of_measure_id === filterUnitId);
+  }, [balances, filterUnitId]);
 
   const totals = useMemo(() => {
     let onHand = 0;
     let reserved = 0;
     let available = 0;
-    for (const b of balances) {
+    for (const b of filteredBalances) {
       onHand += Number(b.on_hand_quantity) || 0;
       reserved += Number(b.reserved_quantity) || 0;
       available += Number(b.available_quantity) || 0;
     }
-    return { count: balances.length, onHand, reserved, available };
-  }, [balances]);
+    return { count: filteredBalances.length, onHand, reserved, available };
+  }, [filteredBalances]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [b, m, u] = await Promise.all([listBalances(), listMaterials(), listUnitsOfMeasure()]);
+      const [settings, whs, m, u] = await Promise.all([
+        getTenantStockSettings(),
+        listWarehouses(false),
+        listMaterials(),
+        listUnitsOfMeasure(),
+      ]);
+      setMultiWh(settings.stock_multi_warehouse_enabled);
+      setWarehouses(whs);
+      const b = await listBalances({
+        ...(settings.stock_multi_warehouse_enabled && filterWarehouseId
+          ? { warehouse_id: filterWarehouseId }
+          : {}),
+      });
       setBalances(b);
       setMaterials(m);
       setUnits(u);
@@ -55,7 +82,7 @@ export default function StockBakiyelerPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [filterWarehouseId]);
 
   useEffect(() => {
     if (canView) void load();
@@ -83,7 +110,8 @@ export default function StockBakiyelerPage() {
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-text-heading">Stok bakiyeleri</h1>
               <p className="mt-1 max-w-xl text-sm text-text-body">
-                Tek depo görünümünde malzeme bazlı eldeki, rezerve ve kullanılabilir miktarlar.
+                Her satırda <strong>depo</strong> bilgisi gösterilir. Çoklu depo kapalıyken tüm bakiyeler merkez
+                depoda toplanır; açıkken aşağıdan depo filtresi uygulayabilirsiniz.
               </p>
             </div>
           </div>
@@ -99,6 +127,93 @@ export default function StockBakiyelerPage() {
           </Button>
         </div>
       </div>
+
+      <Card className="rounded-2xl border-violet-200/70 bg-gradient-to-br from-violet-50/90 to-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+            <Info className="h-5 w-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1 space-y-3">
+            <div>
+              <h2 className="text-sm font-semibold text-text-heading">Depo parametreleri</h2>
+              <p className="mt-1 text-xs text-text-muted">
+                <span className="font-medium text-slate-700">Çoklu depo:</span>{' '}
+                {multiWh ? (
+                  <span className="text-emerald-700">Açık — depo filtresi ve depolar arası transfer kullanılabilir.</span>
+                ) : (
+                  <span className="text-slate-700">
+                    Kapalı — stok tek merkez depoda toplanır
+                    {defaultWh ? (
+                      <>
+                        : <span className="font-mono">{defaultWh.code}</span> — {defaultWh.name}
+                      </>
+                    ) : null}
+                    .
+                  </span>
+                )}
+              </p>
+              <Link
+                href="/dashboard/materials/depolar"
+                className="mt-2 inline-block text-xs font-semibold text-violet-800 underline-offset-2 hover:underline"
+              >
+                Depo yönetimi ve çoklu depo ayarı →
+              </Link>
+            </div>
+            {multiWh && warehouses.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Liste depo filtresi</label>
+                <select
+                  className="block w-full max-w-md h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary"
+                  value={filterWarehouseId}
+                  onChange={(e) => setFilterWarehouseId(e.target.value)}
+                >
+                  <option value="">Tüm depolar</option>
+                  {[...warehouses]
+                    .sort((a, b) => {
+                      if (a.is_default === b.is_default) return a.code.localeCompare(b.code, 'tr');
+                      return a.is_default ? -1 : 1;
+                    })
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} — {w.name}
+                        {w.is_default ? ' (merkez)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+            {units.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Ölçü birimi filtresi</label>
+                <select
+                  className="block w-full max-w-md h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary"
+                  value={filterUnitId}
+                  onChange={(e) => setFilterUnitId(e.target.value)}
+                >
+                  <option value="">Tüm birimler</option>
+                  {units.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.code} — {u.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-text-muted">
+                  Aynı malzemenin farklı birimlerdeki bakiyeleri ayrı satırlarda görünür; filtre yalnızca seçilen birime düşer.
+                </p>
+              </div>
+            )}
+            {multiWh && warehouses.length === 0 && !loading && (
+              <p className="text-xs text-amber-800">Depo listesi alınamadı; filtreyi kullanmak için sayfayı yenileyin.</p>
+            )}
+            {!multiWh && (
+              <p className="text-xs text-text-muted">
+                Çoklu depo kapalıyken filtre gizlidir; tabloda her satırın <code className="rounded bg-slate-100 px-1">warehouse_id</code> değeri
+                merkez depoya işaret eder.
+              </p>
+            )}
+          </div>
+        </div>
+      </Card>
 
       {/* Özet kartları */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -157,6 +272,7 @@ export default function StockBakiyelerPage() {
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/90 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3.5">Malzeme</th>
+                <th className="px-5 py-3.5">Depo</th>
                 <th className="px-5 py-3.5 text-right">Eldeki</th>
                 <th className="px-5 py-3.5 text-right">Rezerve</th>
                 <th className="px-5 py-3.5 text-right">Kullanılabilir</th>
@@ -166,26 +282,33 @@ export default function StockBakiyelerPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-16 text-center">
+                  <td colSpan={6} className="px-5 py-16 text-center">
                     <RefreshCw className="mx-auto h-8 w-8 animate-spin text-primary/40" />
                     <p className="mt-3 text-sm text-text-muted">Yükleniyor…</p>
                   </td>
                 </tr>
-              ) : balances.length === 0 ? (
+              ) : filteredBalances.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-16 text-center text-text-muted">
+                  <td colSpan={6} className="px-5 py-16 text-center text-text-muted">
                     <Package className="mx-auto h-10 w-10 text-slate-300" />
-                    <p className="mt-3 font-medium text-slate-600">Bakiye kaydı yok</p>
-                    <p className="mt-1 text-xs text-slate-500">Stok hareketi oluşturduğunuzda burada görünecektir.</p>
+                    <p className="mt-3 font-medium text-slate-600">
+                      {balances.length > 0 ? 'Bu birim için bakiye yok' : 'Bakiye kaydı yok'}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {balances.length > 0
+                        ? 'Farklı bir ölçü birimi seçin veya filtreyi temizleyin.'
+                        : 'Stok hareketi oluşturduğunuzda burada görünecektir.'}
+                    </p>
                   </td>
                 </tr>
               ) : (
-                balances.map((row, idx) => {
+                filteredBalances.map((row, idx) => {
                   const mat = matById.get(row.material_id);
                   const un = unitById.get(row.unit_of_measure_id);
                   const label = mat ? `${mat.material_number} — ${mat.name}` : row.material_id;
                   const initial = mat?.material_number?.charAt(0)?.toUpperCase() ?? '?';
                   const isDynamic = mat?.bundle_type === 'DYNAMIC';
+                  const wh = whById.get(row.warehouse_id);
                   return (
                     <tr
                       key={row.id}
@@ -223,6 +346,9 @@ export default function StockBakiyelerPage() {
                             )}
                           </div>
                         </Link>
+                      </td>
+                      <td className="px-5 py-4 text-xs text-text-body">
+                        {wh ? `${wh.code} — ${wh.name}` : row.warehouse_id?.slice(0, 8) ?? '—'}
                       </td>
                       <td className="px-5 py-4 text-right">
                         {isDynamic ? (

@@ -1,20 +1,25 @@
-FROM python:3.13-slim-bookworm AS runtime-base
+# syntax=docker/dockerfile:1.7
+# Güncel taban: `docker compose build --pull backend` (BuildKit: DOCKER_BUILDKIT=1)
+FROM python:3.13-slim-trixie AS runtime-base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
 
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
-    pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip setuptools wheel && \
+    pip install -r requirements.txt
 
 # Birim testleri: docker build --target test … veya docker compose --profile test run --rm test
 FROM runtime-base AS test
 
 COPY requirements-dev.txt .
-RUN pip install --no-cache-dir -r requirements-dev.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements-dev.txt
 
 COPY . .
 ENV PYTHONPATH=/app

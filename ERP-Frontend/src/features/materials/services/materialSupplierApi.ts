@@ -1,10 +1,5 @@
 import api from '@/services/api';
-import type {
-  APIResponse,
-  MaterialSupplierCreatePayload,
-  MaterialSupplierPatchPayload,
-  MaterialSupplierResponse,
-} from '@/types';
+import type { APIResponse, MaterialSupplierCreatePayload, MaterialSupplierResponse } from '@/types';
 
 export async function listMaterialSuppliers(materialId: string): Promise<MaterialSupplierResponse[]> {
   const { data } = await api.get<APIResponse<MaterialSupplierResponse[]>>(
@@ -19,18 +14,6 @@ export async function createMaterialSupplier(
 ): Promise<MaterialSupplierResponse> {
   const { data } = await api.post<APIResponse<MaterialSupplierResponse>>(
     `/api/v1/materials/${materialId}/suppliers`,
-    payload,
-  );
-  return data.data!;
-}
-
-export async function patchMaterialSupplier(
-  materialId: string,
-  linkId: string,
-  payload: MaterialSupplierPatchPayload,
-): Promise<MaterialSupplierResponse> {
-  const { data } = await api.patch<APIResponse<MaterialSupplierResponse>>(
-    `/api/v1/materials/${materialId}/suppliers/${linkId}`,
     payload,
   );
   return data.data!;

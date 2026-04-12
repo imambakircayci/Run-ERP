@@ -29,6 +29,7 @@ class PermissionRouteResponseItem(BaseModel):
     quick_action_title: str | None = None
     quick_action_description: str | None = None
     parent_href: str | None = None
+    required_any: list[str] | None = None
 
 
 class AuthorizationCatalogResponse(BaseModel):

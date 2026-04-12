@@ -6,6 +6,7 @@ import type {
   MaterialResponse,
   NextMaterialNumberResponse,
 } from '@/types';
+import type { MaterialNumberCategory } from '@/features/materials/materialNumberCategory';
 
 export async function listMaterials(params?: {
   skip?: number;
@@ -38,7 +39,9 @@ export async function patchMaterial(
   return data.data!;
 }
 
-export async function getNextMaterialNumber(): Promise<string> {
-  const { data } = await api.get<APIResponse<NextMaterialNumberResponse>>('/api/v1/materials/next-number');
-  return data.data?.next_number ?? 'MAT-000001';
+export async function getNextMaterialNumber(category?: MaterialNumberCategory): Promise<string> {
+  const { data } = await api.get<APIResponse<NextMaterialNumberResponse>>('/api/v1/materials/next-number', {
+    params: category ? { category } : undefined,
+  });
+  return data.data?.next_number ?? 'M-000001';
 }

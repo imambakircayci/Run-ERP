@@ -159,9 +159,14 @@ class TenantLicenseService:
             return set()
 
         company_permissions = self._permission_keys_from_items(company_license.selected_items)
+        # Lisandaki ham anahtarlar + catalog `requires` zinciri — şirket yöneticisi dalındaki
+        # normalize_permissions ile aynı mantık. Aksi halde pakette yalnızca örn.
+        # PROCUREMENT_RECEIPT_VIEW varken STOCK_VIEW/MATERIAL_VIEW listede yok diye
+        # kullanıcıya Stok menüsü ve bağımlı sekmeler hiç görünmez.
+        company_allowed = set(normalize_permissions(company_permissions))
         assigned_permissions = normalize_permissions(list(user_info["permissions"] or []))
         return {
-            permission for permission in assigned_permissions if permission in company_permissions
+            permission for permission in assigned_permissions if permission in company_allowed
         }
 
     async def get_current_state(

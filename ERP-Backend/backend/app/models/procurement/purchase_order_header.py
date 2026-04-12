@@ -1,0 +1,50 @@
+"""Satınalma siparişi başlığı."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import Date, DateTime, ForeignKey, String, func
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import TenantBase
+
+
+class PurchaseOrderHeader(TenantBase):
+    __tablename__ = "purchase_order_headers"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    partner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("partners.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    order_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
+
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(
+        "PurchaseOrderLine",
+        back_populates="header",
+        cascade="all, delete-orphan",
+    )

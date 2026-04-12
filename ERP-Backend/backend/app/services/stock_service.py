@@ -9,11 +9,13 @@ from app.core.movement_types import MOVEMENT_TYPE_CATALOG, get_movement_def
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.stock_balance import StockBalance
 from app.models.inventory.stock_movement import StockMovement
+from app.models.tenant import Tenant
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.stock_balance_repository import StockBalanceRepository
 from app.repositories.stock_movement_repository import StockMovementRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.user_repository import UserRepository
+from app.repositories.warehouse_repository import WarehouseRepository
 from app.schemas.stock import StockBalanceResponse, StockMovementCreate, StockMovementResponse
 
 
@@ -23,15 +25,56 @@ for _d in MOVEMENT_TYPE_CATALOG:
     if _d.reversal_code:
         _REVERSAL_EXPECTS_ORIGINAL[_d.reversal_code] = _d.code
 
+_WH_TRANSFER_REF = "DEPO_TRANSFERI"
+
 
 class StockService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, tenant_id: uuid.UUID) -> None:
         self._session = session
+        self._tenant_id = tenant_id
         self._bal_repo = StockBalanceRepository(session)
         self._mov_repo = StockMovementRepository(session)
         self._mat_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
         self._user_repo = UserRepository(session)
+        self._wh_repo = WarehouseRepository(session)
+        self._multi_wh: bool | None = None
+        self._default_wh_id: uuid.UUID | None = None
+
+    async def _multi_warehouse_enabled(self) -> bool:
+        if self._multi_wh is not None:
+            return self._multi_wh
+        t = await self._session.get(Tenant, self._tenant_id)
+        self._multi_wh = bool(t and getattr(t, "stock_multi_warehouse_enabled", False))
+        return self._multi_wh
+
+    async def _get_default_warehouse_id(self) -> uuid.UUID:
+        if self._default_wh_id is not None:
+            return self._default_wh_id
+        w = await self._wh_repo.get_default()
+        if not w:
+            raise ERPException(status_code=500, detail="Varsayılan depo tanımlı değil. Yönetici ile iletişime geçin.")
+        self._default_wh_id = w.id
+        return w.id
+
+    async def _validate_warehouse(self, warehouse_id: uuid.UUID) -> None:
+        wh = await self._wh_repo.get_by_id(warehouse_id)
+        if not wh or not wh.is_active:
+            raise ERPException(status_code=400, detail="Geçersiz veya pasif depo.")
+
+    async def _resolve_warehouse_id(self, body: StockMovementCreate, *, for_reversal_orig: StockMovement | None) -> uuid.UUID:
+        if for_reversal_orig is not None:
+            return for_reversal_orig.warehouse_id
+
+        mw = await self._multi_warehouse_enabled()
+        if not mw:
+            return await self._get_default_warehouse_id()
+
+        if body.warehouse_id is None:
+            return await self._get_default_warehouse_id()
+
+        await self._validate_warehouse(body.warehouse_id)
+        return body.warehouse_id
 
     @staticmethod
     def list_movement_types(*, manual_only: bool = False) -> list[dict]:
@@ -54,6 +97,7 @@ class StockService:
         return StockBalanceResponse(
             id=b.id,
             material_id=b.material_id,
+            warehouse_id=b.warehouse_id,
             on_hand_quantity=b.on_hand_quantity,
             reserved_quantity=b.reserved_quantity,
             available_quantity=avail,
@@ -62,12 +106,43 @@ class StockService:
             updated_at=b.updated_at,
         )
 
-    async def list_balances(self, *, skip: int = 0, limit: int = 500) -> list[StockBalanceResponse]:
-        rows = await self._bal_repo.list_all(skip=skip, limit=limit)
+    async def list_balances(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 500,
+        warehouse_id: uuid.UUID | None = None,
+        material_id: uuid.UUID | None = None,
+    ) -> list[StockBalanceResponse]:
+        rows = await self._bal_repo.list_all(
+            skip=skip,
+            limit=limit,
+            warehouse_id=warehouse_id,
+            material_id=material_id,
+        )
         return [self.balance_to_response(r) for r in rows]
 
-    async def get_balance(self, material_id: uuid.UUID) -> StockBalanceResponse | None:
-        row = await self._bal_repo.get_by_material(material_id)
+    async def list_balances_for_material(self, material_id: uuid.UUID) -> list[StockBalanceResponse]:
+        rows = await self._bal_repo.list_by_material(material_id)
+        return [self.balance_to_response(r) for r in rows]
+
+    async def fetch_balance_entity(
+        self,
+        material_id: uuid.UUID,
+        *,
+        warehouse_id: uuid.UUID | None = None,
+    ) -> StockBalance | None:
+        wh_id = warehouse_id or await self._get_default_warehouse_id()
+        return await self._bal_repo.get_by_material_and_warehouse(material_id, wh_id)
+
+    async def get_balance(
+        self,
+        material_id: uuid.UUID,
+        *,
+        warehouse_id: uuid.UUID | None = None,
+    ) -> StockBalanceResponse | None:
+        wh_id = warehouse_id or await self._get_default_warehouse_id()
+        row = await self.fetch_balance_entity(material_id, warehouse_id=wh_id)
         if not row:
             return None
         return self.balance_to_response(row)
@@ -79,18 +154,23 @@ class StockService:
             raise ERPException(status_code=400, detail="Malzeme birimi geçersiz.")
         return uid
 
-    async def _get_or_create_balance(self, mat: MaterialMaster) -> StockBalance:
-        existing = await self._bal_repo.get_by_material(mat.id)
+    async def _get_or_create_balance(self, mat: MaterialMaster, warehouse_id: uuid.UUID) -> StockBalance:
+        existing = await self._bal_repo.get_by_material_and_warehouse(mat.id, warehouse_id)
         if existing:
             return existing
         uid = await self._resolve_stock_unit(mat)
         b = StockBalance(
             material_id=mat.id,
+            warehouse_id=warehouse_id,
             on_hand_quantity=Decimal("0"),
             reserved_quantity=Decimal("0"),
             unit_of_measure_id=uid,
         )
         return await self._bal_repo.create(b)
+
+    async def get_or_create_balance_for_material(self, mat: MaterialMaster, *, warehouse_id: uuid.UUID | None = None) -> StockBalance:
+        wh_id = warehouse_id if warehouse_id is not None else await self._get_default_warehouse_id()
+        return await self._get_or_create_balance(mat, wh_id)
 
     def movement_to_response(
         self,
@@ -102,6 +182,7 @@ class StockService:
         return StockMovementResponse(
             id=m.id,
             material_id=m.material_id,
+            warehouse_id=m.warehouse_id,
             movement_type=m.movement_type,
             movement_type_label_tr=md.label_tr if md else None,
             quantity=m.quantity,
@@ -124,19 +205,146 @@ class StockService:
         user_id: uuid.UUID | None = None,
     ) -> StockMovement:
         code = body.movement_type.strip()
+        if code in ("101", "102"):
+            raise ERPException(
+                status_code=400,
+                detail="Satınalma mal girişi (101) ve iptali (102) yalnızca mal kabul belgesi üzerinden yapılır.",
+            )
+        if code in ("301", "302", "303", "304"):
+            raise ERPException(
+                status_code=400,
+                detail="Depolar arası hareketler için /stock/warehouse-transfer veya sistem akışını kullanın.",
+            )
+        return await self._post_movement_internal(body, user_id=user_id)
+
+    async def post_goods_receipt_movement(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        unit_of_measure_id: uuid.UUID,
+        reference_id: uuid.UUID,
+        reference_type: str,
+        user_id: uuid.UUID | None = None,
+        movement_type: str = "101",
+        warehouse_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """Mal kabul (101) stok artışı — yalnızca PurchaseReceiptService tarafından çağrılmalıdır."""
+        wh_id: uuid.UUID
+        if await self._multi_warehouse_enabled() and warehouse_id is not None:
+            await self._validate_warehouse(warehouse_id)
+            wh_id = warehouse_id
+        else:
+            wh_id = await self._get_default_warehouse_id()
+
+        body = StockMovementCreate(
+            movement_type=movement_type,
+            material_id=material_id,
+            quantity=quantity,
+            unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=wh_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
+    async def post_warehouse_transfer(
+        self,
+        *,
+        from_warehouse_id: uuid.UUID,
+        to_warehouse_id: uuid.UUID,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        note: str | None = None,
+        user_id: uuid.UUID | None = None,
+    ) -> tuple[StockMovement, StockMovement]:
+        if not await self._multi_warehouse_enabled():
+            raise ERPException(status_code=400, detail="Çoklu depo modu kapalı.")
+        if from_warehouse_id == to_warehouse_id:
+            raise ERPException(status_code=400, detail="Kaynak ve hedef depo aynı olamaz.")
+        await self._validate_warehouse(from_warehouse_id)
+        await self._validate_warehouse(to_warehouse_id)
+
+        mat = await self._mat_repo.get_by_id(material_id)
+        if not mat:
+            raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+        if getattr(mat, "bundle_type", None) == "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemesi için depolar arası transfer yapılamaz.",
+            )
+
+        balance = await self._get_or_create_balance(mat, from_warehouse_id)
+        available = balance.on_hand_quantity - balance.reserved_quantity
+        if quantity > available and not mat.allow_negative_stock:
+            raise ERPException(status_code=409, detail="Kaynak depoda yeterli kullanılabilir stok yok.")
+
+        transfer_ref = uuid.uuid4()
+
+        out301 = await self._post_movement_internal(
+            StockMovementCreate(
+                movement_type="301",
+                material_id=material_id,
+                quantity=quantity,
+                unit_of_measure_id=balance.unit_of_measure_id,
+                warehouse_id=from_warehouse_id,
+                reference_type=_WH_TRANSFER_REF,
+                reference_id=transfer_ref,
+                bom_header_id=None,
+                reversed_movement_id=None,
+                note=note,
+            ),
+            user_id=user_id,
+        )
+        out303 = await self._post_movement_internal(
+            StockMovementCreate(
+                movement_type="303",
+                material_id=material_id,
+                quantity=quantity,
+                unit_of_measure_id=balance.unit_of_measure_id,
+                warehouse_id=to_warehouse_id,
+                reference_type=_WH_TRANSFER_REF,
+                reference_id=transfer_ref,
+                bom_header_id=None,
+                reversed_movement_id=None,
+                note=note,
+            ),
+            user_id=user_id,
+        )
+        return out301, out303
+
+    async def _post_movement_internal(
+        self,
+        body: StockMovementCreate,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """101/102 dahil tüm geçerli hareket tipleri (iç servis)."""
+        code = body.movement_type.strip()
         mdef = get_movement_def(code)
         if not mdef:
             raise ERPException(status_code=400, detail=f"Geçersiz hareket türü: {code}")
 
-        if code in ("301", "302"):
-            raise ERPException(
-                status_code=400,
-                detail="Tek depo modunda depolar arası transfer (301/302) kullanılamaz.",
-            )
+        mw = await self._multi_warehouse_enabled()
+        if code in ("301", "302", "303", "304") and not mw:
+            raise ERPException(status_code=400, detail="Depolar arası hareketler yalnızca çoklu depo modunda kullanılabilir.")
+
+        if code in ("301", "303") and body.warehouse_id is None:
+            raise ERPException(status_code=400, detail=f"{code} hareketi için warehouse_id zorunludur.")
 
         mat = await self._mat_repo.get_by_id(body.material_id)
         if not mat:
             raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+
+        if getattr(mat, "bundle_type", None) == "DYNAMIC" and mdef.stock_effect != 0:
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemelerinde stok hareketi tutulmaz; mal girişi veya manuel stok "
+                "işlemi bu kalem için kullanılamaz.",
+            )
 
         u = await self._uom_repo.get_by_id(body.unit_of_measure_id)
         if not u:
@@ -146,6 +354,7 @@ class StockService:
         if qty <= 0:
             raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
 
+        orig_for_reversal: StockMovement | None = None
         if code in _REVERSAL_EXPECTS_ORIGINAL:
             if body.reversed_movement_id is None:
                 raise ERPException(
@@ -165,8 +374,11 @@ class StockService:
                 raise ERPException(status_code=400, detail="İptal hareketi farklı malzeme için oluşturulamaz.")
             if orig.quantity != qty:
                 raise ERPException(status_code=400, detail="İptal miktarı orijinal hareket miktarı ile aynı olmalıdır.")
+            orig_for_reversal = orig
 
-        balance = await self._get_or_create_balance(mat)
+        wh_id = await self._resolve_warehouse_id(body, for_reversal_orig=orig_for_reversal)
+
+        balance = await self._get_or_create_balance(mat, wh_id)
         if balance.unit_of_measure_id != body.unit_of_measure_id:
             raise ERPException(
                 status_code=400,
@@ -183,6 +395,7 @@ class StockService:
 
         movement = StockMovement(
             material_id=body.material_id,
+            warehouse_id=wh_id,
             movement_type=code,
             quantity=qty,
             unit_of_measure_id=body.unit_of_measure_id,
@@ -207,6 +420,7 @@ class StockService:
         self,
         *,
         material_id: uuid.UUID | None = None,
+        warehouse_id: uuid.UUID | None = None,
         movement_type: str | None = None,
         skip: int = 0,
         limit: int = 200,
@@ -215,6 +429,7 @@ class StockService:
     ) -> list[StockMovementResponse]:
         rows = await self._mov_repo.list_filtered(
             material_id=material_id,
+            warehouse_id=warehouse_id,
             movement_type=movement_type,
             skip=skip,
             limit=limit,
@@ -257,10 +472,12 @@ class StockService:
         material_id: uuid.UUID,
         note: str | None = None,
         *,
+        warehouse_id: uuid.UUID | None = None,
         user_id: uuid.UUID | None = None,
     ) -> StockMovement | None:
         """Mevcut stok bakiyesini sıfırlar (tip 562 ile)."""
-        balance = await self._bal_repo.get_by_material(material_id)
+        wh_id = warehouse_id or await self._get_default_warehouse_id()
+        balance = await self._bal_repo.get_by_material_and_warehouse(material_id, wh_id)
         if not balance or balance.on_hand_quantity <= 0:
             return None
 
@@ -273,6 +490,7 @@ class StockService:
             material_id=material_id,
             quantity=balance.on_hand_quantity,
             unit_of_measure_id=balance.unit_of_measure_id,
+            warehouse_id=wh_id,
             reference_type="STOK_SIFIRLAMA",
             reference_id=None,
             bom_header_id=None,
@@ -288,11 +506,16 @@ class StockService:
         quantity: Decimal,
         note: str | None = None,
         *,
+        warehouse_id: uuid.UUID | None = None,
         user_id: uuid.UUID | None = None,
     ) -> tuple[StockMovement, StockMovement]:
         """İki malzeme arasında stok transferi (711 çıkış + 712 giriş)."""
         if source_material_id == target_material_id:
             raise ERPException(status_code=400, detail="Kaynak ve hedef malzeme aynı olamaz.")
+
+        wh_id = warehouse_id or await self._get_default_warehouse_id()
+        if await self._multi_warehouse_enabled() and warehouse_id is not None:
+            await self._validate_warehouse(warehouse_id)
 
         src_mat = await self._mat_repo.get_by_id(source_material_id)
         if not src_mat:
@@ -302,8 +525,8 @@ class StockService:
         if not tgt_mat:
             raise ERPException(status_code=404, detail="Hedef malzeme bulunamadı.")
 
-        src_balance = await self._get_or_create_balance(src_mat)
-        tgt_balance = await self._get_or_create_balance(tgt_mat)
+        src_balance = await self._get_or_create_balance(src_mat, wh_id)
+        tgt_balance = await self._get_or_create_balance(tgt_mat, wh_id)
 
         if getattr(src_mat, "bundle_type", None) == "DYNAMIC":
             raise ERPException(
@@ -330,6 +553,7 @@ class StockService:
             material_id=source_material_id,
             quantity=quantity,
             unit_of_measure_id=src_balance.unit_of_measure_id,
+            warehouse_id=wh_id,
             reference_type="MALZEME_TRANSFERI",
             reference_id=transfer_ref,
             bom_header_id=None,
@@ -341,6 +565,7 @@ class StockService:
             material_id=target_material_id,
             quantity=quantity,
             unit_of_measure_id=tgt_balance.unit_of_measure_id,
+            warehouse_id=wh_id,
             reference_type="MALZEME_TRANSFERI",
             reference_id=transfer_ref,
             bom_header_id=None,
@@ -362,13 +587,16 @@ class StockService:
         bom_header_id: uuid.UUID | None = None,
         reference_type: str | None = None,
         reference_id: uuid.UUID | None = None,
+        warehouse_id: uuid.UUID | None = None,
         user_id: uuid.UUID | None = None,
     ) -> StockMovement:
+        wh = warehouse_id or await self._get_default_warehouse_id()
         body = StockMovementCreate(
             movement_type=movement_type,
             material_id=material_id,
             quantity=quantity,
             unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=wh,
             reference_type=reference_type,
             reference_id=reference_id,
             bom_header_id=bom_header_id,

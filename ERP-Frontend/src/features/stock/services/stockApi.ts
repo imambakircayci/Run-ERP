@@ -5,6 +5,7 @@ import type {
   StockBalanceResponse,
   StockMovementCreatePayload,
   StockMovementResponse,
+  TenantStockSettingsResponse,
 } from '@/types';
 
 export async function listMovementTypes(
@@ -14,22 +15,44 @@ export async function listMovementTypes(
   return data.data ?? [];
 }
 
-export async function listBalances(skip = 0, limit = 500): Promise<StockBalanceResponse[]> {
+export async function getTenantStockSettings(): Promise<TenantStockSettingsResponse> {
+  const { data } = await api.get<APIResponse<TenantStockSettingsResponse>>('/api/v1/stock/tenant-settings');
+  return data.data!;
+}
+
+export async function patchTenantStockSettings(
+  stock_multi_warehouse_enabled: boolean,
+): Promise<TenantStockSettingsResponse> {
+  const { data } = await api.patch<APIResponse<TenantStockSettingsResponse>>(
+    '/api/v1/stock/tenant-settings',
+    { stock_multi_warehouse_enabled },
+  );
+  return data.data!;
+}
+
+export async function listBalances(
+  params: { skip?: number; limit?: number; warehouse_id?: string; material_id?: string } = {},
+): Promise<StockBalanceResponse[]> {
   const { data } = await api.get<APIResponse<StockBalanceResponse[]>>('/api/v1/stock/balances', {
-    params: { skip, limit },
+    params,
   });
   return data.data ?? [];
 }
 
-export async function getBalance(materialId: string): Promise<StockBalanceResponse> {
+export async function getBalance(
+  materialId: string,
+  params?: { warehouse_id?: string },
+): Promise<StockBalanceResponse> {
   const { data } = await api.get<APIResponse<StockBalanceResponse>>(
     `/api/v1/stock/balances/${materialId}`,
+    { params },
   );
   return data.data!;
 }
 
 export interface ListMovementsParams {
   material_id?: string;
+  warehouse_id?: string;
   movement_type?: string;
   skip?: number;
   limit?: number;
@@ -57,10 +80,11 @@ export async function postMovement(
 export async function resetBalance(
   material_id: string,
   note?: string | null,
+  warehouse_id?: string | null,
 ): Promise<StockMovementResponse | null> {
   const { data } = await api.post<APIResponse<StockMovementResponse | null>>(
     '/api/v1/stock/reset-balance',
-    { material_id, note: note ?? null },
+    { material_id, note: note ?? null, warehouse_id: warehouse_id ?? null },
   );
   return data.data ?? null;
 }
@@ -69,9 +93,27 @@ export interface StockTransferPayload {
   source_material_id: string;
   target_material_id: string;
   quantity: string;
+  warehouse_id?: string | null;
   note?: string | null;
 }
 
 export async function transferStock(payload: StockTransferPayload): Promise<void> {
   await api.post('/api/v1/stock/transfer', payload);
+}
+
+export interface WarehouseTransferPayload {
+  from_warehouse_id: string;
+  to_warehouse_id: string;
+  material_id: string;
+  quantity: string;
+  note?: string | null;
+}
+
+export async function postWarehouseTransfer(
+  payload: WarehouseTransferPayload,
+): Promise<{ out_movement: StockMovementResponse; in_movement: StockMovementResponse }> {
+  const { data } = await api.post<
+    APIResponse<{ out_movement: StockMovementResponse; in_movement: StockMovementResponse }>
+  >('/api/v1/stock/warehouse-transfer', payload);
+  return data.data!;
 }

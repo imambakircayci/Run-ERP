@@ -65,6 +65,10 @@ class MaterialMaster(TenantBase):
 
     purchase_price: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False, default=0)
     sales_price: Mapped[float] = mapped_column(Numeric(18, 4), nullable=False, default=0)
+    # Mal kabul (GR) sonrası hesaplanan özetler — karttan manuel girilmez
+    last_purchase_unit_price: Mapped[float | None] = mapped_column(Numeric(18, 4), nullable=True)
+    last_purchase_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    average_purchase_unit_price: Mapped[float | None] = mapped_column(Numeric(18, 4), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
     vat_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=20)
     purchase_vat_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)

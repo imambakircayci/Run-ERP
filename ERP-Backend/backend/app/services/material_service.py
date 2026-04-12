@@ -12,7 +12,21 @@ from app.repositories.material_repository import MaterialRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.schemas.material import MaterialCreate, MaterialPatch
 
-_MAT_NUMBER_SEQ_PATTERN = re.compile(r"^MAT-(\d+)$", re.IGNORECASE)
+# Kategori → önek (malzeme türü + paket türleri)
+_MATERIAL_NUMBER_CATEGORY_PREFIX: dict[str, str] = {
+    "raw_material": "HM",
+    "semi_finished": "YM",
+    "finished_good": "M",
+    "trading_good": "TM",
+    "service": "H",
+    "static_package": "SP",
+    "dynamic_package": "DP",
+}
+
+
+def _material_number_suffix_pattern(prefix_letters: str) -> re.Pattern[str]:
+    p = prefix_letters.strip().upper()
+    return re.compile(rf"^{re.escape(p)}-(\d+)$", re.IGNORECASE)
 
 
 class MaterialService:
@@ -101,6 +115,9 @@ class MaterialService:
     async def get(self, material_id: uuid.UUID) -> MaterialMaster | None:
         return await self._repo.get_by_id(material_id)
 
+    async def get_movement_quantity_analytics(self, material_id: uuid.UUID) -> dict:
+        return await self._repo.get_movement_quantity_analytics(material_id)
+
     async def list_materials(
         self,
         *,
@@ -113,15 +130,26 @@ class MaterialService:
             skip=skip, limit=limit, bundle_type=bundle_type, bundles_only=bundles_only
         )
 
-    async def next_suggested_material_number(self) -> str:
+    async def next_suggested_material_number(self, category: str | None = None) -> str:
+        """Sıradaki numara: kategoriye göre önek (HM-, YM-, M-, … SP-, DP-)."""
+        cat = (category or "finished_good").strip().lower().replace("-", "_")
+        prefix_letters = _MATERIAL_NUMBER_CATEGORY_PREFIX.get(cat)
+        if not prefix_letters:
+            raise ERPException(
+                status_code=400,
+                detail="Geçersiz kategori. İzin verilenler: raw_material, semi_finished, finished_good, "
+                "trading_good, service, static_package, dynamic_package.",
+            )
+        prefix_key = f"{prefix_letters}-"
         numbers = await self._repo.list_material_numbers()
+        pat = _material_number_suffix_pattern(prefix_key)
         max_seq = 0
         for raw in numbers:
             num = (raw or "").strip()
-            match = _MAT_NUMBER_SEQ_PATTERN.match(num)
+            match = pat.match(num)
             if match:
                 max_seq = max(max_seq, int(match.group(1)))
-        return f"MAT-{max_seq + 1:06d}"
+        return f"{prefix_key}{max_seq + 1:06d}"
 
     async def patch(
         self,

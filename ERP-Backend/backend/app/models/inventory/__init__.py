@@ -5,6 +5,7 @@ from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.material_supplier import MaterialSupplier
 from app.models.inventory.stock_balance import StockBalance
 from app.models.inventory.stock_movement import StockMovement
+from app.models.inventory.warehouse import Warehouse
 from app.models.inventory.unit_of_measure import UnitOfMeasure
 from app.models.inventory.unit_of_measure_conversion import UnitOfMeasureConversion
 from app.models.inventory.withholding_code_setting import WithholdingCodeSetting
@@ -17,6 +18,7 @@ __all__ = [
     "MaterialSupplier",
     "StockBalance",
     "StockMovement",
+    "Warehouse",
     "UnitOfMeasure",
     "UnitOfMeasureConversion",
     "WithholdingCodeSetting",

@@ -8,9 +8,16 @@ import Input from '@/components/ui/Input';
 import { STOCK_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
-import { listMovementTypes, listMovements } from '@/features/stock/services/stockApi';
+import { getTenantStockSettings, listMovementTypes, listMovements } from '@/features/stock/services/stockApi';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
-import type { MaterialResponse, MovementTypeInfo, StockMovementResponse, UnitOfMeasureResponse } from '@/types';
+import type {
+  MaterialResponse,
+  MovementTypeInfo,
+  StockMovementResponse,
+  UnitOfMeasureResponse,
+  WarehouseResponse,
+} from '@/types';
 
 const selectClass =
   'block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
@@ -23,15 +30,19 @@ export default function StockHareketlerPage() {
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
   const [movTypes, setMovTypes] = useState<MovementTypeInfo[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [multiWh, setMultiWh] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [filterMaterialId, setFilterMaterialId] = useState('');
+  const [filterWarehouseId, setFilterWarehouseId] = useState('');
   const [filterMovType, setFilterMovType] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
   const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
   const unitById = useMemo(() => new Map(units.map((u) => [u.id, u])), [units]);
+  const whById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
 
   const loadLists = useCallback(async () => {
     try {
@@ -43,6 +54,14 @@ export default function StockHareketlerPage() {
       setMaterials(m);
       setUnits(u);
       setMovTypes(t);
+      try {
+        const [settings, whs] = await Promise.all([getTenantStockSettings(), listWarehouses(false)]);
+        setMultiWh(settings.stock_multi_warehouse_enabled);
+        setWarehouses(whs);
+      } catch {
+        setMultiWh(false);
+        setWarehouses([]);
+      }
     } catch {
       /* */
     }
@@ -53,6 +72,7 @@ export default function StockHareketlerPage() {
     try {
       const rows = await listMovements({
         material_id: filterMaterialId || undefined,
+        warehouse_id: multiWh && filterWarehouseId ? filterWarehouseId : undefined,
         movement_type: filterMovType || undefined,
         date_from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
         date_to: dateTo ? new Date(dateTo).toISOString() : undefined,
@@ -64,7 +84,7 @@ export default function StockHareketlerPage() {
     } finally {
       setLoading(false);
     }
-  }, [filterMaterialId, filterMovType, dateFrom, dateTo]);
+  }, [filterMaterialId, filterWarehouseId, filterMovType, dateFrom, dateTo, multiWh]);
 
   useEffect(() => {
     if (canView) void loadLists();
@@ -103,6 +123,27 @@ export default function StockHareketlerPage() {
       <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
         <h2 className="text-sm font-semibold text-text-heading">Filtreler</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700">Depo (warehouse_id)</label>
+            <select
+              className={selectClass}
+              value={filterWarehouseId}
+              onChange={(e) => setFilterWarehouseId(e.target.value)}
+              disabled={!multiWh || warehouses.length === 0}
+            >
+              <option value="">{multiWh ? 'Tüm depolar' : 'Tek depo modu — filtre kapalı'}</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.code} — {w.name}
+                </option>
+              ))}
+            </select>
+            {!multiWh && (
+              <p className="text-[11px] text-text-muted">
+                Çoklu depo kapalıyken API’ye warehouse_id gönderilmez; tabloda her satırın depo kolonu yine görünür.
+              </p>
+            )}
+          </div>
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-700">Malzeme</label>
             <select
@@ -152,6 +193,7 @@ export default function StockHareketlerPage() {
                 <th className="px-4 py-3 font-semibold">Tür</th>
                 <th className="px-4 py-3 font-semibold min-w-[200px]">Tür açıklaması</th>
                 <th className="px-4 py-3 font-semibold">Malzeme</th>
+                <th className="px-4 py-3 font-semibold">Depo</th>
                 <th className="px-4 py-3 font-semibold">Miktar</th>
                 <th className="px-4 py-3 font-semibold">Birim</th>
                 <th className="px-4 py-3 font-semibold">Ref.</th>
@@ -162,13 +204,13 @@ export default function StockHareketlerPage() {
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
+                  <td colSpan={10} className="px-4 py-8 text-center text-text-muted">
                     Yükleniyor…
                   </td>
                 </tr>
               ) : movements.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
+                  <td colSpan={10} className="px-4 py-8 text-center text-text-muted">
                     Kayıt yok.
                   </td>
                 </tr>
@@ -176,6 +218,7 @@ export default function StockHareketlerPage() {
                 movements.map((row) => {
                   const mat = matById.get(row.material_id);
                   const un = unitById.get(row.unit_of_measure_id);
+                  const wh = whById.get(row.warehouse_id);
                   return (
                     <tr key={row.id} className="hover:bg-slate-50/80">
                       <td className="px-4 py-3 whitespace-nowrap text-text-body">
@@ -187,6 +230,9 @@ export default function StockHareketlerPage() {
                       </td>
                       <td className="px-4 py-3">
                         {mat ? `${mat.material_number} — ${mat.name}` : row.material_id}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {wh ? `${wh.code} — ${wh.name}` : row.warehouse_id?.slice(0, 8) ?? '—'}
                       </td>
                       <td className="px-4 py-3 tabular-nums">{row.quantity}</td>
                       <td className="px-4 py-3">{un?.code ?? '—'}</td>

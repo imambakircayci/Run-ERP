@@ -3,7 +3,8 @@
 #
 # Tarayıcıdan API adresi (build-time): http://localhost → Nginx :80
 #   cd ERP-Frontend
-#   docker compose pull
+#   DOCKER_BUILDKIT=1 önerilir (npm önbellek mount; Docker Desktop genelde açık)
+#   docker compose build --pull   # Node taban imajını yenile
 #   docker compose up -d --build
 #
 # Ortam: .env içinde NEXT_PUBLIC_API_URL veya aşağıdaki varsayılan
@@ -15,6 +16,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      pull: true
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost}
     init: true

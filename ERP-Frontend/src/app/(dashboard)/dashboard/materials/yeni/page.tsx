@@ -16,5 +16,5 @@ export default function YeniMalzemePage() {
     );
   }
 
-  return <MaterialForm mode="create" />;
+  return <MaterialForm mode="create" creationScope="standard" />;
 }

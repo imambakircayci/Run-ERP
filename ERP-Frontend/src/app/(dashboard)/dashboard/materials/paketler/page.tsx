@@ -61,11 +61,11 @@ export default function PaketlerPage() {
           </p>
         </div>
         <Link
-          href="/dashboard/materials/yeni"
+          href="/dashboard/materials/paketler/yeni"
           className="inline-flex items-center gap-2 h-11 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-sm hover:opacity-95"
         >
           <PackagePlus className="h-4 w-4" />
-          Yeni Malzeme
+          Yeni paket / set
         </Link>
       </div>
 
@@ -132,12 +132,12 @@ export default function PaketlerPage() {
                     : 'Henüz paket/set malzeme tanımlanmamış.'}
                   {' '}
                   <Link
-                    href="/dashboard/materials/yeni"
+                    href="/dashboard/materials/paketler/yeni"
                     className="font-semibold text-primary hover:underline"
                   >
-                    Yeni malzeme oluşturun
+                    Yeni paket / set oluşturun
                   </Link>
-                  {' '}ve paket türü seçin.
+                  .
                 </td>
               </tr>
             ) : (

@@ -15,9 +15,12 @@ from app.api.v1 import (
     material_suppliers,
     materials,
     partners,
+    purchase_orders,
+    purchase_receipts,
     registrations,
     stock,
     tenants,
+    warehouses,
     uom_conversions,
     units_of_measure,
     users,
@@ -49,6 +52,13 @@ api_v1_router.include_router(material_suppliers.router, prefix="/materials", tag
 api_v1_router.include_router(materials.router, prefix="/materials", tags=["Materials"])
 api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
 api_v1_router.include_router(stock.router, prefix="/stock", tags=["Stock"])
+api_v1_router.include_router(warehouses.router, prefix="/warehouses", tags=["Warehouses"])
+api_v1_router.include_router(
+    purchase_receipts.router, prefix="/purchase-receipts", tags=["Purchase receipts"],
+)
+api_v1_router.include_router(
+    purchase_orders.router, prefix="/purchase-orders", tags=["Purchase orders"],
+)
 api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
 api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],

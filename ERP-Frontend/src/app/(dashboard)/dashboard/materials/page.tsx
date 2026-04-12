@@ -9,6 +9,7 @@ import {
   Package,
   Settings2,
   Sparkles,
+  Warehouse,
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { MATERIAL_VIEW } from '@/features/authorization/permissionRegistry';
@@ -137,6 +138,28 @@ export default function MaterialsHubPage() {
                 className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-900 hover:text-sky-950"
               >
                 Tanımlara git
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="rounded-2xl border-slate-200/90 p-6 transition hover:border-violet-200 hover:shadow-md sm:col-span-2">
+          <div className="flex items-start gap-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-900">
+              <Warehouse className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-semibold text-slate-900">Depo yönetimi</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                Depo listesi, çoklu depo ayarı ve varsayılan merkez depo. Üstteki &quot;Malzeme yönetimi&quot; şeridinden
+                de açılır. Oluşturma/düzenleme için ayrıca depo yönetim yetkisi gerekir.
+              </p>
+              <Link
+                href="/dashboard/materials/depolar"
+                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-violet-900 hover:text-violet-950"
+              >
+                Depo ekranına git
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>

@@ -1,9 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_bom_service, require_permission
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.core.permissions import BOM_CREATE, BOM_PRODUCE, BOM_UPDATE, BOM_VIEW
 from app.models.user import User
@@ -19,10 +17,9 @@ router = APIRouter()
 async def list_boms(
     skip: int = 0,
     limit: int = 200,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     _user: User = Depends(require_permission(BOM_VIEW)),
 ) -> APIResponse:
-    service = BomService(session)
     rows = await service.list_all(skip=skip, limit=limit)
     out = []
     for h in rows:
@@ -33,10 +30,9 @@ async def list_boms(
 @router.get("/by-material/{material_id}", response_model=APIResponse)
 async def list_boms_by_material(
     material_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     _user: User = Depends(require_permission(BOM_VIEW)),
 ) -> APIResponse:
-    service = BomService(session)
     rows = await service.list_by_material(material_id)
     out = []
     for h in rows:
@@ -47,10 +43,9 @@ async def list_boms_by_material(
 @router.get("/{bom_id}", response_model=APIResponse)
 async def get_bom(
     bom_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     _user: User = Depends(require_permission(BOM_VIEW)),
 ) -> APIResponse:
-    service = BomService(session)
     header = await service.get(bom_id)
     if not header:
         raise ERPException(status_code=404, detail="BOM bulunamadı.")
@@ -61,10 +56,9 @@ async def get_bom(
 @router.post("", response_model=APIResponse)
 async def create_bom(
     body: BomHeaderCreate,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_CREATE)),
 ) -> APIResponse:
-    service = BomService(session)
     try:
         header = await service.create(body, user_id=current_user.id)
     except DuplicateRecordError:
@@ -80,10 +74,9 @@ async def create_bom(
 async def patch_bom(
     bom_id: uuid.UUID,
     body: BomHeaderPatch,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_UPDATE)),
 ) -> APIResponse:
-    service = BomService(session)
     header = await service.patch(bom_id, body, user_id=current_user.id)
     if not header:
         raise ERPException(status_code=404, detail="BOM bulunamadı.")
@@ -97,10 +90,9 @@ async def patch_bom(
 @router.post("/{bom_id}/activate", response_model=APIResponse)
 async def activate_bom(
     bom_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_UPDATE)),
 ) -> APIResponse:
-    service = BomService(session)
     header = await service.activate(bom_id, user_id=current_user.id)
     if not header:
         raise ERPException(status_code=404, detail="BOM bulunamadı.")
@@ -114,10 +106,9 @@ async def activate_bom(
 @router.post("/{bom_id}/deactivate", response_model=APIResponse)
 async def deactivate_bom(
     bom_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_UPDATE)),
 ) -> APIResponse:
-    service = BomService(session)
     header = await service.deactivate(bom_id, user_id=current_user.id)
     if not header:
         raise ERPException(status_code=404, detail="BOM bulunamadı.")
@@ -131,10 +122,9 @@ async def deactivate_bom(
 @router.get("/{bom_id}/tree", response_model=APIResponse)
 async def bom_tree(
     bom_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     _user: User = Depends(require_permission(BOM_VIEW)),
 ) -> APIResponse:
-    service = BomService(session)
     tree = await service.build_tree(bom_id)
     if not tree:
         raise ERPException(status_code=404, detail="BOM bulunamadı.")
@@ -145,10 +135,9 @@ async def bom_tree(
 async def bom_produce(
     bom_id: uuid.UUID,
     body: BomProduceRequest,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_PRODUCE)),
 ) -> APIResponse:
-    service = BomService(session)
     movements = await service.produce(bom_id, body.quantity, user_id=current_user.id)
     return APIResponse(
         message="Üretim hareketleri oluşturuldu.",
@@ -162,11 +151,10 @@ async def bom_produce(
 async def bom_explode_bundle(
     bom_id: uuid.UUID,
     body: BomProduceRequest,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: BomService = Depends(get_bom_service),
     current_user: User = Depends(require_permission(BOM_PRODUCE)),
 ) -> APIResponse:
     """Dinamik paket satışında bileşenleri stoktan düşer (paketin kendi stoğu tutulmaz)."""
-    service = BomService(session)
     movements = await service.explode_bundle_for_sale(bom_id, body.quantity, user_id=current_user.id)
     return APIResponse(
         message="Dinamik paket bileşenleri stoktan düşüldü.",

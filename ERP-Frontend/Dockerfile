@@ -1,4 +1,7 @@
-FROM node:24-alpine AS base
+# syntax=docker/dockerfile:1.7
+# Güncel taban: `docker compose build --pull` (BuildKit: DOCKER_BUILDKIT=1)
+# Node 22 LTS — Next.js 16 için minimum Node 20.9+ ile uyumlu
+FROM node:22-alpine AS base
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -8,7 +11,8 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci
 
 # ── Build ───────────────────────────────────────────
 FROM base AS builder

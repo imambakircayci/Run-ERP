@@ -8,8 +8,9 @@ import Card from '@/components/ui/Card';
 import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
-import { getBalance, resetBalance } from '@/features/stock/services/stockApi';
-import type { MaterialResponse, StockBalanceResponse } from '@/types';
+import { getBalance, getTenantStockSettings, resetBalance } from '@/features/stock/services/stockApi';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import type { MaterialResponse, StockBalanceResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
@@ -22,6 +23,9 @@ export default function StokSifirlamaPage() {
   const canPost = hasAllPermissions([STOCK_POST]);
 
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [multiWh, setMultiWh] = useState(false);
+  const [warehouseId, setWarehouseId] = useState('');
   const [loadingRefs, setLoadingRefs] = useState(true);
 
   const [materialId, setMaterialId] = useState('');
@@ -39,31 +43,55 @@ export default function StokSifirlamaPage() {
       try {
         const m = await listMaterials();
         setMaterials(m);
+        try {
+          const [settings, whs] = await Promise.all([getTenantStockSettings(), listWarehouses(true)]);
+          setMultiWh(settings.stock_multi_warehouse_enabled);
+          setWarehouses(whs);
+          const def = whs.find((w) => w.is_default);
+          setWarehouseId((prev) =>
+            prev && whs.some((w) => w.id === prev) ? prev : def?.id ?? whs[0]?.id ?? '',
+          );
+        } catch {
+          setMultiWh(false);
+          setWarehouses([]);
+        }
       } finally {
         setLoadingRefs(false);
       }
     })();
   }, [canView]);
 
-  const loadBalance = useCallback(async (id: string) => {
-    if (!id) { setBalance(null); return; }
-    setBalanceLoading(true);
-    try {
-      const b = await getBalance(id);
-      setBalance(b);
-    } catch {
-      setBalance(null);
-    } finally {
-      setBalanceLoading(false);
-    }
-  }, []);
+  const loadBalance = useCallback(
+    async (id: string) => {
+      if (!id) {
+        setBalance(null);
+        return;
+      }
+      setBalanceLoading(true);
+      try {
+        const b = await getBalance(
+          id,
+          multiWh && warehouseId ? { warehouse_id: warehouseId } : undefined,
+        );
+        setBalance(b);
+      } catch {
+        setBalance(null);
+      } finally {
+        setBalanceLoading(false);
+      }
+    },
+    [multiWh, warehouseId],
+  );
 
   function handleMaterialChange(id: string) {
     setMaterialId(id);
     setSuccess('');
     setFormError('');
-    void loadBalance(id);
   }
+
+  useEffect(() => {
+    if (materialId) void loadBalance(materialId);
+  }, [warehouseId, materialId, loadBalance]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -77,7 +105,11 @@ export default function StokSifirlamaPage() {
     }
     setSubmitting(true);
     try {
-      await resetBalance(materialId, note.trim() || null);
+      await resetBalance(
+        materialId,
+        note.trim() || null,
+        multiWh && warehouseId ? warehouseId : null,
+      );
       setSuccess('Stok sıfırlandı.');
       setNote('');
       void loadBalance(materialId);
@@ -147,6 +179,50 @@ export default function StokSifirlamaPage() {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-violet-200/80 bg-violet-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-sm font-semibold text-slate-800">Depo (warehouse_id)</label>
+              <Link
+                href="/dashboard/materials/depolar"
+                className="text-xs font-semibold text-violet-800 underline-offset-2 hover:underline"
+              >
+                Depo ayarları
+              </Link>
+            </div>
+            <p className="text-xs text-text-muted">
+              {multiWh
+                ? 'Çoklu depo açık: sıfırlama hangi depodaki bakiyeye uygulanacaksa seçin.'
+                : 'Tek depo modu: merkez depo otomatik; seçim salt okunur.'}
+            </p>
+            {loadingRefs ? (
+              <p className="text-xs text-text-muted">Depolar yükleniyor…</p>
+            ) : warehouses.length === 0 ? (
+              <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
+            ) : multiWh ? (
+              <select
+                className={selectClass}
+                value={warehouseId}
+                onChange={(e) => setWarehouseId(e.target.value)}
+                disabled={loadingRefs}
+              >
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}
+                    {w.is_default ? ' (merkez)' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select className={selectClass} value={warehouseId} disabled>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name} (merkez)
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {/* Mevcut bakiye kartı */}

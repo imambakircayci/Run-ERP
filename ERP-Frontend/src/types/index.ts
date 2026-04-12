@@ -476,6 +476,8 @@ export interface PermissionRouteItem {
   quick_action_description?: string | null;
   /** Alt menü üst satırının `href` değeri (örn. `/dashboard/bom`) */
   parent_href?: string | null;
+  /** En az biri yeterli (örn. malzeme veya stok görüntüleme) */
+  required_any?: string[] | null;
 }
 
 export interface AuthorizationCatalogResponse {
@@ -696,6 +698,16 @@ export interface UnitOfMeasureResponse {
   updated_at: string;
 }
 
+/** GET /api/v1/materials/:id — hareket istatistikleri (salt okunur) */
+export interface MaterialMovementAnalytics {
+  last_purchase_quantity: string | null;
+  average_purchase_quantity: string | null;
+  purchase_receipt_movement_count: number;
+  last_sales_quantity: string | null;
+  average_sales_quantity: string | null;
+  sales_delivery_movement_count: number;
+}
+
 export interface MaterialResponse {
   id: string;
   material_number: string;
@@ -711,6 +723,10 @@ export interface MaterialResponse {
   stock_unit_of_measure_id: string | null;
   purchase_price: string;
   sales_price: string;
+  /** Mal kabul sonrası hesaplanan özetler */
+  last_purchase_unit_price?: string | null;
+  last_purchase_at?: string | null;
+  average_purchase_unit_price?: string | null;
   currency: string;
   vat_rate: string;
   purchase_vat_rate: string | null;
@@ -737,6 +753,7 @@ export interface MaterialResponse {
   updated_at: string;
   created_by: string | null;
   updated_by: string | null;
+  movement_analytics?: MaterialMovementAnalytics | null;
 }
 
 /** PATCH /api/v1/materials/:id — alanların çoğu opsiyonel */
@@ -936,6 +953,7 @@ export interface MovementTypeInfo {
 export interface StockBalanceResponse {
   id: string;
   material_id: string;
+  warehouse_id: string;
   on_hand_quantity: string;
   reserved_quantity: string;
   available_quantity: string;
@@ -949,6 +967,7 @@ export interface StockMovementCreatePayload {
   material_id: string;
   quantity: string;
   unit_of_measure_id: string;
+  warehouse_id?: string | null;
   reference_type?: string | null;
   reference_id?: string | null;
   bom_header_id?: string | null;
@@ -959,6 +978,7 @@ export interface StockMovementCreatePayload {
 export interface StockMovementResponse {
   id: string;
   material_id: string;
+  warehouse_id: string;
   movement_type: string;
   movement_type_label_tr?: string | null;
   quantity: string;
@@ -972,6 +992,23 @@ export interface StockMovementResponse {
   created_at: string;
   created_by: string | null;
   created_by_display?: string | null;
+}
+
+export interface TenantStockSettingsResponse {
+  stock_multi_warehouse_enabled: boolean;
+}
+
+export interface WarehouseResponse {
+  id: string;
+  code: string;
+  name: string;
+  is_active: boolean;
+  is_default: boolean;
+  branch_id: string | null;
+  address: string | null;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
 }
 
 // Malzeme – tedarikçi

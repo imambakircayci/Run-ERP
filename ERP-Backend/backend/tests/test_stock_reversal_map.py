@@ -18,3 +18,7 @@ def test_102_expects_101() -> None:
 
 def test_302_expects_301() -> None:
     assert stock_service_module._REVERSAL_EXPECTS_ORIGINAL["302"] == "301"
+
+
+def test_304_expects_303() -> None:
+    assert stock_service_module._REVERSAL_EXPECTS_ORIGINAL["304"] == "303"

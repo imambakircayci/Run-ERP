@@ -21,6 +21,12 @@ class StockMovement(TenantBase):
         nullable=False,
         index=True,
     )
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     movement_type: Mapped[str] = mapped_column(String(3), nullable=False, index=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     unit_of_measure_id: Mapped[uuid.UUID] = mapped_column(

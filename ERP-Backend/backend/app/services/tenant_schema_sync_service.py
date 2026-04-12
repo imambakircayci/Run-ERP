@@ -43,6 +43,12 @@ class TenantSchemaSyncService:
         )
         await connection.execute(
             text(
+                "ALTER TABLE public.tenants "
+                "ADD COLUMN IF NOT EXISTS stock_multi_warehouse_enabled BOOLEAN NOT NULL DEFAULT false"
+            ),
+        )
+        await connection.execute(
+            text(
                 "ALTER TABLE public.registration_requests "
                 "ADD COLUMN IF NOT EXISTS selected_package_name VARCHAR(200)"
             ),
@@ -216,6 +222,7 @@ class TenantSchemaSyncService:
                 lambda sync_conn: TenantBase.metadata.create_all(sync_conn, checkfirst=True),
             )
             await ensure_system_units_of_measure(connection, schema_name)
+            await TenantSchemaSyncService._migrate_tenant_warehouse_stock(connection, schema_name)
             await connection.execute(text("SET search_path TO public"))
 
             # Multi-tenant kullanıcı tablosunda permission alanını eski şemalara da ekle.
@@ -308,6 +315,40 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            # Mal kabul sonrası hesaplanan değerleme özetleri
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS last_purchase_unit_price NUMERIC(18,4)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS last_purchase_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS average_purchase_unit_price NUMERIC(18,4)"
+                ),
+            )
+
+            # Mal kabul satırı vergi oranları (MAP hâlâ net birim fiyat üzerinden)
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".purchase_receipt_lines '
+                    "ADD COLUMN IF NOT EXISTS vat_rate_percent NUMERIC(5,2) NOT NULL DEFAULT 0"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".purchase_receipt_lines '
+                    "ADD COLUMN IF NOT EXISTS additional_tax_rate_percent NUMERIC(5,2) NOT NULL DEFAULT 0"
+                ),
+            )
+
             # Tevkifat kodu ayarları seed
             await _seed_withholding_codes(connection, schema_name)
 
@@ -319,6 +360,98 @@ class TenantSchemaSyncService:
                     f'WHERE NOT EXISTS (SELECT 1 FROM "{schema_name}".branches LIMIT 1)',
                 ),
             )
+
+    @staticmethod
+    async def _migrate_tenant_warehouse_stock(connection: AsyncConnection, schema_name: str) -> None:
+        """Depo tablosu, stok bakiye/hareket warehouse_id ve mal kabul warehouse_id migrasyonu."""
+        sn = schema_name
+        if not SCHEMA_NAME_PATTERN.match(sn):
+            return
+        await connection.execute(
+            text(
+                f'INSERT INTO "{sn}".warehouses (id, code, name, is_active, is_default, branch_id, address, sort_order) '
+                f"SELECT gen_random_uuid(), 'MAIN', 'Merkez depo', true, true, NULL, NULL, 0 "
+                f'WHERE NOT EXISTS (SELECT 1 FROM "{sn}".warehouses LIMIT 1)',
+            ),
+        )
+        await connection.execute(text(f'ALTER TABLE "{sn}".stock_balances ADD COLUMN IF NOT EXISTS warehouse_id UUID'))
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".stock_balances AS b SET warehouse_id = w.id '
+                f'FROM (SELECT id FROM "{sn}".warehouses WHERE is_default = true '
+                f'ORDER BY sort_order, code LIMIT 1) AS w '
+                f"WHERE b.warehouse_id IS NULL",
+            ),
+        )
+        r1 = await connection.execute(text(f'SELECT COUNT(*) FROM "{sn}".stock_balances WHERE warehouse_id IS NULL'))
+        if (r1.scalar_one() or 0) == 0:
+            await connection.execute(
+                text(f'ALTER TABLE "{sn}".stock_balances ALTER COLUMN warehouse_id SET NOT NULL'),
+            )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".stock_balances DROP CONSTRAINT IF EXISTS uq_stock_balance_material'),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".stock_balances ADD CONSTRAINT fk_stock_balances_warehouse_id '
+                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE RESTRICT; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        # UNIQUE + isim: PG bazen duplicate_object yerine "relation ... already exists" verir; IF NOT EXISTS güvenli.
+        # Not: DO bloğunda sunucu tarafı parametre ($1) kullanılamaz; sn SCHEMA_NAME_PATTERN ile doğrulanmıştır.
+        await connection.execute(
+            text(
+                f"DO $body$\n"
+                f"BEGIN\n"
+                f"  IF NOT EXISTS (\n"
+                f"    SELECT 1 FROM pg_indexes\n"
+                f"    WHERE schemaname = '{sn}'\n"
+                f"      AND tablename = 'stock_balances'\n"
+                f"      AND indexname = 'uq_stock_balance_material_warehouse'\n"
+                f"  ) THEN\n"
+                f'    ALTER TABLE "{sn}".stock_balances ADD CONSTRAINT uq_stock_balance_material_warehouse '
+                f"UNIQUE (material_id, warehouse_id);\n"
+                f"  END IF;\n"
+                f"END $body$;"
+            ),
+        )
+
+        await connection.execute(text(f'ALTER TABLE "{sn}".stock_movements ADD COLUMN IF NOT EXISTS warehouse_id UUID'))
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".stock_movements AS m SET warehouse_id = w.id '
+                f'FROM (SELECT id FROM "{sn}".warehouses WHERE is_default = true '
+                f'ORDER BY sort_order, code LIMIT 1) AS w '
+                f"WHERE m.warehouse_id IS NULL",
+            ),
+        )
+        r2 = await connection.execute(text(f'SELECT COUNT(*) FROM "{sn}".stock_movements WHERE warehouse_id IS NULL'))
+        if (r2.scalar_one() or 0) == 0:
+            await connection.execute(
+                text(f'ALTER TABLE "{sn}".stock_movements ALTER COLUMN warehouse_id SET NOT NULL'),
+            )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".stock_movements ADD CONSTRAINT fk_stock_movements_warehouse_id '
+                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE RESTRICT; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_receipt_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_receipt_headers ADD CONSTRAINT fk_purchase_receipt_headers_warehouse_id '
+                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
 
 
 async def _seed_withholding_codes(connection: AsyncConnection, schema_name: str) -> None:

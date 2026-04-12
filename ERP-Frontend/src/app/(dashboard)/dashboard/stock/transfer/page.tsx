@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
 import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
-import { getBalance, transferStock } from '@/features/stock/services/stockApi';
-import type { MaterialResponse, StockBalanceResponse } from '@/types';
+import { getBalance, getTenantStockSettings, transferStock } from '@/features/stock/services/stockApi';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import type { MaterialResponse, StockBalanceResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
@@ -62,6 +64,9 @@ export default function MalzemeTransferiPage() {
   const canPost = hasAllPermissions([STOCK_POST]);
 
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [multiWh, setMultiWh] = useState(false);
+  const [warehouseId, setWarehouseId] = useState('');
   const [loadingRefs, setLoadingRefs] = useState(true);
 
   const [sourceMaterialId, setSourceMaterialId] = useState('');
@@ -75,6 +80,7 @@ export default function MalzemeTransferiPage() {
   const [targetBalanceLoading, setTargetBalanceLoading] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [transferConfirmOpen, setTransferConfirmOpen] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -85,40 +91,69 @@ export default function MalzemeTransferiPage() {
       try {
         const m = await listMaterials();
         setMaterials(m);
+        try {
+          const [settings, whs] = await Promise.all([getTenantStockSettings(), listWarehouses(true)]);
+          setMultiWh(settings.stock_multi_warehouse_enabled);
+          const sortedWh = [...whs].sort((a, b) => {
+            if (a.is_default === b.is_default) return a.code.localeCompare(b.code, 'tr');
+            return a.is_default ? -1 : 1;
+          });
+          setWarehouses(sortedWh);
+          const def = sortedWh.find((w) => w.is_default);
+          setWarehouseId((prev) =>
+            prev && sortedWh.some((w) => w.id === prev) ? prev : def?.id ?? sortedWh[0]?.id ?? '',
+          );
+        } catch {
+          setMultiWh(false);
+          setWarehouses([]);
+        }
       } finally {
         setLoadingRefs(false);
       }
     })();
   }, [canView]);
 
-  const loadSourceBalance = useCallback(async (id: string) => {
-    if (!id) { setSourceBalance(null); return; }
-    setSourceBalanceLoading(true);
-    try {
-      const b = await getBalance(id);
-      setSourceBalance(b);
-      // Varsayılan miktar = kullanılabilir bakiye
-      setQuantity(String(Number(b.available_quantity)));
-    } catch {
-      setSourceBalance(null);
-      setQuantity('');
-    } finally {
-      setSourceBalanceLoading(false);
-    }
-  }, []);
+  const balParams = multiWh && warehouseId ? { warehouse_id: warehouseId } : undefined;
 
-  const loadTargetBalance = useCallback(async (id: string) => {
-    if (!id) { setTargetBalance(null); return; }
-    setTargetBalanceLoading(true);
-    try {
-      const b = await getBalance(id);
-      setTargetBalance(b);
-    } catch {
-      setTargetBalance(null);
-    } finally {
-      setTargetBalanceLoading(false);
-    }
-  }, []);
+  const loadSourceBalance = useCallback(
+    async (id: string) => {
+      if (!id) {
+        setSourceBalance(null);
+        return;
+      }
+      setSourceBalanceLoading(true);
+      try {
+        const b = await getBalance(id, balParams);
+        setSourceBalance(b);
+        setQuantity(String(Number(b.available_quantity)));
+      } catch {
+        setSourceBalance(null);
+        setQuantity('');
+      } finally {
+        setSourceBalanceLoading(false);
+      }
+    },
+    [balParams],
+  );
+
+  const loadTargetBalance = useCallback(
+    async (id: string) => {
+      if (!id) {
+        setTargetBalance(null);
+        return;
+      }
+      setTargetBalanceLoading(true);
+      try {
+        const b = await getBalance(id, balParams);
+        setTargetBalance(b);
+      } catch {
+        setTargetBalance(null);
+      } finally {
+        setTargetBalanceLoading(false);
+      }
+    },
+    [balParams],
+  );
 
   function handleSourceChange(id: string) {
     setSourceMaterialId(id);
@@ -134,7 +169,7 @@ export default function MalzemeTransferiPage() {
     void loadTargetBalance(id);
   }
 
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
     setSuccess('');
@@ -145,17 +180,25 @@ export default function MalzemeTransferiPage() {
     if (sourceMaterialId === targetMaterialId) { setFormError('Kaynak ve hedef malzeme aynı olamaz.'); return; }
     if (!quantity.trim() || Number(quantity) <= 0) { setFormError('Geçerli bir miktar girin.'); return; }
 
+    setTransferConfirmOpen(true);
+  }
+
+  async function runTransfer() {
+    setTransferConfirmOpen(false);
+    if (!canPost || !sourceMaterialId || !targetMaterialId || sourceMaterialId === targetMaterialId) return;
+    if (!quantity.trim() || Number(quantity) <= 0) return;
+
     setSubmitting(true);
     try {
       await transferStock({
         source_material_id: sourceMaterialId,
         target_material_id: targetMaterialId,
         quantity: quantity.trim(),
+        warehouse_id: multiWh && warehouseId ? warehouseId : null,
         note: note.trim() || null,
       });
       setSuccess('Transfer tamamlandı.');
       setNote('');
-      // Her iki bakiyeyi yenile
       void loadSourceBalance(sourceMaterialId);
       void loadTargetBalance(targetMaterialId);
     } catch (err) {
@@ -205,6 +248,55 @@ export default function MalzemeTransferiPage() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        <Card className="rounded-2xl border-violet-200/80 bg-violet-50/30 p-5">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-sm font-semibold text-slate-800">Depo (warehouse_id)</label>
+              <Link
+                href="/dashboard/materials/depolar"
+                className="text-xs font-semibold text-violet-800 underline-offset-2 hover:underline"
+              >
+                Depo ayarları
+              </Link>
+            </div>
+            <p className="text-xs text-text-muted">
+              {multiWh
+                ? 'Her iki malzeme için aynı depodaki bakiyeler kullanılır; API’ye warehouse_id gönderilir.'
+                : 'Tek depo modu: transfer merkez depoda; seçim salt okunur.'}
+            </p>
+            {loadingRefs ? (
+              <p className="text-xs text-text-muted">Depolar yükleniyor…</p>
+            ) : warehouses.length === 0 ? (
+              <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
+            ) : multiWh ? (
+              <select
+                className={selectClass}
+                value={warehouseId}
+                onChange={(e) => {
+                  setWarehouseId(e.target.value);
+                  if (sourceMaterialId) void loadSourceBalance(sourceMaterialId);
+                  if (targetMaterialId) void loadTargetBalance(targetMaterialId);
+                }}
+                disabled={loadingRefs}
+              >
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}
+                    {w.is_default ? ' (merkez)' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select className={selectClass} value={warehouseId} disabled>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name} (merkez)
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </Card>
         {/* Kaynak ve hedef malzeme — yan yana */}
         <div className="grid gap-4 lg:grid-cols-[1fr_auto_1fr]">
           {/* Kaynak */}
@@ -322,6 +414,16 @@ export default function MalzemeTransferiPage() {
           )}
         </Card>
       </form>
+
+      <ConfirmDialog
+        open={transferConfirmOpen}
+        title="Malzeme transferi onayı"
+        description="Kaynak malzemeden belirtilen miktar hedef malzemeye aktarılacak. Onaylıyor musunuz?"
+        confirmLabel="Transferi yap"
+        onClose={() => !submitting && setTransferConfirmOpen(false)}
+        onConfirm={() => void runTransfer()}
+        loading={submitting}
+      />
     </div>
   );
 }

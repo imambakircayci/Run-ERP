@@ -2,7 +2,9 @@
 # Arayüz ayrı projede: ../ERP-Frontend (erp-frontend stack, port 3000)
 #
 #   cd ERP-Backend
-#   docker compose pull          # taban imajlarını güncelle
+#   DOCKER_BUILDKIT=1 önerilir (pip önbellek mount; Docker Desktop genelde açık)
+#   docker compose pull                    # postgres/redis taban imajları
+#   docker compose build --pull            # Dockerfile FROM imajlarını yenile
 #   docker compose up -d --build
 #
 # Birim testleri (DB gerekmez):
@@ -17,6 +19,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: test
+      pull: true
     working_dir: /app
     volumes:
       - ./backend:/app
@@ -24,7 +27,9 @@ services:
 
   nginx:
     platform: linux/amd64
-    build: ./nginx
+    build:
+      context: ./nginx
+      pull: true
     ports:
       - "80:80"
     depends_on:
@@ -39,6 +44,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: production
+      pull: true
     init: true
     env_file:
       - .env
@@ -47,18 +53,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # İlk açılışta create_all + tenant şema senkronu 40s+ sürebilir; kısa start_period unhealthy üretir.
     healthcheck:
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
         ]
-      interval: 30s
+      interval: 15s
       timeout: 10s
-      retries: 3
-      start_period: 40s
+      retries: 5
+      start_period: 120s
     restart: unless-stopped
     networks:
       - erp_network

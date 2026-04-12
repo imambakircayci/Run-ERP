@@ -15,9 +15,9 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
-  getRequiredPermissionsForPath,
   getSectionNavBranches,
   getSidebarRoutes,
+  isPathAllowed,
   normalizePermissionKeys,
 } from '@/features/authorization/permissionRegistry';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
@@ -33,6 +33,9 @@ function navItemActive(pathname: string, href: string): boolean {
       pathname.startsWith('/dashboard/bom') ||
       pathname.startsWith('/dashboard/stock')
     );
+  }
+  if (href === '/dashboard/procurement') {
+    return pathname === href || pathname.startsWith(`${href}/`);
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -51,7 +54,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     loadCatalog,
     clearCatalog,
   } = useAuthorizationStore();
-  const { hasAllPermissions } = usePermissions();
+  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   /** BOM / Stok hub satırları için manuel aç-kapa (alt linkler pathname ile otomatik açılır). */
@@ -215,14 +218,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const allNavItems = [...visibleNavItems, ...staticNavItems];
 
   const firstAllowedRoute = allNavItems[0]?.href ?? null;
-  const requiredPermissions = useMemo(
-    () => getRequiredPermissionsForPath(pathname, catalog?.routes),
-    [pathname, catalog?.routes],
-  );
   const pathAllowed =
     pathname === '/dashboard/change-password' ||
-    requiredPermissions.length === 0 ||
-    hasAllPermissions(requiredPermissions);
+    isPathAllowed(pathname, catalog?.routes, hasAllPermissions, hasAnyPermission);
 
   useEffect(() => {
     if (!ready || !token || !user || passwordGate || !user.email_verified) return;
@@ -408,7 +406,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         <nav className="flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
           {allNavItems.map((item) => {
-            const branches = getSectionNavBranches(item.href, catalog?.routes, hasAllPermissions);
+            const branches = getSectionNavBranches(
+              item.href,
+              catalog?.routes,
+              hasAllPermissions,
+              hasAnyPermission,
+            );
             const itemActive = navItemActive(pathname, item.href);
             const childActive = branches.some(
               (b) =>

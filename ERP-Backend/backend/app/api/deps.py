@@ -32,7 +32,12 @@ from app.core.security import decode_token
 from app.db.session import get_db_session
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.services.bom_service import BomService
+from app.services.purchase_receipt_service import PurchaseReceiptService
+from app.services.stock_service import StockService
 from app.services.tenant_license_service import TenantLicenseService
+from app.services.tenant_stock_settings_service import TenantStockSettingsService
+from app.services.warehouse_service import WarehouseService
 
 _settings = get_settings()
 _bearer_scheme = HTTPBearer()
@@ -76,8 +81,49 @@ async def get_tenant_session(
 
     request.state.tenant_id = str(tenant.id)
     request.state.schema_name = tenant.schema_name
+    request.state.stock_multi_warehouse_enabled = bool(
+        getattr(tenant, "stock_multi_warehouse_enabled", False),
+    )
 
     yield session
+
+
+def get_tenant_uuid(request: Request) -> uuid.UUID:
+    return uuid.UUID(request.state.tenant_id)
+
+
+def get_stock_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> StockService:
+    return StockService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_bom_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> BomService:
+    return BomService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_purchase_receipt_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> PurchaseReceiptService:
+    return PurchaseReceiptService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_warehouse_service(
+    session: AsyncSession = Depends(get_tenant_session),
+) -> WarehouseService:
+    return WarehouseService(session)
+
+
+def get_tenant_stock_settings_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> TenantStockSettingsService:
+    return TenantStockSettingsService(session, tenant_id=get_tenant_uuid(request))
 
 
 async def get_current_user(
@@ -158,6 +204,28 @@ def require_permission(permission: str):
         if not has_permission(current_user, permission, set(entitlements)):
             raise ForbiddenError("Bu işlem için yetkiniz yok.")
         return current_user
+
+    return dependency
+
+
+def require_any_permission(*permissions: str):
+    """Verilen yetkilerden en az biri yeterli (lisans kapsamı + kullanıcı izinleri)."""
+
+    async def dependency(
+        request: Request,
+        session: AsyncSession = Depends(get_tenant_session),
+        current_user: User = Depends(get_current_user),
+    ) -> User:
+        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
+            tenant_id=uuid.UUID(request.state.tenant_id),
+            schema_name=request.state.schema_name,
+            user_id=current_user.id,
+        )
+        ent_set = set(entitlements)
+        for permission in permissions:
+            if has_permission(current_user, permission, ent_set):
+                return current_user
+        raise ForbiddenError("Bu işlem için yetkiniz yok.")
 
     return dependency
 

@@ -2,21 +2,60 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import (
+    get_stock_service,
+    get_tenant_stock_settings_service,
+    require_any_permission,
+    require_permission,
+)
 from app.core.exceptions import ERPException
-from app.core.permissions import STOCK_POST, STOCK_VIEW
+from app.core.permissions import MATERIAL_VIEW, STOCK_POST, STOCK_SETTINGS_MANAGE, STOCK_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
-from app.schemas.stock import StockMovementCreate, StockMovementResponse, StockResetRequest, StockTransferRequest
+from app.schemas.warehouse import TenantStockSettingsResponse, TenantStockSettingsUpdate
+from app.schemas.stock import (
+    StockMovementCreate,
+    StockResetRequest,
+    StockTransferRequest,
+    StockWarehouseTransferRequest,
+)
 from app.services.stock_service import StockService
+from app.services.tenant_stock_settings_service import TenantStockSettingsService
 
 router = APIRouter()
 
 
 def _user_display(u: User) -> str:
     return f"{u.full_name} ({u.email})"
+
+
+@router.get("/tenant-settings", response_model=APIResponse)
+async def get_tenant_stock_settings(
+    svc: TenantStockSettingsService = Depends(get_tenant_stock_settings_service),
+    _user: User = Depends(require_any_permission(MATERIAL_VIEW, STOCK_VIEW)),
+) -> APIResponse:
+    t = await svc.get_settings()
+    payload = TenantStockSettingsResponse(
+        stock_multi_warehouse_enabled=bool(getattr(t, "stock_multi_warehouse_enabled", False)),
+    )
+    return APIResponse(data=payload.model_dump(mode="json"))
+
+
+@router.patch("/tenant-settings", response_model=APIResponse)
+async def patch_tenant_stock_settings(
+    body: TenantStockSettingsUpdate,
+    svc: TenantStockSettingsService = Depends(get_tenant_stock_settings_service),
+    _user: User = Depends(require_permission(STOCK_SETTINGS_MANAGE)),
+) -> APIResponse:
+    t = await svc.update_multi_warehouse(body.stock_multi_warehouse_enabled)
+    payload = TenantStockSettingsResponse(
+        stock_multi_warehouse_enabled=bool(getattr(t, "stock_multi_warehouse_enabled", False)),
+    )
+    return APIResponse(
+        message="Stok ayarları güncellendi.",
+        data=payload.model_dump(mode="json"),
+    )
 
 
 @router.get("/movement-types", response_model=APIResponse)
@@ -32,22 +71,28 @@ async def list_movement_types(
 async def list_balances(
     skip: int = 0,
     limit: int = 500,
-    session: AsyncSession = Depends(get_tenant_session),
+    warehouse_id: uuid.UUID | None = Query(None),
+    material_id: uuid.UUID | None = Query(None),
+    service: StockService = Depends(get_stock_service),
     _user: User = Depends(require_permission(STOCK_VIEW)),
 ) -> APIResponse:
-    service = StockService(session)
-    rows = await service.list_balances(skip=skip, limit=limit)
+    rows = await service.list_balances(
+        skip=skip,
+        limit=limit,
+        warehouse_id=warehouse_id,
+        material_id=material_id,
+    )
     return APIResponse(data=[r.model_dump(mode="json") for r in rows])
 
 
 @router.get("/balances/{material_id}", response_model=APIResponse)
 async def get_balance(
     material_id: uuid.UUID,
-    session: AsyncSession = Depends(get_tenant_session),
+    warehouse_id: uuid.UUID | None = Query(None),
+    service: StockService = Depends(get_stock_service),
     _user: User = Depends(require_permission(STOCK_VIEW)),
 ) -> APIResponse:
-    service = StockService(session)
-    row = await service.get_balance(material_id)
+    row = await service.get_balance(material_id, warehouse_id=warehouse_id)
     if not row:
         raise ERPException(status_code=404, detail="Bu malzeme için stok bakiyesi yok.")
     return APIResponse(data=row.model_dump(mode="json"))
@@ -56,17 +101,18 @@ async def get_balance(
 @router.get("/movements", response_model=APIResponse)
 async def list_movements(
     material_id: uuid.UUID | None = None,
+    warehouse_id: uuid.UUID | None = None,
     movement_type: str | None = Query(None, min_length=3, max_length=3),
     skip: int = 0,
     limit: int = 200,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: StockService = Depends(get_stock_service),
     _user: User = Depends(require_permission(STOCK_VIEW)),
 ) -> APIResponse:
-    service = StockService(session)
     rows = await service.list_movements(
         material_id=material_id,
+        warehouse_id=warehouse_id,
         movement_type=movement_type,
         skip=skip,
         limit=limit,
@@ -79,10 +125,9 @@ async def list_movements(
 @router.post("/movements", response_model=APIResponse)
 async def post_movement(
     body: StockMovementCreate,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: StockService = Depends(get_stock_service),
     current_user: User = Depends(require_permission(STOCK_POST)),
 ) -> APIResponse:
-    service = StockService(session)
     row = await service.post_movement(body, user_id=current_user.id)
     return APIResponse(
         message="Stok hareketi kaydedildi.",
@@ -92,14 +137,42 @@ async def post_movement(
     )
 
 
+@router.post("/warehouse-transfer", response_model=APIResponse)
+async def warehouse_transfer(
+    body: StockWarehouseTransferRequest,
+    service: StockService = Depends(get_stock_service),
+    current_user: User = Depends(require_permission(STOCK_POST)),
+) -> APIResponse:
+    out301, out303 = await service.post_warehouse_transfer(
+        from_warehouse_id=body.from_warehouse_id,
+        to_warehouse_id=body.to_warehouse_id,
+        material_id=body.material_id,
+        quantity=body.quantity,
+        note=body.note,
+        user_id=current_user.id,
+    )
+    disp = _user_display(current_user)
+    return APIResponse(
+        message="Depolar arası transfer tamamlandı.",
+        data={
+            "out_movement": service.movement_to_response(out301, created_by_display=disp).model_dump(mode="json"),
+            "in_movement": service.movement_to_response(out303, created_by_display=disp).model_dump(mode="json"),
+        },
+    )
+
+
 @router.post("/reset-balance", response_model=APIResponse)
 async def reset_balance(
     body: StockResetRequest,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: StockService = Depends(get_stock_service),
     current_user: User = Depends(require_permission(STOCK_POST)),
 ) -> APIResponse:
-    service = StockService(session)
-    row = await service.reset_balance(body.material_id, body.note, user_id=current_user.id)
+    row = await service.reset_balance(
+        body.material_id,
+        body.note,
+        warehouse_id=body.warehouse_id,
+        user_id=current_user.id,
+    )
     if row is None:
         return APIResponse(message="Stok zaten sıfır, işlem yapılmadı.", data=None)
     return APIResponse(
@@ -113,15 +186,15 @@ async def reset_balance(
 @router.post("/transfer", response_model=APIResponse)
 async def transfer_stock(
     body: StockTransferRequest,
-    session: AsyncSession = Depends(get_tenant_session),
+    service: StockService = Depends(get_stock_service),
     current_user: User = Depends(require_permission(STOCK_POST)),
 ) -> APIResponse:
-    service = StockService(session)
     src_mov, tgt_mov = await service.transfer_stock(
         body.source_material_id,
         body.target_material_id,
         body.quantity,
         body.note,
+        warehouse_id=body.warehouse_id,
         user_id=current_user.id,
     )
     disp = _user_display(current_user)

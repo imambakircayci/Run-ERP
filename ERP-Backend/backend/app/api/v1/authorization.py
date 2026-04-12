@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session, verify_system_api_key
-from app.core.permissions import get_permission_catalog
+from app.core.permissions import PermissionRouteItem, get_permission_catalog
 from app.models.user import User
 from app.schemas.authorization import (
     AuthorizationCatalogResponse,
@@ -18,6 +18,17 @@ from app.services.tenant_license_service import TenantLicenseService
 router = APIRouter()
 
 
+def _route_visible_for_entitlements(
+    item: PermissionRouteItem,
+    entitled_permissions: set[str],
+) -> bool:
+    if getattr(item, "required_any", None):
+        return any(p in entitled_permissions for p in item.required_any)
+    if not item.required:
+        return True
+    return all(required in entitled_permissions for required in item.required)
+
+
 def _build_catalog_response(entitled_permissions: set[str] | None = None) -> AuthorizationCatalogResponse:
     catalog = get_permission_catalog()
     permission_items = catalog["permissions"]
@@ -25,8 +36,9 @@ def _build_catalog_response(entitled_permissions: set[str] | None = None) -> Aut
     if entitled_permissions is not None:
         permission_items = [item for item in permission_items if item.key in entitled_permissions]
         route_items = [
-            item for item in route_items
-            if not item.required or all(required in entitled_permissions for required in item.required)
+            item
+            for item in route_items
+            if _route_visible_for_entitlements(item, entitled_permissions)
         ]
 
     return AuthorizationCatalogResponse(
@@ -59,6 +71,7 @@ def _build_catalog_response(entitled_permissions: set[str] | None = None) -> Aut
                 quick_action_title=item.quick_action_title,
                 quick_action_description=item.quick_action_description,
                 parent_href=item.parent_href,
+                required_any=list(item.required_any) if item.required_any else None,
             )
             for item in route_items
         ],

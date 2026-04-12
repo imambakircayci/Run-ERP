@@ -16,6 +16,7 @@ class StockMovementRepository(BaseRepository[StockMovement]):
         self,
         *,
         material_id: uuid.UUID | None = None,
+        warehouse_id: uuid.UUID | None = None,
         movement_type: str | None = None,
         skip: int = 0,
         limit: int = 200,
@@ -25,6 +26,8 @@ class StockMovementRepository(BaseRepository[StockMovement]):
         stmt = select(StockMovement).order_by(StockMovement.movement_date.desc())
         if material_id is not None:
             stmt = stmt.where(StockMovement.material_id == material_id)
+        if warehouse_id is not None:
+            stmt = stmt.where(StockMovement.warehouse_id == warehouse_id)
         if movement_type is not None:
             stmt = stmt.where(StockMovement.movement_type == movement_type.strip())
         if date_from is not None:

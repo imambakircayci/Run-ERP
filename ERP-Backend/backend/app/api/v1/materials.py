@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_tenant_session, require_permission
@@ -8,7 +8,12 @@ from app.core.exceptions import DuplicateRecordError, ERPException
 from app.core.permissions import MATERIAL_CREATE, MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
-from app.schemas.material import MaterialCreate, MaterialPatch, MaterialResponse
+from app.schemas.material import (
+    MaterialCreate,
+    MaterialMovementAnalytics,
+    MaterialPatch,
+    MaterialResponse,
+)
 from app.services.material_service import MaterialService
 
 router = APIRouter()
@@ -16,11 +21,16 @@ router = APIRouter()
 
 @router.get("/next-number", response_model=APIResponse)
 async def get_next_material_number(
+    category: str | None = Query(
+        None,
+        description="Malzeme türü veya paket: raw_material, semi_finished, finished_good, trading_good, "
+        "service, static_package, dynamic_package. Boşsa finished_good (M-).",
+    ),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(require_permission(MATERIAL_VIEW)),
 ) -> APIResponse:
     service = MaterialService(session)
-    next_number = await service.next_suggested_material_number()
+    next_number = await service.next_suggested_material_number(category)
     return APIResponse(data={"next_number": next_number})
 
 
@@ -52,7 +62,12 @@ async def get_material(
     row = await service.get(material_id)
     if not row:
         raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
-    return APIResponse(data=MaterialResponse.model_validate(row).model_dump(mode="json"))
+    analytics_raw = await service.get_movement_quantity_analytics(material_id)
+    payload = MaterialResponse.model_validate(row).model_dump(mode="json")
+    payload["movement_analytics"] = MaterialMovementAnalytics.model_validate(analytics_raw).model_dump(
+        mode="json",
+    )
+    return APIResponse(data=payload)
 
 
 @router.post("", response_model=APIResponse)
