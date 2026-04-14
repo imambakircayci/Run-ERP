@@ -17,6 +17,7 @@ import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
+  getEffectiveRoutes,
   getSectionNavBranches,
   getSidebarRoutes,
   isPathAllowed,
@@ -30,6 +31,7 @@ import { cn } from '@/utils/cn';
 
 const SETTINGS_HUB_PATHS = [
   '/dashboard/settings',
+  '/dashboard/settings/satis-paket',
   '/dashboard/license',
   '/dashboard/security',
   '/dashboard/users',
@@ -72,6 +74,9 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
     );
   }
   if (hrefPath === '/dashboard/procurement') {
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
+  }
+  if (hrefPath === '/dashboard/sales') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
   if (hrefPath === '/dashboard/finance-management') {
@@ -122,10 +127,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   /** Ayarlar alt menüsü: ilk yüklemede kapalı; chevron veya satıra tıklanınca açılır. */
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [ready, setReady] = useState(false);
-  const navItems = useMemo(() => getSidebarRoutes(catalog?.routes), [catalog?.routes]);
+  const effectiveRoutes = useMemo(
+    () => getEffectiveRoutes(catalog?.routes, catalog?.screen_override_route_ids),
+    [catalog?.routes, catalog?.screen_override_route_ids],
+  );
   const visibleNavItems = useMemo(
-    () => navItems.filter((item) => hasAllPermissions(item.required)),
-    [navItems, hasAllPermissions],
+    () => getSidebarRoutes(effectiveRoutes).filter((item) => hasAllPermissions(item.required)),
+    [effectiveRoutes, hasAllPermissions],
   );
   const primaryNavItems = useMemo(
     () => visibleNavItems.filter((item) => item.href !== '/dashboard/settings' && item.href !== '/dashboard/license'),
@@ -142,9 +150,9 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const licenseBranches = useMemo(
     () =>
       licenseRouteEntry
-        ? getSectionNavBranches('/dashboard/license', catalog?.routes, hasAllPermissions, hasAnyPermission)
+        ? getSectionNavBranches('/dashboard/license', effectiveRoutes, hasAllPermissions, hasAnyPermission)
         : [],
-    [licenseRouteEntry, catalog?.routes, hasAllPermissions, hasAnyPermission],
+    [licenseRouteEntry, effectiveRoutes, hasAllPermissions, hasAnyPermission],
   );
   const licenseBranchesUsers = useMemo(
     () => licenseBranches.find((b) => b.route.href === '/dashboard/license/users') ?? null,
@@ -155,8 +163,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     [licenseBranches],
   );
   const usersRouteRaw = useMemo(
-    () => (catalog?.routes ?? []).find((r) => r.id === 'dashboard-users'),
-    [catalog?.routes],
+    () => effectiveRoutes.find((r) => r.id === 'dashboard-users'),
+    [effectiveRoutes],
   );
   const usersNavMapped = useMemo(() => {
     if (!usersRouteRaw) return null;
@@ -176,13 +184,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   /** Ayarlar grubu: en az Güvenlik linki her zaman; lisans/ayarlar yetkiye bağlı. */
   const showSettingsHub = true;
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
-
+  
   useEffect(() => {
     hydrate();
     const timer = window.setTimeout(() => setReady(true), 0);
     return () => window.clearTimeout(timer);
   }, [hydrate]);
-
+  
   useEffect(() => {
     if (!catalogLoading) return;
     const timeoutId = window.setTimeout(() => {
@@ -284,12 +292,18 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === 'runerp-permissions-updated') {
         void refreshCurrentUser();
+        if (!passwordGate) {
+          void loadCatalog(true).catch(() => undefined);
+        }
       }
     };
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshCurrentUser();
+        if (!passwordGate) {
+          void loadCatalog(true).catch(() => undefined);
+        }
       }
     }, 10000);
 
@@ -303,7 +317,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
       window.removeEventListener('storage', handleStorage);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [ready, token, user, refreshCurrentUser]);
+  }, [ready, token, user, refreshCurrentUser, passwordGate, loadCatalog]);
 
   useEffect(() => {
     if (!ready || !token || !user) return;
@@ -358,7 +372,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     primaryNavItems[0]?.href ?? settingsRouteEntry?.href ?? licenseRouteEntry?.href ?? '/dashboard/security';
   const pathAllowed =
     pathname === '/dashboard/change-password' ||
-    isPathAllowed(pathname, catalog?.routes, hasAllPermissions, hasAnyPermission);
+    isPathAllowed(pathname, effectiveRoutes, hasAllPermissions, hasAnyPermission);
 
   useEffect(() => {
     if (!ready || !token || !user || passwordGate || !user.email_verified) return;
@@ -624,7 +638,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           {primaryNavItems.map((item) => {
             const branches = getSectionNavBranches(
               item.href,
-              catalog?.routes,
+              effectiveRoutes,
               hasAllPermissions,
               hasAnyPermission,
             );

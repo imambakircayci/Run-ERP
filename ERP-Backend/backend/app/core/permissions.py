@@ -38,6 +38,15 @@ PROCUREMENT_REQUEST_VIEW = "dashboard.procurement.request.view"
 PROCUREMENT_INVOICE_VIEW = "dashboard.procurement.invoice.view"
 PROCUREMENT_REQUIREMENTS_VIEW = "dashboard.procurement.requirements.view"
 
+# Satış (sipariş, teslimat, fatura, paket görünüm ayarları)
+SALES_SUITE_VIEW = "dashboard.sales.suite.view"
+SALES_ORDER_VIEW = "dashboard.sales.order.view"
+SALES_QUOTE_VIEW = "dashboard.sales.quote.view"
+SALES_ORDER_WRITE = "dashboard.sales.order.write"
+SALES_DELIVERY_POST = "dashboard.sales.delivery.post"
+SALES_INVOICE_POST = "dashboard.sales.invoice.post"
+SALES_SETTINGS_MANAGE = "dashboard.sales.settings.manage"
+
 # Lisans paketleri: tenant `permission_package_items` satırlarına yukarıdaki PROCUREMENT_* anahtarları
 # (özellikle suite + talep/fatura/ihtiyaç + mevcut receipt/order) eklenmezse katalogda menü görünmez.
 
@@ -339,6 +348,69 @@ PERMISSION_CATALOG: tuple[PermissionCatalogItem, ...] = (
         kind="tab",
         assignable=True,
         requires=(PROCUREMENT_SUITE_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=SALES_SUITE_VIEW,
+        label="Satış süreçleri (menü)",
+        description="Satış hub ve sipariş/teslimat/fatura ekranları için üst menü.",
+        group="Satış",
+        kind="screen",
+        assignable=True,
+        requires=(MATERIAL_VIEW, STOCK_VIEW),
+    ),
+    PermissionCatalogItem(
+        key=SALES_QUOTE_VIEW,
+        label="Satış teklifi ekranı",
+        description="Satış teklifi oluşturma ve listeleme (API ile genişletilecek).",
+        group="Satış",
+        kind="tab",
+        assignable=True,
+        requires=(SALES_SUITE_VIEW, MATERIAL_VIEW),
+    ),
+    PermissionCatalogItem(
+        key=SALES_ORDER_VIEW,
+        label="Satış siparişlerini görüntüle",
+        description="Satış siparişi listesi ve detay.",
+        group="Satış",
+        kind="screen",
+        assignable=True,
+        requires=(SALES_SUITE_VIEW, MATERIAL_VIEW),
+    ),
+    PermissionCatalogItem(
+        key=SALES_ORDER_WRITE,
+        label="Satış siparişi oluştur / onayla / iptal",
+        description="Taslak sipariş, onay (rezerv) ve iptal.",
+        group="Satış",
+        kind="action",
+        assignable=True,
+        requires=(SALES_ORDER_VIEW,),
+    ),
+    PermissionCatalogItem(
+        key=SALES_DELIVERY_POST,
+        label="Satış teslimat (601)",
+        description="İrsaliye ile satış çıkışı ve rezerv tüketimi.",
+        group="Satış",
+        kind="action",
+        assignable=True,
+        requires=(SALES_ORDER_VIEW, STOCK_POST),
+    ),
+    PermissionCatalogItem(
+        key=SALES_INVOICE_POST,
+        label="Satış faturası (stok kuralları)",
+        description="İrsaliye yoksa 601 fatura ile; aksi halde faturalama kaydı.",
+        group="Satış",
+        kind="action",
+        assignable=True,
+        requires=(SALES_ORDER_VIEW, STOCK_POST),
+    ),
+    PermissionCatalogItem(
+        key=SALES_SETTINGS_MANAGE,
+        label="Satış paket görünüm ayarları",
+        description="Sipariş/çıktı/faturada paket bileşenlerinin görünürlüğü.",
+        group="Satış",
+        kind="action",
+        assignable=True,
+        requires=(MATERIAL_VIEW,),
     ),
     PermissionCatalogItem(
         key=ACCOUNTING_GL_VIEW,
@@ -905,6 +977,68 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         section_root="/dashboard/procurement",
     ),
     PermissionRouteItem(
+        id="dashboard-sales-suite-home",
+        href="/dashboard/sales",
+        label="Satış süreçleri",
+        kind="screen",
+        required=(SALES_SUITE_VIEW,),
+        icon="store",
+        order=56,
+        section_root="/dashboard/sales",
+        show_in_sidebar=True,
+        end=True,
+    ),
+    PermissionRouteItem(
+        id="dashboard-sales-quote",
+        href="/dashboard/sales/teklif",
+        label="Satış teklifi",
+        kind="tab",
+        required=(SALES_QUOTE_VIEW,),
+        icon="file-spreadsheet",
+        order=57,
+        section_root="/dashboard/sales",
+    ),
+    PermissionRouteItem(
+        id="dashboard-sales-orders",
+        href="/dashboard/sales/siparis",
+        label="Satış siparişi",
+        kind="tab",
+        required=(SALES_ORDER_VIEW,),
+        icon="package-plus",
+        order=58,
+        section_root="/dashboard/sales",
+    ),
+    PermissionRouteItem(
+        id="dashboard-sales-delivery",
+        href="/dashboard/sales/teslimat",
+        label="Satış teslimatı",
+        kind="tab",
+        required=(SALES_ORDER_VIEW,),
+        icon="truck",
+        order=59,
+        section_root="/dashboard/sales",
+    ),
+    PermissionRouteItem(
+        id="dashboard-sales-invoice",
+        href="/dashboard/sales/fatura",
+        label="Satış faturası",
+        kind="tab",
+        required=(SALES_ORDER_VIEW,),
+        icon="file-text",
+        order=60,
+        section_root="/dashboard/sales",
+    ),
+    PermissionRouteItem(
+        id="dashboard-settings-sales-packages",
+        href="/dashboard/settings/satis-paket",
+        label="Satış paket görünümü",
+        kind="tab",
+        required=(SALES_SETTINGS_MANAGE,),
+        icon="package",
+        order=12,
+        section_root="/dashboard/settings",
+    ),
+    PermissionRouteItem(
         id="dashboard-accounting-home",
         href="/dashboard/accounting",
         label="Muhasebe",
@@ -1212,6 +1346,10 @@ def get_permission_catalog() -> dict[str, list[PermissionCatalogItem | Permissio
     }
 
 
+def get_permission_route_ids() -> set[str]:
+    return {item.id for item in PERMISSION_ROUTES}
+
+
 def get_permission_definition(key: str) -> PermissionCatalogItem | None:
     return PERMISSION_DEFINITION_BY_KEY.get(key)
 
@@ -1249,5 +1387,9 @@ def normalize_permissions(values: Iterable[str] | None) -> list[str]:
     # Geriye dönük: CARI_FIS_LIST ayrı kalem olmadan önce cari + fiş görüntüleme fiş listesini ima ederdi.
     if CARI_FIS_LIST not in seen and CARI_VIEW in seen and VOUCHER_ENTRY_VIEW in seen:
         _append_permission_with_dependencies(CARI_FIS_LIST, result, seen)
+
+    # Satış siparişi yetkisi olan kullanıcıya teklif sekmesi de açılır (lisansa ayrı kalem eklenmemiş olsa bile).
+    if SALES_QUOTE_VIEW not in seen and SALES_ORDER_VIEW in seen:
+        _append_permission_with_dependencies(SALES_QUOTE_VIEW, result, seen)
 
     return result

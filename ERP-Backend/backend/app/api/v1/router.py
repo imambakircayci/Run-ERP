@@ -18,6 +18,10 @@ from app.api.v1 import (
     purchase_orders,
     purchase_receipts,
     registrations,
+    sales_deliveries,
+    sales_invoices,
+    sales_orders,
+    sales_settings,
     stock,
     tenants,
     warehouses,
@@ -60,6 +64,10 @@ api_v1_router.include_router(
 api_v1_router.include_router(
     purchase_orders.router, prefix="/purchase-orders", tags=["Purchase orders"],
 )
+api_v1_router.include_router(sales_settings.router, prefix="/sales/settings", tags=["Sales settings"])
+api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])
+api_v1_router.include_router(sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"])
+api_v1_router.include_router(sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"])
 api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
 api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],

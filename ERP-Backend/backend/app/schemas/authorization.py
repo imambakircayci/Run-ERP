@@ -35,3 +35,4 @@ class PermissionRouteResponseItem(BaseModel):
 class AuthorizationCatalogResponse(BaseModel):
     permissions: list[PermissionCatalogResponseItem] = Field(default_factory=list)
     routes: list[PermissionRouteResponseItem] = Field(default_factory=list)
+    screen_override_route_ids: list[str] = Field(default_factory=list)

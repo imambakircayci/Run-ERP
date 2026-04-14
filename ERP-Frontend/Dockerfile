@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.14
+# syntax=docker/dockerfile:1
 # Güncelleme: `docker compose build --pull frontend` (BuildKit: DOCKER_BUILDKIT=1)
 # Node 22 — Next.js 16 / React 19
 FROM node:22-alpine AS base

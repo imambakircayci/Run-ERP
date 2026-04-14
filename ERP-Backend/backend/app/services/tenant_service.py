@@ -155,6 +155,29 @@ class TenantService:
     async def get_tenant(self, tenant_id: uuid.UUID) -> Tenant | None:
         return await self._repo.get_by_id(tenant_id)
 
+    async def get_screen_override_route_ids(self, tenant_id: uuid.UUID) -> list[str] | None:
+        tenant = await self._repo.get_by_id(tenant_id)
+        if not tenant:
+            return None
+        return _dedupe_preserve_order(list(tenant.screen_override_route_ids or []))
+
+    async def update_screen_override_route_ids(
+        self,
+        tenant_id: uuid.UUID,
+        route_ids: list[str],
+    ) -> Tenant | None:
+        tenant = await self._repo.get_by_id(tenant_id)
+        if not tenant:
+            return None
+
+        normalized = _dedupe_preserve_order(route_ids)
+        await self._repo.update(
+            tenant,
+            {"screen_override_route_ids": normalized},
+        )
+        await self._session.refresh(tenant)
+        return tenant
+
     async def update_tenant(
         self,
         tenant_id: uuid.UUID,

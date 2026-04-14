@@ -6,6 +6,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   Building2,
+  ChevronDown,
+  ChevronRight,
   CreditCard,
   Landmark,
   Power,
@@ -18,16 +20,20 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
 import {
   getLicenseActivationRequests,
+  getSystemAuthorizationCatalog,
+  getTenantScreenOverrides,
   getTenants,
   getTenantUsersOverview,
   reviewLicenseActivationRequest,
   updateTenantStatus,
+  updateTenantScreenOverrides,
 } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import { describeLicenseActivationRequest } from '@/features/licenses/utils/licenseActivationRequestLabels';
 import type {
   CompanyLicenseActivationGroup,
   LicenseActivationRequestResponse,
+  PermissionRouteItem,
   TenantAdminListItem,
   TenantUsersOverviewResponse,
 } from '@/types';
@@ -35,7 +41,7 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 
 type CompanyFilter = 'active' | 'passive';
-type DetailTab = 'license' | 'users' | 'payments' | 'past_licenses';
+type DetailTab = 'license' | 'users' | 'payments' | 'past_licenses' | 'screens';
 type ReviewState = {
   request: LicenseActivationRequestResponse;
   status: 'approved' | 'rejected';
@@ -46,6 +52,11 @@ type ConfirmState = {
   confirmLabel: string;
   tone?: 'primary' | 'danger';
   onConfirm: () => Promise<void> | void;
+};
+
+type RouteTreeNode = {
+  route: PermissionRouteItem;
+  children: RouteTreeNode[];
 };
 
 function formatDateTime(value: string | null | undefined) {
@@ -87,6 +98,40 @@ function moduleGroupsForLicenseRequest(request: LicenseActivationRequestResponse
   return out;
 }
 
+function buildRouteTree(routes: PermissionRouteItem[]): RouteTreeNode[] {
+  const sorted = [...routes].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'));
+  const byParent = new Map<string, PermissionRouteItem[]>();
+  for (const route of sorted) {
+    if (!route.parent_href) continue;
+    const bucket = byParent.get(route.parent_href) ?? [];
+    bucket.push(route);
+    byParent.set(route.parent_href, bucket);
+  }
+
+  const rootRoutes = sorted.filter((route) => route.kind === 'screen');
+
+  function createNode(route: PermissionRouteItem): RouteTreeNode {
+    const directChildren = [
+      ...(byParent.get(route.href) ?? []),
+      ...sorted.filter(
+        (entry) =>
+          !entry.parent_href &&
+          entry.section_root === route.href &&
+          entry.href !== route.href &&
+          entry.kind === 'tab',
+      ),
+    ];
+    const uniqueChildren = [...new Map(directChildren.map((entry) => [entry.id, entry])).values()]
+      .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'));
+    return {
+      route,
+      children: uniqueChildren.map(createNode),
+    };
+  }
+
+  return rootRoutes.map(createNode);
+}
+
 export default function AdminCompaniesPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -108,6 +153,14 @@ export default function AdminCompaniesPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [usersOverviewByTenant, setUsersOverviewByTenant] = useState<Record<string, TenantUsersOverviewResponse | null>>({});
   const [usersLoadingId, setUsersLoadingId] = useState<string | null>(null);
+  const [screenRoutes, setScreenRoutes] = useState<PermissionRouteItem[]>([]);
+  const [screenOverridesByTenant, setScreenOverridesByTenant] = useState<Record<string, string[] | null>>({});
+  const [screenDefaultByTenant, setScreenDefaultByTenant] = useState<Record<string, string[]>>({});
+  const [screenUsesDefaultsByTenant, setScreenUsesDefaultsByTenant] = useState<Record<string, boolean>>({});
+  const [screenOverridesDirty, setScreenOverridesDirty] = useState<Record<string, boolean>>({});
+  const [screenExpandedByTenant, setScreenExpandedByTenant] = useState<Record<string, Record<string, boolean>>>({});
+  const [screenLoadingId, setScreenLoadingId] = useState<string | null>(null);
+  const [screenSavingId, setScreenSavingId] = useState<string | null>(null);
 
   const fetchData = useCallback(async (opts?: { background?: boolean }) => {
     if (!systemKey) return;
@@ -116,12 +169,18 @@ export default function AdminCompaniesPage() {
     else setLoading(true);
     setError('');
     try {
-      const [tenantRows, requestRows] = await Promise.all([
+      const [tenantRows, requestRows, systemCatalog] = await Promise.all([
         getTenants(systemKey),
         getLicenseActivationRequests(systemKey),
+        getSystemAuthorizationCatalog(systemKey),
       ]);
       setTenants(tenantRows);
       setGroups(requestRows);
+      setScreenRoutes(
+        (systemCatalog.routes ?? [])
+          .filter((route) => !route.match_prefix)
+          .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr')),
+      );
     } catch (err) {
       setError(getAxiosErrorMessage(err, 'Şirket lisans verileri yüklenemedi.'));
     } finally {
@@ -196,6 +255,41 @@ export default function AdminCompaniesPage() {
     };
   }, [detailTab, selectedTenantId, systemKey, usersOverviewByTenant]);
 
+  useEffect(() => {
+    if (!systemKey || !selectedTenantId || detailTab !== 'screens' || screenOverridesByTenant[selectedTenantId] !== undefined) {
+      return;
+    }
+    let cancelled = false;
+    setScreenLoadingId(selectedTenantId);
+    void getTenantScreenOverrides(systemKey, selectedTenantId)
+      .then((data) => {
+        if (!cancelled) {
+          const defaultIds = [...new Set(data.default_route_ids ?? [])];
+          const effectiveIds = [...new Set(data.effective_route_ids ?? data.screen_override_route_ids ?? [])];
+          setScreenOverridesByTenant((prev) => ({
+            ...prev,
+            [selectedTenantId]: effectiveIds,
+          }));
+          setScreenDefaultByTenant((prev) => ({ ...prev, [selectedTenantId]: defaultIds }));
+          setScreenUsesDefaultsByTenant((prev) => ({ ...prev, [selectedTenantId]: Boolean(data.uses_package_defaults) }));
+          setScreenOverridesDirty((prev) => ({ ...prev, [selectedTenantId]: false }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setScreenOverridesByTenant((prev) => ({ ...prev, [selectedTenantId]: null }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setScreenLoadingId(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailTab, selectedTenantId, screenOverridesByTenant, systemKey]);
+
   const syncDetailToUrl = useCallback(
     (tab: DetailTab, tenantId: string | null) => {
       const params = new URLSearchParams();
@@ -216,7 +310,7 @@ export default function AdminCompaniesPage() {
       }
       setSelectedTenantId(tenantId);
     }
-    if (tab === 'license' || tab === 'users' || tab === 'payments' || tab === 'past_licenses') {
+    if (tab === 'license' || tab === 'users' || tab === 'payments' || tab === 'past_licenses' || tab === 'screens') {
       setDetailTab(tab);
     }
   }, [searchParams, tenants]);
@@ -277,7 +371,156 @@ export default function AdminCompaniesPage() {
     }
   }
 
+  function collectNodeIds(node: RouteTreeNode): string[] {
+    return [node.route.id, ...node.children.flatMap((child) => collectNodeIds(child))];
+  }
+
+  function isRouteExpanded(routeId: string, depth: number): boolean {
+    if (!selectedTenantId) return depth === 0;
+    const routeState = screenExpandedByTenant[selectedTenantId] ?? {};
+    if (routeState[routeId] === undefined) {
+      return depth === 0;
+    }
+    return routeState[routeId];
+  }
+
+  function toggleRouteExpanded(routeId: string, depth: number) {
+    if (!selectedTenantId) return;
+    setScreenExpandedByTenant((prev) => {
+      const tenantState = { ...(prev[selectedTenantId] ?? {}) };
+      const current = tenantState[routeId];
+      tenantState[routeId] = current === undefined ? !(depth === 0) : !current;
+      return { ...prev, [selectedTenantId]: tenantState };
+    });
+  }
+
+  function toggleScreenOverride(node: RouteTreeNode) {
+    if (!selectedTenantId) return;
+    const current = screenOverridesByTenant[selectedTenantId];
+    if (!Array.isArray(current)) return;
+    const idsToToggle = collectNodeIds(node);
+    const currentSet = new Set(current);
+    const shouldSelect = !currentSet.has(node.route.id);
+    if (shouldSelect) {
+      for (const id of idsToToggle) currentSet.add(id);
+    } else {
+      for (const id of idsToToggle) currentSet.delete(id);
+    }
+    const next = [...currentSet];
+    setScreenOverridesByTenant((prev) => ({ ...prev, [selectedTenantId]: next }));
+    setScreenOverridesDirty((prev) => ({ ...prev, [selectedTenantId]: true }));
+  }
+
+  async function handleSaveScreenOverrides() {
+    if (!systemKey || !selectedTenantId) return;
+    const selectedRouteIds = screenOverridesByTenant[selectedTenantId];
+    if (!Array.isArray(selectedRouteIds)) return;
+
+    setScreenSavingId(selectedTenantId);
+    setError('');
+    try {
+      const response = await updateTenantScreenOverrides(systemKey, selectedTenantId, selectedRouteIds);
+      const configuredIds = [...new Set(response.screen_override_route_ids ?? [])];
+      const defaultIds = [...new Set(response.default_route_ids ?? [])];
+      const effectiveIds = [...new Set(response.effective_route_ids ?? configuredIds)];
+      setScreenOverridesByTenant((prev) => ({ ...prev, [selectedTenantId]: effectiveIds }));
+      setScreenDefaultByTenant((prev) => ({ ...prev, [selectedTenantId]: defaultIds }));
+      setScreenUsesDefaultsByTenant((prev) => ({ ...prev, [selectedTenantId]: Boolean(response.uses_package_defaults) }));
+      setScreenOverridesDirty((prev) => ({ ...prev, [selectedTenantId]: false }));
+      setTenants((prev) =>
+        prev.map((tenant) =>
+          tenant.id === selectedTenantId
+            ? { ...tenant, screen_override_route_ids: configuredIds }
+            : tenant,
+        ),
+      );
+      localStorage.setItem('runerp-permissions-updated', String(Date.now()));
+      await fetchData({ background: true });
+    } catch (err) {
+      setError(getAxiosErrorMessage(err, 'Ekran override ayarları güncellenemedi.'));
+    } finally {
+      setScreenSavingId(null);
+    }
+  }
+
+  async function handleResetScreenOverridesToPackage() {
+    if (!systemKey || !selectedTenantId) return;
+    setScreenSavingId(selectedTenantId);
+    setError('');
+    try {
+      const response = await updateTenantScreenOverrides(systemKey, selectedTenantId, []);
+      const defaultIds = [...new Set(response.default_route_ids ?? [])];
+      setScreenOverridesByTenant((prev) => ({ ...prev, [selectedTenantId]: defaultIds }));
+      setScreenDefaultByTenant((prev) => ({ ...prev, [selectedTenantId]: defaultIds }));
+      setScreenUsesDefaultsByTenant((prev) => ({ ...prev, [selectedTenantId]: true }));
+      setScreenOverridesDirty((prev) => ({ ...prev, [selectedTenantId]: false }));
+      setTenants((prev) =>
+        prev.map((tenant) =>
+          tenant.id === selectedTenantId
+            ? { ...tenant, screen_override_route_ids: [] }
+            : tenant,
+        ),
+      );
+      localStorage.setItem('runerp-permissions-updated', String(Date.now()));
+      await fetchData({ background: true });
+    } catch (err) {
+      setError(getAxiosErrorMessage(err, 'Paket varsayılanlarına dönülemedi.'));
+    } finally {
+      setScreenSavingId(null);
+    }
+  }
+
   const selectedUsersOverview = selectedTenantId ? usersOverviewByTenant[selectedTenantId] : null;
+  const selectedScreenOverrides = selectedTenantId ? screenOverridesByTenant[selectedTenantId] : null;
+  const selectedScreenDefaultRouteIds = selectedTenantId ? (screenDefaultByTenant[selectedTenantId] ?? []) : [];
+  const selectedScreenUsesPackageDefaults = selectedTenantId
+    ? Boolean(screenUsesDefaultsByTenant[selectedTenantId])
+    : true;
+  const selectedScreenOverridesDirty = selectedTenantId
+    ? Boolean(screenOverridesDirty[selectedTenantId])
+    : false;
+  const screenRouteTree = useMemo(() => buildRouteTree(screenRoutes), [screenRoutes]);
+
+  function renderRouteNode(node: RouteTreeNode, depth = 0) {
+    const expanded = isRouteExpanded(node.route.id, depth);
+    return (
+      <div key={node.route.id} className={depth === 0 ? 'rounded-2xl border border-slate-200 bg-white p-3' : 'rounded-xl border border-slate-100 p-2.5'}>
+        <div className="flex items-start gap-2">
+          {node.children.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => toggleRouteExpanded(node.route.id, depth)}
+              className="mt-0.5 rounded p-1 text-text-muted hover:bg-slate-100 hover:text-text-heading"
+              aria-label={expanded ? 'Alt başlıkları gizle' : 'Alt başlıkları göster'}
+            >
+              {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            </button>
+          ) : (
+            <span className="w-6" />
+          )}
+          <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-1 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
+            checked={Array.isArray(selectedScreenOverrides) && selectedScreenOverrides.includes(node.route.id)}
+            onChange={() => toggleScreenOverride(node)}
+          />
+          <div className="min-w-0">
+            <p className={depth === 0 ? 'text-sm font-semibold text-text-heading' : 'text-sm font-medium text-text-heading'}>
+              {node.route.label}
+            </p>
+            <p className="mt-0.5 text-xs text-text-muted">{node.route.href}</p>
+          </div>
+        </label>
+        </div>
+        {node.children.length > 0 && expanded && (
+          <div className="mt-3 space-y-2 border-l border-slate-200 pl-4">
+            {node.children.map((child) => renderRouteNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -517,6 +760,7 @@ export default function AdminCompaniesPage() {
                     { id: 'license' as const, label: 'Aktif lisans' },
                     { id: 'past_licenses' as const, label: 'Geçmiş lisanslar' },
                     { id: 'users' as const, label: 'Kullanıcılar' },
+                    { id: 'screens' as const, label: 'Ekran yönetimi' },
                     { id: 'payments' as const, label: 'Ödeme geçmişi' },
                   ].map((tab) => (
                     <button
@@ -703,6 +947,55 @@ export default function AdminCompaniesPage() {
                         <p className="text-sm text-text-muted">Kullanıcı listesi yüklenemedi.</p>
                       )}
                     </div>
+                  </Card>
+                )}
+
+                {detailTab === 'screens' && (
+                  <Card className="rounded-[1.6rem] space-y-4">
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <p className="text-lg font-semibold text-text-heading">Ekran yönetimi</p>
+                        <p className="mt-1 text-sm text-text-muted">
+                          Paketten gelen varsayılanlar başlangıç seçimi olarak gelir. İstersen alt başlıklarla birlikte manuel düzenleyip kaydedebilirsin.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => void handleResetScreenOverridesToPackage()}
+                          disabled={screenSavingId === selectedTenant.id || selectedScreenUsesPackageDefaults}
+                        >
+                          Pakete dön
+                        </Button>
+                        <Button
+                          type="button"
+                          onClick={() => void handleSaveScreenOverrides()}
+                          disabled={!selectedScreenOverridesDirty || !Array.isArray(selectedScreenOverrides)}
+                          loading={screenSavingId === selectedTenant.id}
+                        >
+                          Kaydet
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-text-muted">
+                      {selectedScreenUsesPackageDefaults
+                        ? `Şu an paket varsayılanları kullanılıyor (${selectedScreenDefaultRouteIds.length} rota).`
+                        : 'Manuel override aktif. Gerekirse "Pakete dön" ile varsayılanlara dönebilirsin.'}
+                    </div>
+
+                    {screenLoadingId === selectedTenant.id ? (
+                      <p className="text-sm text-text-muted">Ekran listesi yükleniyor...</p>
+                    ) : !Array.isArray(selectedScreenOverrides) ? (
+                      <p className="text-sm text-text-muted">Ekran ayarları yüklenemedi.</p>
+                    ) : screenRouteTree.length === 0 ? (
+                      <p className="text-sm text-text-muted">Sistem ekran kataloğu bulunamadı.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {screenRouteTree.map((branch) => renderRouteNode(branch))}
+                      </div>
+                    )}
                   </Card>
                 )}
 

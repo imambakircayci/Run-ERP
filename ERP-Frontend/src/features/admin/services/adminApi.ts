@@ -16,6 +16,7 @@ import type {
   TenantAdminListItem,
   TenantStatusUpdatePayload,
   TenantResponse,
+  TenantScreenOverrideResponse,
   TenantUsersOverviewResponse,
 } from '@/types';
 
@@ -91,6 +92,30 @@ export async function updateTenantStatus(
   const { data } = await api.patch<APIResponse<TenantResponse>>(
     `/api/v1/tenants/${tenantId}`,
     payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function getTenantScreenOverrides(
+  token: string,
+  tenantId: string,
+): Promise<TenantScreenOverrideResponse> {
+  const { data } = await api.get<APIResponse<TenantScreenOverrideResponse>>(
+    `/api/v1/admin/tenants/${tenantId}/screen-overrides`,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function updateTenantScreenOverrides(
+  token: string,
+  tenantId: string,
+  screenOverrideRouteIds: string[],
+): Promise<TenantScreenOverrideResponse> {
+  const { data } = await api.patch<APIResponse<TenantScreenOverrideResponse>>(
+    `/api/v1/admin/tenants/${tenantId}/screen-overrides`,
+    { screen_override_route_ids: screenOverrideRouteIds },
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data!;

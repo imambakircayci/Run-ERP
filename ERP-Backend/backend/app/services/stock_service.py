@@ -59,6 +59,10 @@ class StockService:
         self._default_wh_id = w.id
         return w.id
 
+    async def get_default_warehouse_id(self) -> uuid.UUID:
+        """Varsayılan depo kimliği (çoklu depo kapalıyken stok işlemleri için)."""
+        return await self._get_default_warehouse_id()
+
     async def _validate_warehouse(self, warehouse_id: uuid.UUID) -> None:
         wh = await self._wh_repo.get_by_id(warehouse_id)
         if not wh or not wh.is_active:
@@ -604,6 +608,86 @@ class StockService:
         src_mov = await self.post_movement(src_body, user_id=user_id)
         tgt_mov = await self.post_movement(tgt_body, user_id=user_id)
         return src_mov, tgt_mov
+
+    async def apply_reservation_delta(
+        self,
+        *,
+        material_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        delta: Decimal,
+    ) -> StockBalance:
+        """Rezerv miktarını değiştirir (delta>0 rezerv artar, delta<0 azalır). Stok hareketi oluşturmaz."""
+        mat = await self._mat_repo.get_by_id(material_id)
+        if not mat:
+            raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+        if getattr(mat, "bundle_type", None) == "DYNAMIC" and delta != 0:
+            raise ERPException(
+                status_code=400,
+                detail="Dinamik paket malzemesinde doğrudan rezervasyon tutulmaz.",
+            )
+
+        await self._validate_warehouse(warehouse_id)
+        await self._assert_material_allowed_in_warehouse(mat, warehouse_id)
+
+        balance = await self._get_or_create_balance(mat, warehouse_id)
+        if delta == 0:
+            return balance
+
+        new_reserved = balance.reserved_quantity + delta
+        if new_reserved < 0:
+            raise ERPException(status_code=409, detail="Rezerv azaltması mevcut rezervi aşamaz.")
+
+        if delta > 0:
+            available = balance.on_hand_quantity - balance.reserved_quantity
+            if delta > available and not mat.allow_negative_stock:
+                raise ERPException(
+                    status_code=409,
+                    detail="Yetersiz kullanılabilir stok (eldeki − rezerv).",
+                )
+
+        balance.reserved_quantity = new_reserved
+        await self._session.flush()
+        await self._session.refresh(balance)
+        return balance
+
+    async def post_sales_delivery_601(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        unit_of_measure_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        reference_type: str,
+        reference_id: uuid.UUID,
+        reservation_release_qty: Decimal,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """Satış teslimatı: 601 çıkışı ve eşzamanlı rezerv düşümü."""
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
+        if reservation_release_qty < 0 or reservation_release_qty > quantity:
+            raise ERPException(status_code=400, detail="Rezerv düşüm miktarı geçersiz.")
+
+        body = StockMovementCreate(
+            movement_type="601",
+            material_id=material_id,
+            quantity=quantity,
+            unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=warehouse_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=None,
+        )
+        mov = await self._post_movement_internal(body, user_id=user_id)
+        if reservation_release_qty > 0:
+            await self.apply_reservation_delta(
+                material_id=material_id,
+                warehouse_id=warehouse_id,
+                delta=-reservation_release_qty,
+            )
+        return mov
 
     async def _post_movement_raw(
         self,

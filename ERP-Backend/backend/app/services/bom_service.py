@@ -430,3 +430,53 @@ class BomService:
             )
 
         return await self._stock.apply_internal_movements(movements_spec, user_id=user_id)
+
+    async def compute_dynamic_bundle_leaf_needs(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+    ) -> tuple[uuid.UUID, dict[uuid.UUID, Decimal]]:
+        """Dinamik paket için BOM yaprak ihtiyaçlarını stok hareketi oluşturmadan hesaplar.
+
+        Returns:
+            (bom_header_id, {leaf_material_id: qty})
+        """
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
+
+        finished = await self._material_repo.get_by_id(material_id)
+        if not finished:
+            raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
+        if getattr(finished, "bundle_type", None) != "DYNAMIC":
+            raise ERPException(
+                status_code=400,
+                detail="Bu malzeme dinamik paket değil.",
+            )
+
+        header = await self._header_repo.get_active_for_material(material_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Etkin BOM bulunamadı.")
+        if header.status != "ACTIVE" or not header.is_active:
+            raise ERPException(status_code=400, detail="Yalnızca etkin (ACTIVE) BOM ile işlem yapılabilir.")
+
+        lines = await self._line_repo.list_by_bom(header.id)
+        if not lines:
+            raise ERPException(status_code=400, detail="BOM satırı yok.")
+
+        if header.base_quantity == 0:
+            raise ERPException(status_code=400, detail="BOM baz miktarı sıfır olamaz.")
+        factor = quantity / header.base_quantity
+
+        acc: dict[uuid.UUID, Decimal] = defaultdict(lambda: Decimal("0"))
+        for line in lines:
+            comp_need = factor * line.quantity * (Decimal("1") + line.scrap_rate / Decimal("100"))
+            sub = await self._explode_leaf_needs(
+                line.component_material_id,
+                comp_need,
+                frozenset({header.material_id}),
+            )
+            for k, v in sub.items():
+                acc[k] += v
+
+        return header.id, dict(acc)

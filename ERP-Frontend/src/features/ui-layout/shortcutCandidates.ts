@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   getSectionNavBranches,
   isRouteVisibleForUser,
-  mapRoute,
+  mapPermissionRoute,
   sortRoutes,
 } from '@/features/authorization/permissionRegistry';
 import type { PermissionRouteItem } from '@/types';
@@ -37,7 +37,7 @@ export function buildSectionShortcutCandidates(
   const out: SectionShortcutCandidate[] = [];
 
   if (home && isRouteVisibleForUser(home, hasAllPermissions, hasAnyPermission)) {
-    const m = mapRoute(home);
+    const m = mapPermissionRoute(home);
     out.push({
       id: m.id,
       href: m.href,
@@ -86,7 +86,7 @@ export function buildSettingsHubShortcutCandidates(
 
   const settings = snap.find((r) => r.id === 'dashboard-settings');
   if (settings && isRouteVisibleForUser(settings, hasAllPermissions, hasAnyPermission)) {
-    const m = mapRoute(settings);
+    const m = mapPermissionRoute(settings);
     out.push({
       id: m.id,
       href: m.href,
@@ -98,7 +98,7 @@ export function buildSettingsHubShortcutCandidates(
 
   const licenseHome = snap.find((r) => r.id === 'dashboard-license-home');
   if (licenseHome && isRouteVisibleForUser(licenseHome, hasAllPermissions, hasAnyPermission)) {
-    const m = mapRoute(licenseHome);
+    const m = mapPermissionRoute(licenseHome);
     out.push({
       id: m.id,
       href: m.href,
@@ -138,7 +138,7 @@ export function buildSettingsHubShortcutCandidates(
 
   const tenantUsers = snap.find((r) => r.id === 'dashboard-users');
   if (tenantUsers && isRouteVisibleForUser(tenantUsers, hasAllPermissions, hasAnyPermission)) {
-    const m = mapRoute(tenantUsers);
+    const m = mapPermissionRoute(tenantUsers);
     out.push({
       id: m.id,
       href: m.href,
@@ -151,7 +151,7 @@ export function buildSettingsHubShortcutCandidates(
 
   const security = snap.find((r) => r.id === 'dashboard-security');
   if (security && isRouteVisibleForUser(security, hasAllPermissions, hasAnyPermission)) {
-    const m = mapRoute(security);
+    const m = mapPermissionRoute(security);
     out.push({
       id: m.id,
       href: m.href,
@@ -184,7 +184,7 @@ export function buildDashboardHomeShortcutCandidates(
     (r) => r.show_in_quick_actions && isRouteVisibleForUser(r, hasAllPermissions, hasAnyPermission),
   );
   return snap.map((r) => {
-    const m = mapRoute(r);
+    const m = mapPermissionRoute(r);
     return {
       id: m.id,
       href: m.href,

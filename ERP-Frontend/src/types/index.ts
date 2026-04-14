@@ -237,6 +237,7 @@ export interface TenantResponse {
   license_start_at?: string | null;
   license_end_at?: string | null;
   is_active: boolean;
+  screen_override_route_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -504,6 +505,15 @@ export interface PermissionRouteItem {
 export interface AuthorizationCatalogResponse {
   permissions: PermissionCatalogItem[];
   routes: PermissionRouteItem[];
+  screen_override_route_ids: string[];
+}
+
+export interface TenantScreenOverrideResponse {
+  tenant_id: string;
+  screen_override_route_ids: string[];
+  default_route_ids: string[];
+  effective_route_ids: string[];
+  uses_package_defaults: boolean;
 }
 
 /** Partner (iş ortağı / cari) — tenant bazlı; API ``X-Tenant-ID`` ile izole. */

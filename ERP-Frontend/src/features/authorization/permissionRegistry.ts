@@ -21,11 +21,14 @@ import {
   Settings,
   Settings2,
   ShoppingCart,
+  Store,
   Table,
+  Truck,
   UserPlus,
   Users,
   Wallet,
   Warehouse,
+  FileText,
 } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import type {
@@ -68,6 +71,14 @@ export const PROCUREMENT_SUITE_VIEW = 'dashboard.procurement.suite.view';
 export const PROCUREMENT_REQUEST_VIEW = 'dashboard.procurement.request.view';
 export const PROCUREMENT_INVOICE_VIEW = 'dashboard.procurement.invoice.view';
 export const PROCUREMENT_REQUIREMENTS_VIEW = 'dashboard.procurement.requirements.view';
+
+export const SALES_SUITE_VIEW = 'dashboard.sales.suite.view';
+export const SALES_QUOTE_VIEW = 'dashboard.sales.quote.view';
+export const SALES_ORDER_VIEW = 'dashboard.sales.order.view';
+export const SALES_ORDER_WRITE = 'dashboard.sales.order.write';
+export const SALES_DELIVERY_POST = 'dashboard.sales.delivery.post';
+export const SALES_INVOICE_POST = 'dashboard.sales.invoice.post';
+export const SALES_SETTINGS_MANAGE = 'dashboard.sales.settings.manage';
 
 export const ACCOUNTING_GL_VIEW = 'dashboard.accounting.gl.view';
 export const ACCOUNTING_GL_MANAGE = 'dashboard.accounting.gl.manage';
@@ -128,6 +139,7 @@ const iconRegistry: Record<string, LucideIcon> = {
   'clipboard-list': ClipboardList,
   history: History,
   'shopping-cart': ShoppingCart,
+  store: Store,
   wallet: Wallet,
   banknote: Banknote,
   table: Table,
@@ -137,6 +149,8 @@ const iconRegistry: Record<string, LucideIcon> = {
   'file-spreadsheet': FileSpreadsheet,
   'arrow-left-right': ArrowLeftRight,
   'rotate-ccw': RotateCcw,
+  truck: Truck,
+  'file-text': FileText,
 };
 
 function getPermissionsSnapshot(permissions?: PermissionCatalogItem[]) {
@@ -198,6 +212,11 @@ export function normalizePermissionKeys(
     append(raw);
   }
 
+  // Backend `normalize_permissions` ile uyum: sipariş görüntüleme varsa teklif sekmesi de açılır.
+  if (!seen.has(SALES_QUOTE_VIEW) && seen.has(SALES_ORDER_VIEW)) {
+    append(SALES_QUOTE_VIEW);
+  }
+
   return result;
 }
 
@@ -247,6 +266,19 @@ export function getSidebarRoutes(routes?: PermissionRouteItem[]) {
   return sortRoutes(getRoutesSnapshot(routes))
     .filter((route) => route.show_in_sidebar)
     .map(mapRoute);
+}
+
+export function getEffectiveRoutes(
+  routes: PermissionRouteItem[] | undefined,
+  screenOverrideRouteIds?: string[] | null,
+): PermissionRouteItem[] {
+  const sourceRoutes = getRoutesSnapshot(routes);
+  const overrideIds = (screenOverrideRouteIds ?? []).map((item) => item.trim()).filter(Boolean);
+  if (overrideIds.length === 0) {
+    return sourceRoutes;
+  }
+  const allowed = new Set(overrideIds);
+  return sourceRoutes.filter((route) => allowed.has(route.id));
 }
 
 export function getQuickActionRoutes(routes?: PermissionRouteItem[]) {

@@ -16,6 +16,15 @@ interface AuthorizationState {
 
 let pendingLoad: Promise<void> | null = null;
 
+function sanitizeCatalog(catalog: AuthorizationCatalogResponse): AuthorizationCatalogResponse {
+  return {
+    ...catalog,
+    screen_override_route_ids: Array.isArray(catalog.screen_override_route_ids)
+      ? [...new Set(catalog.screen_override_route_ids)]
+      : [],
+  };
+}
+
 export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
   catalog: null,
   loading: false,
@@ -24,7 +33,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
 
   setCatalog: (catalog) => {
     set({
-      catalog,
+      catalog: sanitizeCatalog(catalog),
       loading: false,
       loaded: true,
       error: null,
@@ -77,7 +86,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
     pendingLoad = fetchCatalog()
       .then((catalog) => {
         set({
-          catalog,
+          catalog: sanitizeCatalog(catalog),
           loading: false,
           loaded: true,
           error: null,

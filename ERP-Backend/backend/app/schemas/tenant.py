@@ -27,6 +27,7 @@ class TenantResponse(BaseModel):
     license_start_at: datetime | None = None
     license_end_at: datetime | None = None
     is_active: bool
+    screen_override_route_ids: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -73,6 +74,18 @@ class TenantCurrentSummary(BaseModel):
     total_user_count: int = 0
     active_user_count: int = 0
     passive_user_count: int = 0
+
+
+class TenantScreenOverrideResponse(BaseModel):
+    tenant_id: uuid.UUID
+    screen_override_route_ids: list[str] = Field(default_factory=list)
+    default_route_ids: list[str] = Field(default_factory=list)
+    effective_route_ids: list[str] = Field(default_factory=list)
+    uses_package_defaults: bool = True
+
+
+class TenantScreenOverrideUpdate(BaseModel):
+    screen_override_route_ids: list[str] = Field(default_factory=list)
 
 
 class TenantStatusUpdate(BaseModel):

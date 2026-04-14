@@ -7,6 +7,9 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import verify_system_api_key
+from app.core.exceptions import ERPException
+from app.core.permissions import get_permission_catalog, get_permission_route_ids
+from app.core.ui_layout import route_visible_for_entitlements
 from app.core.security import create_access_token
 from app.db.session import get_db_session
 from app.schemas.common import APIResponse
@@ -19,7 +22,12 @@ from app.schemas.general_bank_code import (
 )
 from app.schemas.partner_code_setting import PartnerCodeSettingsUpdateRequest
 from app.schemas.permission_package import PermissionPackageCreate, PermissionPackageUpdate
-from app.schemas.tenant import TenantCreate, TenantResponse
+from app.schemas.tenant import (
+    TenantCreate,
+    TenantResponse,
+    TenantScreenOverrideResponse,
+    TenantScreenOverrideUpdate,
+)
 from app.services.general_bank_code_service import GeneralBankCodeService
 from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.permission_package_service import PermissionPackageService
@@ -32,6 +40,34 @@ router = APIRouter()
 
 class AdminLoginRequest(BaseModel):
     system_key: str
+
+
+async def _get_default_route_ids_for_tenant(
+    tenant_id: uuid.UUID,
+    session: AsyncSession,
+) -> list[str]:
+    tenant_service = TenantService(session)
+    tenant = await tenant_service.get_tenant(tenant_id)
+    if tenant is None:
+        raise ERPException(status_code=404, detail="Tenant bulunamadı.")
+
+    primary_user = await tenant_service.get_primary_user_summary(tenant)
+    if primary_user is None:
+        return []
+
+    entitled_permissions = await TenantLicenseService(session).get_entitled_permissions_for_user(
+        tenant_id=tenant.id,
+        schema_name=tenant.schema_name,
+        user_id=primary_user.id,
+    )
+    entitled_set = set(entitled_permissions)
+    route_items = get_permission_catalog()["routes"]
+    visible_route_ids = [
+        item.id
+        for item in route_items
+        if route_visible_for_entitlements(item, entitled_set)
+    ]
+    return visible_route_ids
 
 
 @router.post("/login", response_model=APIResponse)
@@ -68,6 +104,76 @@ async def admin_create_tenant(
     return APIResponse(
         message="Tenant başarıyla oluşturuldu.",
         data=TenantResponse.model_validate(tenant).model_dump(mode="json"),
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/screen-overrides",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def get_tenant_screen_overrides(
+    tenant_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    service = TenantService(session)
+    route_ids = await service.get_screen_override_route_ids(tenant_id)
+    if route_ids is None:
+        raise ERPException(status_code=404, detail="Tenant bulunamadı.")
+    default_route_ids = await _get_default_route_ids_for_tenant(tenant_id, session)
+    uses_package_defaults = len(route_ids) == 0
+    effective_route_ids = default_route_ids if uses_package_defaults else route_ids
+    return APIResponse(
+        data=TenantScreenOverrideResponse(
+            tenant_id=tenant_id,
+            screen_override_route_ids=route_ids,
+            default_route_ids=default_route_ids,
+            effective_route_ids=effective_route_ids,
+            uses_package_defaults=uses_package_defaults,
+        ).model_dump(mode="json"),
+    )
+
+
+@router.patch(
+    "/tenants/{tenant_id}/screen-overrides",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def patch_tenant_screen_overrides(
+    tenant_id: uuid.UUID,
+    body: TenantScreenOverrideUpdate,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    allowed_route_ids = get_permission_route_ids()
+    invalid_route_ids = [
+        route_id for route_id in body.screen_override_route_ids if route_id not in allowed_route_ids
+    ]
+    if invalid_route_ids:
+        raise ERPException(
+            status_code=400,
+            detail=f"Geçersiz route id: {', '.join(invalid_route_ids[:5])}",
+        )
+
+    service = TenantService(session)
+    tenant = await service.update_screen_override_route_ids(
+        tenant_id,
+        body.screen_override_route_ids,
+    )
+    if tenant is None:
+        raise ERPException(status_code=404, detail="Tenant bulunamadı.")
+    default_route_ids = await _get_default_route_ids_for_tenant(tenant.id, session)
+    configured_route_ids = list(tenant.screen_override_route_ids or [])
+    uses_package_defaults = len(configured_route_ids) == 0
+    effective_route_ids = default_route_ids if uses_package_defaults else configured_route_ids
+    return APIResponse(
+        message="Şirket ekran override ayarları güncellendi.",
+        data=TenantScreenOverrideResponse(
+            tenant_id=tenant.id,
+            screen_override_route_ids=configured_route_ids,
+            default_route_ids=default_route_ids,
+            effective_route_ids=effective_route_ids,
+            uses_package_defaults=uses_package_defaults,
+        ).model_dump(mode="json"),
     )
 
 

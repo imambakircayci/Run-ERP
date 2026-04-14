@@ -8,6 +8,7 @@
 #   docker compose up -d --build
 #
 # Backend + DB + Redis + Nginx + Frontend birlikte: `cd ..` (Run-ERP) → docker compose up -d --build
+# (Bu dosya tek başına çalışır; ek Docker ağı gerekmez.)
 #
 # Ortam: .env içinde NEXT_PUBLIC_API_URL veya aşağıdaki varsayılan
 
@@ -34,12 +35,3 @@ services:
       timeout: 5s
       retries: 5
       start_period: 90s
-    networks:
-      - default
-      # ERP-Backend nginx (port 80) bu ağda `frontend:3000` ile Next.js'e proxy eder
-      - erp_backend_net
-
-networks:
-  erp_backend_net:
-    external: true
-    name: erp-backend_erp_network

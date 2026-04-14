@@ -41,6 +41,16 @@ from app.models.partner_code_setting import PartnerCodeSetting
 from app.models.permission_package import PermissionPackage, PermissionPackageItem
 from app.models.registration import RegistrationRequest
 from app.models.registration_package_selection import RegistrationPackageSelection
+from app.models.sales import (
+    SalesDeliveryHeader,
+    SalesDeliveryLine,
+    SalesInvoiceHeader,
+    SalesInvoiceLine,
+    SalesOrderHeader,
+    SalesOrderLine,
+    SalesSettings,
+    SalesStockReservation,
+)
 from app.models.tenant import Tenant
 from app.models.tenant_license import TenantLicense
 from app.models.user import User
@@ -79,6 +89,14 @@ __all__ = [
     "PurchaseReceiptLine",
     "RegistrationRequest",
     "RegistrationPackageSelection",
+    "SalesDeliveryHeader",
+    "SalesDeliveryLine",
+    "SalesInvoiceHeader",
+    "SalesInvoiceLine",
+    "SalesOrderHeader",
+    "SalesOrderLine",
+    "SalesSettings",
+    "SalesStockReservation",
     "StockBalance",
     "StockMovement",
     "Warehouse",
