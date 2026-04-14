@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
-import Input from '@/components/ui/Input';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 import type { SalesOrderCreatePayload, SalesOrderLineInput } from '@/features/sales/services/salesApi';
@@ -15,9 +14,19 @@ import {
   lineVatAmount,
   applyLineDiscounts,
 } from '@/features/sales/utils/salesTotals';
+import {
+  reserveNextOrderNumber,
+  bumpDocumentSequenceFromExisting,
+} from '@/features/sales/utils/documentNumbering';
 
 const selectClass =
-  'block w-full h-11 px-3 rounded-xl border border-neutral-200/90 bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
+  'block w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-text-body focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
+const qField =
+  'w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-text-body outline-none transition-[border,box-shadow] focus:border-primary/50 focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)] disabled:opacity-60';
+const qLabel = 'text-[10px] font-bold uppercase tracking-[0.06em] text-text-muted';
+const qCard = 'overflow-hidden rounded-xl border border-border bg-white shadow-sm';
+const qCardHead = 'flex items-center justify-between border-b border-border bg-slate-50/70 px-4 py-2.5';
+const qCardHeadTitle = 'text-[10px] font-bold uppercase tracking-[0.09em] text-text-muted';
 
 export const SALES_QUOTE_TO_ORDER_KEY = 'sales-quote-to-order';
 
@@ -27,6 +36,7 @@ export type PersistedSalesDraft = {
   exchange_rate_to_try?: string;
   exchange_note?: string;
   quote_valid_until?: string;
+  source_quote_no?: string;
   partner_id: string;
   order_date: string;
   due_date: string;
@@ -37,6 +47,8 @@ export type PersistedSalesDraft = {
   delivery_policy: 'REQUIRED' | 'NOT_USED';
   header_discount_type: 'none' | 'percent' | 'amount';
   header_discount_value: string;
+  special_case_code?: string;
+  special_case_note?: string;
   notes: string;
   lines: Array<{
     material_id: string;
@@ -48,6 +60,8 @@ export type PersistedSalesDraft = {
     vat_rate: string;
   }>;
 };
+
+const CURRENCY_OPTIONS = ['TRY', 'USD', 'EUR', 'GBP'] as const;
 
 export type LineDraft = {
   key: string;
@@ -79,9 +93,22 @@ function emptyLine(): LineDraft {
 }
 
 function parseNum(s: string): number | null {
-  const t = s.trim().replace(',', '.');
-  if (t === '') return null;
-  const n = Number(t);
+  const raw = s.trim();
+  if (raw === '') return null;
+  const stripped = raw.replace(/\s/g, '');
+  const hasComma = stripped.includes(',');
+  const hasDot = stripped.includes('.');
+  let normalized = stripped;
+  if (hasComma && hasDot) {
+    normalized = stripped.replace(/\./g, '').replace(',', '.');
+  } else if (hasComma) {
+    normalized = stripped.replace(',', '.');
+  } else if (stripped.split('.').length > 2) {
+    const parts = stripped.split('.');
+    const decimal = parts.pop() ?? '';
+    normalized = `${parts.join('')}.${decimal}`;
+  }
+  const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }
 
@@ -137,21 +164,34 @@ export function SalesOrderDraftForm({
   const [deliveryPolicy, setDeliveryPolicy] = useState<'REQUIRED' | 'NOT_USED'>('REQUIRED');
   const [headerDiscountType, setHeaderDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
   const [headerDiscountValue, setHeaderDiscountValue] = useState('');
+  const [specialCaseCode, setSpecialCaseCode] = useState('NONE');
+  const [specialCaseNote, setSpecialCaseNote] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
+  const partnerSelectRef = useRef<HTMLSelectElement | null>(null);
+  const branchSelectRef = useRef<HTMLSelectElement | null>(null);
+  const warehouseSelectRef = useRef<HTMLSelectElement | null>(null);
+  const dueDateInputRef = useRef<HTMLInputElement | null>(null);
 
   const applyDraft = useCallback((d: PersistedSalesDraft) => {
     setPartnerId(d.partner_id);
     setOrderDate(d.order_date || todayIsoDate());
     setDueDate(d.due_date ?? '');
     setCurrency(d.currency || 'TRY');
-    setDocumentNo(d.document_no ?? '');
-    setReferenceNo(d.reference_no ?? '');
+    if (d.document_no?.trim()) {
+      setDocumentNo(d.document_no);
+      bumpDocumentSequenceFromExisting('order', d.document_no);
+    } else {
+      setDocumentNo('');
+    }
+    setReferenceNo(d.reference_no?.trim() || d.source_quote_no || '');
     setBranchId(d.v === 2 && d.branch_id ? d.branch_id : '');
     setWarehouseId(d.warehouse_id ?? '');
     setDeliveryPolicy(d.delivery_policy);
     setHeaderDiscountType(d.header_discount_type);
     setHeaderDiscountValue(d.header_discount_value ?? '');
+    setSpecialCaseCode(d.special_case_code ?? 'NONE');
+    setSpecialCaseNote(d.special_case_note ?? '');
     setNotes(d.notes ?? '');
     setLines(
       d.lines.length
@@ -266,6 +306,8 @@ export function SalesOrderDraftForm({
     delivery_policy: deliveryPolicy,
     header_discount_type: headerDiscountType,
     header_discount_value: headerDiscountValue,
+    special_case_code: specialCaseCode,
+    special_case_note: specialCaseNote,
     notes,
     lines: lines.map((l) => ({
       material_id: l.material_id,
@@ -296,6 +338,22 @@ export function SalesOrderDraftForm({
     }
     if (!partnerId) {
       onValidationError('Müşteri seçimi zorunludur.');
+      partnerSelectRef.current?.focus();
+      return;
+    }
+    if (branches.length > 0 && !branchId.trim()) {
+      onValidationError('Şube seçimi zorunludur.');
+      branchSelectRef.current?.focus();
+      return;
+    }
+    if (!warehouseId.trim()) {
+      onValidationError('Sevkiyat deposu seçimi zorunludur.');
+      warehouseSelectRef.current?.focus();
+      return;
+    }
+    if (!dueDate.trim()) {
+      onValidationError('Termin tarihi zorunludur.');
+      dueDateInputRef.current?.focus();
       return;
     }
     const payloadLines: SalesOrderLineInput[] = lines
@@ -309,11 +367,11 @@ export function SalesOrderDraftForm({
         return {
           material_id: l.material_id,
           unit_of_measure_id: l.unit_of_measure_id,
-          quantity: Number(l.quantity),
-          unit_price: up === '' ? null : Number(up.replace(',', '.')),
-          line_discount_percent: pDisc === '' ? null : Number(pDisc.replace(',', '.')),
-          line_discount_amount: aDisc === '' ? null : Number(aDisc.replace(',', '.')),
-          vat_rate: vatRaw === '' ? null : Number(vatRaw.replace(',', '.')),
+          quantity: parseNum(l.quantity) ?? 0,
+          unit_price: up === '' ? null : parseNum(up),
+          line_discount_percent: pDisc === '' ? null : parseNum(pDisc),
+          line_discount_amount: aDisc === '' ? null : parseNum(aDisc),
+          vat_rate: vatRaw === '' ? null : parseNum(vatRaw),
         };
       });
     if (!payloadLines.length) {
@@ -327,30 +385,43 @@ export function SalesOrderDraftForm({
       }
     }
     const hdv = headerDiscountValue.trim();
+    const currentNo = documentNo.trim();
+    const resolvedDocumentNo = /^2\d{7}$/.test(currentNo) ? currentNo : reserveNextOrderNumber();
+    if (currentNo !== resolvedDocumentNo) {
+      setDocumentNo(resolvedDocumentNo);
+    }
+    bumpDocumentSequenceFromExisting('order', resolvedDocumentNo);
     await onSubmitOrder({
       partner_id: partnerId,
       order_date: orderDate,
       due_date: dueDate.trim() ? dueDate : null,
       currency_code: currency,
-      document_no: documentNo.trim() || null,
+      document_no: resolvedDocumentNo,
       reference_no: referenceNo.trim() || null,
       delivery_note_policy: deliveryPolicy,
       warehouse_id: warehouseId.trim() ? warehouseId : null,
       header_discount_type: headerDiscountType,
       header_discount_value: hdv === '' ? null : Number(hdv.replace(',', '.')),
-      notes: notes.trim() || null,
+      notes: [
+        notes.trim(),
+        specialCaseCode !== 'NONE' ? `Özel durum: ${specialCaseCode}` : '',
+        specialCaseNote.trim() ? `Özel durum notu: ${specialCaseNote.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .trim() || null,
       lines: payloadLines,
     });
   };
 
-  const title = mode === 'quote' ? 'Teklif taslağı' : 'Yeni taslak';
+  const title = mode === 'quote' ? 'Teklif' : 'Sipariş';
   const subtitle =
     mode === 'quote'
       ? 'Teklif kalemleri sipariş ile aynı mantıkta hesaplanır. Siparişe aktardığınızda ERP taslak sipariş oluşturulur.'
-      : 'Onayladığınızda stok rezervasyonu yapılır. Birim fiyatlar KDV hariçtir; malzeme kartından varsayılan gelir.';
+      : 'Sipariş bilgilerini teklif ekranı ile aynı akışta yönetin. Birim fiyatlar KDV hariçtir; varsayılan malzeme kartından gelir.';
 
   return (
-    <form className="flex min-h-0 flex-1 flex-col gap-5" onSubmit={onSubmit}>
+    <form className="flex min-h-0 flex-1 flex-col gap-5 text-[13px] leading-normal text-text-body" onSubmit={onSubmit}>
       {formError ? (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{formError}</div>
       ) : null}
@@ -358,16 +429,19 @@ export function SalesOrderDraftForm({
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{success}</div>
       ) : null}
 
-      <div>
-        <h2 className="text-lg font-semibold text-text-heading">{title}</h2>
-        <p className="mt-1 text-sm text-text-body">{subtitle}</p>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className={qCard}>
+        <div className={qCardHead}>
+          <span className={qCardHeadTitle}>Müşteri &amp; sipariş bilgileri</span>
+          <span className="text-[11px] text-text-muted">{title}</span>
+        </div>
+        <div className="space-y-4 p-4">
+          <p className="text-sm text-text-body">{subtitle}</p>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Müşteri</label>
+          <label className={qLabel}>Müşteri *</label>
           <select
-            className={`${selectClass} mt-1`}
+            ref={partnerSelectRef}
+            className={`${qField} mt-1 h-9`}
             value={partnerId}
             onChange={(e) => setPartnerId(e.target.value)}
             disabled={loadingRefs || (mode === 'order' && !canPersistOrder)}
@@ -382,9 +456,10 @@ export function SalesOrderDraftForm({
         </div>
         {branches.length > 0 ? (
           <div>
-            <label className="block text-sm font-semibold text-slate-800">Şube</label>
+            <label className={qLabel}>Şube *</label>
             <select
-              className={`${selectClass} mt-1`}
+              ref={branchSelectRef}
+              className={`${qField} mt-1 h-9`}
               value={branchId}
               onChange={(e) => {
                 setBranchId(e.target.value);
@@ -392,7 +467,7 @@ export function SalesOrderDraftForm({
               }}
               disabled={loadingRefs || (mode === 'order' && !canPersistOrder)}
             >
-              <option value="">Tümü</option>
+              <option value="">Seçin</option>
               {branches
                 .filter((b) => b.is_active)
                 .map((b) => (
@@ -404,14 +479,15 @@ export function SalesOrderDraftForm({
           </div>
         ) : null}
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Sevkiyat deposu</label>
+          <label className={qLabel}>Sevkiyat deposu *</label>
           <select
-            className={`${selectClass} mt-1`}
+            ref={warehouseSelectRef}
+            className={`${qField} mt-1 h-9`}
             value={warehouseId}
             onChange={(e) => setWarehouseId(e.target.value)}
             disabled={loadingRefs || (mode === 'order' && !canPersistOrder)}
           >
-            <option value="">Varsayılan depo (otomatik)</option>
+            <option value="">Seçin</option>
             {warehousesFiltered.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.code} — {w.name}
@@ -420,9 +496,9 @@ export function SalesOrderDraftForm({
           </select>
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Sipariş tarihi</label>
-          <Input
-            className="mt-1"
+          <label className={qLabel}>Sipariş tarihi</label>
+          <input
+            className={`${qField} mt-1 h-9`}
             type="date"
             value={orderDate}
             onChange={(e) => setOrderDate(e.target.value)}
@@ -430,9 +506,10 @@ export function SalesOrderDraftForm({
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Termin tarihi</label>
-          <Input
-            className="mt-1"
+          <label className={qLabel}>Termin tarihi *</label>
+          <input
+            ref={dueDateInputRef}
+            className={`${qField} mt-1 h-9`}
             type="date"
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
@@ -440,36 +517,46 @@ export function SalesOrderDraftForm({
           />
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Para birimi</label>
-          <Input
-            className="mt-1 uppercase"
+          <label className={qLabel}>Para birimi</label>
+          <select
+            className={`${qField} mt-1 h-9`}
             value={currency}
-            onChange={(e) => setCurrency(e.target.value.slice(0, 3).toUpperCase())}
+            onChange={(e) => setCurrency(e.target.value)}
             disabled={mode === 'order' && !canPersistOrder}
-          />
+          >
+            {CURRENCY_OPTIONS.map((cur) => (
+              <option key={cur} value={cur}>
+                {cur}
+              </option>
+            ))}
+          </select>
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Belge no</label>
-          <Input
-            className="mt-1"
+          <label className={qLabel}>Belge no</label>
+          <input
+            className={`${qField} mt-1 h-9`}
             value={documentNo}
-            onChange={(e) => setDocumentNo(e.target.value)}
-            disabled={mode === 'order' && !canPersistOrder}
+            disabled
+            readOnly
+            placeholder="Kaydetmede otomatik atanır"
           />
+          <p className="mt-1 text-[11px] text-text-muted">
+            İç takip numarasıdır (sipariş: <code>2xxxxxxx</code>). Kaydetmede üretilir; evrak ve süreç bu no ile izlenir.
+          </p>
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Referans / sipariş no (müşteri)</label>
-          <Input
-            className="mt-1"
+          <label className={qLabel}>Referans / sipariş no (müşteri)</label>
+          <input
+            className={`${qField} mt-1 h-9`}
             value={referenceNo}
             onChange={(e) => setReferenceNo(e.target.value)}
             disabled={mode === 'order' && !canPersistOrder}
           />
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-sm font-semibold text-slate-800">Bu siparişte irsaliye kullanılacak mı?</label>
+          <label className={qLabel}>Bu siparişte irsaliye kullanılacak mı?</label>
           <select
-            className={`${selectClass} mt-1`}
+            className={`${qField} mt-1 h-9`}
             value={deliveryPolicy}
             onChange={(e) => setDeliveryPolicy(e.target.value as 'REQUIRED' | 'NOT_USED')}
             disabled={mode === 'order' && !canPersistOrder}
@@ -479,11 +566,14 @@ export function SalesOrderDraftForm({
           </select>
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Başlık iskontosu</label>
+          <label className={qLabel}>Başlık iskontosu</label>
           <select
-            className={`${selectClass} mt-1`}
+            className={`${qField} mt-1 h-9`}
             value={headerDiscountType}
-            onChange={(e) => setHeaderDiscountType(e.target.value as 'none' | 'percent' | 'amount')}
+            onChange={(e) => {
+              setHeaderDiscountType(e.target.value as 'none' | 'percent' | 'amount');
+              setHeaderDiscountValue('');
+            }}
             disabled={mode === 'order' && !canPersistOrder}
           >
             <option value="none">Yok</option>
@@ -492,9 +582,9 @@ export function SalesOrderDraftForm({
           </select>
         </div>
         <div>
-          <label className="block text-sm font-semibold text-slate-800">Başlık iskonto değeri</label>
-          <Input
-            className="mt-1"
+          <label className={qLabel}>Başlık iskonto değeri</label>
+          <input
+            className={`${qField} mt-1 h-9`}
             value={headerDiscountValue}
             onChange={(e) => setHeaderDiscountValue(e.target.value)}
             disabled={mode === 'order' && !canPersistOrder}
@@ -502,14 +592,39 @@ export function SalesOrderDraftForm({
           />
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-sm font-semibold text-slate-800">Notlar</label>
-          <Input className="mt-1" value={notes} onChange={(e) => setNotes(e.target.value)} disabled={mode === 'order' && !canPersistOrder} />
+          <label className={qLabel}>Özel durum</label>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            <select
+              className={`${qField} h-9`}
+              value={specialCaseCode}
+              onChange={(e) => setSpecialCaseCode(e.target.value)}
+              disabled={mode === 'order' && !canPersistOrder}
+            >
+              <option value="NONE">Yok</option>
+              <option value="URGENT">Acil</option>
+              <option value="SAMPLE">Numune</option>
+              <option value="PROMOTION">Kampanya</option>
+              <option value="RETURN_RELATED">İade bağlantılı</option>
+            </select>
+            <input
+              value={specialCaseNote}
+              onChange={(e) => setSpecialCaseNote(e.target.value)}
+              placeholder="Özel durum notu"
+              disabled={mode === 'order' && !canPersistOrder}
+            />
+          </div>
+        </div>
+        <div className="sm:col-span-2">
+          <label className={qLabel}>Notlar</label>
+          <input className={`${qField} mt-1 h-9`} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={mode === 'order' && !canPersistOrder} />
+        </div>
+          </div>
         </div>
       </div>
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-semibold text-slate-800">Kalemler</span>
+          <span className="text-sm font-semibold text-text-heading">Kalemler</span>
           <p className="text-xs text-text-muted">
             Malzeme seçildiğinde satış fiyatı ve KDV oranı karttan gelir. Gösterim: tutarlar KDV hariç / KDV satırı ayrı.
           </p>
@@ -519,9 +634,9 @@ export function SalesOrderDraftForm({
           </Button>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-neutral-200/90 bg-white">
+        <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-sm">
           <table className="min-w-[1100px] w-full text-left text-xs">
-            <thead className="border-b border-neutral-200/80 bg-white text-neutral-500">
+            <thead className="border-b border-border bg-slate-50/70 text-text-muted">
               <tr>
                 <th className="px-2 py-2 font-medium">Malzeme</th>
                 <th className="px-2 py-2 font-medium">Tip</th>
@@ -560,7 +675,7 @@ export function SalesOrderDraftForm({
                 const inc = netAfterDisc + vatAmt;
                 const unitInc = unitEx * (1 + vatP / 100);
                 return (
-                  <tr key={line.key} className="border-t border-neutral-200/80 align-top bg-white hover:bg-neutral-50/40">
+                  <tr key={line.key} className="border-t border-border/70 align-top bg-white hover:bg-slate-50/40">
                     <td className="px-2 py-2">
                       <select
                         className={`${selectClass} !h-10 text-xs`}
@@ -593,16 +708,16 @@ export function SalesOrderDraftForm({
                       </select>
                     </td>
                     <td className="px-2 py-2">
-                      <Input
-                        className="h-10 text-xs"
+                      <input
+                        className={`${qField} h-9 text-right tabular-nums`}
                         value={line.quantity}
                         onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
                         disabled={mode === 'order' && !canPersistOrder}
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input
-                        className="h-10 text-xs"
+                      <input
+                        className={`${qField} h-9 text-right tabular-nums`}
                         value={line.unit_price}
                         onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
                         placeholder={mat ? String(parseFloat(mat.sales_price) || '') : ''}
@@ -611,24 +726,24 @@ export function SalesOrderDraftForm({
                     </td>
                     <td className="px-2 py-2 text-text-body tabular-nums">{formatMoneyTr(unitInc, currency)}</td>
                     <td className="px-2 py-2">
-                      <Input
-                        className="h-10 text-xs"
+                      <input
+                        className={`${qField} h-9 text-center tabular-nums`}
                         value={line.vat_rate}
                         onChange={(e) => updateLine(line.key, { vat_rate: e.target.value })}
                         disabled={mode === 'order' && !canPersistOrder}
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input
-                        className="h-10 text-xs"
+                      <input
+                        className={`${qField} h-9 text-center tabular-nums`}
                         value={line.line_discount_percent}
                         onChange={(e) => updateLine(line.key, { line_discount_percent: e.target.value })}
                         disabled={mode === 'order' && !canPersistOrder}
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input
-                        className="h-10 text-xs"
+                      <input
+                        className={`${qField} h-9 text-right tabular-nums`}
                         value={line.line_discount_amount}
                         onChange={(e) => updateLine(line.key, { line_discount_amount: e.target.value })}
                         disabled={mode === 'order' && !canPersistOrder}
@@ -658,7 +773,7 @@ export function SalesOrderDraftForm({
         </div>
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-2 mt-auto rounded-xl border border-neutral-200/90 bg-white px-4 py-3 shadow-[0_-8px_32px_rgba(0,0,0,0.06)] backdrop-blur-sm sm:-mx-0">
+      <div className="sticky bottom-0 z-10 -mx-2 mt-auto rounded-xl border border-border bg-white/95 px-4 py-3 shadow-[0_-8px_32px_rgba(15,23,42,0.08)] backdrop-blur-sm sm:-mx-0">
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
             <span className="text-text-muted">Ara toplam (KDV hariç)</span>
@@ -688,7 +803,7 @@ export function SalesOrderDraftForm({
               </>
             ) : (
               <Button type="submit" disabled={submitting || !canPersistOrder}>
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Taslak kaydet'}
+                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Siparişi kaydet'}
               </Button>
             )}
           </div>

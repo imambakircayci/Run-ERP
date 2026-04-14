@@ -2,15 +2,23 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Eye, Pencil } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Copy, Eye, Pencil } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { SALES_QUOTE_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
-import { loadQuoteIndex, QUOTE_STATUS_LABELS, type QuoteStatus, type SavedQuoteRecord } from '@/features/sales/utils/quoteStorage';
+import {
+  duplicateQuote,
+  loadQuoteIndex,
+  QUOTE_STATUS_LABELS,
+  type QuoteStatus,
+  type SavedQuoteRecord,
+} from '@/features/sales/utils/quoteStorage';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import type { PartnerResponse } from '@/types';
 
 export default function TeklifListesiPage() {
+  const router = useRouter();
   const { hasAllPermissions } = usePermissions();
   const canQuote = hasAllPermissions([SALES_QUOTE_VIEW]);
 
@@ -108,7 +116,7 @@ export default function TeklifListesiPage() {
               <tr className="border-b border-[#ebebeb] text-[10px] font-bold uppercase tracking-wide text-[#888]">
                 <th className="px-3 py-2.5">Güncellendi</th>
                 <th className="px-3 py-2.5">Teklif</th>
-                <th className="px-3 py-2.5">Belge no</th>
+                <th className="px-3 py-2.5">Teklif no</th>
                 <th className="px-3 py-2.5">Cari</th>
                 <th className="px-3 py-2.5">Durum</th>
                 <th className="px-3 py-2.5 w-[140px]">İşlem</th>
@@ -125,7 +133,7 @@ export default function TeklifListesiPage() {
                 filtered.map((r) => {
                   const part = r.snapshot.partner_id ? partnerById.get(r.snapshot.partner_id) : undefined;
                   const cari = part?.code ?? (r.snapshot.partner_id ? r.snapshot.partner_id.slice(0, 8) : '—');
-                  const doc = r.snapshot.document_no?.trim() || '—';
+                  const quoteNo = r.quote_no?.trim() || r.snapshot.document_no?.trim() || '—';
                   const d = new Date(r.updated_at);
                   const st = QUOTE_STATUS_LABELS[r.status];
                   return (
@@ -138,7 +146,7 @@ export default function TeklifListesiPage() {
                           {r.name}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[12px] text-[#444]">{doc}</td>
+                      <td className="px-3 py-2.5 font-mono text-[12px] text-[#444]">{quoteNo}</td>
                       <td className="max-w-[120px] truncate px-3 py-2.5 text-[12px] text-[#444]" title={cari}>
                         {cari}
                       </td>
@@ -163,6 +171,21 @@ export default function TeklifListesiPage() {
                             <Pencil className="h-3.5 w-3.5" />
                             Düzenle
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const copied = duplicateQuote(r.id);
+                              if (copied) {
+                                setRows(loadQuoteIndex());
+                                router.push(`/dashboard/sales/teklif?id=${encodeURIComponent(copied.id)}`);
+                              }
+                            }}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 min-w-[88px]"
+                            title="Teklifi kopyala"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Kopyala
+                          </button>
                         </div>
                       </td>
                     </tr>

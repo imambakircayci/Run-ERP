@@ -999,13 +999,24 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         section_root="/dashboard/sales",
     ),
     PermissionRouteItem(
+        id="dashboard-sales-quote-list",
+        href="/dashboard/sales/teklif-listesi",
+        label="Teklif listesi",
+        kind="tab",
+        required=(SALES_QUOTE_VIEW,),
+        icon="list-ordered",
+        order=58,
+        section_root="/dashboard/sales",
+        parent_href="/dashboard/sales/teklif",
+    ),
+    PermissionRouteItem(
         id="dashboard-sales-orders",
         href="/dashboard/sales/siparis",
         label="Satış siparişi",
         kind="tab",
         required=(SALES_ORDER_VIEW,),
         icon="package-plus",
-        order=58,
+        order=59,
         section_root="/dashboard/sales",
     ),
     PermissionRouteItem(
@@ -1015,7 +1026,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="tab",
         required=(SALES_ORDER_VIEW,),
         icon="truck",
-        order=59,
+        order=60,
         section_root="/dashboard/sales",
     ),
     PermissionRouteItem(
@@ -1025,7 +1036,7 @@ PERMISSION_ROUTES: tuple[PermissionRouteItem, ...] = (
         kind="tab",
         required=(SALES_ORDER_VIEW,),
         icon="file-text",
-        order=60,
+        order=61,
         section_root="/dashboard/sales",
     ),
     PermissionRouteItem(

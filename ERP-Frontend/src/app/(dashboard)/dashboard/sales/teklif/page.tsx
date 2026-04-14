@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { SALES_ORDER_WRITE, SALES_QUOTE_VIEW } from '@/features/authorization/permissionRegistry';
+import { SALES_QUOTE_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { SalesQuoteWorkspace } from '@/features/sales/components/SalesQuoteWorkspace';
 import { listMaterials } from '@/features/materials/services/materialApi';
@@ -14,14 +14,12 @@ import { getPartners } from '@/features/partners/services/partnerApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 
 function TeklifEditorShell({
-  canWriteOrder,
   loadingRefs,
   partners,
   materials,
   units,
   warehouses,
 }: {
-  canWriteOrder: boolean;
   loadingRefs: boolean;
   partners: Awaited<ReturnType<typeof getPartners>>;
   materials: Awaited<ReturnType<typeof listMaterials>>;
@@ -34,7 +32,6 @@ function TeklifEditorShell({
 
   return (
     <SalesQuoteWorkspace
-      canWriteOrder={canWriteOrder}
       loadingRefs={loadingRefs}
       partners={partners}
       materials={materials}
@@ -49,7 +46,6 @@ function TeklifEditorShell({
 export default function SalesQuotePage() {
   const { hasAllPermissions } = usePermissions();
   const canQuote = hasAllPermissions([SALES_QUOTE_VIEW]);
-  const canWriteOrder = hasAllPermissions([SALES_ORDER_WRITE]);
 
   const [partners, setPartners] = useState<Awaited<ReturnType<typeof getPartners>>>([]);
   const [materials, setMaterials] = useState<Awaited<ReturnType<typeof listMaterials>>>([]);
@@ -111,7 +107,6 @@ export default function SalesQuotePage() {
         fallback={<div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">Yükleniyor…</div>}
       >
         <TeklifEditorShell
-          canWriteOrder={canWriteOrder}
           loadingRefs={loadingRefs}
           partners={partners}
           materials={materials}
