@@ -1,0 +1,389 @@
+{
+  "_description": "Malzeme modülü — arayüz metinleri için test/QA İngilizce karşılıkları (kaynak: TR).",
+  "common": {
+    "no_permission_page": {
+      "tr": "Bu sayfayı görüntülemek için yetkiniz yok.",
+      "en": "You do not have permission to view this page."
+    },
+    "refresh": {
+      "tr": "Yenile",
+      "en": "Refresh"
+    }
+  },
+  "hub": {
+    "banner_badge": {
+      "tr": "Malzeme yönetimi",
+      "en": "Material management"
+    },
+    "banner_lead": {
+      "tr": "Malzeme kartları, gruplar ve ölçü birimlerini tenant veritabanınızdan yönetin.",
+      "en": "Manage material master data, groups, and units of measure in your tenant database."
+    },
+    "summary_badge": {
+      "tr": "Malzeme özeti",
+      "en": "Materials summary"
+    },
+    "summary_title": {
+      "tr": "Malzeme yönetimi",
+      "en": "Material management"
+    },
+    "summary_subtitle": {
+      "tr": "Listeleme, yeni kart ve grup/birim tanımlarına buradan geçin.",
+      "en": "Go to listing, new cards, and group/unit definitions from here."
+    },
+    "registered_count_label": {
+      "tr": "Kayıtlı malzeme",
+      "en": "Registered materials"
+    },
+    "card_list_title": {
+      "tr": "Malzeme listesi",
+      "en": "Material list"
+    },
+    "card_list_desc": {
+      "tr": "Tüm malzemeleri tabloda görüntüleyin, düzenleyin.",
+      "en": "View and edit all materials in the table."
+    },
+    "go_to_list": {
+      "tr": "Listeye git",
+      "en": "Go to list"
+    },
+    "card_new_title": {
+      "tr": "Yeni malzeme",
+      "en": "New material"
+    },
+    "card_new_desc": {
+      "tr": "Dört sekmeli form ile yeni malzeme kartı oluşturun.",
+      "en": "Create a new material card using the four-tab form."
+    },
+    "open_form": {
+      "tr": "Formu aç",
+      "en": "Open form"
+    },
+    "card_groups_title": {
+      "tr": "Grup ve birimler",
+      "en": "Groups and units"
+    },
+    "card_groups_desc": {
+      "tr": "Malzeme grupları ve ölçü birimleri için hızlı tanımlar.",
+      "en": "Quick definitions for material groups and units of measure."
+    },
+    "go_definitions": {
+      "tr": "Tanımlara git",
+      "en": "Go to definitions"
+    },
+    "placeholder_future": {
+      "tr": "İleride ek özet alanları burada yer alacak.",
+      "en": "Additional summary areas will be added here later."
+    }
+  },
+  "list": {
+    "page_title": {
+      "tr": "Malzeme listesi",
+      "en": "Material list"
+    },
+    "page_subtitle": {
+      "tr": "Kayıtlı malzemeleri görüntüleyin ve düzenleyin.",
+      "en": "View and edit registered materials."
+    },
+    "new_material": {
+      "tr": "Yeni malzeme",
+      "en": "New material"
+    },
+    "table_section_title": {
+      "tr": "Malzemeler",
+      "en": "Materials"
+    },
+    "col_material_no": {
+      "tr": "Malzeme no",
+      "en": "Material no."
+    },
+    "col_name": {
+      "tr": "Ad",
+      "en": "Name"
+    },
+    "col_type": {
+      "tr": "Tür",
+      "en": "Type"
+    },
+    "col_unit": {
+      "tr": "Birim",
+      "en": "Unit"
+    },
+    "col_prices": {
+      "tr": "Fiyat (alış / satış)",
+      "en": "Price (purchase / sales)"
+    },
+    "col_status": {
+      "tr": "Durum",
+      "en": "Status"
+    },
+    "col_actions": {
+      "tr": "İşlem",
+      "en": "Actions"
+    },
+    "loading": {
+      "tr": "Yükleniyor…",
+      "en": "Loading…"
+    },
+    "empty_prompt": {
+      "tr": "Kayıt yok.",
+      "en": "No records."
+    }
+  },
+  "material_types": {
+    "raw_material": {
+      "tr": "Hammadde",
+      "en": "Raw material"
+    },
+    "semi_finished": {
+      "tr": "Yarı mamul",
+      "en": "Semi-finished good"
+    },
+    "finished_good": {
+      "tr": "Mamul",
+      "en": "Finished good"
+    },
+    "trading_good": {
+      "tr": "Ticari mal",
+      "en": "Trading good"
+    },
+    "service": {
+      "tr": "Hizmet",
+      "en": "Service"
+    }
+  },
+  "procurement_types": {
+    "purchase": {
+      "tr": "Satınalma",
+      "en": "Purchase"
+    },
+    "production": {
+      "tr": "Üretim",
+      "en": "Production"
+    },
+    "both": {
+      "tr": "Her ikisi",
+      "en": "Both"
+    },
+    "none": {
+      "tr": "Yok",
+      "en": "None"
+    }
+  },
+  "status": {
+    "active": {
+      "tr": "Aktif",
+      "en": "Active"
+    },
+    "passive": {
+      "tr": "Pasif",
+      "en": "Inactive"
+    }
+  },
+  "form": {
+    "back_aria": {
+      "tr": "Geri",
+      "en": "Back"
+    },
+    "title_create": {
+      "tr": "Yeni malzeme",
+      "en": "New material"
+    },
+    "title_edit": {
+      "tr": "Malzeme düzenle",
+      "en": "Edit material"
+    },
+    "title_view": {
+      "tr": "Malzeme (görüntüle)",
+      "en": "Material (view only)"
+    },
+    "subtitle_create": {
+      "tr": "Tenant veritabanınıza yeni malzeme kartı ekleyin.",
+      "en": "Add a new material card to your tenant database."
+    },
+    "tab_general": {
+      "tr": "1. Genel veriler",
+      "en": "1. General data"
+    },
+    "tab_stock": {
+      "tr": "2. Stok ve fiyat",
+      "en": "2. Stock and pricing"
+    },
+    "tab_migration": {
+      "tr": "3. Migrasyon",
+      "en": "3. Migration"
+    },
+    "tab_suppliers": {
+      "tr": "4. Tedarikçi atama",
+      "en": "4. Supplier assignment"
+    },
+    "section_general": {
+      "tr": "Genel veriler",
+      "en": "General data"
+    },
+    "field_material_number": {
+      "tr": "Malzeme numarası",
+      "en": "Material number"
+    },
+    "hint_number_locked": {
+      "tr": "Düzenlemede numara değiştirilemez.",
+      "en": "The number cannot be changed when editing."
+    },
+    "suggest_next_tooltip": {
+      "tr": "Sıradaki numarayı öner",
+      "en": "Suggest next number"
+    },
+    "field_name": {
+      "tr": "Malzeme adı",
+      "en": "Material name"
+    },
+    "field_short_name": {
+      "tr": "Kısa ad",
+      "en": "Short name"
+    },
+    "field_material_type": {
+      "tr": "Malzeme türü",
+      "en": "Material type"
+    },
+    "err_no_create_perm": {
+      "tr": "Oluşturma yetkiniz yok.",
+      "en": "You do not have permission to create."
+    },
+    "err_no_update_perm": {
+      "tr": "Güncelleme yetkiniz yok.",
+      "en": "You do not have permission to update."
+    },
+    "err_required_number_name": {
+      "tr": "Malzeme numarası ve ad zorunludur.",
+      "en": "Material number and name are required."
+    },
+    "err_base_unit": {
+      "tr": "Temel ölçü birimi seçin.",
+      "en": "Select a base unit of measure."
+    },
+    "success_created": {
+      "tr": "Malzeme oluşturuldu.",
+      "en": "Material created."
+    },
+    "success_updated": {
+      "tr": "Malzeme güncellendi.",
+      "en": "Material updated."
+    },
+    "err_generic": {
+      "tr": "İşlem tamamlanamadı.",
+      "en": "The operation could not be completed."
+    },
+    "no_access_create": {
+      "tr": "Malzeme oluşturmak için gerekli yetkilere sahip değilsiniz.",
+      "en": "You do not have the required permissions to create a material."
+    },
+    "no_access_view": {
+      "tr": "Malzeme bilgisi yüklenemedi veya görüntüleme yetkiniz yok.",
+      "en": "Material could not be loaded or you lack view permission."
+    }
+  },
+  "groups_units": {
+    "page_title": {
+      "tr": "Grup ve birimler",
+      "en": "Groups and units"
+    },
+    "page_subtitle": {
+      "tr": "Malzeme grupları ve ölçü birimleri tanımları.",
+      "en": "Definitions for material groups and units of measure."
+    },
+    "section_groups": {
+      "tr": "Malzeme grupları",
+      "en": "Material groups"
+    },
+    "section_units": {
+      "tr": "Ölçü birimleri",
+      "en": "Units of measure"
+    },
+    "field_code": {
+      "tr": "Kod",
+      "en": "Code"
+    },
+    "field_name": {
+      "tr": "Ad",
+      "en": "Name"
+    },
+    "field_parent_group": {
+      "tr": "Üst grup",
+      "en": "Parent group"
+    },
+    "parent_none": {
+      "tr": "— Yok —",
+      "en": "— None —"
+    },
+    "add": {
+      "tr": "Ekle",
+      "en": "Add"
+    },
+    "adding": {
+      "tr": "Ekleniyor…",
+      "en": "Adding…"
+    },
+    "seed_message_partial": {
+      "tr": "varsayılan birim eklendi (mevcut olanlar atlandı).",
+      "en": "default unit(s) added (existing ones skipped)."
+    },
+    "seed_message_all_present": {
+      "tr": "Tüm varsayılan birimler zaten tanımlı görünüyor.",
+      "en": "All default units already appear to be defined."
+    },
+    "seed_error": {
+      "tr": "Varsayılan birimler yüklenemedi.",
+      "en": "Default units could not be loaded."
+    },
+    "err_group_add": {
+      "tr": "Grup eklenemedi.",
+      "en": "Could not add group."
+    },
+    "err_group_update": {
+      "tr": "Grup güncellenemedi.",
+      "en": "Could not update group."
+    },
+    "err_unit_add": {
+      "tr": "Birim eklenemedi.",
+      "en": "Could not add unit."
+    },
+    "err_unit_update": {
+      "tr": "Birim güncellenemedi.",
+      "en": "Could not update unit."
+    }
+  },
+  "default_uoms": {
+    "ADET": {
+      "tr": "Adet",
+      "en": "Piece / each"
+    },
+    "KG": {
+      "tr": "Kilogram",
+      "en": "Kilogram"
+    },
+    "G": {
+      "tr": "Gram",
+      "en": "Gram"
+    },
+    "M": {
+      "tr": "Metre",
+      "en": "Metre"
+    },
+    "M2": {
+      "tr": "Metrekare",
+      "en": "Square metre"
+    },
+    "M3": {
+      "tr": "Metreküp",
+      "en": "Cubic metre"
+    },
+    "LT": {
+      "tr": "Litre",
+      "en": "Litre"
+    },
+    "PK": {
+      "tr": "Paket",
+      "en": "Package"
+    }
+  }
+}

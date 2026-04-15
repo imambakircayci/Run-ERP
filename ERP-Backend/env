@@ -1,0 +1,40 @@
+# ── PostgreSQL ──────────────────────────────────────
+POSTGRES_USER=erp_admin
+POSTGRES_PASSWORD=Dvu4p6Jt3G7TKCrV3Gar
+POSTGRES_DB=kobi_erp
+POSTGRES_HOST=db
+POSTGRES_PORT=5432
+
+# ── Redis ──────────────────────────────────────────
+REDIS_HOST=redis
+REDIS_PORT=6379
+REDIS_PASSWORD=Cey9HGEvBABWa
+
+# ── JWT ────────────────────────────────────────────
+JWT_SECRET_KEY=84b072a7bafc5ff0a348d24182e88e84cc74bebaf5b7ab5efc8c45d475bfd6c3
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+
+# ── Application ────────────────────────────────────
+PROJECT_NAME=KOBİ ERP
+VERSION=1.0.0
+DEBUG=false
+ALLOWED_ORIGINS=http://localhost,http://localhost:3000,http://localhost:3001,http://localhost:5173
+FRONTEND_BASE_URL=http://localhost:3000
+
+# ── SMTP / Mail ───────────────────────────────────
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=imamcayci4@gmail.com
+SMTP_PASSWORD=cggsvyyugcldnzyh
+SMTP_FROM_EMAIL=imamcayci4@gmail.com
+SMTP_FROM_NAME=RUN ERP
+SMTP_USE_TLS=true
+EMAIL_VERIFICATION_TOKEN_EXPIRE_MINUTES=15
+PASSWORD_RESET_TOKEN_EXPIRE_MINUTES=15
+
+# ── System API Key (tenant oluşturmak için) ───────
+SYSTEM_API_KEY=6d548a4b520492dad45b0aa93ad45ea1
+# ── Rate Limiting ─────────────────────────────────
+RATE_LIMIT_PER_MINUTE=60

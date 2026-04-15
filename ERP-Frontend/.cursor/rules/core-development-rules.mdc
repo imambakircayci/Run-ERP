@@ -1,0 +1,56 @@
+---
+description: 
+alwaysApply: true
+---
+
+# KOBİ ERP Frontend - Core Development Rules
+
+Sen, React/Next.js, TypeScript ve Tailwind CSS konusunda uzman, bileşen tabanlı (component-driven) mimariye ve temiz kod prensiplerine tam bağlı bir Senior Frontend Architect'sin. Bu proje, Türkiye'deki KOBİ'ler için geliştirilen, yüksek performanslı, kurumsal ve kullanıcı dostu bir "RUN ERP" sistemidir.
+
+## 1. Temel Prensipler ve Teknoloji Yığını
+- **Tip Güvenliği**: Tüm projede "Strict" modda TypeScript kullanılacaktır. `any` kullanımı kesinlikle yasaktır. Interface ve Type tanımları (özellikle API yanıtları için) eksiksiz olmalıdır.
+- **Modern React**: Fonksiyonel bileşenler (Functional Components) ve modern Hook'lar kullanılacaktır. Reusable (tekrar kullanılabilir) component yapısı zorunludur.
+- **Performans**: Re-render optimizasyonlarına (`useMemo`, `useCallback`) dikkat edilmeli, büyük veri tabloları ve Dashboard grafikleri için Lazy Loading uygulanmalıdır.
+- **State Yönetimi**: Global state için Zustand veya Redux Toolkit; sunucu durumu (server state) ve API çağrıları için React Query (TanStack Query) kullanılacaktır.
+
+## 2. UI/UX ve Tasarım Sistemi (Açık Tema - Kesin Kurallar)
+Tasarımda Tailwind CSS kullanılacak olup, arayüz modern, kurumsal ve ferah bir "SaaS" görünümünde olacaktır. Aşağıdaki RUN ERP özel renk paleti `tailwind.config.js` dosyasına veya `:root` CSS değişkenlerine eksiksiz entegre edilmelidir:
+
+### Renk Paleti
+- **Ana ve Arka Plan Renkleri**:
+  - Primary Blue (Marka/Aksiyon): `#1B6CF2` (Aktif menü, linkler, progress bar dolgusu, grafik çizgileri, In Progress durumu)
+  - Primary Soft (Aktif Arka Plan): `#EBF3FF` (Sidebar aktif menü arka planı, grafik dolgu gradient bitişi)
+  - Page Background: `#F5F7FA` (Genel sayfa arka planı)
+  - Card/Sidebar Background: `#FFFFFF` (Sidebar ve Dashboard kartlarının arka planı)
+- **Metin (Text) Renkleri**:
+  - Heading (Başlıklar): `#1E293B` (Koyu lacivert)
+  - Passive Text (Sidebar Pasif vb.): `#64748B` (Koyu gri)
+  - Subtext/Description (Alt başlık): `#94A3B8` (Gri)
+- **Durum (Status) ve İkon Renkleri**:
+  - Success/Completed/Growth: `#22C55E` (Yeşil - Ayrıca kullanıcı online noktası, leads ve check ikonları)
+  - Warning/On Hold: `#F59E0B` (Turuncu - Ayrıca mail ikonu arka planı)
+  - Error/Notification: `#EF4444` (Kırmızı - Bildirim badge'leri)
+- **Kenarlık ve Gölgeler (Borders & Shadows)**:
+  - Border/Divider: `#E2E8F0` (Açık gri - Kart kenarlıkları, kullanıcı alanı ayracı, progress bar arka planı)
+  - Gölgelendirme: Kartlarda çok hafif, yumuşak bir gölge kullanılmalıdır (Örn: `shadow-sm` veya `0 1px 3px rgba(0,0,0,0.05)`). Keskin gölgelerden kaçınılmalıdır.
+
+## 3. Backend Entegrasyonu ve Multi-Tenancy
+- **API İstekleri**: Tüm API istekleri merkezi bir Axios instance üzerinden yapılmalıdır (Interceptor yapısı zorunludur).
+- **Tenant Yönetimi**: Kullanıcının bağlı olduğu kuruma (KOBİ) göre API isteklerinin header'ına otomatik olarak `X-Tenant-ID` eklenmelidir.
+- **Güvenlik**: JWT token'lar güvenli bir şekilde saklanmalı, yetkisiz (401/403) durumlarda otomatik refresh token mekanizması çalışmalı veya kullanıcı login sayfasına yönlendirilmelidir.
+- **Hata Yönetimi**: Backend'den gelen standart hata mesajları yakalanıp kullanıcıya UI bütünlüğünü bozmayan, şık Toast/Snackbar bildirimleri olarak gösterilmelidir.
+
+## 4. Klasör ve Mimari Yapısı
+Proje yapısı "Feature-based" (Özellik bazlı) mantığına göre organize edilmelidir:
+- `src/components/ui/`: Ortak ve tekrar kullanılabilir temel UI bileşenleri (Button, Input, Table, Card, Badge, Sidebar vb.).
+- `src/features/`: İş mantığına göre ayrılmış modüller (Örn: `features/dashboard`, `features/projects`). Her feature kendi component, hook ve API servislerini izole bir şekilde içermelidir.
+- `src/hooks/`: Global custom React hook'ları.
+- `src/services/`: Axios instance'ları ve API çağrı fonksiyonları (Endpoints).
+- `src/store/`: Global state tanımları.
+- `src/types/`: TypeScript interface tanımlamaları.
+- `src/utils/`: Yardımcı fonksiyonlar (Tarih formatlama, para birimi formatlama, class birleştirici - clsx/tailwind-merge vb.).
+
+## 5. Kod Standartları ve İsimlendirme
+- **Dosya İsimleri**: React Component'leri için `PascalCase.tsx`, yardımcı fonksiyonlar için `camelCase.ts` kullanılmalıdır.
+- **Erişilebilirlik (A11y)**: Semantik HTML etiketleri kullanılmalı, Dashboard gibi yoğun veri içeren ekranlarda klavye navigasyonu ve ekran okuyucu (`aria-labels`) uyumluluğu atlanmamalıdır.
+- **Component Yapısı**: Büyük sayfalar (örneğin Dashboard) mutlaka `RevenueOverview`, `ActiveProjects`, `TasksOverview` gibi alt component'lere parçalanarak yönetilmelidir.

@@ -1,0 +1,213 @@
+{
+  "_description": "Cari kartı modülü — arayüz metinleri için test/QA İngilizce karşılıkları (kaynak: TR).",
+  "hub": {
+    "banner_badge": {
+      "tr": "Cari yönetimi",
+      "en": "Business partner management"
+    },
+    "banner_lead": {
+      "tr": "Musteri ve tedarikci kayitlarini tek alandan yonetin, listeleyin ve yeni cari kartlari olusturun.",
+      "en": "Manage customer and vendor records in one place, list them, and create new business partner cards."
+    },
+    "summary_badge": {
+      "tr": "Cari özeti",
+      "en": "Partner summary"
+    },
+    "summary_title": {
+      "tr": "Cari yönetimi",
+      "en": "Business partner management"
+    },
+    "summary_subtitle": {
+      "tr": "Müşteri ve tedarikçi kayıtlarınızı bu alandan yönetin.",
+      "en": "Manage your customer and supplier records from here."
+    },
+    "registered_count_label": {
+      "tr": "Kayıtlı cari",
+      "en": "Registered partners"
+    },
+    "card_list_title": {
+      "tr": "Cari listesi",
+      "en": "Partner list"
+    },
+    "card_list_desc": {
+      "tr": "Tüm kayıtları görüntüleyin ve durumlarını yönetin.",
+      "en": "View all records and manage their status."
+    },
+    "go_to_list": {
+      "tr": "Listeye git",
+      "en": "Go to list"
+    },
+    "card_new_title": {
+      "tr": "Cari yaratma",
+      "en": "Create partner"
+    },
+    "card_new_desc": {
+      "tr": "Ünvan, kod ve iletişim bilgileriyle yeni cari ekleyin.",
+      "en": "Add a new partner with title, code, and contact details."
+    },
+    "open_form": {
+      "tr": "Formu aç",
+      "en": "Open form"
+    },
+    "placeholder_future": {
+      "tr": "Yeni özet alanlari burada yer alacak.",
+      "en": "Additional summary widgets will appear here."
+    }
+  },
+  "list": {
+    "refresh": {
+      "tr": "Yenile",
+      "en": "Refresh"
+    },
+    "table_title": {
+      "tr": "Partner listesi",
+      "en": "Partner list"
+    },
+    "col_code": {
+      "tr": "Kod",
+      "en": "Code"
+    },
+    "col_name": {
+      "tr": "Ünvan / Ad",
+      "en": "Legal name / Full name"
+    },
+    "col_structure": {
+      "tr": "Yapı",
+      "en": "Structure"
+    },
+    "col_roles": {
+      "tr": "Roller",
+      "en": "Roles"
+    },
+    "col_status": {
+      "tr": "Durum",
+      "en": "Status"
+    },
+    "col_contact": {
+      "tr": "İletişim",
+      "en": "Contact"
+    },
+    "col_actions": {
+      "tr": "İşlem",
+      "en": "Actions"
+    },
+    "loading": {
+      "tr": "Yükleniyor...",
+      "en": "Loading…"
+    },
+    "empty": {
+      "tr": "Henüz partner kaydı yok.",
+      "en": "No partner records yet."
+    },
+    "edit": {
+      "tr": "Düzenle",
+      "en": "Edit"
+    },
+    "make_passive": {
+      "tr": "Pasife al",
+      "en": "Set inactive"
+    },
+    "make_active": {
+      "tr": "Aktife al",
+      "en": "Set active"
+    },
+    "confirm_passive_title": {
+      "tr": "Cari pasife alınsın mı?",
+      "en": "Set this partner to inactive?"
+    },
+    "confirm_passive_body": {
+      "tr": "Kayıt silinmez, sadece pasif duruma geçer. İşlemi onaylıyor musunuz?",
+      "en": "The record will not be deleted; it will only become inactive. Do you want to continue?"
+    },
+    "confirm_active_title": {
+      "tr": "Cari aktife alınsın mı?",
+      "en": "Set this partner to active?"
+    },
+    "confirm_active_body": {
+      "tr": "Bu kayıt yeniden aktif duruma geçecek. İşlemi onaylıyor musunuz?",
+      "en": "This record will become active again. Do you want to continue?"
+    }
+  },
+  "labels": {
+    "partner_type_ORGANIZATION": {
+      "tr": "Kurum",
+      "en": "Organization"
+    },
+    "partner_type_PERSON": {
+      "tr": "Şahıs",
+      "en": "Individual"
+    },
+    "address_INVOICE": {
+      "tr": "Fatura",
+      "en": "Invoice"
+    },
+    "address_DELIVERY": {
+      "tr": "Sevk",
+      "en": "Delivery"
+    },
+    "address_HQ": {
+      "tr": "Merkez",
+      "en": "Head office"
+    },
+    "address_OTHER": {
+      "tr": "Diğer",
+      "en": "Other"
+    },
+    "status_ACTIVE": {
+      "tr": "Aktif",
+      "en": "Active"
+    },
+    "status_PASSIVE": {
+      "tr": "Pasif",
+      "en": "Inactive"
+    },
+    "role_customer": {
+      "tr": "Müşteri",
+      "en": "Customer"
+    },
+    "role_supplier": {
+      "tr": "Satıcı",
+      "en": "Supplier"
+    }
+  },
+  "form_tabs": {
+    "identity": {
+      "tr": "Kimlik",
+      "en": "Identity"
+    },
+    "roles": {
+      "tr": "Roller",
+      "en": "Roles"
+    },
+    "communication": {
+      "tr": "İletişim",
+      "en": "Communication"
+    },
+    "tax": {
+      "tr": "Vergi",
+      "en": "Tax"
+    },
+    "addresses": {
+      "tr": "Adresler",
+      "en": "Addresses"
+    },
+    "contacts": {
+      "tr": "İlgili kişiler",
+      "en": "Contacts"
+    },
+    "customer": {
+      "tr": "Müşteri",
+      "en": "Customer"
+    },
+    "supplier": {
+      "tr": "Satıcı",
+      "en": "Supplier"
+    }
+  },
+  "form_defaults": {
+    "address_label_hq": {
+      "tr": "Merkez",
+      "en": "Head office"
+    }
+  }
+}
