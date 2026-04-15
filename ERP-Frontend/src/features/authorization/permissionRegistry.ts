@@ -92,6 +92,7 @@ export const VOUCHER_ENTRY_TAB_KASA_MASTER = 'dashboard.finance.voucher.tab.kasa
 export const VOUCHER_ENTRY_TAB_BANK = 'dashboard.finance.voucher.tab.bank';
 export const VOUCHER_ENTRY_TAB_VIRMAN = 'dashboard.finance.voucher.tab.virman';
 export const VOUCHER_ENTRY_MANAGE = 'dashboard.finance.voucher.manage';
+export const VOUCHER_ENTRY_APPROVE = 'dashboard.finance.voucher.approve';
 export const VOUCHER_ENTRY_CANCEL = 'dashboard.finance.voucher.cancel';
 
 /** @deprecated Prefer ACCOUNTING_GL_VIEW */

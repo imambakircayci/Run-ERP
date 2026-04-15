@@ -41,7 +41,6 @@ export type VoucherEntryCreatePayload = {
   virman_from_bank?: boolean | null;
   header_text?: string | null;
   cash_trans_type_num?: string | null;
-  /** Fiş başlığı borç/alacak (kasa/banka vb.) */
   dc_indicator?: 'B' | 'A' | null;
   user_bank_company_code?: string | null;
   user_bank_bankcode?: string | null;
@@ -98,7 +97,6 @@ export type VoucherEntryResponse = {
 export type CashTransactionTypeMeta = {
   cash_trans_type_num: string;
   cash_trans_type: string;
-  /** Hareket türü referansı (cash_transaction_types) */
   dc_indicator: string;
 };
 
@@ -126,11 +124,6 @@ export async function listVoucherEntries(params?: {
   status?: string;
   partner_id?: string;
   only_with_partner?: boolean;
-  /** Mali yıl */
-  fiscal_year?: number;
-  /** Belge tarihi aralığı (YYYY-MM-DD) */
-  document_date_from?: string;
-  document_date_to?: string;
 }): Promise<VoucherEntryResponse[]> {
   const { data } = await api.get<APIResponse<VoucherEntryResponse[]>>('/api/v1/voucher-entries', {
     params,
@@ -153,6 +146,14 @@ export async function updateVoucherEntry(
   body: Partial<VoucherEntryCreatePayload>,
 ): Promise<VoucherEntryResponse> {
   const { data } = await api.put<APIResponse<VoucherEntryResponse>>(`/api/v1/voucher-entries/${id}`, body);
+  return data.data!;
+}
+
+export async function approveVoucherEntry(id: string): Promise<VoucherEntryResponse> {
+  const { data } = await api.post<APIResponse<VoucherEntryResponse>>(
+    `/api/v1/voucher-entries/${id}/approve`,
+    {},
+  );
   return data.data!;
 }
 

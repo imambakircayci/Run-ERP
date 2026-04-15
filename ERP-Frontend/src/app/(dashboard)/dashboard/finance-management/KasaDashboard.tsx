@@ -4,12 +4,15 @@ import Link from 'next/link';
 import { Banknote, ClipboardList, FileSpreadsheet, Landmark, List, Receipt, Settings2, Table } from 'lucide-react';
 import Card from '@/components/ui/Card';
 
-/**
- * Kasa hub: sıra menü ile uyumlu — hesaplar, yarat, uyarlamalar, fiş listesi, fiş girişi.
- * Türkçe arayüz: yalnızca cümle başı büyük harf (özellik adları hariç).
- */
 export default function KasaDashboard() {
   const tiles = [
+    {
+      href: '/dashboard/fis-giris?context=kasa',
+      label: 'Kasa fişi oluştur',
+      desc: 'Tahsilat, ödeme ve kasa hareket türleri',
+      icon: FileSpreadsheet,
+      primary: true,
+    },
     {
       href: '/dashboard/finance-management/kasa/liste',
       label: 'Kasa hesapları',
@@ -19,31 +22,24 @@ export default function KasaDashboard() {
     },
     {
       href: '/dashboard/finance-management/kasa/tanimlar',
-      label: 'Kasa yarat',
-      desc: 'Şirket, kasa numarası ve para birimine göre defter',
+      label: 'Kasa yaratma',
+      desc: 'Şirket, kasa no ve para birimine göre defter',
       icon: Landmark,
       primary: false,
     },
     {
-      href: '/dashboard/finance-management/uyarlamalar/kasa',
-      label: 'Kasa uyarlamaları',
-      desc: 'Para birimi ile muhasebe hesabı eşlemesi',
-      icon: Table,
-      primary: false,
-    },
-    {
       href: '/dashboard/finance-management/kasa/fis-listesi',
-      label: 'Fiş listesi',
+      label: 'Kasa fiş listesi',
       desc: 'Kasa ve ilgili virman fiş kayıtları',
       icon: ClipboardList,
       primary: false,
     },
     {
-      href: '/dashboard/fis-giris?context=kasa',
-      label: 'Fiş girişi',
-      desc: 'Tahsilat, ödeme ve kasa hareket türleri',
-      icon: FileSpreadsheet,
-      primary: true,
+      href: '/dashboard/finance-management/uyarlamalar/kasa',
+      label: 'Kasa uyarlamaları',
+      desc: 'Para birimi ↔ muhasebe hesabı eşlemesi',
+      icon: Table,
+      primary: false,
     },
   ] as const;
 
@@ -63,7 +59,8 @@ export default function KasaDashboard() {
             <div>
               <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Kasa</h1>
               <p className="mt-1 max-w-xl text-sm text-white/85">
-                Fiş girişinde seçilen kasa defteri, buradaki hesap ve uyarlamalarla uyumlu olmalıdır.
+                Kasa fişi, kasa defteri oluşturma ve para birimi uyarlamaları; fiş girişinde seçilen kasa defteri
+                buradaki tanımlarla uyumlu olmalıdır.
               </p>
             </div>
           </div>

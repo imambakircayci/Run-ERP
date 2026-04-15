@@ -255,7 +255,7 @@ export default function CariGoruntulePage() {
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-text-muted">Bakiye</dt>
+              <dt className="text-xs text-text-muted">Kümüle tutar</dt>
               <dd className="font-mono text-lg font-semibold tabular-nums text-text-heading">
                 {formatTrAmount(balanceLine.bakiye)}
               </dd>

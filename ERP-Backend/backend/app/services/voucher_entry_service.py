@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import and_, case, delete, func, select
@@ -15,8 +14,6 @@ from app.models.finance.bank_account import BankAccount
 from app.models.finance.branch import Branch
 from app.models.finance.cash_journal import CashJournal
 from app.models.finance.document_number_sequence import DocumentNumberSequence
-from app.models.finance.gl_account import GlAccount
-from app.models.finance.user_bank_code import UserBankCode
 from app.models.finance.voucher_entry import VoucherEntryHeader, VoucherEntryLine
 from app.schemas.voucher_entry import (
     TotalMoneyIn,
@@ -24,10 +21,6 @@ from app.schemas.voucher_entry import (
     VoucherEntryUpdate,
     VoucherLineIn,
 )
-
-# Fiş belge numarası tek sayaçla artar (mali yıl başına). Başlıktaki `series_code` (CB/KB/…)
-# görüntü ve iş kuralı içindir; numara seriye göre sıfırlanmaz.
-_GLOBAL_VOUCHER_DOC_SERIES = "0000"
 
 
 def _validate_voucher_rules(
@@ -138,97 +131,17 @@ async def _ensure_partner_roles_for_fis(
             raise ValueError("Bu banka işlem türü için müşteri cari seçilmelidir.")
 
 
-def _normalize_currency_code(raw: str) -> str:
-    s = raw.strip().upper()
-    if len(s) != 3 or not s.isascii() or not s.isalpha():
-        raise ValueError("Para birimi 3 harfli ISO kodu olmalıdır (ör. TRY, USD, EUR).")
-    return s
-
-
 def _validate_money(tm: TotalMoneyIn) -> None:
-    c = _normalize_currency_code(tm.currency_code)
+    c = tm.currency_code.upper()
     if c == "TRY" and tm.fx_rate != Decimal("1"):
         raise ValueError("TRY için kur 1 olmalıdır.")
     if c != "TRY" and tm.fx_rate <= Decimal("0"):
         raise ValueError("Kur sıfırdan büyük olmalıdır.")
 
 
-def _kasa_partner_split_num(num: str | None) -> bool:
-    return (num or "").strip() in ("0003", "0004", "0005", "0006")
-
-
-def _bank_partner_split_num(num: str | None) -> bool:
-    return (num or "").strip() in ("0003", "0004", "0005", "0006")
-
-
-def _synthetic_voucher_lines(
-    *,
-    voucher_type: str,
-    partner_id: uuid.UUID | None,
-    cash_trans_type_num: str | None,
-    counter_bank_account_id: uuid.UUID | None,
-    expense_settlement_type: str | None,
-    amount_local: Decimal,
-) -> list[VoucherLineIn]:
-    """İstemci kalem göndermediğinde BKPF tek kayıt + BSEG’de anlamlı satır sayısı (SAP benzeri).
-
-    - Tek taraflı / tek hesap vurgusu: 1 BSEG satırı (ör. yalnız kasa girişi).
-    - Cari + kasa/banka birlikte: 2 BSEG satırı (ör. bankadan müşteri tahsilat).
-    Belge türü yalnız başlıkta (BKPF); kalemlerde yok.
-    """
-    ctn = (cash_trans_type_num or "").strip()
-    amt = amount_local
-
-    def one(desc: str) -> list[VoucherLineIn]:
-        return [VoucherLineIn(line_no=1, description=desc, vat_rate=None, amount_local=amt, maturity_date=None)]
-
-    def two(d1: str, d2: str) -> list[VoucherLineIn]:
-        return [
-            VoucherLineIn(line_no=1, description=d1, vat_rate=None, amount_local=amt, maturity_date=None),
-            VoucherLineIn(line_no=2, description=d2, vat_rate=None, amount_local=amt, maturity_date=None),
-        ]
-
-    if voucher_type in ("PARTNER_DEBIT", "PARTNER_CREDIT"):
-        return one("Cari hareketi")
-
-    if voucher_type == "CASH_RECEIPT":
-        if partner_id and _kasa_partner_split_num(ctn):
-            return two("Kasa tarafı", "Cari tarafı")
-        return one("Kasa hareketi")
-
-    if voucher_type == "BANK_PAYMENT":
-        if ctn == "0007" and counter_bank_account_id:
-            return two("Kaynak banka tarafı", "Karşı banka tarafı")
-        if partner_id and _bank_partner_split_num(ctn):
-            return two("Banka tarafı", "Cari tarafı")
-        return one("Banka hareketi")
-
-    if voucher_type == "EXPENSE":
-        if expense_settlement_type == "PARTNER" and partner_id:
-            return two("Gider tarafı", "Cari tarafı")
-        return one("Gider hareketi")
-
-    if voucher_type == "VIRMAN_CASH_BANK":
-        return two("Kasa tarafı", "Banka tarafı")
-
-    return one("Fiş kalemi")
-
-
 class VoucherEntryService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-
-    async def _reload_header_with_lines(self, header_id: uuid.UUID) -> VoucherEntryHeader:
-        """flush sonrası tüm skaler alanlar + satırları tek sorguda yükle (async ORM + Pydantic)."""
-        result = await self._session.execute(
-            select(VoucherEntryHeader)
-            .where(VoucherEntryHeader.id == header_id)
-            .options(selectinload(VoucherEntryHeader.lines)),
-        )
-        row = result.scalar_one_or_none()
-        if not row:
-            raise ValueError("Fiş bulunamadı.")
-        return row
 
     async def _get_branch(self, branch_id: uuid.UUID) -> Branch | None:
         return await self._session.get(Branch, branch_id)
@@ -260,134 +173,13 @@ class VoucherEntryService:
             if cb.branch_id != branch_id:
                 raise ValueError("Karşı banka hesabı seçilen şubeye ait değil.")
 
-    async def _validate_cash_journal_currency(
-        self,
-        cur: str,
-        cash_journal_id: uuid.UUID | None,
-    ) -> None:
-        if cash_journal_id is None:
-            return
-        cj = await self._session.get(CashJournal, cash_journal_id)
-        if not cj or not cj.is_active:
-            raise ValueError("Kasa defteri bulunamadı veya pasif.")
-        jc = _normalize_currency_code(cj.currency_code)
-        if jc != cur:
-            raise ValueError(
-                f"Para birimi ({cur}), seçilen kasa defterinin para birimi ({jc}) ile aynı olmalıdır.",
-            )
-
-    async def _validate_bank_gl_currency(
-        self,
-        cur: str,
-        bank_account_id: uuid.UUID | None,
-        label: str,
-    ) -> None:
-        if bank_account_id is None:
-            return
-        ba = await self._session.get(BankAccount, bank_account_id)
-        if not ba or not ba.is_active:
-            raise ValueError(f"{label} bulunamadı veya pasif.")
-        gl = await self._session.get(GlAccount, ba.gl_account_id)
-        if not gl or not gl.is_active:
-            raise ValueError(f"{label} için hesap planı kaydı bulunamadı veya pasif.")
-        rest = (gl.currency_restriction or "").strip().upper()
-        if rest and rest != cur:
-            raise ValueError(
-                f"Para birimi ({cur}), {label} için hesap planı para birimi kısıtı ({rest}) ile aynı olmalıdır.",
-            )
-
-    async def _validate_user_bank_currency_matches(
-        self,
-        cur: str,
-        company_code: str | None,
-        bankcode: str | None,
-        bank: str | None,
-        branch: str | None,
-        bank_acc_num: str | None,
-    ) -> None:
-        if not all(
-            x is not None and str(x).strip()
-            for x in (company_code, bankcode, bank, branch, bank_acc_num)
-        ):
-            return
-        cc = str(company_code).strip().upper()[:4]
-        bc = str(bankcode).strip()[:5]
-        bk = str(bank).strip().upper()[:4]
-        br = str(branch).strip()[:5]
-        acc = str(bank_acc_num).strip()[:34]
-        stmt = select(UserBankCode).where(
-            UserBankCode.company_code == cc,
-            UserBankCode.bankcode == bc,
-            UserBankCode.bank == bk,
-            UserBankCode.branch == br,
-            UserBankCode.bank_acc_num == acc,
-        )
-        result = await self._session.execute(stmt)
-        ub = result.scalar_one_or_none()
-        if not ub:
-            raise ValueError(
-                "Banka uyarlaması bulunamadı; şirket / banka / şube / hesap bilgilerini kontrol edin.",
-            )
-        uc = _normalize_currency_code(ub.currency)
-        if uc != cur:
-            raise ValueError(
-                f"Para birimi ({cur}), banka uyarlamasındaki para birimi ({uc}) ile aynı olmalıdır.",
-            )
-
-    async def _validate_currency_against_sources(
-        self,
-        *,
-        currency_code: str,
-        cash_journal_id: uuid.UUID | None,
-        bank_account_id: uuid.UUID | None,
-        counter_bank_account_id: uuid.UUID | None,
-        user_bank_company_code: str | None,
-        user_bank_bankcode: str | None,
-        user_bank_bank: str | None,
-        user_bank_branch: str | None,
-        user_bank_acc_num: str | None,
-    ) -> None:
-        cur = _normalize_currency_code(currency_code)
-        await self._validate_cash_journal_currency(cur, cash_journal_id)
-        await self._validate_bank_gl_currency(cur, bank_account_id, "Banka hesabı")
-        await self._validate_bank_gl_currency(cur, counter_bank_account_id, "Karşı banka hesabı")
-        await self._validate_user_bank_currency_matches(
-            cur,
-            user_bank_company_code,
-            user_bank_bankcode,
-            user_bank_bank,
-            user_bank_branch,
-            user_bank_acc_num,
-        )
-
-    async def _max_document_number_for_fiscal_year(self, fiscal_year: int) -> int | None:
-        """Mevcut fiş başlıklarındaki en büyük 10 haneli belge no (global sayaca geçiş için)."""
-        result = await self._session.execute(
-            select(func.max(VoucherEntryHeader.document_number_10)).where(
-                VoucherEntryHeader.fiscal_year == fiscal_year,
-                VoucherEntryHeader.document_number_10.isnot(None),
-            ),
-        )
-        raw = result.scalar_one_or_none()
-        if raw is None:
-            return None
-        s = str(raw).strip()
-        if not s.isdigit() or len(s) > 10:
-            return None
-        return int(s)
-
     async def allocate_document_number(self, fiscal_year: int, series_code: str) -> str:
-        """10 haneli belge numarası: mali yıl başına tek sayaç (tüm seri/türler ortak).
-
-        ``series_code`` üst bilgi olarak kalır (CB/KB/MT/…); borç–alacak veya fiş tipi
-        değişince numara sıfırlanmaz, her kesin kayıtta +1.
-        """
-        _ = series_code
+        series_code = series_code.strip().upper()[:4]
         stmt = (
             select(DocumentNumberSequence)
             .where(
                 DocumentNumberSequence.fiscal_year == fiscal_year,
-                DocumentNumberSequence.series_code == _GLOBAL_VOUCHER_DOC_SERIES,
+                DocumentNumberSequence.series_code == series_code,
             )
             .with_for_update()
         )
@@ -396,15 +188,11 @@ class VoucherEntryService:
         if row is None:
             row = DocumentNumberSequence(
                 fiscal_year=fiscal_year,
-                series_code=_GLOBAL_VOUCHER_DOC_SERIES,
+                series_code=series_code,
                 last_value=999_999_999,
             )
             self._session.add(row)
             await self._session.flush()
-            mx = await self._max_document_number_for_fiscal_year(fiscal_year)
-            if mx is not None and mx > row.last_value:
-                row.last_value = mx
-                await self._session.flush()
 
         row.last_value += 1
         if row.last_value > 9_999_999_999:
@@ -444,17 +232,6 @@ class VoucherEntryService:
             cash_trans_type_num=body.cash_trans_type_num,
         )
         _validate_money(body.total_money)
-        await self._validate_currency_against_sources(
-            currency_code=body.total_money.currency_code,
-            cash_journal_id=body.cash_journal_id,
-            bank_account_id=body.bank_account_id,
-            counter_bank_account_id=body.counter_bank_account_id,
-            user_bank_company_code=body.user_bank_company_code,
-            user_bank_bankcode=body.user_bank_bankcode,
-            user_bank_bank=body.user_bank_bank,
-            user_bank_branch=body.user_bank_branch,
-            user_bank_acc_num=body.user_bank_acc_num,
-        )
 
         await self._assert_cash_bank_branch(
             body.branch_id,
@@ -495,19 +272,7 @@ class VoucherEntryService:
         self._session.add(hdr)
         await self._session.flush()
 
-        lines_to_persist = (
-            body.lines
-            if body.lines
-            else _synthetic_voucher_lines(
-                voucher_type=body.voucher_type,
-                partner_id=body.partner_id,
-                cash_trans_type_num=body.cash_trans_type_num,
-                counter_bank_account_id=body.counter_bank_account_id,
-                expense_settlement_type=body.expense_settlement_type,
-                amount_local=body.total_money.amount_local,
-            )
-        )
-        for ln in lines_to_persist:
+        for ln in body.lines:
             self._session.add(
                 VoucherEntryLine(
                     header_id=hdr.id,
@@ -519,26 +284,8 @@ class VoucherEntryService:
                 ),
             )
         await self._session.flush()
-        return await self._reload_header_with_lines(hdr.id)
-
-    async def create_posted(
-        self,
-        body: VoucherEntryCreate,
-        *,
-        user_id: uuid.UUID | None,
-    ) -> VoucherEntryHeader:
-        """Taslak oluştur + belge numarası ve kesin kayıt (ayrı onay HTTP uçu yok)."""
-        hdr = await self.create_draft(body, user_id=user_id)
-        return await self._commit_posted(hdr.id)
-
-    async def update_draft_and_post(
-        self,
-        header_id: uuid.UUID,
-        body: VoucherEntryUpdate,
-    ) -> VoucherEntryHeader:
-        """Taslak güncelle + aynı işlemde kesinleştir (yalnızca DRAFT fişler)."""
-        await self.update_draft(header_id, body)
-        return await self._commit_posted(header_id)
+        await self._session.refresh(hdr, attribute_names=["lines"])
+        return hdr
 
     async def assign_document_number_if_needed(self, header_id: uuid.UUID) -> VoucherEntryHeader:
         hdr = await self._session.get(
@@ -555,7 +302,8 @@ class VoucherEntryService:
         num = await self.allocate_document_number(hdr.fiscal_year, hdr.series_code)
         hdr.document_number_10 = num
         await self._session.flush()
-        return await self._reload_header_with_lines(hdr.id)
+        await self._session.refresh(hdr, attribute_names=["lines"])
+        return hdr
 
     async def update_draft(
         self,
@@ -623,19 +371,6 @@ class VoucherEntryService:
             counter_bank_account_id=c_bank,
         )
 
-        eff_currency = body.total_money.currency_code if body.total_money else hdr.currency_code
-        await self._validate_currency_against_sources(
-            currency_code=eff_currency,
-            cash_journal_id=cash_id,
-            bank_account_id=bank_id,
-            counter_bank_account_id=c_bank,
-            user_bank_company_code=ubc,
-            user_bank_bankcode=ubk,
-            user_bank_bank=ubb,
-            user_bank_branch=ubr,
-            user_bank_acc_num=uba,
-        )
-
         if body.branch_id is not None:
             hdr.branch_id = body.branch_id
         if body.voucher_type is not None:
@@ -685,19 +420,7 @@ class VoucherEntryService:
 
         if body.lines is not None:
             await self._session.execute(delete(VoucherEntryLine).where(VoucherEntryLine.header_id == hdr.id))
-            lines_to_persist = (
-                body.lines
-                if body.lines
-                else _synthetic_voucher_lines(
-                    voucher_type=hdr.voucher_type,
-                    partner_id=hdr.partner_id,
-                    cash_trans_type_num=hdr.cash_trans_type_num,
-                    counter_bank_account_id=hdr.counter_bank_account_id,
-                    expense_settlement_type=hdr.expense_settlement_type,
-                    amount_local=hdr.amount_local,
-                )
-            )
-            for ln in lines_to_persist:
+            for ln in body.lines:
                 self._session.add(
                     VoucherEntryLine(
                         header_id=hdr.id,
@@ -710,16 +433,17 @@ class VoucherEntryService:
                 )
 
         await self._session.flush()
-        return await self._reload_header_with_lines(hdr.id)
+        await self._session.refresh(hdr, attribute_names=["lines"])
+        return hdr
 
-    async def _commit_posted(self, header_id: uuid.UUID) -> VoucherEntryHeader:
-        """Belge numarası üretir, durumu APPROVED yapar (iç kullanım)."""
+    async def approve(self, header_id: uuid.UUID) -> VoucherEntryHeader:
         hdr = await self.assign_document_number_if_needed(header_id)
         if hdr.amount_local <= Decimal("0"):
             raise ValueError("Tutar sıfırdan büyük olmalıdır.")
         hdr.status = "APPROVED"
         await self._session.flush()
-        return await self._reload_header_with_lines(hdr.id)
+        await self._session.refresh(hdr, attribute_names=["lines"])
+        return hdr
 
     async def cancel(self, header_id: uuid.UUID) -> VoucherEntryHeader:
         hdr = await self._session.get(
@@ -733,7 +457,8 @@ class VoucherEntryService:
             return hdr
         hdr.status = "CANCELLED"
         await self._session.flush()
-        return await self._reload_header_with_lines(hdr.id)
+        await self._session.refresh(hdr, attribute_names=["lines"])
+        return hdr
 
     async def get(self, header_id: uuid.UUID) -> VoucherEntryHeader | None:
         result = await self._session.execute(
@@ -751,9 +476,6 @@ class VoucherEntryService:
         status: str | None = None,
         partner_id: uuid.UUID | None = None,
         only_with_partner: bool = False,
-        fiscal_year: int | None = None,
-        document_date_from: date | None = None,
-        document_date_to: date | None = None,
     ) -> list[VoucherEntryHeader]:
         q = select(VoucherEntryHeader).options(selectinload(VoucherEntryHeader.lines))
         if status:
@@ -762,12 +484,6 @@ class VoucherEntryService:
             q = q.where(VoucherEntryHeader.partner_id == partner_id)
         if only_with_partner:
             q = q.where(VoucherEntryHeader.partner_id.isnot(None))
-        if fiscal_year is not None:
-            q = q.where(VoucherEntryHeader.fiscal_year == fiscal_year)
-        if document_date_from is not None:
-            q = q.where(VoucherEntryHeader.document_date >= document_date_from)
-        if document_date_to is not None:
-            q = q.where(VoucherEntryHeader.document_date <= document_date_to)
         q = q.order_by(VoucherEntryHeader.document_date.desc(), VoucherEntryHeader.created_at.desc())
         q = q.offset(skip).limit(limit)
         result = await self._session.execute(q)

@@ -70,7 +70,7 @@ export default function CariListePage() {
       <div>
         <h1 className="text-lg font-semibold text-text-heading">Cari listesi</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Tanımlı cari kartları ve finans yetkisi varsa borç / alacak / bakiye.
+          Tanımlı cari kartları ve finans yetkisi varsa borç / alacak / kümüle tutarlar.
         </p>
       </div>
 
@@ -104,9 +104,9 @@ export default function CariListePage() {
                 <th className="px-4 py-3 font-semibold">Durum</th>
                 {canFinanceFis ? (
                   <>
-                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Borç</th>
-                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Alacak</th>
-                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Bakiye</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Borç tutarı</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Alacak tutarı</th>
+                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right">Kümüle tutar</th>
                   </>
                 ) : null}
                 <th className="px-4 py-3 font-semibold">İletişim</th>

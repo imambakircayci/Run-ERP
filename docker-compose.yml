@@ -1,71 +1,133 @@
-version: '3.8' # Sürümü açıkça belirtmek eski Docker'lar için kritiktir
+# Tüm ERP yığını — Run-ERP klasöründen
+#   cd Run-ERP
+#   $env:DOCKER_BUILDKIT=1   # PowerShell (isteğe bağlı)
+#   docker compose pull
+#   docker compose build --pull
+#   docker compose up -d --build
+#
+# Backend geliştirme: imaj `development` hedefi (volume + uvicorn --reload, root kullanıcı).
+# Üretim yalnız imaj: ERP-Backend/backend içinde `docker build --target production …`
+#
+# Not: db/redis değişkenleri ERP-Backend/.env içinden okunur (env_file).
+#
+# Tarayıcı: http://localhost (Nginx → API + Next) veya doğrudan http://localhost:3000
+# Ortam: ERP-Backend/.env (POSTGRES_*, REDIS_*, JWT_*, …)
+
+name: run-erp
 
 services:
   db:
-    image: postgres:15-alpine # 18 yerine daha stabil olan 15'i seçtik (hata payını düşürmek için)
+    image: postgres:18-alpine
+    pull_policy: always
     env_file:
       - ./ERP-Backend/.env
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - erp
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
+    pull_policy: always
     env_file:
       - ./ERP-Backend/.env
     ports:
       - "6379:6379"
+    # Şifre env_file ile konteynere gelir; ${...} compose interpolasyonu kullanılmaz
     command:
-      [
-        "sh",
-        "-c",
-        'exec redis-server --requirepass "$$REDIS_PASSWORD"',
-      ]
+      - /bin/sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$$REDIS_PASSWORD" ping | grep PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - erp
 
   backend:
+    image: run-erp-backend:latest
     build:
       context: ./ERP-Backend/backend
       dockerfile: Dockerfile
+      target: development
+      pull: true
+    init: true
     env_file:
       - ./ERP-Backend/.env
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
     restart: unless-stopped
     networks:
       - erp
+    volumes:
+      - ./ERP-Backend/backend:/app
 
   nginx:
+    image: run-erp-nginx:latest
+    platform: linux/amd64
     build:
       context: ./ERP-Backend/nginx
+      pull: true
     ports:
       - "80:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - erp
 
   frontend:
+    image: run-erp-frontend:latest
     build:
       context: ./ERP-Frontend
       dockerfile: Dockerfile
+      pull: true
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost}
+    init: true
     environment:
       NODE_ENV: production
     ports:
       - "3000:3000"
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
     networks:
       - erp
 

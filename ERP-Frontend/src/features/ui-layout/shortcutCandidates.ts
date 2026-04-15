@@ -75,7 +75,7 @@ export function buildSectionShortcutCandidates(
   return dedupeCandidatesById(out);
 }
 
-/** Ayarlar alt menüsü ile aynı kapsam: genel ayarlar, lisans ağacı, güvenlik. (Kullanıcı yönetimi Lisans altında.) */
+/** Ayarlar alt menüsü ile aynı kapsam: genel ayarlar, lisans ağacı, şirket kullanıcıları, güvenlik. */
 export function buildSettingsHubShortcutCandidates(
   routes: PermissionRouteItem[] | undefined,
   hasAllPermissions: (required: string[]) => boolean,

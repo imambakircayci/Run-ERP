@@ -1,14 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
 import { getPartnerCodeSettings, savePartnerCodeSettings } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import { PARTNER_CONTACT_GROUPS, getPartnerGroupLabel } from '@/features/partners/partnerCodeGroups';
+import { PARTNER_CONTACT_GROUPS } from '@/features/partners/partnerCodeGroups';
 import type { PartnerCodeSettingItem } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
-import { cn } from '@/utils/cn';
 
 function isValidPartnerCode(value: string): boolean {
   return /^[A-Z0-9]{10}$/.test(value) && /\d$/.test(value);
@@ -41,11 +41,11 @@ export default function AdminPartnerCodeSettingsPage() {
     return rows.reduce<Record<number, string>>((acc, row, index) => {
       const duplicates = rows.filter((item) => item.group_code === row.group_code).length;
       if (duplicates > 1) {
-        acc[index] = 'Aynı grup yalnızca bir satırda seçilebilir.';
+        acc[index] = 'Aynı grup kodu birden fazla kez seçilemez.';
         return acc;
       }
       if (!isValidPartnerCode(row.partner_code)) {
-        acc[index] = 'Kod 10 karakter olmalı; yalnızca harf ve rakam, son karakter rakam olmalıdır.';
+        acc[index] = 'Kod 10 karakter olmalı, yalnızca harf/rakam içermeli ve son karakteri rakam olmalıdır.';
       }
       return acc;
     }, {});
@@ -60,7 +60,7 @@ export default function AdminPartnerCodeSettingsPage() {
       const data = await getPartnerCodeSettings(systemKey);
       setRows(data.length > 0 ? data : []);
     } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Ayarlar yüklenemedi.'));
+      setError(getAxiosErrorMessage(err, 'Partner kodu uyarlamaları yüklenemedi.'));
     } finally {
       setLoading(false);
     }
@@ -73,7 +73,7 @@ export default function AdminPartnerCodeSettingsPage() {
   async function handleSave() {
     if (!systemKey) return;
     if (Object.keys(rowErrors).length > 0) {
-      setError('Kaydetmeden önce işaretli satırları düzeltin.');
+      setError('Kaydetmeden önce hatalı partner kodlarını düzeltin.');
       return;
     }
 
@@ -83,9 +83,9 @@ export default function AdminPartnerCodeSettingsPage() {
     try {
       const nextRows = await savePartnerCodeSettings(systemKey, rows);
       setRows(nextRows);
-      setSuccessMessage('Kayıtlar güncellendi.');
+      setSuccessMessage('Partner kodu uyarlamaları kaydedildi.');
     } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Kayıt sırasında bir hata oluştu.'));
+      setError(getAxiosErrorMessage(err, 'Partner kodu uyarlamaları kaydedilemedi.'));
     } finally {
       setSaving(false);
     }
@@ -100,58 +100,59 @@ export default function AdminPartnerCodeSettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight text-text-heading sm:text-xl">Partner kodları</h2>
-          <p className="mt-1 max-w-2xl text-sm text-text-body">
-            Her cari hesap grubu için on karakterlik önek tanımlayın. Kodlar, cari ve entegrasyon ekranlarında gruba göre
-            kullanılır.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-          <Button variant="secondary" onClick={fetchSettings} disabled={loading || saving}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Yenile
-          </Button>
-          <Button onClick={handleSave} loading={saving} disabled={loading}>
-            <Save className="h-4 w-4" />
-            Kaydet
-          </Button>
+    <div className="max-w-5xl space-y-8">
+      <div className="page-banner rounded-[1.75rem] p-6 text-white">
+        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-2">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
+              <Settings2 className="h-3.5 w-3.5" />
+              Uyarlamalar
+            </span>
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight">Partner kodu</h1>
+            </div>
+          </div>
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-2xl border border-rose-200/90 bg-rose-50/90 px-4 py-3 text-sm text-rose-900 shadow-sm">
-          {error}
-        </div>
-      )}
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="secondary" onClick={fetchSettings} disabled={loading || saving}>
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          Yenile
+        </Button>
+        <Button onClick={handleSave} loading={saving} disabled={loading}>
+          <Save className="h-4 w-4" />
+          Kaydet
+        </Button>
+      </div>
+
+      {error && <div className="rounded-lg border border-error/20 bg-error/8 px-4 py-3 text-sm text-error">{error}</div>}
       {successMessage && (
-        <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-900 shadow-sm">
+        <div className="rounded-lg border border-success/20 bg-success/8 px-4 py-3 text-sm text-success">
           {successMessage}
         </div>
       )}
 
-      <div className="overflow-hidden rounded-[1.5rem] border border-slate-200/90 bg-white shadow-[0_18px_50px_rgba(15,23,42,0.06)] ring-1 ring-slate-100/80">
-        <div className="border-b border-slate-100 bg-gradient-to-r from-slate-50/90 to-white px-5 py-4 sm:px-6">
-          <h3 className="text-base font-semibold text-text-heading">Grup ve önek listesi</h3>
+      <Card className="overflow-hidden rounded-[1.6rem] border-slate-200/90 p-0">
+        <div className="border-b border-border px-6 py-4">
+          <h2 className="text-lg font-semibold text-text-heading">Grup bazlı partner kodları</h2>
           <p className="mt-1 text-sm text-text-body">
-            Satır ekleyerek grup seçin; partner kodunu büyük harf ve rakamla, kurum politikanıza uygun girin.
+            Her satırda bir grup seçin ve o gruba ait 10 karakterlik başlangıç kodunu kendiniz girin.
           </p>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50/90 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <table className="w-full min-w-[760px] text-left text-sm">
+            <thead className="border-b border-border bg-slate-50/80 text-text-muted">
               <tr>
-                <th className="px-5 py-3.5 sm:px-6">Cari grup</th>
-                <th className="px-4 py-3.5">Partner önek kodu</th>
-                <th className="w-[110px] px-4 py-3.5 text-right">
+                <th className="px-6 py-3 font-semibold">Grup kodu</th>
+                <th className="px-4 py-3 font-semibold">Partner kodu</th>
+                <th className="w-[110px] px-4 py-3 text-right">
                   <button
                     type="button"
                     onClick={addRow}
                     disabled={!canAddRow}
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-primary/20 bg-white text-primary shadow-sm transition hover:border-primary/35 hover:bg-primary-soft/60 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-primary/15 bg-white text-primary transition hover:border-primary/30 hover:bg-primary-soft/80 disabled:cursor-not-allowed disabled:opacity-50"
                     aria-label="Satır ekle"
                   >
                     <Plus className="h-4 w-4" />
@@ -162,27 +163,20 @@ export default function AdminPartnerCodeSettingsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-14 text-center text-text-muted">
-                    <span className="inline-flex items-center gap-2">
-                      <RefreshCw className="h-4 w-4 animate-spin opacity-60" aria-hidden />
-                      Yükleniyor…
-                    </span>
+                  <td colSpan={3} className="px-6 py-10 text-center text-text-muted">
+                    Yükleniyor...
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-14 text-center text-sm text-text-muted">
-                    Henüz tanım yok. Sağ üstteki <strong className="text-text-heading">+</strong> ile satır ekleyerek
-                    başlayın.
+                  <td colSpan={3} className="px-6 py-12 text-center text-text-muted">
+                    Henüz kayıt yok. Sağ üstteki + ile satır ekleyerek grup ve partner kodunu tanımlayın.
                   </td>
                 </tr>
               ) : (
                 rows.map((row, index) => (
-                  <tr
-                    key={`${row.group_code}-${index}`}
-                    className="border-b border-slate-100/90 align-top transition-colors last:border-b-0 hover:bg-slate-50/50"
-                  >
-                    <td className="px-5 py-4 sm:px-6">
+                  <tr key={`${row.group_code}-${index}`} className="border-b border-border/80 align-top hover:bg-slate-50/40">
+                    <td className="px-6 py-4">
                       <select
                         value={row.group_code}
                         onChange={(event) => {
@@ -193,22 +187,21 @@ export default function AdminPartnerCodeSettingsPage() {
                             ),
                           );
                         }}
-                        className="w-full max-w-xs rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-text-heading shadow-sm outline-none ring-slate-200/80 transition focus:border-primary/35 focus:ring-2 focus:ring-primary/15"
+                        className="w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-medium text-text-heading shadow-sm outline-none"
                       >
                         {PARTNER_CONTACT_GROUPS.map((groupCode) => (
                           <option key={groupCode} value={groupCode}>
-                            {getPartnerGroupLabel(groupCode)}
+                            {groupCode}
                           </option>
                         ))}
                       </select>
                     </td>
                     <td className="px-4 py-4">
-                      <div className="max-w-[260px] space-y-1.5">
+                      <div className="max-w-[220px] space-y-1.5">
                         <input
                           type="text"
                           value={row.partner_code}
                           maxLength={10}
-                          placeholder="Örn. ABCD123456"
                           onChange={(event) => {
                             const value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
                             setRows((prev) =>
@@ -217,22 +210,20 @@ export default function AdminPartnerCodeSettingsPage() {
                               ),
                             );
                           }}
-                          className={cn(
-                            'w-full rounded-xl border bg-white px-3.5 py-2.5 font-mono text-sm text-text-heading shadow-sm outline-none transition focus:ring-2',
-                            rowErrors[index]
-                              ? 'border-rose-300 focus:border-rose-400 focus:ring-rose-200'
-                              : 'border-slate-200 focus:border-primary/35 focus:ring-primary/15',
-                          )}
-                          aria-invalid={Boolean(rowErrors[index])}
+                          className={rowErrors[index]
+                            ? 'w-full rounded-xl border border-error bg-white px-4 py-2.5 font-mono text-sm text-text-heading shadow-sm outline-none'
+                            : 'w-full rounded-xl border border-border bg-white px-4 py-2.5 font-mono text-sm text-text-heading shadow-sm outline-none'}
                         />
-                        {rowErrors[index] && <p className="text-xs font-medium text-rose-600">{rowErrors[index]}</p>}
+                        {rowErrors[index] && (
+                          <p className="text-xs text-error">{rowErrors[index]}</p>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-4 text-right">
                       <button
                         type="button"
                         onClick={() => removeRow(index)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-error"
                         aria-label="Satırı sil"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -244,11 +235,7 @@ export default function AdminPartnerCodeSettingsPage() {
             </tbody>
           </table>
         </div>
-      </div>
-
-      <p className="text-xs leading-relaxed text-text-muted">
-        Tanımlar kaydedildikten sonra cari hesap ve ilgili entegrasyon ekranlarında geçerli olur.
-      </p>
+      </Card>
     </div>
   );
 }

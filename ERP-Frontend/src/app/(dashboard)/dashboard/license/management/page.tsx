@@ -166,8 +166,8 @@ export default function LicenseManagementPage() {
     <div className="space-y-8">
       <SectionShortcutGrid
         sectionKey="/dashboard/license"
-        heading="Lisans bağlantıları"
-        description="Lisans ve kullanıcı yönetimi ekranlarına hızlı erişim; sırayı ihtiyacınıza göre düzenleyin."
+        heading="Lisans uygulama kısayolları"
+        description="Lisans menüsündeki ekranlar; sırayı buradan kişiselleştirebilirsiniz."
         candidates={licenseShortcutCandidates}
       />
       <div className="page-banner rounded-[1.9rem] p-8 text-white">
@@ -180,7 +180,7 @@ export default function LicenseManagementPage() {
             <div className="space-y-2">
               <h1 className="text-3xl font-semibold tracking-tight">Şirket lisans merkezi</h1>
               <p className="max-w-3xl text-sm leading-relaxed text-white/85">
-                Sözleşme dönemi ve paket kapsamınızın özeti; geçmiş ve ödemeler ilgili menülerden izlenir.
+                Dönem bilgilerinizi ve paket kapsamınızı özetler; lisans geçmişi ve ödemeler alt sekmelerdedir.
               </p>
             </div>
           </div>

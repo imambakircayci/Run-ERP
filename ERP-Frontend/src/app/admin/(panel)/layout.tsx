@@ -49,8 +49,8 @@ const navItems = [
     label: 'Uyarlamalar',
     icon: Settings2,
     children: [
-      { href: '/admin/settings/partner-code', label: 'Partner kodları' },
-      { href: '/admin/settings/bank-general', label: 'Banka tanımları' },
+      { href: '/admin/settings/partner-code', label: 'Partner kodu' },
+      { href: '/admin/settings/bank-general', label: 'Banka (genel)' },
     ],
   },
 ];
@@ -222,7 +222,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
             </button>
           </div>
           <p className="mt-4 text-sm font-medium leading-relaxed text-slate-600">
-            Kurumsal başvurular, lisans ve ödeme süreçlerini tek ekrandan yönetin.
+            Onay ve şirket yönetimi aynı panelde.
           </p>
         </div>
 
@@ -319,9 +319,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
             <BrandLogo compact showSubtitle subtitle="Admin" className="min-w-0 lg:hidden" />
             <div className="hidden lg:block">
               <p className="text-sm font-semibold text-text-heading">Bildirimler</p>
-              <p className="text-xs text-text-muted">
-                Ödeme bekleyen lisans talepleri ve önemli uyarılar burada özetlenir.
-              </p>
+              <p className="text-xs text-text-muted">Tüm bekleyen işlemler ve ileride eklenecek uyarılar burada görünür.</p>
             </div>
           </div>
 
@@ -358,7 +356,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div>
             <p className="text-base font-semibold text-text-heading">Bildirimler</p>
-            <p className="text-xs text-text-muted">Lisans başvuruları ve ödeme bildirimleri.</p>
+            <p className="text-xs text-text-muted">Lisans ve ödeme; ileride diğer bildirimler de buraya eklenecek.</p>
           </div>
           <button
             type="button"
@@ -373,7 +371,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
         <div className="flex-1 overflow-y-auto px-4 py-4">
           {notificationFeed.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5 text-sm text-text-muted">
-              Bekleyen bildiriminiz bulunmuyor.
+              Şu an gösterilecek bildirim yok. Yeni talepler veya uyarılar burada listelenecek.
             </div>
           ) : (
             <div className="space-y-3">

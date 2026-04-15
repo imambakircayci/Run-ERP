@@ -1,3 +1,5 @@
+import { bumpDocumentSequenceFromExisting } from '@/features/sales/utils/documentNumbering';
+
 export type QuoteStatus = 'DRAFT' | 'SENT' | 'FOLLOW_UP' | 'WON' | 'LOST' | 'EXPIRED';
 
 export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
@@ -35,6 +37,8 @@ export type QuoteSnapshot = {
   header_discount_type: 'none' | 'percent' | 'amount';
   header_discount_value: string;
   notes: string;
+  special_case_code?: string;
+  special_case_note?: string;
   address_selection_index: string;
   address_detail_text: string;
   lines: QuoteLinePersist[];
@@ -42,6 +46,7 @@ export type QuoteSnapshot = {
 
 export type SavedQuoteRecord = {
   id: string;
+  quote_no?: string;
   name: string;
   status: QuoteStatus;
   updated_at: string;
@@ -55,7 +60,15 @@ export function loadQuoteIndex(): SavedQuoteRecord[] {
     const raw = localStorage.getItem(LIST_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SavedQuoteRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    for (const row of parsed) {
+      if (row.quote_no) {
+        bumpDocumentSequenceFromExisting('quote', row.quote_no);
+      } else {
+        bumpDocumentSequenceFromExisting('quote', row.snapshot?.document_no);
+      }
+    }
+    return parsed;
   } catch {
     return [];
   }
@@ -66,6 +79,10 @@ export function saveQuoteIndex(rows: SavedQuoteRecord[]) {
 }
 
 export function upsertQuote(record: SavedQuoteRecord) {
+  if (record.quote_no) {
+    bumpDocumentSequenceFromExisting('quote', record.quote_no);
+  }
+  bumpDocumentSequenceFromExisting('quote', record.snapshot.document_no);
   const list = loadQuoteIndex().filter((r) => r.id !== record.id);
   list.push(record);
   list.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
@@ -74,4 +91,23 @@ export function upsertQuote(record: SavedQuoteRecord) {
 
 export function deleteQuote(id: string) {
   saveQuoteIndex(loadQuoteIndex().filter((r) => r.id !== id));
+}
+
+export function duplicateQuote(sourceId: string): SavedQuoteRecord | null {
+  const source = loadQuoteIndex().find((row) => row.id === sourceId);
+  if (!source) return null;
+  const snapshot: QuoteSnapshot = JSON.parse(JSON.stringify(source.snapshot));
+  const sourceNo = source.quote_no?.trim() || source.snapshot.document_no?.trim() || '';
+  snapshot.document_no = '';
+  snapshot.reference_no = sourceNo || snapshot.reference_no || '';
+  const duplicated: SavedQuoteRecord = {
+    id: crypto.randomUUID(),
+    quote_no: undefined,
+    name: `${source.name} (Kopya)`,
+    status: 'DRAFT',
+    updated_at: new Date().toISOString(),
+    snapshot,
+  };
+  upsertQuote(duplicated);
+  return duplicated;
 }

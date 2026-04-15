@@ -60,12 +60,6 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
 
   if (hrefPath === '/dashboard') return pathname === '/dashboard';
 
-  /** Şube yönetimi ayrıca üst menüde; `/dashboard/accounting/subeler` yalnızca o kısayol aktif olsun, Muhasebe ana satırı yanlışlıkla seçili kalmasın. */
-  if (hrefPath === '/dashboard/accounting') {
-    if (pathname === '/dashboard/accounting/subeler') return false;
-    return pathname === '/dashboard/accounting' || pathname.startsWith('/dashboard/accounting/');
-  }
-
   if (hrefPath === '/dashboard/cari/fis-yarat') {
     if (onFisPage) return isCariFis;
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
@@ -281,49 +275,6 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     clearCatalog();
     void refreshCurrentUser();
   }, [catalogError, clearCatalog, refreshCurrentUser]);
-
-  useEffect(() => {
-    if (!ready || !token || !user) return;
-
-    const handleFocus = () => {
-      void refreshCurrentUser();
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshCurrentUser();
-      }
-    };
-
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === 'runerp-permissions-updated') {
-        void refreshCurrentUser();
-        if (!passwordGate) {
-          void loadCatalog(true).catch(() => undefined);
-        }
-      }
-    };
-
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshCurrentUser();
-        if (!passwordGate) {
-          void loadCatalog(true).catch(() => undefined);
-        }
-      }
-    }, 10000);
-
-    window.addEventListener('focus', handleFocus);
-    window.addEventListener('storage', handleStorage);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', handleFocus);
-      window.removeEventListener('storage', handleStorage);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [ready, token, user, refreshCurrentUser, passwordGate, loadCatalog]);
 
   useEffect(() => {
     if (!ready || !token || !user) return;

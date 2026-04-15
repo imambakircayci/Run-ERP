@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 
 class VoucherEntryHeader(TenantBase):
-    """SAP FI BKPF benzeri: belge başlığı — belge türü, seri, tutar, cari/kasa/banka bağlamı burada."""
-
     __tablename__ = "voucher_entry_headers"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -118,8 +116,6 @@ class VoucherEntryHeader(TenantBase):
 
 
 class VoucherEntryLine(TenantBase):
-    """SAP FI BSEG benzeri: belge kalemi — başlıkta olmayan belge türü; tutar/açıklama satır bazında."""
-
     __tablename__ = "voucher_entry_lines"
     __table_args__ = (UniqueConstraint("header_id", "line_no", name="uq_voucher_line_no"),)
 

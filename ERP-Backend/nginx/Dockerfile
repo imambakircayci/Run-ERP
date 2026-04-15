@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.14
 # linux/amd64: Windows Docker / karışık mimaride "Exec format error" önlemi
 # Yenile: `docker compose build --pull nginx`
 FROM --platform=linux/amd64 nginx:stable-alpine

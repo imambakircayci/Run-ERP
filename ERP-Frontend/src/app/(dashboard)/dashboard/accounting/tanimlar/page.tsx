@@ -63,7 +63,7 @@ export default function AccountingSetupPage() {
           <p className="mt-3 text-text-muted">
             Kasa/banka tanımlarında şube seçimi:{' '}
             <Link href="/dashboard/finance-management/kasa/tanimlar" className="font-semibold text-primary hover:underline">
-              Finans → Kasa yarat
+              Finans → Kasa yaratma
             </Link>
             .
           </p>

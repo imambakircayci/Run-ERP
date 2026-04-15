@@ -271,10 +271,6 @@ class BankAccountResponse(BaseModel):
     gl_account_id: uuid.UUID
     iban: str | None
     is_active: bool
-    gl_currency_restriction: str | None = Field(
-        default=None,
-        description="Hesap planı para birimi kısıtı; doluysa fiş PB ile eşleşmeli.",
-    )
 
 
 class CashJournalCreate(BaseModel):

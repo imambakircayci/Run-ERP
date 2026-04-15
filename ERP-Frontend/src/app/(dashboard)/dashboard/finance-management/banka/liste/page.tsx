@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Building2, FileSpreadsheet, List, PlusCircle, RefreshCw, Search } from 'lucide-react';
+import { Building2, FileSpreadsheet, List, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import {
@@ -74,7 +74,7 @@ export default function BankaHesapListePage() {
       <div>
         <h1 className="text-lg font-semibold text-text-heading">Banka hesapları</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Tanımlı banka hesapları ve onaylı fişlerden hesaplanan borç / alacak / bakiye (yerel para).
+          Tanımlı banka hesapları ve onaylı fişlerden hesaplanan borç / alacak / kümüle tutarlar (yerel para).
         </p>
       </div>
 
@@ -90,19 +90,10 @@ export default function BankaHesapListePage() {
             aria-label="Banka hesaplarında ara"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/dashboard/finance/banka/tanimlar"
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-primary to-primary-hover px-5 text-sm font-medium text-white shadow-[0_16px_35px_rgba(0,102,204,0.26)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_20px_45px_rgba(0,102,204,0.34)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <PlusCircle className="h-4 w-4" aria-hidden />
-            Banka hesabı oluştur
-          </Link>
-          <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Yenile
-          </Button>
-        </div>
+        <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          Yenile
+        </Button>
       </div>
 
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
@@ -113,8 +104,8 @@ export default function BankaHesapListePage() {
                 <th className="px-4 py-3 font-semibold">Kod</th>
                 <th className="px-4 py-3 font-semibold">Hesap adı</th>
                 <th className="px-4 py-3 font-semibold">IBAN</th>
-                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Borç</th>
-                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Alacak</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Borç (kümüle)</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Alacak (kümüle)</th>
                 <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Bakiye</th>
                 <th className="min-w-[240px] whitespace-nowrap px-4 py-3 text-right font-semibold">İşlem</th>
               </tr>

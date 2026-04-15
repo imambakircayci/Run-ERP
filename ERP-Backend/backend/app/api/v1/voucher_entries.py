@@ -1,9 +1,8 @@
 """KOBİ fiş girişi API — fi_documents dışında."""
 
 import uuid
-from datetime import date
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_tenant_session, require_any_permission, require_permission
 from app.core.exceptions import ERPException
 from app.core.permissions import (
+    VOUCHER_ENTRY_APPROVE,
     VOUCHER_ENTRY_CANCEL,
     VOUCHER_ENTRY_MANAGE,
     VOUCHER_ENTRY_TAB_ADAPTATIONS,
@@ -244,9 +244,6 @@ async def list_voucher_entries(
     status: str | None = None,
     partner_id: uuid.UUID | None = None,
     only_with_partner: bool = False,
-    fiscal_year: int | None = Query(default=None, ge=2000, le=2100),
-    document_date_from: date | None = None,
-    document_date_to: date | None = None,
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(require_permission(VOUCHER_ENTRY_VIEW)),
 ) -> APIResponse:
@@ -256,9 +253,6 @@ async def list_voucher_entries(
         status=status,
         partner_id=partner_id,
         only_with_partner=only_with_partner,
-        fiscal_year=fiscal_year,
-        document_date_from=document_date_from,
-        document_date_to=document_date_to,
     )
     return APIResponse(data=[_to_response(r) for r in rows])
 
@@ -282,10 +276,10 @@ async def create_voucher_entry(
     current_user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
 ) -> APIResponse:
     try:
-        row = await VoucherEntryService(session).create_posted(body, user_id=current_user.id)
+        row = await VoucherEntryService(session).create_draft(body, user_id=current_user.id)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Belge kaydedildi.", data=_to_response(row))
+    return APIResponse(message="Taslak oluşturuldu.", data=_to_response(row))
 
 
 @router.put("/{entry_id}", response_model=APIResponse)
@@ -296,10 +290,23 @@ async def update_voucher_entry(
     _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
 ) -> APIResponse:
     try:
-        row = await VoucherEntryService(session).update_draft_and_post(entry_id, body)
+        row = await VoucherEntryService(session).update_draft(entry_id, body)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Belge kaydedildi.", data=_to_response(row))
+    return APIResponse(message="Fiş güncellendi.", data=_to_response(row))
+
+
+@router.post("/{entry_id}/approve", response_model=APIResponse)
+async def approve_voucher_entry(
+    entry_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(require_any_permission(VOUCHER_ENTRY_APPROVE, VOUCHER_ENTRY_MANAGE)),
+) -> APIResponse:
+    try:
+        row = await VoucherEntryService(session).approve(entry_id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(message="Fiş onaylandı.", data=_to_response(row))
 
 
 @router.post("/{entry_id}/cancel", response_model=APIResponse)

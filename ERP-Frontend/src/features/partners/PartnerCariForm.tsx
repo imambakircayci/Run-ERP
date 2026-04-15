@@ -18,7 +18,7 @@ import {
 } from '@/features/partners/services/partnerApi';
 import { useTurkeyProvinces } from '@/features/partners/hooks/useTurkeyProvinces';
 import { findDistrictNameInList, findProvinceByName } from '@/features/partners/services/turkeyGeo';
-import { PARTNER_CONTACT_GROUPS, getPartnerGroupLabel } from '@/features/partners/partnerCodeGroups';
+import { PARTNER_CONTACT_GROUPS } from '@/features/partners/partnerCodeGroups';
 import { addressTypeLabel } from '@/features/partners/partnerLabels';
 import type {
   APIResponse,
@@ -1130,7 +1130,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                   >
                     {PARTNER_CONTACT_GROUPS.map((groupCode) => (
                       <option key={groupCode} value={groupCode}>
-                        {getPartnerGroupLabel(groupCode)}
+                        {groupCode}
                       </option>
                     ))}
                   </select>

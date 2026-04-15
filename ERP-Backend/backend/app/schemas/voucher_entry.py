@@ -26,14 +26,6 @@ class TotalMoneyIn(BaseModel):
     fx_rate: Decimal = Field(default=Decimal("1"), gt=Decimal("0"))
     amount_local: Decimal = Field(..., gt=Decimal("0"))
 
-    @field_validator("currency_code")
-    @classmethod
-    def normalize_currency_iso(cls, v: str) -> str:
-        s = v.strip().upper()
-        if len(s) != 3 or not s.isascii() or not s.isalpha():
-            raise ValueError("Para birimi 3 harfli ISO kodu olmalıdır (ör. TRY, USD, EUR).")
-        return s
-
 
 class VoucherLineIn(BaseModel):
     line_no: int = Field(..., ge=1)

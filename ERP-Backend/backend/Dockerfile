@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.14
 # Güncelleme: `docker compose build --pull backend` (BuildKit: DOCKER_BUILDKIT=1)
 # bookworm: kararlı Debian 12 tabanı
 FROM python:3.13-slim-bookworm AS runtime-base
