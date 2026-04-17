@@ -1,7 +1,14 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, Layers3, ReceiptText } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  LayoutGrid,
+  Layers3,
+  ListChecks,
+  ReceiptText,
+} from 'lucide-react';
 import Input from '@/components/ui/Input';
 import type {
   AuthorizationCatalogResponse,
@@ -9,6 +16,7 @@ import type {
   PermissionPackageItemPayload,
 } from '@/types';
 import { getAssignablePermissionGroups } from '@/features/authorization/permissionRegistry';
+import { cn } from '@/utils/cn';
 
 export type AdminPackageFormState = {
   name: string;
@@ -39,7 +47,7 @@ export default function AdminPackageForm({
   );
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
-  /** Native <details> bazen ilk boyamada açık kalıyor; açık/kapalı React ile sabitlenir. */
+  /** Ekranlar / Sekmeler / İşlemler — açık/kapalı React ile sabitlenir (varsayılan kapalı). */
   const [permissionSectionOpen, setPermissionSectionOpen] = useState<Record<string, boolean>>({});
 
   const selectedItems = useMemo(() => value.items, [value.items]);
@@ -51,9 +59,10 @@ export default function AdminPackageForm({
   }, [activeGroup, groups]);
   const activeGroupData = groups.find((group) => group.group === resolvedActiveGroup) ?? groups[0] ?? null;
   const defaultSelectedCount = selectedItems.filter((item) => item.is_default_selected).length;
+
   const itemsTotalPrice = selectedItems.reduce((sum, item) => sum + Number(item.unit_price || 0), 0);
   const numberInputClassName =
-    'w-full appearance-none rounded-2xl border border-border bg-white px-4 py-3 text-sm font-semibold text-text-heading shadow-[0_10px_24px_rgba(15,23,42,0.06)] outline-none transition focus:border-primary/35 focus:ring-2 focus:ring-primary/10 disabled:cursor-not-allowed disabled:bg-slate-100 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+    'w-full appearance-none rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-sm font-semibold tabular-nums text-text-heading shadow-[0_2px_8px_rgba(15,23,42,0.04)] outline-none transition focus:border-primary/40 focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:bg-slate-100 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 
   function getGroupPermissions(group: {
     screens: PermissionCatalogItem[];
@@ -215,24 +224,25 @@ export default function AdminPackageForm({
     return (
       <div
         key={permission.key}
-        className={`rounded-[1.25rem] border p-4 transition ${
+        className={cn(
+          'rounded-2xl border p-4 transition-all duration-200',
           included
-            ? 'border-primary/18 bg-white shadow-[0_14px_28px_rgba(8,31,72,0.05)]'
-            : 'border-slate-200 bg-slate-50/70'
-        }`}
+            ? 'border-primary/20 bg-white shadow-[0_8px_30px_-12px_rgba(27,108,242,0.2)] ring-1 ring-primary/10'
+            : 'border-slate-200/90 bg-slate-50/60 hover:border-slate-300/90',
+        )}
       >
-        <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-xl border border-dashed border-slate-200 bg-white/60 px-3 py-2.5 transition hover:border-primary/25 hover:bg-primary-soft/20">
+        <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-xl border border-dashed border-slate-200/90 bg-white/70 px-3 py-2 transition hover:border-primary/30 hover:bg-primary-soft/25">
           <input
             type="checkbox"
-            className="mt-0.5 h-4 w-4 rounded border-border text-primary"
+            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30"
             checked={included}
             disabled={disabled}
             onChange={(e) => togglePermissionInPackage(permission, e.target.checked)}
           />
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-semibold text-text-heading">Bu kalemi pakete dahil et</span>
+            <span className="block text-sm font-semibold text-text-heading">Pakete dahil et</span>
             <span className="mt-0.5 block text-xs text-text-muted">
-              İşaretlediğinizde birim fiyat ve varsayılan seçim alanları açılır; tek tek seçebilirsiniz.
+              Seçildiğinde birim bedel ve varsayılan durum uygulanır.
             </span>
           </span>
         </label>
@@ -250,18 +260,25 @@ export default function AdminPackageForm({
               </span>
             </span>
             <span className="mt-1 block text-xs text-text-muted">
-              {permission.description || 'Bu kalem paket kapsamında fiyatlandırılır.'}
+              {permission.description || 'Bu hizmet paket bedeline dahil edilir.'}
             </span>
           </div>
 
           <div className="grid gap-3 lg:min-w-[420px] lg:grid-cols-[1fr_0.9fr]">
-            <div className={`rounded-[1.1rem] border p-3 ${included ? 'border-primary/10 bg-gradient-to-br from-white to-slate-50/90' : 'border-slate-200 bg-slate-100/90'}`}>
+            <div
+              className={cn(
+                'rounded-xl border p-3',
+                included
+                  ? 'border-primary/15 bg-gradient-to-br from-white to-primary-soft/20'
+                  : 'border-slate-200 bg-slate-100/90',
+              )}
+            >
               <div className="mb-2 flex items-start justify-between gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
                     Birim fiyat
                   </label>
-                  <p className="mt-1 text-xs text-text-muted">Bu işlem için yıllık bedel</p>
+                  <p className="mt-1 text-xs text-text-muted">Lisans dönemi için birim bedel</p>
                 </div>
                 <span className="rounded-full border border-primary/10 bg-primary-soft px-2.5 py-1 text-[11px] font-semibold text-primary">
                   {value.currency}
@@ -284,12 +301,17 @@ export default function AdminPackageForm({
               </div>
             </div>
 
-            <div className={`rounded-[1.1rem] border p-3 ${included ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-slate-100/90'}`}>
+            <div
+              className={cn(
+                'rounded-xl border p-3',
+                included ? 'border-slate-200/90 bg-white shadow-sm' : 'border-slate-200 bg-slate-100/90',
+              )}
+            >
               <div className="mb-2">
                 <label className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
                   Varsayılan seçim
                 </label>
-                <p className="mt-1 text-xs text-text-muted">Başvuruda hazır seçili gelsin mi?</p>
+                <p className="mt-1 text-xs text-text-muted">Kayıtta önceden seçili olsun mu?</p>
               </div>
               <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100/90 p-1">
                 <button
@@ -332,11 +354,14 @@ export default function AdminPackageForm({
     if (!items.length) return null;
 
     const stateKey = `${resolvedActiveGroup ?? ''}::${sectionId}`;
-    const isOpen = permissionSectionOpen[stateKey] ?? true;
+    const isOpen = permissionSectionOpen[stateKey] ?? false;
 
     return (
       <details
-        className={`rounded-[1.15rem] border border-slate-200/90 bg-white/80 shadow-sm ${isOpen ? '[&>summary_.chevron-block]:rotate-180' : ''}`}
+        className={cn(
+          'rounded-2xl border border-slate-200/80 bg-white/90 shadow-sm ring-1 ring-slate-100/80',
+          isOpen ? '[&>summary_.chevron-block]:rotate-180' : '',
+        )}
         open={isOpen}
         onToggle={(e) => {
           const el = e.currentTarget;
@@ -362,9 +387,18 @@ export default function AdminPackageForm({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-        <div className="rounded-[1.5rem] border border-border bg-white p-5 shadow-sm">
+    <div className="space-y-8 p-1 sm:p-2">
+      <div className="grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
+        <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white to-slate-50/40 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.9)] ring-1 ring-slate-100 sm:p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <LayoutGrid className="h-4 w-4" aria-hidden />
+            </span>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-text-muted">Temel bilgiler</p>
+              <p className="text-sm font-semibold text-text-heading">Paket tanımı</p>
+            </div>
+          </div>
           <div className="grid gap-4 md:grid-cols-2">
             <Input
               label="Paket adı"
@@ -397,138 +431,178 @@ export default function AdminPackageForm({
             </div>
           </div>
 
-          <div className="mt-4 grid gap-4 md:grid-cols-1">
-            <label className="flex items-end gap-3 rounded-xl border border-border bg-white px-4 py-3 text-sm font-medium text-text-heading shadow-sm">
+          <div className="mt-4">
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-3 text-sm font-medium text-text-heading shadow-sm transition hover:border-primary/20">
               <input
                 type="checkbox"
                 checked={value.isActive}
                 disabled={disabled}
                 onChange={(e) => onChange({ ...value, isActive: e.target.checked })}
-                className="h-4 w-4 rounded border-border"
+                className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/25"
               />
-              Paket aktif
+              <span>Paketi müşteri tekliflerinde göster</span>
             </label>
           </div>
         </div>
 
-        <div className="space-y-4">
-          <div className="rounded-[1.5rem] border border-primary/12 bg-primary-soft/30 p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-text-muted">Paket özeti</p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
-              <div className="rounded-2xl border border-white/70 bg-white/80 p-4">
-                <div className="flex items-center gap-2 text-primary">
-                  <Layers3 className="h-4 w-4" />
-                  <span className="text-xs font-semibold uppercase tracking-[0.16em]">Toplam kalem</span>
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-text-heading">{selectedItems.length}</p>
+        <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary-soft/40 via-white to-indigo-50/30 p-5 shadow-sm ring-1 ring-primary/10 sm:p-6">
+          <div className="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-primary/10 blur-2xl" aria-hidden />
+          <p className="relative text-[11px] font-semibold uppercase tracking-[0.2em] text-primary/90">Canlı özet</p>
+          <div className="relative mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
+            <div className="rounded-xl border border-white/80 bg-white/85 p-3.5 shadow-sm backdrop-blur-sm">
+              <div className="flex items-center gap-2 text-primary">
+                <Layers3 className="h-4 w-4 shrink-0" />
+                <span className="text-[10px] font-bold uppercase tracking-[0.12em]">Seçilen kalem</span>
               </div>
-              <div className="rounded-2xl border border-white/70 bg-white/80 p-4">
-                <div className="flex items-center gap-2 text-emerald-700">
-                  <ReceiptText className="h-4 w-4" />
-                  <span className="text-xs font-semibold uppercase tracking-[0.16em]">Toplam fiyat</span>
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-text-heading">{itemsTotalPrice.toFixed(2)}</p>
-              </div>
-              <div className="rounded-2xl border border-white/70 bg-white/80 p-4">
-                <div className="flex items-center gap-2 text-amber-700">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span className="text-xs font-semibold uppercase tracking-[0.16em]">Varsayılan seçili</span>
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-text-heading">{defaultSelectedCount}</p>
-              </div>
+              <p className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-text-heading">
+                {selectedItems.length}
+              </p>
             </div>
-            <p className="mt-4 text-sm text-text-body">
-              Seçili permission toplamı:{' '}
-              <span className="font-semibold text-text-heading">
-                {itemsTotalPrice.toFixed(2)} {value.currency}
-              </span>
-            </p>
+            <div className="rounded-xl border border-white/80 bg-white/85 p-3.5 shadow-sm backdrop-blur-sm">
+              <div className="flex items-center gap-2 text-emerald-700">
+                <ReceiptText className="h-4 w-4 shrink-0" />
+                <span className="text-[10px] font-bold uppercase tracking-[0.12em]">Tutar</span>
+              </div>
+              <p className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-text-heading">
+                {itemsTotalPrice.toFixed(2)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/80 bg-white/85 p-3.5 shadow-sm backdrop-blur-sm">
+              <div className="flex items-center gap-2 text-amber-700">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span className="text-[10px] font-bold uppercase tracking-[0.12em]">Varsayılan</span>
+              </div>
+              <p className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-text-heading">
+                {defaultSelectedCount}
+              </p>
+            </div>
           </div>
+          <p className="relative mt-4 border-t border-primary/10 pt-3 text-sm text-text-body">
+            Seçilen kalemlerin toplam birim bedeli:{' '}
+            <span className="font-bold text-text-heading">
+              {itemsTotalPrice.toFixed(2)} {value.currency}
+            </span>
+          </p>
         </div>
       </div>
 
-      <div className="rounded-[1.4rem] border border-border bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold text-text-heading">Paket kalemleri</h2>
-        <p className="mt-1 text-sm text-text-body">
-          Modül seçtikten sonra her satırda <strong className="text-text-heading">Bu kalemi pakete dahil et</strong>{' '}
-          kutusunu işaretleyerek tek tek ekleyebilir veya üstte <strong className="text-text-heading">Modülü pakete ekle</strong>{' '}
-          ile tümünü birden ekleyebilirsiniz. Dahil olmayan kalemlerde tutar girilmez.
-        </p>
+      <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-100">
+        <div className="border-b border-slate-100 p-5 sm:p-6">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-md">
+              <ListChecks className="h-5 w-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-text-heading">Paket kalemleri</h2>
+              <p className="mt-1 text-sm text-text-body">
+                Aşağıdan modül seçin; her modülün altında{' '}
+                <strong className="text-text-heading">Ekranlar</strong>, <strong className="text-text-heading">Sekmeler</strong>{' '}
+                ve <strong className="text-text-heading">İşlemler</strong> bölümlerini açarak kalem ekleyebilir veya{' '}
+                <strong className="text-text-heading">Tümünü ekle</strong> ile modülü toplu ekleyebilirsiniz.
+              </p>
+            </div>
+          </div>
+        </div>
 
         {!groups.length ? (
-          <div className="mt-5 rounded-2xl border border-dashed border-border px-4 py-10 text-center text-sm text-text-muted">
-            Paket kalemi göstermek için önce yetki kataloğu yüklenmelidir.
+          <div className="px-5 pb-6 sm:px-6">
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-12 text-center text-sm text-text-muted">
+              Modül tanımları yüklenemedi. Sayfayı yenileyip tekrar deneyin; sorun sürerse sistem yöneticinize bildirin.
+            </div>
           </div>
         ) : (
-          <div className="mt-5 space-y-5">
-            <div className="flex flex-wrap gap-2">
+          <div className="space-y-5 p-5 sm:p-6 sm:pt-5">
+            <div>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Modüller</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {groups.map((group) => {
                 const groupEnabled = isGroupEnabled(group);
                 const allKeys = getGroupPermissions(group).map((p) => p.key);
                 const selectedInGroup = allKeys.filter((k) => value.items.some((i) => i.permission_key === k)).length;
+                const pct = allKeys.length ? Math.round((selectedInGroup / allKeys.length) * 100) : 0;
+                const isActive = resolvedActiveGroup === group.group;
 
                 return (
                   <div
                     key={group.group}
-                    className={`flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2 transition ${
-                      resolvedActiveGroup === group.group
-                        ? 'border-primary/20 bg-primary-soft/40'
-                        : 'border-border bg-white'
-                    }`}
+                    className={cn(
+                      'flex min-w-0 flex-col gap-2 rounded-2xl border px-3 py-2.5 transition-all',
+                      isActive
+                        ? 'border-primary/35 bg-white shadow-[0_12px_32px_-16px_rgba(27,108,242,0.35)] ring-2 ring-primary/15'
+                        : 'border-slate-200/90 bg-slate-50/50 hover:border-slate-300',
+                    )}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setActiveGroup(group.group)}
-                      className="text-sm font-semibold text-text-heading"
-                    >
-                      {group.group}
-                    </button>
-                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200/80">
-                      {selectedInGroup}/{allKeys.length}
-                    </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveGroup(group.group)}
+                        className="min-w-0 text-left text-sm font-bold leading-snug text-text-heading"
+                      >
+                        {group.group}
+                      </button>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums',
+                          groupEnabled ? 'bg-primary text-white' : 'bg-slate-200/90 text-slate-700',
+                        )}
+                      >
+                        {selectedInGroup}/{allKeys.length}
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-200/80">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-primary to-sky-500 transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                     <button
                       type="button"
                       disabled={disabled}
                       onClick={() => toggleGroup(group, !groupEnabled)}
-                      className={
+                      className={cn(
+                        'w-full rounded-lg py-1.5 text-[11px] font-bold transition',
                         groupEnabled
-                          ? 'rounded-full bg-primary px-2.5 py-1 text-[11px] font-semibold text-white'
-                          : 'rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600'
-                      }
+                          ? 'bg-primary/10 text-primary hover:bg-primary/15'
+                          : 'bg-white text-text-heading ring-1 ring-slate-200 hover:bg-slate-50',
+                      )}
                     >
                       {groupEnabled ? 'Tümü pakette' : 'Tümünü ekle'}
                     </button>
                   </div>
                 );
               })}
+              </div>
             </div>
 
             {activeGroupData && (
-              <div className="rounded-[1.35rem] border border-slate-200 bg-slate-50/70 p-4 space-y-5">
-                <div className="flex flex-col gap-4 rounded-[1.2rem] border border-slate-200 bg-white/85 p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-b from-slate-50/80 to-white p-4 shadow-inner ring-1 ring-slate-100 sm:p-5">
+                <div className="flex flex-col gap-4 rounded-xl border border-white bg-white/90 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h3 className="text-base font-semibold text-text-heading">{activeGroupData.group}</h3>
+                    <h3 className="text-base font-bold text-text-heading">{activeGroupData.group}</h3>
                     <p className="mt-1 text-sm text-text-body">
-                      Aşağıdan tek tek kalem işaretleyebilir veya tüm modülü tek seferde ekleyip sonra düzenleyebilirsiniz.
+                      Tek tek seçebilir veya tüm modülü ekleyip sonra düzenleyebilirsiniz.
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleGroup(activeGroupData, !isGroupEnabled(activeGroupData))}
-                    className={
+                    className={cn(
+                      'inline-flex shrink-0 items-center justify-center rounded-xl px-5 py-2.5 text-sm font-bold transition',
                       isGroupEnabled(activeGroupData)
-                        ? 'inline-flex items-center rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white shadow-[0_12px_25px_rgba(0,102,204,0.22)]'
-                        : 'inline-flex items-center rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-text-heading'
-                    }
+                        ? 'bg-slate-900 text-white shadow-lg hover:bg-slate-800'
+                        : 'bg-primary text-white shadow-[0_12px_28px_rgba(0,102,204,0.28)] hover:brightness-105',
+                    )}
                   >
-                    {isGroupEnabled(activeGroupData) ? 'Tüm kalemleri paketten çıkar' : 'Tüm kalemleri pakete ekle'}
+                    {isGroupEnabled(activeGroupData) ? 'Modülü kaldır' : 'Modülün tamamını ekle'}
                   </button>
                 </div>
 
-                {renderPermissionSection('Ekranlar', activeGroupData.screens, 'screens')}
-                {renderPermissionSection('Sekmeler', activeGroupData.tabs, 'tabs')}
-                {renderPermissionSection('İşlemler', activeGroupData.actions, 'actions')}
+                <div className="mt-5 space-y-4">
+                  {renderPermissionSection('Ekranlar', activeGroupData.screens, 'screens')}
+                  {renderPermissionSection('Sekmeler', activeGroupData.tabs, 'tabs')}
+                  {renderPermissionSection('İşlemler', activeGroupData.actions, 'actions')}
+                </div>
               </div>
             )}
           </div>

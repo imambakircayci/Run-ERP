@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { FileSpreadsheet, Landmark, List, RefreshCw, Search } from 'lucide-react';
+import { FileSpreadsheet, Landmark, List, PlusCircle, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import {
@@ -83,7 +83,7 @@ export default function KasaHesapListePage() {
       <div>
         <h1 className="text-lg font-semibold text-text-heading">Kasa hesapları</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Tanımlı kasa defterleri ve onaylı fişlerden hesaplanan borç / alacak / kümüle tutarlar (yerel para).
+          Tanımlı kasa defterleri ve onaylı fişlerden hesaplanan borç / alacak / bakiye (yerel para).
         </p>
       </div>
 
@@ -99,10 +99,19 @@ export default function KasaHesapListePage() {
             aria-label="Kasa hesaplarında ara"
           />
         </div>
-        <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Yenile
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/dashboard/finance-management/kasa/tanimlar"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-primary to-primary-hover px-5 text-sm font-medium text-white shadow-[0_16px_35px_rgba(0,102,204,0.26)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_20px_45px_rgba(0,102,204,0.34)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <PlusCircle className="h-4 w-4" aria-hidden />
+            Kasa oluştur
+          </Link>
+          <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Yenile
+          </Button>
+        </div>
       </div>
 
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
@@ -115,8 +124,8 @@ export default function KasaHesapListePage() {
                 <th className="px-4 py-3 font-semibold">Para</th>
                 <th className="px-4 py-3 font-semibold">Tanım</th>
                 <th className="px-4 py-3 font-semibold">Muhasebe hesabı</th>
-                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Borç (kümüle)</th>
-                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Alacak (kümüle)</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Borç</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Alacak</th>
                 <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Bakiye</th>
                 <th className="min-w-[240px] whitespace-nowrap px-4 py-3 text-right font-semibold">İşlem</th>
               </tr>

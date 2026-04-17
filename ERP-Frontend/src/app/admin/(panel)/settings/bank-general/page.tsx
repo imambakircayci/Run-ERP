@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
 import {
   createGeneralBankCode,
   deleteGeneralBankCode,
@@ -40,11 +39,34 @@ function normalizeBankDigits(raw: string): string {
   return d.slice(-4).padStart(4, '0');
 }
 
+function isBlankNewRow(row: DraftRow): boolean {
+  if (!row.isNew) return false;
+  const bc = normalizeBankCode(row.bankcode);
+  const bank = normalizeBankDigits(row.bank);
+  return bc.length === 0 && bank.length === 0;
+}
+
+function validateRowForSave(row: DraftRow): string | null {
+  if (isBlankNewRow(row)) return null;
+  const bc = normalizeBankCode(row.bankcode);
+  const bank = normalizeBankDigits(row.bank);
+  if (bc.length !== 5) {
+    return 'Her satır için banka kodu tam 5 karakter olmalıdır (A–Z, 0–9).';
+  }
+  if (bank.length !== 4) {
+    return 'Banka numarası 4 haneli olmalıdır.';
+  }
+  if (!/^[A-Z]{3}$/.test(row.currency.trim().toUpperCase())) {
+    return 'Para birimi üç harf ile girilmelidir (örn. TRY).';
+  }
+  return null;
+}
+
 export default function AdminBankGeneralSettingsPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
@@ -66,7 +88,7 @@ export default function AdminBankGeneralSettingsPage() {
         })),
       );
     } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Banka kodları yüklenemedi.'));
+      setError(getAxiosErrorMessage(err, 'Banka listesi yüklenemedi.'));
     } finally {
       setLoading(false);
     }
@@ -76,8 +98,6 @@ export default function AdminBankGeneralSettingsPage() {
     void fetchRows();
   }, [fetchRows]);
 
-  const hasDraftNew = useMemo(() => rows.some((r) => r.isNew), [rows]);
-
   function updateRow(clientKey: string, patch: Partial<DraftRow>) {
     setRows((prev) => prev.map((r) => (r.clientKey === clientKey ? { ...r, ...patch } : r)));
   }
@@ -86,55 +106,56 @@ export default function AdminBankGeneralSettingsPage() {
     setRows((prev) => [...prev, emptyDraft()]);
   }
 
-  async function handleSave(row: DraftRow) {
+  async function handleSaveAll() {
     if (!systemKey) return;
-    const bc = normalizeBankCode(row.bankcode);
-    const bank = normalizeBankDigits(row.bank);
-    if (bc.length !== 5) {
-      setError('BANKCODE tam 5 karakter (A–Z, 0–9) olmalıdır.');
-      return;
+    const toSave = rows.filter((r) => !isBlankNewRow(r));
+    for (const row of toSave) {
+      const msg = validateRowForSave(row);
+      if (msg) {
+        setError(msg);
+        return;
+      }
     }
-    if (bank.length !== 4) {
-      setError('BANK 4 haneli sayı olmalıdır.');
-      return;
-    }
-    if (!/^[A-Z]{3}$/.test(row.currency.trim().toUpperCase())) {
-      setError('Para birimi 3 harf (örn. TRY) olmalıdır.');
+    if (toSave.length === 0) {
+      setError('Kaydedilecek dolu satır yok. Yeni satır ekleyip banka kodu ve numarasını doldurun.');
       return;
     }
 
-    setSavingId(row.clientKey);
+    setSaving(true);
     setError('');
     setSuccessMessage('');
     try {
-      if (row.isNew) {
-        await createGeneralBankCode(systemKey, {
-          bankcode: bc,
-          bank,
-          bankdesc: row.bankdesc.trim(),
-          bankacc: row.bankacc?.trim() || null,
-          currency: row.currency.trim().toUpperCase(),
-          checkacc: row.checkacc?.trim() || null,
-          swift: row.swift?.trim() ? row.swift.trim().toUpperCase() : null,
-        });
-        setSuccessMessage('Kayıt oluşturuldu.');
-      } else {
-        await updateGeneralBankCode(systemKey, {
-          bankcode: bc,
-          bank,
-          bankdesc: row.bankdesc.trim(),
-          bankacc: row.bankacc?.trim() || null,
-          currency: row.currency.trim().toUpperCase(),
-          checkacc: row.checkacc?.trim() || null,
-          swift: row.swift?.trim() ? row.swift.trim().toUpperCase() : null,
-        });
-        setSuccessMessage('Kayıt güncellendi.');
+      for (const row of toSave) {
+        const bc = normalizeBankCode(row.bankcode);
+        const bank = normalizeBankDigits(row.bank);
+        if (row.isNew) {
+          await createGeneralBankCode(systemKey, {
+            bankcode: bc,
+            bank,
+            bankdesc: row.bankdesc.trim(),
+            bankacc: row.bankacc?.trim() || null,
+            currency: row.currency.trim().toUpperCase(),
+            checkacc: row.checkacc?.trim() || null,
+            swift: row.swift?.trim() ? row.swift.trim().toUpperCase() : null,
+          });
+        } else {
+          await updateGeneralBankCode(systemKey, {
+            bankcode: bc,
+            bank,
+            bankdesc: row.bankdesc.trim(),
+            bankacc: row.bankacc?.trim() || null,
+            currency: row.currency.trim().toUpperCase(),
+            checkacc: row.checkacc?.trim() || null,
+            swift: row.swift?.trim() ? row.swift.trim().toUpperCase() : null,
+          });
+        }
       }
+      setSuccessMessage('Kayıtlar kaydedildi.');
       await fetchRows();
     } catch (err) {
-      setError(getAxiosErrorMessage(err, 'Kayıt kaydedilemedi.'));
+      setError(getAxiosErrorMessage(err, 'Kayıt sırasında bir hata oluştu.'));
     } finally {
-      setSavingId(null);
+      setSaving(false);
     }
   }
 
@@ -160,77 +181,117 @@ export default function AdminBankGeneralSettingsPage() {
     }
   }
 
+  const inputClass =
+    'rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-text-heading shadow-sm outline-none transition focus:border-primary/35 focus:ring-2 focus:ring-primary/10';
+
   return (
-    <div className="max-w-6xl space-y-8">
-      <div className="page-banner rounded-[1.75rem] p-6 text-white">
-        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
-              <Settings2 className="h-3.5 w-3.5" />
-              Uyarlamalar
-            </span>
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Banka (genel)</h1>
-              <p className="mt-1 text-sm text-white/80">
-                Genel banka kodu tablosu; şirket banka tanımlarında otomatik doldurma için kullanılır.
-              </p>
-            </div>
-          </div>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight text-text-heading sm:text-xl">Banka tanımları</h2>
+          <p className="mt-1 max-w-2xl text-sm text-text-body">
+            Müşteri şirketlerinin banka hesabı tanımlarında kullanılacak merkezi banka ve muhasebe kodlarını buradan
+            yönetin. Değişiklikleri tabloda yaptıktan sonra <strong className="text-text-heading">Kaydet</strong> ile
+            toplu olarak saklayın.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Button variant="secondary" onClick={() => void fetchRows()} disabled={loading || saving}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Yenile
+          </Button>
+          <Button onClick={() => void handleSaveAll()} loading={saving} disabled={loading}>
+            <Save className="h-4 w-4" />
+            Kaydet
+          </Button>
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2">
-        <Button variant="secondary" onClick={() => void fetchRows()} disabled={loading || !!savingId}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Yenile
-        </Button>
-        <Button variant="secondary" onClick={addRow} disabled={loading || hasDraftNew}>
-          <Plus className="h-4 w-4" />
-          Yeni satır
-        </Button>
-      </div>
-
-      {error && <div className="rounded-lg border border-error/20 bg-error/8 px-4 py-3 text-sm text-error">{error}</div>}
+      {error && (
+        <div className="rounded-2xl border border-rose-200/90 bg-rose-50/90 px-4 py-3 text-sm text-rose-900 shadow-sm">
+          {error}
+        </div>
+      )}
       {successMessage && (
-        <div className="rounded-lg border border-success/20 bg-success/8 px-4 py-3 text-sm text-success">
+        <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-900 shadow-sm">
           {successMessage}
         </div>
       )}
 
-      <Card className="overflow-hidden rounded-[1.6rem] border-slate-200/90 p-0">
+      <div className="overflow-hidden rounded-[1.5rem] border border-slate-200/90 bg-white shadow-[0_18px_50px_rgba(15,23,42,0.06)] ring-1 ring-slate-100/80">
+        <div className="border-b border-slate-100 bg-gradient-to-r from-slate-50/90 to-white px-5 py-4 sm:px-6">
+          <h3 className="text-base font-semibold text-text-heading">Merkezi banka listesi</h3>
+          <p className="mt-1 text-sm text-text-body">
+            Alan adları ERP veri modeliyle uyumludur; tablo geniş olduğunda yatay kaydırma kullanabilirsiniz.
+          </p>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full min-w-[960px] text-left text-sm">
-            <thead className="border-b border-border bg-slate-50/80 text-xs text-text-muted">
-              <tr>
-                <th className="px-4 py-3 font-semibold">BANKCODE</th>
-                <th className="px-4 py-3 font-semibold">BANK</th>
-                <th className="px-4 py-3 font-semibold">Açıklama</th>
-                <th className="px-4 py-3 font-semibold">BANKACC</th>
-                <th className="px-4 py-3 font-semibold">Para</th>
-                <th className="px-4 py-3 font-semibold">CHECKACC</th>
+            <thead className="border-b border-slate-100 bg-slate-50/90 text-xs">
+              <tr className="text-slate-600">
+                <th className="px-4 py-3 font-semibold">
+                  <span className="block">Banka kodu</span>
+                  <span className="mt-0.5 block font-normal text-[10px] uppercase tracking-wide text-slate-400">
+                    5 karakter
+                  </span>
+                </th>
+                <th className="px-4 py-3 font-semibold">
+                  <span className="block">Banka no</span>
+                  <span className="mt-0.5 block font-normal text-[10px] uppercase tracking-wide text-slate-400">
+                    4 hane
+                  </span>
+                </th>
+                <th className="min-w-[10rem] px-4 py-3 font-semibold">Banka adı</th>
+                <th className="px-4 py-3 font-semibold">
+                  <span className="block">Muhasebe hesabı</span>
+                  <span className="mt-0.5 block font-normal text-[10px] text-slate-400">BANKACC</span>
+                </th>
+                <th className="px-4 py-3 font-semibold">Para birimi</th>
+                <th className="px-4 py-3 font-semibold">
+                  <span className="block">Çek hesabı</span>
+                  <span className="mt-0.5 block font-normal text-[10px] text-slate-400">CHECKACC</span>
+                </th>
                 <th className="px-4 py-3 font-semibold">SWIFT</th>
-                <th className="w-[140px] px-4 py-3 text-right font-semibold">İşlem</th>
+                <th className="w-[110px] px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={addRow}
+                    disabled={loading || saving}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-primary/20 bg-white text-primary shadow-sm transition hover:border-primary/35 hover:bg-primary-soft/60 disabled:cursor-not-allowed disabled:opacity-45"
+                    aria-label="Satır ekle"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-10 text-center text-text-muted">
-                    Yükleniyor...
+                  <td colSpan={8} className="px-6 py-14 text-center text-text-muted">
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw className="h-4 w-4 animate-spin opacity-60" aria-hidden />
+                      Yükleniyor…
+                    </span>
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-text-muted">
-                    Henüz kayıt yok. «Yeni satır» ile ekleyin.
+                  <td colSpan={8} className="px-6 py-14 text-center text-sm text-text-muted">
+                    Henüz kayıt yok. Tablo başlığındaki <strong className="text-text-heading">+</strong> ile satır
+                    ekleyin, sonra <strong className="text-text-heading">Kaydet</strong>’e basın.
                   </td>
                 </tr>
               ) : (
                 rows.map((row) => (
-                  <tr key={row.clientKey} className="border-b border-border/80 align-top hover:bg-slate-50/40">
+                  <tr
+                    key={row.clientKey}
+                    className="border-b border-slate-100/90 align-top transition-colors last:border-b-0 hover:bg-slate-50/50"
+                  >
                     <td className="px-4 py-3">
                       <input
-                        className="w-[5.5rem] rounded-lg border border-border px-2 py-1.5 font-mono text-xs uppercase"
+                        className={`${inputClass} w-[5.5rem] font-mono uppercase`}
                         value={row.bankcode}
                         disabled={!row.isNew}
                         maxLength={5}
@@ -239,7 +300,7 @@ export default function AdminBankGeneralSettingsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="w-[4.5rem] rounded-lg border border-border px-2 py-1.5 font-mono text-xs tabular-nums"
+                        className={`${inputClass} w-[4.5rem] font-mono tabular-nums`}
                         value={row.bank}
                         disabled={!row.isNew}
                         maxLength={4}
@@ -248,21 +309,21 @@ export default function AdminBankGeneralSettingsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="min-w-[160px] max-w-[220px] rounded-lg border border-border px-2 py-1.5 text-xs"
+                        className={`${inputClass} min-w-[160px] max-w-[220px]`}
                         value={row.bankdesc}
                         onChange={(e) => updateRow(row.clientKey, { bankdesc: e.target.value })}
                       />
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="w-[110px] rounded-lg border border-border px-2 py-1.5 font-mono text-xs"
+                        className={`${inputClass} w-[110px] font-mono`}
                         value={row.bankacc ?? ''}
                         onChange={(e) => updateRow(row.clientKey, { bankacc: e.target.value })}
                       />
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="w-14 rounded-lg border border-border px-2 py-1.5 font-mono text-xs uppercase"
+                        className={`${inputClass} w-14 font-mono uppercase`}
                         value={row.currency}
                         maxLength={3}
                         onChange={(e) =>
@@ -272,14 +333,14 @@ export default function AdminBankGeneralSettingsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="w-[110px] rounded-lg border border-border px-2 py-1.5 font-mono text-xs"
+                        className={`${inputClass} w-[110px] font-mono`}
                         value={row.checkacc ?? ''}
                         onChange={(e) => updateRow(row.clientKey, { checkacc: e.target.value })}
                       />
                     </td>
                     <td className="px-4 py-3">
                       <input
-                        className="w-[120px] rounded-lg border border-border px-2 py-1.5 font-mono text-xs uppercase"
+                        className={`${inputClass} w-[120px] font-mono uppercase`}
                         value={row.swift ?? ''}
                         maxLength={11}
                         onChange={(e) =>
@@ -288,26 +349,15 @@ export default function AdminBankGeneralSettingsPage() {
                       />
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex justify-end gap-1">
-                        <button
-                          type="button"
-                          disabled={savingId === row.clientKey}
-                          onClick={() => void handleSave(row)}
-                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-primary/20 bg-primary-soft/80 px-2.5 text-xs font-medium text-primary hover:bg-primary-soft disabled:opacity-50"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          {row.isNew ? 'Kaydet' : 'Güncelle'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deletingId === row.clientKey}
-                          onClick={() => void handleDelete(row)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-error disabled:opacity-50"
-                          aria-label="Sil"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingId === row.clientKey || saving}
+                        onClick={() => void handleDelete(row)}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                        aria-label="Satırı sil"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
                     </td>
                   </tr>
                 ))
@@ -315,7 +365,7 @@ export default function AdminBankGeneralSettingsPage() {
             </tbody>
           </table>
         </div>
-      </Card>
+      </div>
     </div>
   );
 }

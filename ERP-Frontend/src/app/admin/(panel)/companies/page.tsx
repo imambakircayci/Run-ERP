@@ -535,7 +535,7 @@ export default function AdminCompaniesPage() {
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Şirketler</h1>
                 <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                  Şirketleri soldan seçin; sağ tarafta lisans geçmişi, kullanıcılar ve ödeme geçmişi sekmeleriyle tüm lisans akışlarını yönetin.
+                  Soldan müşteri şirketini seçin; lisans geçmişi, kullanıcılar ve ödemeleri aynı ekranda yönetin.
                 </p>
               </div>
             </div>

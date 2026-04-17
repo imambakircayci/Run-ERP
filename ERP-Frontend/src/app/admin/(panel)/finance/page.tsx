@@ -172,8 +172,8 @@ export default function AdminFinancePage() {
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Finans</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-text-heading">Tahsilat takvimi</h1>
             <p className="mt-2 max-w-xl text-sm text-slate-600">
-              Takvimde yeşil tutar o gün tahsil edileni, sarı tutar o gün oluşup henüz tahsil edilmeyen (bekleyen)
-              toplamı gösterir. Güne tıklayınca şirket kırılımı açılır; alttaki tablo ay/yıl özetidir.
+              Yeşil rakamlar tahsil edilen tutarı, sarı rakamlar tahsilatı bekleyen tutarı gösterir. Bir güne tıklayarak
+              şirket bazında detay görüntüleyebilirsiniz; altta ay ve yıl özetleri yer alır.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">

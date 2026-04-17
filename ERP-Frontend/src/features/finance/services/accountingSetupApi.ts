@@ -49,6 +49,8 @@ export type BankAccountRow = {
   gl_account_id: string;
   iban: string | null;
   is_active: boolean;
+  /** Hesap planında doluysa fiş PB ile eşleşmeli */
+  gl_currency_restriction?: string | null;
 };
 
 export async function listBranches(): Promise<AccountingBranch[]> {

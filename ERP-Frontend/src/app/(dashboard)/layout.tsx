@@ -60,6 +60,12 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
 
   if (hrefPath === '/dashboard') return pathname === '/dashboard';
 
+  /** Şube yönetimi ayrıca üst menüde; `/dashboard/accounting/subeler` yalnızca o kısayol aktif olsun, Muhasebe ana satırı yanlışlıkla seçili kalmasın. */
+  if (hrefPath === '/dashboard/accounting') {
+    if (pathname === '/dashboard/accounting/subeler') return false;
+    return pathname === '/dashboard/accounting' || pathname.startsWith('/dashboard/accounting/');
+  }
+
   if (hrefPath === '/dashboard/cari/fis-yarat') {
     if (onFisPage) return isCariFis;
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);

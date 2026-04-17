@@ -23,7 +23,7 @@ export default function AdminLoginPage() {
     setError('');
 
     if (!systemKey.trim()) {
-      setError('System API Key gereklidir.');
+      setError('Sistem erişim anahtarı zorunludur.');
       return;
     }
 
@@ -33,7 +33,7 @@ export default function AdminLoginPage() {
       setAdmin(systemKey.trim(), token);
       router.push('/admin');
     } catch {
-      setError('Geçersiz System API Key.');
+      setError('Erişim anahtarı doğrulanamadı. Bilgilerinizi kontrol edip tekrar deneyin.');
     } finally {
       setLoading(false);
     }
@@ -50,15 +50,15 @@ export default function AdminLoginPage() {
               Güvenli admin oturumu
             </div>
             <p className="mt-4 max-w-sm text-sm font-medium leading-relaxed text-slate-600">
-              Yalnızca yetkili sistem anahtarı ile panele erişilir.
+              Bu alan yalnızca yetkili yöneticiler içindir; erişim kurumunuz tarafından verilen anahtar ile sağlanır.
             </p>
           </div>
         </div>
 
         <div className="p-6 sm:p-8">
           <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm leading-relaxed text-slate-800 shadow-inner">
-            <span className="font-semibold text-slate-900">Dikkat:</span> API anahtarınızı paylaşmayın; oturum tarayıcıda
-            güvenli şekilde saklanır.
+            <span className="font-semibold text-slate-900">Güvenlik:</span> Erişim anahtarınızı üçüncü kişilerle
+            paylaşmayın. Oturumunuz bu cihazda güvenli biçimde saklanır.
           </div>
 
           {error && (
@@ -69,9 +69,9 @@ export default function AdminLoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <Input
-              label="System API Key"
+              label="Sistem erişim anahtarı"
               type="password"
-              placeholder="System API Key girin"
+              placeholder="Erişim anahtarınızı girin"
               value={systemKey}
               onChange={(e) => setSystemKey(e.target.value)}
               autoComplete="off"

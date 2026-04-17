@@ -468,10 +468,10 @@ class TenantSchemaSyncService:
             )
 
             await _seed_cash_transaction_types(connection, schema_name)
-            await _seed_kasa_currency_adaptations_defaults(connection, schema_name)
             await _ensure_gl_accounts_for_kasa_adaptation_account_numbers(connection, schema_name)
 
             for ddl in (
+                "ADD COLUMN IF NOT EXISTS dc_indicator VARCHAR(1)",
                 "ADD COLUMN IF NOT EXISTS user_bank_company_code VARCHAR(4)",
                 "ADD COLUMN IF NOT EXISTS user_bank_bankcode VARCHAR(5)",
                 "ADD COLUMN IF NOT EXISTS user_bank_bank VARCHAR(4)",
@@ -687,30 +687,6 @@ async def _seed_cash_transaction_types(connection: AsyncConnection, schema_name:
                 "ON CONFLICT (cash_trans_type_num) DO NOTHING"
             ),
             {"num": num, "desc": desc, "dc": dc},
-        )
-
-
-async def _seed_kasa_currency_adaptations_defaults(connection: AsyncConnection, schema_name: str) -> None:
-    """Görsel 3 — tablo boşsa varsayılan dört satır (kasa 100, şirket 1000)."""
-    cnt = await connection.execute(
-        text(f'SELECT COUNT(*) FROM "{schema_name}".kasa_currency_adaptations'),
-    )
-    if (cnt.scalar_one() or 0) > 0:
-        return
-    defaults = [
-        ("100", "1000", "001", "1001000001", "TRY"),
-        ("100", "1000", "002", "1001000002", "EUR"),
-        ("100", "1000", "003", "1001000003", "USD"),
-        ("100", "1000", "004", "1001000004", "GBP"),
-    ]
-    for kasa, co, seq, acc, lab in defaults:
-        await connection.execute(
-            text(
-                f'INSERT INTO "{schema_name}".kasa_currency_adaptations '
-                "(id, kasa_code, company_code, currency_seq, account_number, currency_label) "
-                "VALUES (gen_random_uuid(), :kasa, :co, :seq, :acc, :lab)"
-            ),
-            {"kasa": kasa, "co": co, "seq": seq, "acc": acc, "lab": lab},
         )
 
 

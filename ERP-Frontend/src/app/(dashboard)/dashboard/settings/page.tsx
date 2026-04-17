@@ -48,8 +48,8 @@ export default function SettingsPage() {
             </div>
             <h1 className="text-2xl font-semibold">Ayarlar</h1>
             <p className="max-w-2xl text-sm font-medium text-white/88">
-              Lisans, güvenlik ve kullanıcı işlemlerine aşağıdaki kısayollardan ulaşın. Yenile ile oturum ve
-              menü izinleri sunucudan tekrar alınır.
+              Lisans, güvenlik ve kullanıcı yönetimi bağlantılarına buradan ulaşın. Yenile, profil ve yetki
+              bilgilerinizi günceller.
             </p>
           </div>
           <Button
@@ -68,15 +68,14 @@ export default function SettingsPage() {
       <SectionShortcutGrid
         sectionKey={SETTINGS_HUB_SECTION_KEY}
         heading="Uygulama kısayolları"
-        description="Ayarlar menüsündeki uygulamalar. İstediğiniz sıra ve seçimle kişiselleştirin."
+        description="Ayarlar kapsamındaki ekranlar; sıra ve görünürlüğü ihtiyacınıza göre düzenleyebilirsiniz."
         candidates={candidates}
       />
 
       <Card className="rounded-[1.6rem]">
         <p className="text-sm text-text-body">
-          Kullanıcı ve lisans işlemleri{' '}
-          <span className="font-semibold text-text-heading">Lisans yönetimi</span> altından da
-          erişilebilir. Genel şirket tercihleri bu alanda toplanmaya devam edecektir.
+          Kullanıcı ve lisans süreçlerine <span className="font-semibold text-text-heading">Lisans yönetimi</span>{' '}
+          üzerinden de erişebilirsiniz. Şirket tercihleri bu bölümde bir araya getirilmektedir.
         </p>
       </Card>
     </div>

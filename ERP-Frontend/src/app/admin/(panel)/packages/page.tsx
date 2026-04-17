@@ -69,7 +69,7 @@ export default function AdminPackagesPage() {
             <div>
               <h1 className="text-2xl font-semibold tracking-tight">Paket listesi</h1>
               <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                Müşterilere sunulacak paketleri, fiyatlı izin kalemleriyle birlikte yönetin.
+                Müşterilerinize sunacağınız lisans paketlerini, modül kapsamları ve fiyatlarıyla birlikte yönetin.
               </p>
             </div>
           </div>

@@ -48,8 +48,8 @@ export default function CariDashboardPage() {
           <div className="min-w-0 space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-white/75">Cari yönetimi</p>
             <p className="max-w-2xl text-sm leading-relaxed text-white/88">
-              Müşteri, satıcı ve diğer cari hesapları tek merkezden tanımlanır; fiş ve tutar özetleriyle
-              birlikte izlenir.
+              Müşteri ve tedarikçi hesaplarınızı merkezi olarak yönetin; bakiye ve hareket bilgilerine tek
+              ekrandan ulaşın.
             </p>
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">
@@ -63,7 +63,8 @@ export default function CariDashboardPage() {
           <div className="space-y-2">
             <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Özet</h2>
             <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-              Tanımlı cari sayısı aşağıdadır. Detaylı liste ve fiş hareketleri için kısayollardan geçin.
+              Kayıtlı cari hesap sayınız aşağıda yer alır. Detay ve hareketler için ilgili menü adımlarını
+              kullanın.
             </p>
           </div>
           <div className="rounded-2xl border border-emerald-200/60 bg-white px-5 py-4 shadow-sm">
@@ -77,7 +78,7 @@ export default function CariDashboardPage() {
 
       <SectionShortcutGrid
         sectionKey="/dashboard/cari"
-        description="Cari modülündeki menü uygulamaları; sıra ve görünürlüğü buradan kişiselleştirebilirsiniz."
+        description="Cari ile ilgili ekranlara hızlı erişim; görünümü widget düzeninden özelleştirebilirsiniz."
         candidates={candidates}
       />
     </div>

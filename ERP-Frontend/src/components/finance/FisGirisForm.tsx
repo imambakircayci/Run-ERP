@@ -1,15 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import { isAxiosError } from 'axios';
-import { ChevronRight, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  ChevronRight,
+  CircleDollarSign,
+  FileText,
+  ListOrdered,
+  Plus,
+  Receipt,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import {
-  VOUCHER_ENTRY_APPROVE,
-  VOUCHER_ENTRY_MANAGE,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
+import { cn } from '@/utils/cn';
+import MessageDialog from '@/components/ui/MessageDialog';
+import { VOUCHER_ENTRY_MANAGE, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
 import {
   listBankAccounts,
@@ -22,8 +30,8 @@ import {
 import { getPartners } from '@/features/partners/services/partnerApi';
 import type { PartnerResponse } from '@/types';
 import {
-  approveVoucherEntry,
   createVoucherEntry,
+  getVoucherEntry,
   listUserBankCodes,
   updateVoucherEntry,
   type UserBankCodeRow,
@@ -174,7 +182,7 @@ function bannerForEntry(ctx: EntryContext | null): { badge: string; line: string
     default:
       return {
         badge: 'KOBİ fiş girişi',
-        line: 'Belge oluştur ile kayıt alınır; onay sonrası belge numarası atanır.',
+        line: 'Belge oluştur ile başlık ve kalem kayıtları tek adımda alınır; belge numarası atanır.',
       };
   }
 }
@@ -200,6 +208,37 @@ function apiErrMessage(e: unknown): string {
     return d?.detail ?? d?.message ?? e.message;
   }
   return e instanceof Error ? e.message : 'İşlem başarısız.';
+}
+
+/** Fiş formu — diğer dashboard kartlarıyla uyumlu odak ve gölge */
+const FIS_FIELD =
+  'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60 disabled:cursor-not-allowed';
+
+const FIS_CARD_CLASS =
+  'border-slate-200/90 p-5 ring-1 ring-slate-200/55 shadow-[0_4px_28px_rgba(15,23,42,0.05)] sm:p-6';
+
+function FisSectionTitle({
+  icon: Icon,
+  title,
+  subtitle,
+}: {
+  icon: LucideIcon;
+  title: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="mb-5 flex flex-col gap-1 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <div className="flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary shadow-inner">
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-text-heading">{title}</h2>
+          {subtitle ? <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p> : null}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 type LineDraft = {
@@ -303,13 +342,43 @@ function userBankKeyFromRow(r: UserBankCodeRow): string {
   return [r.company_code, r.bankcode, r.bank, r.branch, r.bank_acc_num].join('|');
 }
 
+/** GL hesabında para birimi kısıtı varsa fiş PB alanını buna çeker. */
+function applyBankGlCurrencyFromId(
+  bankAccounts: BankAccountRow[],
+  accountId: string,
+  setCurrency: (c: string) => void,
+) {
+  const id = accountId.trim();
+  if (!id) return;
+  const b = bankAccounts.find((x) => x.id === id);
+  const r = b?.gl_currency_restriction?.trim();
+  if (r) setCurrency(r.toUpperCase());
+}
+
+function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
+  const vt = v.voucher_type;
+  if (vt === 'PARTNER_DEBIT' || vt === 'PARTNER_CREDIT') return 'cari';
+  if (vt === 'CASH_RECEIPT') return 'kasa';
+  if (vt === 'BANK_PAYMENT') return 'banka';
+  if (vt === 'VIRMAN_CASH_BANK') return 'virman';
+  if (vt === 'EXPENSE') {
+    if (v.expense_settlement_type === 'BANK') return 'banka';
+    if (v.expense_settlement_type === 'CASH') return 'kasa';
+    return 'cari';
+  }
+  return 'kasa';
+}
+
 export default function FisGirisForm({
   searchContext,
+  initialEntryId,
   initialPartnerId,
   initialCashJournalId,
   initialBankAccountId,
 }: {
   searchContext?: string | null;
+  /** URL `entry_id` — fiş listesinden görüntüleme */
+  initialEntryId?: string | null;
   /** URL `partner_id` — cari listesinden / düzenlemeden */
   initialPartnerId?: string | null;
   /** URL `cash_journal_id` — kasa hesap listesinden */
@@ -317,11 +386,9 @@ export default function FisGirisForm({
   /** URL `bank_account_id` — banka hesap listesinden */
   initialBankAccountId?: string | null;
 }) {
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
+  const { hasAllPermissions } = usePermissions();
   const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  /** Taslak: yalnızca manage. Onay/iptal: ayrı işlemler; eski paketlerde yalnızca manage varsa OR ile açılır. */
   const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
-  const canApprove = hasAnyPermission([VOUCHER_ENTRY_APPROVE, VOUCHER_ENTRY_MANAGE]);
 
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
@@ -332,7 +399,8 @@ export default function FisGirisForm({
   const [bankCounterpartyLabel, setBankCounterpartyLabel] = useState('');
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
+  const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [successDialogDescription, setSuccessDialogDescription] = useState('');
 
   const [entryId, setEntryId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<VoucherEntryResponse | null>(null);
@@ -394,26 +462,82 @@ export default function FisGirisForm({
   }, [loadMasters]);
 
   useEffect(() => {
-    const id = initialCashJournalId?.trim();
-    if (!id) return;
-    if (cashJournals.some((c) => c.id === id)) {
-      setCashJournalId(id);
-    }
-  }, [initialCashJournalId, cashJournals]);
+    const id = initialEntryId?.trim();
+    if (!id || !canView || loading) return;
+    let cancelled = false;
+    void getVoucherEntry(id)
+      .then((v) => {
+        if (cancelled) return;
+        setEntryId(v.id);
+        setLoaded(v);
+        setBranchId(v.branch_id);
+        setVoucherType(v.voucher_type as VoucherType);
+        setSeriesCode(v.series_code);
+        setFiscalYear(v.fiscal_year);
+        setDocumentDate(v.document_date);
+        const dt = v.document_time;
+        setDocumentTime(dt ? (dt.length >= 5 ? dt.slice(0, 5) : dt) : '');
+        setCurrencyCode(v.currency_code);
+        setFxRate(String(v.fx_rate));
+        setAmountLocal(String(v.amount_local));
+        setPartnerId(v.partner_id ?? '');
+        setCashJournalId(v.cash_journal_id ?? '');
+        setBankAccountId(v.bank_account_id ?? '');
+        setCounterBankId(v.counter_bank_account_id ?? '');
+        const est = v.expense_settlement_type;
+        setExpenseSettlement(est === 'CASH' || est === 'BANK' || est === 'PARTNER' ? est : '');
+        setVirmanFromBank(v.virman_from_bank);
+        setHeaderText(v.header_text ?? '');
+        setCashTransTypeNum(v.cash_trans_type_num?.trim() ?? '');
+        if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
+          setDcIndicator(v.dc_indicator);
+        }
+        setErr('');
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setErr(apiErrMessage(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialEntryId, canView, loading]);
 
   useEffect(() => {
+    if (loaded) return;
+    const id = initialCashJournalId?.trim();
+    if (!id) return;
+    const cj = cashJournals.find((c) => c.id === id);
+    if (cj) {
+      setCashJournalId(id);
+      if (cj.currency_code) {
+        setCurrencyCode(cj.currency_code.trim().toUpperCase());
+      }
+    }
+  }, [initialCashJournalId, cashJournals, loaded]);
+
+  useEffect(() => {
+    if (loaded) return;
     const id = initialBankAccountId?.trim();
     if (!id) return;
-    if (bankAccounts.some((b) => b.id === id)) {
+    const b = bankAccounts.find((x) => x.id === id);
+    if (b) {
       setBankAccountId(id);
+      applyBankGlCurrencyFromId(bankAccounts, id, setCurrencyCode);
     }
-  }, [initialBankAccountId, bankAccounts]);
+  }, [initialBankAccountId, bankAccounts, loaded]);
 
-  const entryCtx = normalizeEntryContext(searchContext ?? null);
+  const entryCtx = useMemo((): EntryContext => {
+    if (loaded) {
+      return deriveEntryContextFromVoucher(loaded);
+    }
+    return normalizeEntryContext(searchContext ?? null) ?? 'kasa';
+  }, [loaded, searchContext]);
+
   const voucherTypeOptions = useMemo(() => voucherTypesForEntry(entryCtx), [entryCtx]);
   const banner = useMemo(() => bannerForEntry(entryCtx), [entryCtx]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx === 'kasa') {
       setVoucherType('CASH_RECEIPT');
       return;
@@ -425,13 +549,14 @@ export default function FisGirisForm({
     const allowed = new Set(voucherTypeOptions.map((o) => o.value));
     const def = contextToDefaultType(searchContext ?? null);
     setVoucherType((prev) => (allowed.has(prev) ? prev : def));
-  }, [searchContext, voucherTypeOptions, entryCtx]);
+  }, [searchContext, voucherTypeOptions, entryCtx, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (initialPartnerId?.trim()) {
       setPartnerId(initialPartnerId.trim());
     }
-  }, [initialPartnerId]);
+  }, [initialPartnerId, loaded]);
 
   useEffect(() => {
     if (currencyCode.toUpperCase() === 'TRY') {
@@ -480,54 +605,61 @@ export default function FisGirisForm({
   }, [loaded?.id]);
 
   useEffect(() => {
+    if (loaded) return;
     setSeriesCode(initialSeriesForContext(searchContext ?? null));
-  }, [searchContext]);
+  }, [searchContext, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'cari') return;
     setSeriesCode(cariBelgeTuru(voucherType));
-  }, [entryCtx, voucherType]);
+  }, [entryCtx, voucherType, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'banka') return;
     const row = BANK_FIS_TYPES.find((x) => x.num === cashTransTypeNum);
     if (row) {
       setSeriesCode(row.belgeTuru);
       setDcIndicator(row.dc);
     }
-  }, [entryCtx, cashTransTypeNum]);
+  }, [entryCtx, cashTransTypeNum, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'banka') return;
     if (cashTransTypeNum) return;
     const first = BANK_FIS_TYPES[0];
     setCashTransTypeNum(first.num);
     setDcIndicator(first.dc);
     setSeriesCode(first.belgeTuru);
-  }, [entryCtx, cashTransTypeNum]);
+  }, [entryCtx, cashTransTypeNum, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'virman') return;
     setSeriesCode('VR');
-  }, [entryCtx]);
+  }, [entryCtx, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'kasa') return;
     const row = KASA_FIS_TYPES.find((x) => x.num === cashTransTypeNum);
     if (row) {
       setSeriesCode(row.belgeTuru);
       setDcIndicator(row.dc);
     }
-  }, [entryCtx, cashTransTypeNum]);
+  }, [entryCtx, cashTransTypeNum, loaded]);
 
   useEffect(() => {
+    if (loaded) return;
     if (entryCtx !== 'kasa') return;
     if (cashTransTypeNum) return;
     const first = KASA_FIS_TYPES[0];
     setCashTransTypeNum(first.num);
     setDcIndicator(first.dc);
     setSeriesCode(first.belgeTuru);
-  }, [entryCtx, cashTransTypeNum]);
+  }, [entryCtx, cashTransTypeNum, loaded]);
 
   const linesPayload = useMemo(() => buildLinesForApi(lineDrafts), [lineDrafts]);
 
@@ -648,16 +780,12 @@ export default function FisGirisForm({
     return base;
   }, [partners, partnerQuery, entryCtx, cashTransTypeNum]);
 
-  /** Taslak kaydetmeden oluştur + onayla — belge numarası üretilir. */
+  /** Başlık (voucher_entry_headers) + kalemler (voucher_entry_lines) tek istekte kesinleşir. */
   async function handleBelgeOlustur() {
     const locked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
     if (!canManage || locked) return;
-    if (!canApprove) {
-      setErr('Belge oluşturmak için onay yetkisi gerekir.');
-      return;
-    }
     setErr('');
-    setMsg('');
+    setSuccessDialogOpen(false);
     setSubmitting(true);
     try {
       if (entryCtx === 'kasa') {
@@ -691,17 +819,19 @@ export default function FisGirisForm({
         }
       }
       let id = entryId;
+      let saved: VoucherEntryResponse;
       if (id) {
-        await updateVoucherEntry(id, payloadBase);
+        saved = await updateVoucherEntry(id, payloadBase);
       } else {
-        const created = await createVoucherEntry(payloadBase);
-        id = created.id;
+        saved = await createVoucherEntry(payloadBase);
+        id = saved.id;
         setEntryId(id);
-        setLoaded(created);
       }
-      const approved = await approveVoucherEntry(id!);
-      setLoaded(approved);
-      setMsg(`Belge oluşturuldu. No: ${approved.fiscal_year} / ${approved.document_number_10 ?? '—'}`);
+      setLoaded(saved);
+      setSuccessDialogDescription(
+        `Mali yıl / belge no: ${saved.fiscal_year} / ${saved.document_number_10 ?? '—'}`,
+      );
+      setSuccessDialogOpen(true);
     } catch (e: unknown) {
       setErr(apiErrMessage(e));
     } finally {
@@ -743,23 +873,37 @@ export default function FisGirisForm({
         ? bankFisTitle(cashTransTypeNum.trim() || BANK_FIS_TYPES[0].num)
         : voucherTypeTitle(voucherType);
   const statusLabel =
-    loaded?.status === 'APPROVED' ? 'Onaylı' : loaded?.status === 'CANCELLED' ? 'İptal' : 'Yeni';
+    loaded?.status === 'APPROVED'
+      ? 'Kayıtlı'
+      : loaded?.status === 'CANCELLED'
+        ? 'İptal'
+        : loaded?.status === 'DRAFT'
+          ? 'Taslak'
+          : 'Yeni';
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 shadow-sm sm:px-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1.5">
-            <p className="text-base font-semibold leading-snug text-text-heading sm:text-lg">{headerFisPill}</p>
-            <p className="text-xs text-text-muted sm:text-sm">
-              {banner.badge}
-              {entryCtx === 'kasa' ? ` · Kasa: ${kasaKasaLegLabel(dcIndicator)}` : null}
-              {entryCtx === 'banka' ? ` · Banka: ${kasaKasaLegLabel(dcIndicator)}` : null}
-              {` · ${statusLabel}`}
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="page-banner relative overflow-hidden rounded-[1.4rem] p-5 text-white sm:p-6">
+        <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-white/22 bg-white/12 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/90">
+                {banner.badge}
+              </span>
+              <span className="rounded-full border border-white/18 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
+                {statusLabel}
+              </span>
+            </div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{headerFisPill}</h1>
+            <p className="max-w-2xl text-sm leading-relaxed text-white/85">{banner.line}</p>
+            <p className="text-xs text-white/75 sm:text-sm">
+              {entryCtx === 'kasa' ? `Kasa kayıt yönü: ${kasaKasaLegLabel(dcIndicator)}` : null}
+              {entryCtx === 'banka' ? `Banka kayıt yönü: ${kasaKasaLegLabel(dcIndicator)}` : null}
+              {entryCtx !== 'kasa' && entryCtx !== 'banka' ? 'Belge oluştur ile kayıt kesinleşir.' : null}
             </p>
           </div>
-          <div className="text-right">
-            <span className="inline-block rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-text-muted sm:text-xs">
+          <div className="flex flex-col items-stretch gap-2 sm:items-end">
+            <span className="rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-center font-mono text-[11px] leading-snug text-white/95 sm:text-left sm:text-xs">
               {refPill}
             </span>
           </div>
@@ -767,38 +911,40 @@ export default function FisGirisForm({
       </div>
 
       {loading ? (
-        <p className="text-sm text-text-muted">Yükleniyor…</p>
+        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-5 py-12 text-center text-sm text-text-muted">
+          Yükleniyor…
+        </div>
       ) : (
         <>
-          <Card className="rounded-2xl border-slate-200/90 p-4 sm:p-5">
-            <div className="flex flex-wrap items-end gap-4 sm:gap-8">
-              <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Mali yıl</span>
+          <Card className={cn(FIS_CARD_CLASS, 'p-4 sm:p-5')}>
+            <div className="flex flex-wrap items-end gap-5 sm:gap-8">
+              <label className="space-y-1.5 text-sm">
+                <span className="text-xs font-medium text-text-muted">Mali yıl</span>
                 <input
                   type="number"
-                  className="w-[7rem] rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                  className={cn('w-[7rem] tabular-nums', FIS_FIELD)}
                   value={fiscalYear}
                   disabled={docLocked}
                   onChange={(e) => setFiscalYear(Number(e.target.value))}
                 />
               </label>
-              <div className="space-y-1 text-sm min-w-[12rem]">
-                <span className="text-text-muted">Belge no</span>
-                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium tabular-nums text-text-heading">
+              <div className="min-w-[12rem] space-y-1.5 text-sm">
+                <span className="text-xs font-medium text-text-muted">Belge no</span>
+                <p className="rounded-xl border border-slate-200/90 bg-gradient-to-br from-slate-50 to-white px-3 py-2.5 text-sm font-semibold tabular-nums text-text-heading shadow-inner">
                   {belgeNoTop}
                 </p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
-            <h2 className="text-base font-semibold text-text-heading">Fiş başlığı</h2>
+          <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
+            <FisSectionTitle icon={Receipt} title="Fiş başlığı" subtitle="Şube, belge türü ve tarih bilgileri" />
             <div className="grid gap-4 sm:grid-cols-2">
               {entryCtx === 'kasa' ? (
                 <label className="space-y-1 text-sm">
                   <span className="text-text-muted">Fiş tipi</span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={cashTransTypeNum || KASA_FIS_TYPES[0].num}
                     disabled={docLocked}
                     onChange={(e) => {
@@ -825,7 +971,7 @@ export default function FisGirisForm({
                 <label className="space-y-1 text-sm">
                   <span className="text-text-muted">Fiş tipi</span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={cashTransTypeNum || BANK_FIS_TYPES[0].num}
                     disabled={docLocked}
                     onChange={(e) => {
@@ -857,7 +1003,7 @@ export default function FisGirisForm({
                 <label className="space-y-1 text-sm">
                   <span className="text-text-muted">Fiş tipi</span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={voucherType}
                     disabled={docLocked || voucherTypeOptions.length <= 1}
                     onChange={(e) => setVoucherType(e.target.value as VoucherType)}
@@ -879,7 +1025,7 @@ export default function FisGirisForm({
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">Şube</span>
                 <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={branchId}
                   disabled={docLocked}
                   onChange={(e) => setBranchId(e.target.value)}
@@ -894,7 +1040,7 @@ export default function FisGirisForm({
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">{belgeTuruReadonly ? 'Belge türü' : 'Seri (max 4)'}</span>
                 <input
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase tabular-nums"
+                  className={cn('w-full uppercase tabular-nums', FIS_FIELD)}
                   value={seriesCode}
                   readOnly={belgeTuruReadonly}
                   disabled={docLocked || Boolean(loaded?.document_number_10)}
@@ -905,7 +1051,7 @@ export default function FisGirisForm({
                 <span className="text-text-muted">Belge tarihi</span>
                 <input
                   type="date"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={documentDate}
                   disabled={docLocked}
                   onChange={(e) => setDocumentDate(e.target.value)}
@@ -915,7 +1061,7 @@ export default function FisGirisForm({
                 <span className="text-text-muted">Saat (opsiyonel)</span>
                 <input
                   type="time"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={documentTime}
                   disabled={docLocked}
                   onChange={(e) => setDocumentTime(e.target.value)}
@@ -924,23 +1070,26 @@ export default function FisGirisForm({
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
-            <h2 className="text-base font-semibold text-text-heading">Tutar</h2>
+          <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
+            <FisSectionTitle icon={CircleDollarSign} title="Tutar ve para birimi" subtitle="Kur ve yerel tutar" />
             <div className="grid gap-4 sm:grid-cols-3">
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">Para birimi</span>
                 <input
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase"
+                  className={cn('w-full uppercase', FIS_FIELD)}
                   value={currencyCode}
                   disabled={docLocked}
-                  onChange={(e) => setCurrencyCode(e.target.value)}
+                  onChange={(e) => setCurrencyCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
                   maxLength={3}
+                  inputMode="text"
+                  autoComplete="off"
+                  spellCheck={false}
                 />
               </label>
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">Kur {currencyCode === 'TRY' ? '(TRY = 1)' : ''}</span>
                 <input
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={fxRate}
                   disabled={docLocked || currencyCode === 'TRY'}
                   onChange={(e) => setFxRate(e.target.value)}
@@ -949,7 +1098,7 @@ export default function FisGirisForm({
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">Tutar (yerel)</span>
                 <input
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                  className={cn('w-full tabular-nums', FIS_FIELD)}
                   value={amountLocal}
                   disabled={docLocked}
                   onChange={(e) => setAmountLocal(e.target.value)}
@@ -957,7 +1106,7 @@ export default function FisGirisForm({
               </label>
             </div>
             {entryCtx === 'kasa' ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-4 space-y-2">
+              <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
                   Kayıt yönü (kasa)
                 </p>
@@ -974,7 +1123,7 @@ export default function FisGirisForm({
                 ) : null}
               </div>
             ) : entryCtx === 'banka' ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-4 space-y-2">
+              <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
                   Kayıt yönü (banka)
                 </p>
@@ -993,10 +1142,10 @@ export default function FisGirisForm({
             ) : null}
           </Card>
 
-          <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
-            <h2 className="text-base font-semibold text-text-heading">{detailCardTitle(entryCtx)}</h2>
+          <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
+            <FisSectionTitle icon={FileText} title={detailCardTitle(entryCtx)} subtitle="Kaynak hesaplar ve cari seçimi" />
             {entryCtx === 'kasa' ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <span className="text-text-muted">Kasa satırı:</span>
                 <span className="font-semibold tabular-nums text-text-heading">
                   {kasaKasaLegLabel(dcIndicator)}
@@ -1005,7 +1154,7 @@ export default function FisGirisForm({
               </div>
             ) : null}
             {entryCtx === 'banka' ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <span className="text-text-muted">Banka satırı:</span>
                 <span className="font-semibold tabular-nums text-text-heading">
                   {kasaKasaLegLabel(dcIndicator)}
@@ -1026,7 +1175,7 @@ export default function FisGirisForm({
               <label className="space-y-1 text-sm block max-w-md">
                 <span className="text-text-muted">Ödeme kaynağı</span>
                 <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={expenseSettlement}
                   disabled={docLocked}
                   onChange={(e) =>
@@ -1047,7 +1196,7 @@ export default function FisGirisForm({
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
-                      className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm"
+                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
                       placeholder="Cari ara…"
                       value={partnerQuery}
                       disabled={docLocked}
@@ -1056,7 +1205,7 @@ export default function FisGirisForm({
                     />
                   </div>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={partnerId}
                     disabled={docLocked}
                     onChange={(e) => setPartnerId(e.target.value)}
@@ -1078,7 +1227,7 @@ export default function FisGirisForm({
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
-                      className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm"
+                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
                       placeholder="Cari ara…"
                       value={partnerQuery}
                       disabled={docLocked}
@@ -1087,7 +1236,7 @@ export default function FisGirisForm({
                     />
                   </div>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={partnerId}
                     disabled={docLocked}
                     onChange={(e) => setPartnerId(e.target.value)}
@@ -1109,7 +1258,7 @@ export default function FisGirisForm({
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <input
-                      className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3 text-sm"
+                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
                       placeholder="Cari ara…"
                       value={partnerQuery}
                       disabled={docLocked}
@@ -1118,7 +1267,7 @@ export default function FisGirisForm({
                     />
                   </div>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={partnerId}
                     disabled={docLocked}
                     onChange={(e) => setPartnerId(e.target.value)}
@@ -1137,7 +1286,7 @@ export default function FisGirisForm({
               <label className="space-y-1 text-sm block max-w-xl">
                 <span className="text-text-muted">Partner</span>
                 <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={partnerId}
                   disabled={docLocked}
                   onChange={(e) => setPartnerId(e.target.value)}
@@ -1156,10 +1305,17 @@ export default function FisGirisForm({
                 <label className="space-y-1 text-sm block">
                   <span className="text-text-muted">Kasa defteri</span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={cashJournalId}
                     disabled={docLocked}
-                    onChange={(e) => setCashJournalId(e.target.value)}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setCashJournalId(id);
+                      const cj = cashJournals.find((c) => c.id === id);
+                      if (cj?.currency_code) {
+                        setCurrencyCode(cj.currency_code.trim().toUpperCase());
+                      }
+                    }}
                   >
                     <option value="">—</option>
                     {cashJournalsForBranch.map((c) => (
@@ -1169,6 +1325,9 @@ export default function FisGirisForm({
                       </option>
                     ))}
                   </select>
+                  <span className="block text-xs text-text-muted">
+                    Para birimi, seçtiğiniz kasa defterinin para birimine göre doldurulur.
+                  </span>
                 </label>
               </div>
             )}
@@ -1179,7 +1338,7 @@ export default function FisGirisForm({
                     {showCounterBank ? 'Kaynak banka (uyarlama)' : 'Banka satırı (uyarlama)'}
                   </span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={userBankKey}
                     disabled={docLocked}
                     onChange={(e) => {
@@ -1201,12 +1360,14 @@ export default function FisGirisForm({
                 <label className="space-y-1 text-sm block">
                   <span className="text-text-muted">GL banka hesabı (isteğe bağlı)</span>
                   <select
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={bankAccountId}
                     disabled={docLocked}
                     onChange={(e) => {
-                      setBankAccountId(e.target.value);
-                      if (e.target.value) setUserBankKey('');
+                      const v = e.target.value;
+                      setBankAccountId(v);
+                      if (v) setUserBankKey('');
+                      applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
                     }}
                   >
                     <option value="">—</option>
@@ -1221,10 +1382,14 @@ export default function FisGirisForm({
                   <label className="space-y-1 text-sm block">
                     <span className="text-text-muted">Karşı banka hesabı (GL)</span>
                     <select
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                      className={cn('w-full', FIS_FIELD)}
                       value={counterBankId}
                       disabled={docLocked}
-                      onChange={(e) => setCounterBankId(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setCounterBankId(v);
+                        applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
+                      }}
                     >
                       <option value="">— Seçin —</option>
                       {bankAccountsForBranch.map((b) => (
@@ -1238,23 +1403,30 @@ export default function FisGirisForm({
                 <label className="space-y-1 text-sm block">
                   <span className="text-text-muted">Karşı taraf / ek etiket</span>
                   <input
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    className={cn('w-full', FIS_FIELD)}
                     value={bankCounterpartyLabel}
                     disabled={docLocked}
                     onChange={(e) => setBankCounterpartyLabel(e.target.value)}
                     placeholder="Örn. karşı banka, hesap, cari notu"
                   />
                 </label>
+                <p className="text-xs text-text-muted">
+                  Para birimi, banka uyarlaması veya GL banka hesabının hesap planı kısıtına göre ayarlanır.
+                </p>
               </div>
             )}
             {showBank && entryCtx !== 'banka' && (
               <label className="space-y-1 text-sm block max-w-xl">
                 <span className="text-text-muted">Banka hesabı</span>
                 <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  className={cn('w-full', FIS_FIELD)}
                   value={bankAccountId}
                   disabled={docLocked}
-                  onChange={(e) => setBankAccountId(e.target.value)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setBankAccountId(v);
+                    applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
+                  }}
                 >
                   <option value="">—</option>
                   {bankAccountsForBranch.map((b) => (
@@ -1263,6 +1435,9 @@ export default function FisGirisForm({
                     </option>
                   ))}
                 </select>
+                <span className="block text-xs text-text-muted mt-1">
+                  Para birimi, hesabın GL hesap planı kısıtına göre doldurulur (tanımlıysa).
+                </span>
               </label>
             )}
             {showVirman && (
@@ -1295,7 +1470,7 @@ export default function FisGirisForm({
             <label className="space-y-1 text-sm block">
               <span className="text-text-muted">Açıklama</span>
               <textarea
-                className="w-full min-h-[80px] rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                className={cn('w-full min-h-[88px] resize-y', FIS_FIELD)}
                 value={headerText}
                 disabled={docLocked}
                 onChange={(e) => setHeaderText(e.target.value)}
@@ -1303,28 +1478,34 @@ export default function FisGirisForm({
             </label>
           </Card>
 
-          <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-text-heading">Kalemler</h2>
-                <p className="text-xs text-text-muted">
-                  Opsiyonel — üstteki tutar ile kayıt yeterli olabilir; satır ekleyerek detay verebilirsiniz.
-                </p>
+          <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
+            <div className="flex flex-col gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary shadow-inner">
+                  <ListOrdered className="h-5 w-5" aria-hidden />
+                </span>
+                <div>
+                  <h2 className="text-base font-semibold text-text-heading">Kalemler</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text-muted">
+                    Belge türü üstte tutulur; kalem girmezseniz sistem otomatik satır üretir. İsterseniz satır
+                    ekleyerek kendiniz de yazabilirsiniz.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 disabled={docLocked || !canManage}
                 onClick={() => setLineDrafts((prev) => [...prev, emptyLineDraft()])}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 shadow-sm transition hover:bg-slate-100 disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Satır ekle
               </button>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/40 shadow-inner">
               <table className="w-full min-w-[520px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs text-text-muted">
+                  <tr className="border-b border-slate-200/90 bg-slate-50/90 text-xs text-text-muted">
                     <th className="px-3 py-2 font-medium">#</th>
                     <th className="px-3 py-2 font-medium">Açıklama</th>
                     <th className="px-3 py-2 font-medium">KDV %</th>
@@ -1423,11 +1604,11 @@ export default function FisGirisForm({
             </div>
           </Card>
 
-          <div className="rounded-2xl border border-slate-200/90 bg-white shadow-sm">
+          <div className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-200/50">
             <button
               type="button"
               onClick={() => setEkAlanlarOpen((o) => !o)}
-              className="flex w-full items-center justify-between gap-2 px-5 py-3 text-left text-sm font-medium text-text-heading hover:bg-slate-50"
+              className="flex w-full items-center justify-between gap-2 rounded-t-2xl px-5 py-3.5 text-left text-sm font-medium text-text-heading transition hover:bg-slate-50/90"
             >
               <span className="inline-flex items-center gap-1">
                 <ChevronRight
@@ -1437,7 +1618,7 @@ export default function FisGirisForm({
               </span>
             </button>
             {ekAlanlarOpen ? (
-              <div className="border-t border-slate-200 px-5 pb-4 pt-2 text-xs text-text-muted">
+              <div className="border-t border-slate-100 px-5 pb-4 pt-3 text-xs leading-relaxed text-text-muted">
                 Bu alanlar ileride kullanıma açılacaktır.
               </div>
             ) : null}
@@ -1448,21 +1629,21 @@ export default function FisGirisForm({
           )}
 
           {err ? <p className="text-sm text-error">{err}</p> : null}
-          {msg ? <p className="text-sm text-emerald-700">{msg}</p> : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/90 pt-4">
-            <p className="text-sm text-text-muted">
-              Toplam tutar{' '}
-              <span className="font-semibold tabular-nums text-text-heading">
+          <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-gradient-to-r from-slate-50/80 to-white p-4 ring-1 ring-slate-200/50 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Önizleme tutarı</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-text-heading">
                 {formatTrAmount(amountLocal, currencyCode)}
-              </span>
-            </p>
+              </p>
+            </div>
             <div className="flex flex-wrap gap-3">
               <Button
                 type="button"
                 loading={submitting}
-                disabled={!canManage || docLocked || !canApprove || submitting}
+                disabled={!canManage || docLocked || submitting}
                 onClick={() => void handleBelgeOlustur()}
+                className="min-w-[10rem] shadow-[0_12px_28px_rgba(0,102,204,0.22)]"
               >
                 Belge oluştur
               </Button>
@@ -1470,6 +1651,13 @@ export default function FisGirisForm({
           </div>
         </>
       )}
+
+      <MessageDialog
+        open={successDialogOpen}
+        title="Belge oluşturuldu"
+        description={successDialogDescription}
+        onClose={() => setSuccessDialogOpen(false)}
+      />
     </div>
   );
 }

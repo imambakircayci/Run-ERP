@@ -174,8 +174,8 @@ export default function LicensePaymentApprovalsPage() {
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Ödeme onayı</h1>
                 <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                  IBAN / nakit ile gelen lisans başlatma taleplerini burada onaylayın veya reddedin. Reddedilen talepler müşteri
-                  tarafından yeniden gönderilebilir; onaylanmayan süreçte lisans başlamaz.
+                  Havale veya nakit ile bildirilen lisans ödemelerini inceleyin; uygunsa onaylayın, değilse reddedin.
+                  Ödeme onaylanmadan lisans devreye alınmaz.
                 </p>
               </div>
             </div>

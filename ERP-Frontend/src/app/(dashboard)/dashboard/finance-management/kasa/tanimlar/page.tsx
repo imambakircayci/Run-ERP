@@ -58,6 +58,8 @@ export default function FinanceManagementKasaYaratmaPage() {
   const [resolveErr, setResolveErr] = useState('');
   const [resolveLoading, setResolveLoading] = useState(false);
   const [err, setErr] = useState('');
+  /** Kayıt başarılı olduktan sonra liste yenilenince form aynı kombinasyonda kalır; duplicate uyarısı yanıltıcı olmasın. */
+  const [justSavedCombo, setJustSavedCombo] = useState(false);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -123,6 +125,10 @@ export default function FinanceManagementKasaYaratmaPage() {
   }, [rows, companyCode, journalNumber, currencyCode]);
 
   useEffect(() => {
+    setJustSavedCombo(false);
+  }, [companyCode, journalNumber, currencyCode]);
+
+  useEffect(() => {
     const cc = companyCode.trim();
     const jn = journalNumber.trim();
     const cur = currencyCode.trim().toUpperCase();
@@ -175,6 +181,7 @@ export default function FinanceManagementKasaYaratmaPage() {
         branch_id: bid,
         is_active: true,
       });
+      setJustSavedCombo(true);
       setName('');
       await load();
     } catch (ex: unknown) {
@@ -193,7 +200,7 @@ export default function FinanceManagementKasaYaratmaPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold text-text-heading">Kasa yaratma</h1>
+        <h1 className="text-lg font-semibold text-text-heading">Kasa yarat</h1>
         <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           Yenile
@@ -303,10 +310,13 @@ export default function FinanceManagementKasaYaratmaPage() {
                 )}
               </select>
             </div>
-            {duplicateRow ? (
+            {duplicateRow && !justSavedCombo ? (
               <p className="sm:col-span-2 text-xs text-amber-800">
                 Bu kombinasyon listede zaten tanımlı; tekrar kayıt oluşturulamaz.
               </p>
+            ) : null}
+            {justSavedCombo ? (
+              <p className="sm:col-span-2 text-xs text-emerald-800">Kasa defteri kaydedildi.</p>
             ) : null}
             <div className="sm:col-span-2">
               <Button type="submit" disabled={!resolved || Boolean(resolveErr) || duplicateRow}>

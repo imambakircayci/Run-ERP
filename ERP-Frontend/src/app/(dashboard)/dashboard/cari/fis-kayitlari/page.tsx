@@ -3,11 +3,16 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
+import { Eye, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import { cn } from '@/utils/cn';
 import { CARI_FIS_LIST } from '@/features/authorization/permissionRegistry';
 import { usePermissions } from '@/features/authorization/usePermissions';
+import FisListPeriodFilters, {
+  buildFisListQueryFilters,
+  type FisListPeriodPreset,
+} from '@/components/finance/FisListPeriodFilters';
 import { listVoucherEntries, type VoucherEntryResponse } from '@/features/finance/services/voucherEntryApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
@@ -39,6 +44,8 @@ function CariFisKayitlariInner() {
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+  const [periodPreset, setPeriodPreset] = useState<FisListPeriodPreset>('all');
+  const currentFiscalYearStr = useMemo(() => String(new Date().getFullYear()), []);
 
   const partnerById = useMemo(() => new Map(partners.map((p) => [p.id, p])), [partners]);
 
@@ -46,12 +53,14 @@ function CariFisKayitlariInner() {
     if (!canView) return;
     setLoading(true);
     try {
+      const filters = buildFisListQueryFilters(periodPreset, currentFiscalYearStr);
       const [v, p] = await Promise.all([
         listVoucherEntries({
           status: 'APPROVED',
           only_with_partner: true,
           limit: 500,
           skip: 0,
+          ...filters,
           ...(partnerFilterId ? { partner_id: partnerFilterId } : {}),
         }),
         getPartners(),
@@ -63,7 +72,7 @@ function CariFisKayitlariInner() {
     } finally {
       setLoading(false);
     }
-  }, [canView, partnerFilterId]);
+  }, [canView, partnerFilterId, periodPreset, currentFiscalYearStr]);
 
   useEffect(() => {
     void load();
@@ -96,30 +105,53 @@ function CariFisKayitlariInner() {
         <p className="mt-1 text-sm text-text-muted">Cari bağlantılı fiş dökümü.</p>
       </div>
 
-      <Card className="rounded-2xl border-slate-200/90 p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-nowrap items-center gap-2">
-            <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              Yenile
-            </Button>
-            <Link
-              href={
-                partnerFilterId
-                  ? `/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(partnerFilterId)}`
-                  : '/dashboard/fis-giris?context=cari'
-              }
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
-            >
-              <FileSpreadsheet className="h-4 w-4" aria-hidden />
-              Fiş oluştur
-            </Link>
+      <Card className="rounded-2xl border-slate-200/90 p-4 sm:p-5">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => void load()}
+                disabled={loading}
+                className="shrink-0"
+              >
+                <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} aria-hidden />
+                Yenile
+              </Button>
+              <Link
+                href={
+                  partnerFilterId
+                    ? `/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(partnerFilterId)}`
+                    : '/dashboard/fis-giris?context=cari'
+                }
+                className={cn(
+                  'inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg px-5 text-sm font-medium transition-all duration-200',
+                  'bg-gradient-to-r from-primary to-primary-hover text-white',
+                  'shadow-[0_16px_35px_rgba(0,102,204,0.26)] hover:shadow-[0_20px_45px_rgba(0,102,204,0.34)] hover:-translate-y-0.5',
+                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+                )}
+              >
+                <FileSpreadsheet className="h-4 w-4" aria-hidden />
+                Fiş oluştur
+              </Link>
+            </div>
+            <div className="min-w-0 flex-1 xl:max-w-3xl">
+              <FisListPeriodFilters
+                idPrefix="cari-fis"
+                fiscalYearMode="current"
+                periodPreset={periodPreset}
+                onPeriodPresetChange={setPeriodPreset}
+                disabled={loading}
+              />
+            </div>
           </div>
-          <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+          <div className="relative w-full max-w-xl">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
-              className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-sm"
+              className="h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
               placeholder="Cari kodu, ünvan veya belge no ile süz"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -142,7 +174,7 @@ function CariFisKayitlariInner() {
 
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-sm">
+          <table className="w-full min-w-[980px] text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50/80 text-text-muted">
               <tr>
                 <th className="px-4 py-3 font-semibold">Tarih</th>
@@ -151,18 +183,19 @@ function CariFisKayitlariInner() {
                 <th className="px-4 py-3 font-semibold">Cari</th>
                 <th className="px-4 py-3 font-semibold text-right">Tutar</th>
                 <th className="px-4 py-3 font-semibold">Para birimi</th>
+                <th className="px-4 py-3 font-semibold w-[1%] whitespace-nowrap">İşlem</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-text-muted">
+                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted">
                     Yükleniyor…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-text-muted">
+                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted">
                     Kayıt bulunamadı.
                   </td>
                 </tr>
@@ -190,6 +223,15 @@ function CariFisKayitlariInner() {
                       </td>
                       <td className="px-4 py-2 text-right font-mono tabular-nums">{formatTrAmount(r.amount_local)}</td>
                       <td className="px-4 py-2 font-mono text-xs">{r.currency_code}</td>
+                      <td className="px-4 py-2">
+                        <Link
+                          href={`/dashboard/fis-giris?entry_id=${encodeURIComponent(r.id)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-slate-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden />
+                          Görüntüle
+                        </Link>
+                      </td>
                     </tr>
                   );
                 })

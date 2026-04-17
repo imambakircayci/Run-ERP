@@ -22,7 +22,7 @@ import { getRegistrations, updateRegistrationStatus } from '@/features/admin/ser
 import type { RegistrationApprovalResult, RegistrationQuoteSummary, RegistrationResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
-/** Paket teklifindeki total_amount tek kullanıcı için modül toplamıdır (birim); sözleşme tutarı = birim × talep edilen kullanıcı (backend start_license ile aynı). */
+/** Tek kullanıcı için paket tutarı (birim); sözleşme toplamı = birim × kullanıcı adedi. */
 function registrationPricing(quote: RegistrationQuoteSummary | null | undefined, requestedUserCount: number) {
   if (!quote) return null;
   const perSeat = Math.round((Number(quote.total_amount) || 0) * 100) / 100;
@@ -52,7 +52,7 @@ export default function AdminRegistrationsPage() {
   const [listError, setListError] = useState('');
   const [actionError, setActionError] = useState('');
   const [expandedRegistrationId, setExpandedRegistrationId] = useState<string | null>(null);
-  /** Başvuru kartında "İçerik özeti" permission listesi açık/kapalı */
+  /** Başvuruda modül özeti bölümünün açık/kapalı durumu */
   const [contentSummaryOpenByReg, setContentSummaryOpenByReg] = useState<Record<string, boolean>>({});
 
   const fetchData = useCallback(async (opts?: { background?: boolean }) => {
@@ -170,7 +170,7 @@ export default function AdminRegistrationsPage() {
     if (!quote) {
       return (
         <div className="rounded-[1.3rem] border border-dashed border-slate-200 bg-slate-50/80 px-4 py-5 text-sm text-text-muted">
-          Paket seçimi bulunamadı.
+          Bu başvuruda paket seçimi kaydı bulunmuyor.
         </div>
       );
     }
@@ -229,10 +229,10 @@ export default function AdminRegistrationsPage() {
                 <Layers3 className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-text-heading">İçerik özeti</p>
+                <p className="text-sm font-semibold text-text-heading">Kapsam özeti</p>
                 <p className="text-xs text-text-muted">
-                  Toplam {quote.selected_items.length} modül kalemi
-                  {contentSummaryOpenByReg[reg.id] ? '' : ' · Detay için tıklayın'}
+                  Toplam {quote.selected_items.length} satır
+                  {contentSummaryOpenByReg[reg.id] ? '' : ' · Ayrıntı için tıklayın'}
                 </p>
               </div>
             </div>
@@ -412,7 +412,7 @@ export default function AdminRegistrationsPage() {
             <div>
               <h1 className="text-2xl font-semibold tracking-tight">Şirket başvuruları</h1>
               <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
-                Müşterinin seçtiği paket ve lisans detaylarını görüp başvuruyu onaylayın veya reddedin.
+                Başvuruyu inceleyin; uygun görüyorsanız onaylayın, aksi halde reddedin.
               </p>
             </div>
           </div>
@@ -454,7 +454,7 @@ export default function AdminRegistrationsPage() {
             <div className="min-w-0 flex-1 space-y-2">
               <h2 className="text-lg font-semibold text-text-heading">Hesap oluşturuldu</h2>
               <p className="text-sm text-text-body">
-                Geçici şifre yalnızca bu ekranda gösterilir. Yetkiliye güvenli bir kanalla iletin.
+                Geçici şifre yalnızca bu ekranda gösterilir. İlgili kişiye güvenli bir kanalla iletin.
               </p>
               <p className="text-sm text-text-body">
                 <span className="text-text-muted">Giriş e-postası:</span>{' '}
@@ -478,7 +478,7 @@ export default function AdminRegistrationsPage() {
               </p>
               {approvalResultPricing ? (
                 <p className="text-sm text-text-body">
-                  <span className="text-text-muted">Tutarlar:</span> birim{' '}
+                  <span className="text-text-muted">Bedel:</span> kullanıcı başı{' '}
                   <span className="font-semibold text-text-heading">
                     {approvalResultPricing.perSeat.toLocaleString('tr-TR', {
                       minimumFractionDigits: 2,
@@ -487,7 +487,7 @@ export default function AdminRegistrationsPage() {
                     {approvalResultPricing.currency}
                   </span>
                   {' · '}
-                  toplam{' '}
+                  sözleşme toplamı{' '}
                   <span className="font-semibold text-text-heading">
                     {approvalResultPricing.contractTotal.toLocaleString('tr-TR', {
                       minimumFractionDigits: 2,
@@ -498,9 +498,9 @@ export default function AdminRegistrationsPage() {
                 </p>
               ) : null}
               <div className="flex flex-wrap items-center gap-2">
-                <code className="flex-1 min-w-[12rem] rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-text-heading break-all">
+                <div className="flex-1 min-w-[12rem] rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono text-text-heading break-all">
                   {approvalResult.generated_password}
-                </code>
+                </div>
                 <Button variant="secondary" size="sm" onClick={copyGeneratedPassword}>
                   <Copy className="h-4 w-4" />
                   {passwordCopied ? 'Kopyalandı' : 'Kopyala'}
