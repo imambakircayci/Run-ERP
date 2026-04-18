@@ -4,7 +4,7 @@ Monorepo: **ERP-Backend** (FastAPI + PostgreSQL + Redis + Nginx) ve **ERP-Fronte
 
 ## Hızlı başlangıç (Docker)
 
-**Backend** (API: `http://localhost`, doğrudan backend: `8000` iç ağda):
+**Backend** (API: `http://localhost`, doğrudan backend: `8000` iç ağd:
 
 ```bash
 cd ERP-Backend
