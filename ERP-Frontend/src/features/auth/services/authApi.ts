@@ -2,12 +2,9 @@ import api from '@/services/api';
 import type {
   APIResponse,
   LoginRequest,
-  PackageQuoteRequest,
-  PackageQuoteResponse,
-  PermissionPackageDto,
-  RegistrationCreate,
-  RegistrationResponse,
   RefreshTokenRequest,
+  SignupRequest,
+  SignupResponse,
   TokenResponse,
 } from '@/types';
 
@@ -21,25 +18,7 @@ export async function refreshToken(payload: RefreshTokenRequest): Promise<TokenR
   return data.data!;
 }
 
-export async function registerCompany(payload: RegistrationCreate): Promise<RegistrationResponse> {
-  const { data } = await api.post<APIResponse<RegistrationResponse>>(
-    '/api/v1/registrations',
-    payload,
-  );
-  return data.data!;
-}
-
-export async function getRegistrationPackages(): Promise<PermissionPackageDto[]> {
-  const { data } = await api.get<APIResponse<PermissionPackageDto[]>>('/api/v1/registrations/package-options');
-  return data.data ?? [];
-}
-
-export async function previewRegistrationPackage(
-  payload: PackageQuoteRequest,
-): Promise<PackageQuoteResponse> {
-  const { data } = await api.post<APIResponse<PackageQuoteResponse>>(
-    '/api/v1/registrations/price-preview',
-    payload,
-  );
+export async function signup(payload: SignupRequest): Promise<SignupResponse> {
+  const { data } = await api.post<APIResponse<SignupResponse>>('/api/v1/registrations', payload);
   return data.data!;
 }

@@ -1,12 +1,11 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { SALES_QUOTE_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { SalesQuoteWorkspace } from '@/features/sales/components/SalesQuoteWorkspace';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
@@ -44,8 +43,7 @@ function TeklifEditorShell({
 }
 
 export default function SalesQuotePage() {
-  const { hasAllPermissions } = usePermissions();
-  const canQuote = hasAllPermissions([SALES_QUOTE_VIEW]);
+  const canQuote = true;
 
   const [partners, setPartners] = useState<Awaited<ReturnType<typeof getPartners>>>([]);
   const [materials, setMaterials] = useState<Awaited<ReturnType<typeof listMaterials>>>([]);

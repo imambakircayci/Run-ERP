@@ -3,26 +3,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ContactRound } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function CariDashboardPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/cari',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/cari', catalogRoutes),
+    [catalogRoutes],
   );
 
   const load = useCallback(async () => {

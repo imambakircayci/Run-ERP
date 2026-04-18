@@ -1,14 +1,12 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Eye, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { cn } from '@/utils/cn';
-import { CARI_FIS_LIST } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import FisListPeriodFilters, {
   buildFisListQueryFilters,
   type FisListPeriodPreset,
@@ -17,6 +15,7 @@ import { listVoucherEntries, type VoucherEntryResponse } from '@/features/financ
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
 import type { PartnerResponse } from '@/types';
+import { cn } from '@/utils/cn';
 
 const VOUCHER_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
@@ -37,8 +36,7 @@ function formatTrAmount(value: string | undefined): string {
 function CariFisKayitlariInner() {
   const searchParams = useSearchParams();
   const partnerFilterId = searchParams.get('partner_id')?.trim() ?? '';
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([CARI_FIS_LIST]);
+  const canView = true;
 
   const [rows, setRows] = useState<VoucherEntryResponse[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);

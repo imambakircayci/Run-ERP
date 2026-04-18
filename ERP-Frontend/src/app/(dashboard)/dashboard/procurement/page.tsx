@@ -3,36 +3,18 @@
 import { useMemo } from 'react';
 import { ShoppingCart, Sparkles } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { PROCUREMENT_SUITE_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function ProcurementHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
-  const canSuite = hasAllPermissions([PROCUREMENT_SUITE_VIEW]);
+  const canSuite = true;
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/procurement',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/procurement', catalogRoutes),
+    [catalogRoutes],
   );
-
-  if (!canSuite) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu bölümü görüntülemek için &quot;Satınalma süreçleri (menü)&quot; yetkisi gerekir. Yönetici panelinde
-        izin paketine <code className="rounded bg-slate-100 px-1 text-xs">dashboard.procurement.suite.view</code> ve
-        alt modül anahtarlarını ekleyin.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

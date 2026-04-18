@@ -4,8 +4,6 @@ import Link from 'next/link';
 import { Eye, Pencil, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { MATERIAL_UPDATE, MATERIAL_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { materialActiveLabel, materialTypeLabel } from '@/features/materials/materialLabels';
@@ -14,9 +12,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 /** Yedek — canlı liste: [liste/page.tsx](/dashboard/materials/liste) */
 export default function MaterialsListeYedekPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([MATERIAL_VIEW]);
-  const canUpdate = hasAllPermissions([MATERIAL_UPDATE]);
+  const canView = true;
+  const canUpdate = true;
   const [list, setList] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
   const [loading, setLoading] = useState(true);

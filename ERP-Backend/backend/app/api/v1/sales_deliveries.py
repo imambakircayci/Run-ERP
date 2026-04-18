@@ -3,8 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, get_tenant_uuid, require_permission
-from app.core.permissions import SALES_DELIVERY_POST
+from app.api.deps import get_current_user, get_tenant_session, get_tenant_uuid
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -45,7 +44,7 @@ async def post_sales_delivery(
     body: SalesDeliveryCreate,
     session: AsyncSession = Depends(get_tenant_session),
     svc: SalesDeliveryService = Depends(get_sales_delivery_service),
-    current_user: User = Depends(require_permission(SALES_DELIVERY_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.create_and_post(body, user_id=current_user.id)
     stmt = (

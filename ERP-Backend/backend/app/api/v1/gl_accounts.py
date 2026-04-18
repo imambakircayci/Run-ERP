@@ -5,9 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import ACCOUNTING_GL_MANAGE, ACCOUNTING_GL_VIEW
 from app.models.user import User
 from app.schemas.accounting import (
     GlAccountCreate,
@@ -27,7 +26,7 @@ async def list_gl_accounts(
     skip: int = 0,
     limit: int = 500,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await GlAccountService(session).list_accounts(skip=skip, limit=limit)
     return APIResponse(data=[GlAccountResponse.model_validate(r).model_dump(mode="json") for r in rows])
@@ -37,7 +36,7 @@ async def list_gl_accounts(
 async def create_gl_account(
     body: GlAccountCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await GlAccountService(session).create_account(body)
@@ -53,7 +52,7 @@ async def create_gl_account(
 async def import_gl_accounts(
     body: GlAccountImportRequest,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     stats = await GlAccountService(session).import_accounts(body)
     return APIResponse(message="İçe aktarma tamamlandı.", data=stats)
@@ -64,7 +63,7 @@ async def list_gl_mappings(
     skip: int = 0,
     limit: int = 200,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await GlAccountService(session).list_mappings(skip=skip, limit=limit)
     return APIResponse(
@@ -76,7 +75,7 @@ async def list_gl_mappings(
 async def create_gl_mapping(
     body: GlAccountMappingCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await GlAccountService(session).create_mapping(body)
     return APIResponse(
@@ -89,7 +88,7 @@ async def create_gl_mapping(
 async def get_gl_account(
     account_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await GlAccountService(session).get_account(account_id)
     if not row:

@@ -3,28 +3,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Layers, Sparkles } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { BOM_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { listBoms } from '@/features/bom/services/bomApi';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function BomHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
-  const canView = hasAllPermissions([BOM_VIEW]);
+  const canView = true;
+  const canSuite = true;
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/materials',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/materials', catalogRoutes),
+    [catalogRoutes],
   );
 
   const load = useCallback(async () => {
@@ -42,14 +35,6 @@ export default function BomHubPage() {
   useEffect(() => {
     if (canView) void load();
   }, [canView, load]);
-
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

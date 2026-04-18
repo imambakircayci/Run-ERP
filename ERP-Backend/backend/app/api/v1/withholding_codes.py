@@ -2,9 +2,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.withholding_code import WithholdingCodePatch
@@ -16,7 +15,7 @@ router = APIRouter()
 @router.get("", response_model=APIResponse)
 async def list_withholding_codes(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     svc = WithholdingCodeService(session)
     codes = await svc.list_codes()
@@ -28,7 +27,7 @@ async def patch_withholding_code(
     code: str,
     body: WithholdingCodePatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     svc = WithholdingCodeService(session)
     result = await svc.set_enabled(code, body.is_enabled)

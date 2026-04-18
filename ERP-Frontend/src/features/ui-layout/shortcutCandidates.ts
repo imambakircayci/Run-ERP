@@ -1,11 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   getSectionNavBranches,
-  isRouteVisibleForUser,
-  mapPermissionRoute,
+  mapCatalogRoute,
   sortRoutes,
-} from '@/features/authorization/permissionRegistry';
-import type { PermissionRouteItem } from '@/types';
+} from '@/features/authorization/navigationCatalog';
+import type { CatalogRouteItem } from '@/types';
 
 export const SETTINGS_HUB_SECTION_KEY = 'settings_hub';
 export const DASHBOARD_HOME_SECTION_KEY = 'dashboard_home';
@@ -19,16 +18,13 @@ export type SectionShortcutCandidate = {
   groupLabel?: string;
 };
 
-function routesSnapshot(routes: PermissionRouteItem[] | undefined) {
+function routesSnapshot(routes: CatalogRouteItem[] | undefined) {
   return sortRoutes(routes ?? []);
 }
 
-/** Ana menü kökü (örn. /dashboard/cari): bölüm ana ekranı + alt menüdeki tüm uygulamalar. */
 export function buildSectionShortcutCandidates(
   sectionRootHref: string,
-  routes: PermissionRouteItem[] | undefined,
-  hasAllPermissions: (required: string[]) => boolean,
-  hasAnyPermission: (required: string[]) => boolean,
+  routes: CatalogRouteItem[] | undefined,
 ): SectionShortcutCandidate[] {
   const snap = routesSnapshot(routes);
   const home = snap.find(
@@ -36,8 +32,8 @@ export function buildSectionShortcutCandidates(
   );
   const out: SectionShortcutCandidate[] = [];
 
-  if (home && isRouteVisibleForUser(home, hasAllPermissions, hasAnyPermission)) {
-    const m = mapPermissionRoute(home);
+  if (home) {
+    const m = mapCatalogRoute(home);
     out.push({
       id: m.id,
       href: m.href,
@@ -47,12 +43,7 @@ export function buildSectionShortcutCandidates(
     });
   }
 
-  const branches = getSectionNavBranches(
-    sectionRootHref,
-    routes,
-    hasAllPermissions,
-    hasAnyPermission,
-  );
+  const branches = getSectionNavBranches(sectionRootHref, routes);
   for (const b of branches) {
     out.push({
       id: b.route.id,
@@ -75,18 +66,15 @@ export function buildSectionShortcutCandidates(
   return dedupeCandidatesById(out);
 }
 
-/** Ayarlar alt menüsü ile aynı kapsam: genel ayarlar, lisans ağacı, güvenlik. (Kullanıcı yönetimi Lisans altında.) */
 export function buildSettingsHubShortcutCandidates(
-  routes: PermissionRouteItem[] | undefined,
-  hasAllPermissions: (required: string[]) => boolean,
-  hasAnyPermission: (required: string[]) => boolean,
+  routes: CatalogRouteItem[] | undefined,
 ): SectionShortcutCandidate[] {
   const snap = routesSnapshot(routes);
   const out: SectionShortcutCandidate[] = [];
 
   const settings = snap.find((r) => r.id === 'dashboard-settings');
-  if (settings && isRouteVisibleForUser(settings, hasAllPermissions, hasAnyPermission)) {
-    const m = mapPermissionRoute(settings);
+  if (settings) {
+    const m = mapCatalogRoute(settings);
     out.push({
       id: m.id,
       href: m.href,
@@ -96,62 +84,9 @@ export function buildSettingsHubShortcutCandidates(
     });
   }
 
-  const licenseHome = snap.find((r) => r.id === 'dashboard-license-home');
-  if (licenseHome && isRouteVisibleForUser(licenseHome, hasAllPermissions, hasAnyPermission)) {
-    const m = mapPermissionRoute(licenseHome);
-    out.push({
-      id: m.id,
-      href: m.href,
-      label: m.label,
-      description: m.quickActionDescription,
-      Icon: m.icon,
-      groupLabel: 'Lisans',
-    });
-  }
-
-  const licBranches = getSectionNavBranches(
-    '/dashboard/license',
-    routes,
-    hasAllPermissions,
-    hasAnyPermission,
-  );
-  for (const b of licBranches) {
-    out.push({
-      id: b.route.id,
-      href: b.route.href,
-      label: b.route.label,
-      description: b.route.quickActionDescription,
-      Icon: b.route.icon,
-      groupLabel: 'Lisans',
-    });
-    for (const c of b.children) {
-      out.push({
-        id: c.id,
-        href: c.href,
-        label: c.label,
-        description: c.quickActionDescription,
-        Icon: c.icon,
-        groupLabel: 'Lisans',
-      });
-    }
-  }
-
-  const tenantUsers = snap.find((r) => r.id === 'dashboard-users');
-  if (tenantUsers && isRouteVisibleForUser(tenantUsers, hasAllPermissions, hasAnyPermission)) {
-    const m = mapPermissionRoute(tenantUsers);
-    out.push({
-      id: m.id,
-      href: m.href,
-      label: m.label,
-      description: m.quickActionDescription,
-      Icon: m.icon,
-      groupLabel: 'Kullanıcılar',
-    });
-  }
-
   const security = snap.find((r) => r.id === 'dashboard-security');
-  if (security && isRouteVisibleForUser(security, hasAllPermissions, hasAnyPermission)) {
-    const m = mapPermissionRoute(security);
+  if (security) {
+    const m = mapCatalogRoute(security);
     out.push({
       id: m.id,
       href: m.href,
@@ -176,15 +111,11 @@ function dedupeCandidatesById(items: SectionShortcutCandidate[]): SectionShortcu
 }
 
 export function buildDashboardHomeShortcutCandidates(
-  routes: PermissionRouteItem[] | undefined,
-  hasAllPermissions: (required: string[]) => boolean,
-  hasAnyPermission: (required: string[]) => boolean,
+  routes: CatalogRouteItem[] | undefined,
 ): SectionShortcutCandidate[] {
-  const snap = routesSnapshot(routes).filter(
-    (r) => r.show_in_quick_actions && isRouteVisibleForUser(r, hasAllPermissions, hasAnyPermission),
-  );
+  const snap = routesSnapshot(routes).filter((r) => r.show_in_quick_actions);
   return snap.map((r) => {
-    const m = mapPermissionRoute(r);
+    const m = mapCatalogRoute(r);
     return {
       id: m.id,
       href: m.href,

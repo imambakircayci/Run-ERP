@@ -9,6 +9,7 @@ import Button from '@/components/ui/Button';
 import { adminLogin } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import BrandLogo from '@/components/BrandLogo';
+import { getAxiosErrorMessage } from '@/utils/apiError';
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -32,8 +33,13 @@ export default function AdminLoginPage() {
       const token = await adminLogin(systemKey.trim());
       setAdmin(systemKey.trim(), token);
       router.push('/admin');
-    } catch {
-      setError('Erişim anahtarı doğrulanamadı. Bilgilerinizi kontrol edip tekrar deneyin.');
+    } catch (err) {
+      setError(
+        getAxiosErrorMessage(
+          err,
+          'Erişim anahtarı doğrulanamadı. Bilgilerinizi kontrol edip tekrar deneyin.',
+        ),
+      );
     } finally {
       setLoading(false);
     }

@@ -2,9 +2,8 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import get_warehouse_service, require_any_permission, require_permission
+from app.api.deps import get_current_user, get_warehouse_service
 from app.core.exceptions import ERPException
-from app.core.permissions import MATERIAL_VIEW, STOCK_VIEW, WAREHOUSE_MANAGE
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.warehouse import WarehouseCreate, WarehouseResponse, WarehouseUpdate
@@ -21,7 +20,7 @@ def _to_response(w) -> dict:
 async def list_warehouses(
     active_only: bool = False,
     service: WarehouseService = Depends(get_warehouse_service),
-    _user: User = Depends(require_any_permission(MATERIAL_VIEW, STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     await service.ensure_default_warehouse()
     rows = await service.list_warehouses(active_only=active_only)
@@ -32,7 +31,7 @@ async def list_warehouses(
 async def create_warehouse(
     body: WarehouseCreate,
     service: WarehouseService = Depends(get_warehouse_service),
-    _user: User = Depends(require_permission(WAREHOUSE_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     wh = await service.create(body)
     return APIResponse(message="Depo oluşturuldu.", data=_to_response(wh))
@@ -43,7 +42,7 @@ async def update_warehouse(
     warehouse_id: uuid.UUID,
     body: WarehouseUpdate,
     service: WarehouseService = Depends(get_warehouse_service),
-    _user: User = Depends(require_permission(WAREHOUSE_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     wh = await service.update(warehouse_id, body)
     if not wh:
@@ -55,7 +54,7 @@ async def update_warehouse(
 async def set_default_warehouse(
     warehouse_id: uuid.UUID,
     service: WarehouseService = Depends(get_warehouse_service),
-    _user: User = Depends(require_permission(WAREHOUSE_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     wh = await service.set_default(warehouse_id)
     if not wh:

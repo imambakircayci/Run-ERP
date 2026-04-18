@@ -1,14 +1,13 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import Link from 'next/link';
+import { Suspense, useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { ArrowLeft, Loader2, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import { BOM_CREATE, BOM_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { createBom } from '@/features/bom/services/bomApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
@@ -35,8 +34,7 @@ function newLineKey() {
 function BomYeniContent() {
   const searchParams = useSearchParams();
   const preMaterialId = searchParams.get('materialId') ?? '';
-  const { hasAllPermissions } = usePermissions();
-  const canCreate = hasAllPermissions([BOM_VIEW, BOM_CREATE]);
+  const canCreate = true;
 
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);

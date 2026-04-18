@@ -5,9 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_any_permission, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import ACCOUNTING_SETUP_MANAGE, ACCOUNTING_GL_VIEW, VOUCHER_ENTRY_VIEW
 from app.models.finance.bank_account import BankAccount
 from app.models.finance.gl_account import GlAccount
 from app.models.user import User
@@ -41,7 +40,7 @@ async def _bank_account_to_response(session: AsyncSession, row: BankAccount) -> 
 @router.get("/branches", response_model=APIResponse)
 async def list_branches(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await AccountingSetupService(session).list_branches()
     return APIResponse(data=[BranchResponse.model_validate(r).model_dump(mode="json") for r in rows])
@@ -51,7 +50,7 @@ async def list_branches(
 async def create_branch(
     body: BranchCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_SETUP_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await AccountingSetupService(session).create_branch(body)
@@ -68,7 +67,7 @@ async def update_branch(
     branch_id: uuid.UUID,
     body: BranchUpdate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_SETUP_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await AccountingSetupService(session).update_branch(branch_id, body)
@@ -83,7 +82,7 @@ async def update_branch(
 @router.get("/bank-accounts", response_model=APIResponse)
 async def list_bank_accounts(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await AccountingSetupService(session).list_bank_accounts()
     data = [await _bank_account_to_response(session, r) for r in rows]
@@ -94,7 +93,7 @@ async def list_bank_accounts(
 async def create_bank_account(
     body: BankAccountCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_SETUP_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await AccountingSetupService(session).create_bank_account(body)
@@ -109,7 +108,7 @@ async def create_bank_account(
 @router.get("/cash-journals/voucher-balance-summary", response_model=APIResponse)
 async def cash_journal_voucher_balance_summary(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_any_permission(ACCOUNTING_GL_VIEW, VOUCHER_ENTRY_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     """Onaylı fişlerden kasa defteri bazında borç / alacak / bakiye."""
     raw = await VoucherEntryService(session).cash_journal_voucher_balance_rows()
@@ -128,7 +127,7 @@ async def cash_journal_voucher_balance_summary(
 @router.get("/bank-accounts/voucher-balance-summary", response_model=APIResponse)
 async def bank_account_voucher_balance_summary(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_any_permission(ACCOUNTING_GL_VIEW, VOUCHER_ENTRY_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     """Onaylı fişlerden banka hesabı bazında borç / alacak / bakiye."""
     raw = await VoucherEntryService(session).bank_account_voucher_balance_rows()
@@ -147,7 +146,7 @@ async def bank_account_voucher_balance_summary(
 @router.get("/cash-journals", response_model=APIResponse)
 async def list_cash_journals(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await AccountingSetupService(session).list_cash_journals()
     out: list[dict] = []
@@ -166,7 +165,7 @@ async def resolve_cash_journal_account(
     journal_number: str,
     currency_code: str,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_GL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         gl, ada = await AccountingSetupService(session).resolve_cash_journal_gl(
@@ -189,7 +188,7 @@ async def resolve_cash_journal_account(
 async def create_cash_journal(
     body: CashJournalCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_SETUP_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await AccountingSetupService(session).create_cash_journal(body)

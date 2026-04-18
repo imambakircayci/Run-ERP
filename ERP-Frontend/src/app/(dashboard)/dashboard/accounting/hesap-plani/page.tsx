@@ -3,12 +3,9 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { ACCOUNTING_GL_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 
 export default function AccountingGlPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([ACCOUNTING_GL_VIEW]);
+  const can = true;
 
   if (!can) {
     return (

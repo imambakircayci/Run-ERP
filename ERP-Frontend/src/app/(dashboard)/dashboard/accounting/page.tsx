@@ -3,36 +3,18 @@
 import { useMemo } from 'react';
 import { LayoutDashboard, Sparkles } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import {
-  ACCOUNTING_GL_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function AccountingHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
-  const canGl = hasAllPermissions([ACCOUNTING_GL_VIEW]);
+  const canSuite = true;
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/accounting',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/accounting', catalogRoutes),
+    [catalogRoutes],
   );
-
-  if (!canGl) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu bölümü görüntülemek için &quot;Hesap planını görüntüle&quot; (muhasebe) yetkisi gerekir.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

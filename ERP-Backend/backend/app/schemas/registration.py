@@ -1,51 +1,30 @@
 import uuid
 from datetime import datetime
-from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.schemas.permission_package import PackageQuoteRequest, PackageQuoteResponse
+from app.core.security import validate_password_strength
 
 
-class RegistrationCreate(BaseModel):
+class SignupRequest(BaseModel):
     company_name: str = Field(..., min_length=2, max_length=255)
     contact_name: str = Field(..., min_length=2, max_length=255)
     contact_email: EmailStr
     contact_phone: str | None = Field(None, max_length=20)
-    requested_user_count: int = Field(..., ge=1, le=500)
-    package_selection: PackageQuoteRequest
+    password: str = Field(..., min_length=8, max_length=128, description="İlk yönetici hesabı şifresi")
+
+    @field_validator("password")
+    @classmethod
+    def _password_policy(cls, v: str) -> str:
+        if not validate_password_strength(v):
+            raise ValueError(
+                "Şifre en az bir küçük harf, bir büyük harf, bir rakam ve bir özel karakter içermelidir "
+                "(8–128 karakter).",
+            )
+        return v
 
 
-class RegistrationStatusUpdate(BaseModel):
-    status: Literal["approved", "rejected"]
-    admin_notes: str | None = None
-
-
-class RegistrationResponse(BaseModel):
-    id: uuid.UUID
-    company_name: str
-    contact_name: str
-    contact_email: str
-    contact_phone: str | None
-    requested_user_count: int
-    status: str
-    admin_notes: str | None
-    tenant_id: uuid.UUID | None = None
-    selected_package_name: str | None = None
-    package_selection: PackageQuoteResponse | None = None
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class RegistrationApprovalResponse(BaseModel):
-    """Onay sonrası dönen zengin yanıt: başvuru + tenant + geçici şifre."""
-    registration: RegistrationResponse
-    tenant: "TenantInfo | None" = None
-    generated_password: str | None = None
-
-
-class TenantInfo(BaseModel):
+class SignupTenantInfo(BaseModel):
     id: uuid.UUID
     name: str
     slug: str
@@ -58,17 +37,5 @@ class TenantInfo(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class RegistrationListItem(BaseModel):
-    id: uuid.UUID
-    company_name: str
-    contact_name: str
-    contact_email: str
-    contact_phone: str | None
-    requested_user_count: int
-    status: str
-    tenant_id: uuid.UUID | None = None
-    selected_package_name: str | None = None
-    package_selection: PackageQuoteResponse | None = None
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
+class SignupResponse(BaseModel):
+    tenant: SignupTenantInfo

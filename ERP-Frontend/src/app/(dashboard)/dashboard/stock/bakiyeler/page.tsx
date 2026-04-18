@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import Link from 'next/link';
 import { Info, Layers, Package, RefreshCw, TrendingUp } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { STOCK_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { getTenantStockSettings, listBalances } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
@@ -22,8 +21,7 @@ function fmtQty(v: string): string {
 }
 
 export default function StockBakiyelerPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([STOCK_VIEW]);
+  const canView = true;
   const [balances, setBalances] = useState<StockBalanceResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);

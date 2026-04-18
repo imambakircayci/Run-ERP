@@ -5,9 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import ACCOUNTING_FI_POST, ACCOUNTING_FI_VIEW
 from app.models.user import User
 from app.schemas.accounting import FiManualDocumentCreate, FiReverseRequest
 from app.schemas.common import APIResponse
@@ -22,7 +21,7 @@ async def list_fi_documents(
     limit: int = 100,
     status: str | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_FI_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await FiDocumentService(session).list_documents(status=status, skip=skip, limit=limit)
     return APIResponse(data=[r.model_dump(mode="json") for r in rows])
@@ -32,7 +31,7 @@ async def list_fi_documents(
 async def get_fi_document(
     document_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_FI_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await FiDocumentService(session).get_document_detail(document_id)
     if not row:
@@ -44,7 +43,7 @@ async def get_fi_document(
 async def create_manual_fi_document(
     body: FiManualDocumentCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         doc = await FiDocumentService(session).create_manual_draft(body, user_id=current_user.id)
@@ -61,7 +60,7 @@ async def create_manual_fi_document(
 async def post_fi_document(
     document_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         await FiDocumentService(session).post_document(document_id)
@@ -79,7 +78,7 @@ async def reverse_fi_document(
     document_id: uuid.UUID,
     body: FiReverseRequest | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         rev = await FiDocumentService(session).reverse_document(

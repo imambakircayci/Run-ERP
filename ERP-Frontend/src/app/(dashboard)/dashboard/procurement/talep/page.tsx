@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
-import { PROCUREMENT_REQUEST_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listBomsByMaterial, getBomTree } from '@/features/bom/services/bomApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
@@ -112,8 +111,7 @@ function emptyLine(): RequestLine {
 }
 
 export default function ProcurementTalepPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([PROCUREMENT_REQUEST_VIEW]);
+  const can = true;
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
   const [loading, setLoading] = useState(true);

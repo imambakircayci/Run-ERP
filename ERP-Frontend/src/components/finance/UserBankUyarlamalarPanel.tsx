@@ -1,16 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Landmark, Plus, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import {
-  VOUCHER_ENTRY_MANAGE,
-  VOUCHER_ENTRY_TAB_ADAPTATIONS,
-  VOUCHER_ENTRY_TAB_BANK,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   createUserBankCode,
   listGeneralBankCodeTemplates,
@@ -31,14 +25,8 @@ function templateKey(t: GeneralBankCodeTemplateRow): string {
 }
 
 export default function UserBankUyarlamalarPanel() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([
-    VOUCHER_ENTRY_VIEW,
-    VOUCHER_ENTRY_TAB_ADAPTATIONS,
-    VOUCHER_ENTRY_TAB_BANK,
-  ]);
-  const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
-
+  const canView = true;
+  const canManage = true;
   const [templates, setTemplates] = useState<GeneralBankCodeTemplateRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

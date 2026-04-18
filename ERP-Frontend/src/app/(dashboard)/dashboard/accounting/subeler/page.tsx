@@ -1,13 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Building2, RefreshCw, Settings2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import { ACCOUNTING_SETUP_MANAGE } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   createBranch,
   listBranches,
@@ -16,8 +15,7 @@ import {
 } from '@/features/finance/services/accountingSetupApi';
 
 export default function BranchManagementPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([ACCOUNTING_SETUP_MANAGE]);
+  const can = true;
 
   const [rows, setRows] = useState<AccountingBranch[]>([]);
   const [loading, setLoading] = useState(true);

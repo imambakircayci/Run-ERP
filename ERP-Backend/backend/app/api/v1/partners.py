@@ -11,14 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_any_permission, require_permission
-from app.core.permissions import (
-    CARI_CREATE,
-    CARI_STATUS,
-    CARI_UPDATE,
-    CARI_VIEW,
-    VOUCHER_ENTRY_VIEW,
-)
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -36,7 +29,7 @@ async def list_partners(
     limit: int = 200,
     status: str | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(CARI_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PartnerService(session)
     rows = await service.list_partners(skip=skip, limit=limit, status=status)
@@ -49,7 +42,7 @@ async def list_partners(
 async def get_next_partner_code(
     group_code: str | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(CARI_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     preview = await PartnerCodeSettingService(session).preview_next_code(group_code)
     return APIResponse(data=preview.model_dump(mode="json"))
@@ -59,7 +52,7 @@ async def get_next_partner_code(
 async def partner_voucher_balance_summary(
     partner_id: uuid.UUID | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_any_permission(CARI_VIEW, VOUCHER_ENTRY_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     """Onaylı fişler üzerinden cari bazında borç / alacak / net bakiye özetleri."""
     raw = await VoucherEntryService(session).partner_voucher_balance_rows(partner_id=partner_id)
@@ -79,7 +72,7 @@ async def partner_voucher_balance_summary(
 async def get_partner(
     partner_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(CARI_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PartnerService(session)
     row = await service.get_partner(partner_id)
@@ -92,7 +85,7 @@ async def get_partner(
 async def create_partner(
     body: PartnerCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(CARI_CREATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PartnerService(session)
     try:
@@ -112,7 +105,7 @@ async def replace_partner(
     partner_id: uuid.UUID,
     body: PartnerCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(CARI_UPDATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     """Cari kartının tamamını günceller (oluşturma ile aynı doğrulama kuralları)."""
     service = PartnerService(session)
@@ -135,9 +128,7 @@ async def patch_partner(
     partner_id: uuid.UUID,
     body: PartnerPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(
-        require_permission(CARI_STATUS),
-    ),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PartnerService(session)
     try:

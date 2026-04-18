@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { Suspense, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, LogIn } from 'lucide-react';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
@@ -11,8 +11,10 @@ import { useAuthStore } from '@/features/auth/store/authStore';
 import type { AxiosError } from 'axios';
 import type { APIResponse } from '@/types';
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const justRegistered = searchParams.get('registered') === '1';
   const setAuth = useAuthStore((s) => s.setAuth);
 
   const [email, setEmail] = useState('');
@@ -71,10 +73,20 @@ export default function LoginPage() {
         </p>
       </div>
 
-      <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm leading-relaxed text-slate-800 shadow-inner">
-        <span className="font-semibold text-slate-900">Bilgi:</span>{' '}
-        Şirket hesabı onaylanmadan giriş yapılamaz. Başvuru sonrası size iletilen bilgilerle devam edin.
-      </div>
+      {justRegistered ? (
+        <div
+          className="mb-6 rounded-2xl border border-emerald-500/25 bg-emerald-50 px-4 py-3.5 text-sm leading-relaxed text-emerald-950 shadow-inner"
+          role="status"
+        >
+          <span className="font-semibold text-emerald-900">Kayıt tamamlandı.</span>{' '}
+          Kayıt sırasında belirlediğiniz şifre ile giriş yapabilirsiniz.
+        </div>
+      ) : (
+        <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm leading-relaxed text-slate-800 shadow-inner">
+          <span className="font-semibold text-slate-900">Bilgi:</span>{' '}
+          Şirket kaydı için &quot;Şirket başvurusu&quot; sayfasından hesap oluşturup ardından buradan giriş yapın.
+        </div>
+      )}
 
       {error && (
         <div className="mb-6 rounded-xl bg-error/10 border border-error/25 px-4 py-3 text-sm font-medium text-red-800" role="alert">
@@ -127,5 +139,13 @@ export default function LoginPage() {
         </Link>
       </div>
     </>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
   );
 }

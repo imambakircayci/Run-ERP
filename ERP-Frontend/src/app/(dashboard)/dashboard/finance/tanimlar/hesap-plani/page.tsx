@@ -1,17 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { LEDGER_MANAGE, LEDGER_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { createGlacc, listGlacc, type FiGlacc } from '@/features/finance/services/fiLedgerApi';
 
 export default function FinanceGlaccPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([LEDGER_VIEW]);
-  const canManage = hasAllPermissions([LEDGER_MANAGE]);
+  const canView = true;
+  const canManage = true;
   const [rows, setRows] = useState<FiGlacc[]>([]);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');

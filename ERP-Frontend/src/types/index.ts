@@ -23,106 +23,16 @@ export interface TokenResponse {
   email_verified?: boolean;
 }
 
-// Registration (şirket başvurusu)
-export interface RegistrationCreate {
+/** Şirket kaydı: tenant oluşturulur; şifre bu istekte verilir (e-posta gönderilmez). */
+export interface SignupRequest {
   company_name: string;
   contact_name: string;
   contact_email: string;
   contact_phone?: string;
-  requested_user_count: number;
-  package_selection: PackageQuoteRequest;
+  password: string;
 }
 
-/** Admin panel — ödeme / lisans gelir özeti */
-export interface AdminFinanceCurrencyAmount {
-  currency: string;
-  amount: number;
-}
-
-export interface AdminFinancePendingSnapshot {
-  request_count: number;
-  seat_count: number;
-  amounts: AdminFinanceCurrencyAmount[];
-}
-
-export interface AdminFinanceBucket {
-  period_start: string;
-  currency: string;
-  request_count: number;
-  seat_count: number;
-  total_amount: number;
-}
-
-export interface AdminFinanceRangeTotals {
-  request_count: number;
-  seat_count: number;
-  amounts: AdminFinanceCurrencyAmount[];
-}
-
-export interface AdminFinancePeriodSummary {
-  approved: AdminFinanceRangeTotals;
-  pending_opened: AdminFinanceRangeTotals;
-}
-
-export interface AdminFinanceOverviewResponse {
-  date_from: string;
-  date_to: string;
-  bucket: string;
-  pending_snapshot: AdminFinancePendingSnapshot;
-  approved_buckets: AdminFinanceBucket[];
-  pending_created_buckets: AdminFinanceBucket[];
-  approved_totals_in_range: AdminFinanceRangeTotals;
-}
-
-export interface AdminFinanceCalendarDayCell {
-  approved_amounts: AdminFinanceCurrencyAmount[];
-  pending_created_amounts: AdminFinanceCurrencyAmount[];
-  approved_request_count: number;
-  pending_request_count: number;
-}
-
-export interface AdminFinanceCalendarResponse {
-  year: number;
-  month: number;
-  pending_snapshot: AdminFinancePendingSnapshot;
-  days: Record<string, AdminFinanceCalendarDayCell>;
-  /** Ay/yıl kartları; eski API yanıtlarında olmayabilir. */
-  month_summary?: AdminFinancePeriodSummary;
-  year_summary?: AdminFinancePeriodSummary;
-}
-
-export interface AdminFinanceTenantDayRow {
-  tenant_id: string;
-  tenant_name: string;
-  currency: string;
-  total_amount: number;
-  request_count: number;
-  seat_count: number;
-}
-
-export interface AdminFinanceDayDetailResponse {
-  date: string;
-  approved_by_tenant: AdminFinanceTenantDayRow[];
-  pending_by_tenant: AdminFinanceTenantDayRow[];
-}
-
-export interface RegistrationResponse {
-  id: string;
-  company_name: string;
-  contact_name: string;
-  contact_email: string;
-  contact_phone: string | null;
-  requested_user_count: number;
-  status: string;
-  admin_notes: string | null;
-  tenant_id?: string | null;
-  selected_package_name?: string | null;
-  package_selection?: PackageQuoteResponse | null;
-  created_at: string;
-}
-
-/** PATCH /registrations/:id onay/red yanıtı (onayda geçici şifre tek seferlik döner). */
-export interface TenantInfoSummary {
+export interface SignupTenantInfo {
   id: string;
   name: string;
   slug: string;
@@ -133,75 +43,8 @@ export interface TenantInfoSummary {
   updated_at: string;
 }
 
-export interface RegistrationApprovalResult {
-  registration: RegistrationResponse;
-  tenant: TenantInfoSummary | null;
-  generated_password: string | null;
-}
-
-export interface PermissionPackageItemPayload {
-  permission_key: string;
-  unit_price: number;
-  is_default_selected: boolean;
-}
-
-export interface PermissionPackageItemResponse extends PermissionPackageItemPayload {
-  id: string;
-  label: string;
-  group: string;
-  kind: PermissionKind;
-}
-
-export interface PermissionPackageDto {
-  id: string;
-  name: string;
-  description: string | null;
-  currency: string;
-  duration_months: number;
-  base_price: number;
-  is_active: boolean;
-  items: PermissionPackageItemResponse[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PackageBundleSelectionInput {
-  package_id: string;
-  selected_groups: string[];
-}
-
-export interface PackageQuoteRequest {
-  selections: PackageBundleSelectionInput[];
-}
-
-export interface PackageQuotePackageResponse {
-  package_id: string;
-  package_name: string;
-  duration_months: number;
-  base_price: number;
-  selected_groups: string[];
-}
-
-export interface PackageQuoteLineResponse {
-  item_id: string;
-  package_id: string;
-  package_name: string;
-  permission_key: string;
-  label: string;
-  group: string;
-  kind: PermissionKind;
-  unit_price: number;
-  is_default_selected: boolean;
-  line_total: number;
-}
-
-export interface PackageQuoteResponse {
-  currency: string;
-  duration_months: number;
-  subtotal_amount: number;
-  total_amount: number;
-  selected_packages: PackageQuotePackageResponse[];
-  selected_items: PackageQuoteLineResponse[];
+export interface SignupResponse {
+  tenant: SignupTenantInfo;
 }
 
 export interface PartnerCodeSettingItem {
@@ -251,9 +94,6 @@ export interface TenantResponse {
   slug: string;
   schema_name: string;
   api_key: string;
-  license_package_name?: string | null;
-  license_start_at?: string | null;
-  license_end_at?: string | null;
   is_active: boolean;
   screen_override_route_ids?: string[];
   created_at: string;
@@ -311,128 +151,10 @@ export interface TenantCurrentSummary {
   id: string;
   name: string;
   slug: string;
-  license_package_name?: string | null;
-  license_start_at?: string | null;
-  license_end_at?: string | null;
   is_active: boolean;
   total_user_count: number;
   active_user_count: number;
   passive_user_count: number;
-}
-
-export interface CompanyLicenseSummary {
-  id: string;
-  currency: string;
-  payment_method?: string | null;
-  seat_count: number;
-  used_seat_count: number;
-  remaining_seat_count: number;
-  starts_at: string;
-  ends_at: string;
-  subtotal_amount: number;
-  total_amount: number;
-  selected_packages: PackageQuotePackageResponse[];
-  selected_items: PackageQuoteLineResponse[];
-}
-
-export interface RegistrationQuoteSummary {
-  currency: string;
-  duration_months: number;
-  subtotal_amount: number;
-  total_amount: number;
-  selected_packages: PackageQuotePackageResponse[];
-  selected_items: PackageQuoteLineResponse[];
-}
-
-export interface LicenseCurrentStateResponse {
-  company_license: CompanyLicenseSummary | null;
-  registration_quote: RegistrationQuoteSummary | null;
-  requested_user_count: number;
-  used_seat_count: number;
-  remaining_seat_count: number;
-  estimated_total_amount: number;
-  payment_requests: LicenseActivationRequestResponse[];
-  available_items: PackageQuoteLineResponse[];
-}
-
-export interface LicenseActivationRequestCreate {
-  payment_method: 'card' | 'bank';
-}
-
-export type LicenseRenewalMode = 'registration_catalog' | 'current_license' | 'addon_catalog';
-
-export interface LicenseRenewalPreviewRequest {
-  mode: LicenseRenewalMode;
-  seat_count: number;
-  selections?: PackageQuoteRequest;
-}
-
-export interface LicenseRenewalPreviewResponse {
-  currency: string;
-  per_seat_amount: number;
-  total_amount: number;
-  seat_count: number;
-  used_user_count: number;
-  extend_months: number;
-  new_starts_at: string;
-  new_ends_at: string;
-  package_name_snapshot: string;
-  selected_packages: PackageQuotePackageResponse[];
-  selected_items: PackageQuoteLineResponse[];
-  /** addon_catalog: kalan süre / tam dönem */
-  remaining_period_ratio?: number | null;
-}
-
-export interface LicenseRenewalStartRequest {
-  mode: LicenseRenewalMode;
-  seat_count: number;
-  selections?: PackageQuoteRequest;
-  payment_method: 'card' | 'bank';
-}
-
-export interface LicenseActivationRequestResponse {
-  id: string;
-  tenant_id: string;
-  tenant_name?: string | null;
-  package_name: string;
-  status: 'pending' | 'approved' | 'rejected' | string;
-  currency: string;
-  payment_method: 'card' | 'bank' | string;
-  seat_count: number;
-  total_amount: number;
-  starts_at: string;
-  ends_at: string;
-  selected_items: PackageQuoteLineResponse[];
-  selected_packages: PackageQuotePackageResponse[];
-  admin_notes?: string | null;
-  created_at: string;
-  reviewed_at?: string | null;
-  is_renewal?: boolean;
-  /** Yenileme talebinde: addon_catalog = yeni modül ekleme, registration_catalog = eski tam katalog, current_license = uzatma */
-  renewal_quote_mode?: 'registration_catalog' | 'current_license' | 'addon_catalog' | string | null;
-  request_kind?: 'renewal' | 'seat_change' | string | null;
-}
-
-export interface SeatChangePreviewResponse {
-  kind: 'increase' | 'decrease' | 'unchanged';
-  current_seat_count: number;
-  target_seat_count: number;
-  delta_seats: number;
-  used_user_count: number;
-  currency: string;
-  additional_amount: number;
-  remaining_period_ratio: number;
-}
-
-export interface CompanyLicenseActivationGroup {
-  tenant_id: string;
-  tenant_name?: string | null;
-  requested_user_count: number;
-  registration_total_amount: number;
-  company_license_start_at?: string | null;
-  company_license_end_at?: string | null;
-  selected_packages: PackageQuotePackageResponse[];
-  requests: LicenseActivationRequestResponse[];
 }
 
 // User
@@ -487,23 +209,14 @@ export interface ConfirmEmailChangeRequest {
   token: string;
 }
 
-export type PermissionKind = 'screen' | 'tab' | 'action';
+export type NavRouteKind = 'screen' | 'tab';
 
-export interface PermissionCatalogItem {
-  key: string;
-  label: string;
-  description: string;
-  group: string;
-  kind: PermissionKind;
-  assignable: boolean;
-  requires: string[];
-}
-
-export interface PermissionRouteItem {
+/** Backend menü kataloğu satırı (`required` / `required_any` yalnızca meta; erişim kontrolü yok). */
+export interface CatalogRouteItem {
   id: string;
   href: string;
   label: string;
-  kind: Extract<PermissionKind, 'screen' | 'tab'>;
+  kind: NavRouteKind;
   required: string[];
   icon: string;
   order: number;
@@ -514,15 +227,12 @@ export interface PermissionRouteItem {
   match_prefix?: string | null;
   quick_action_title?: string | null;
   quick_action_description?: string | null;
-  /** Alt menü üst satırının `href` değeri (örn. `/dashboard/bom`) */
   parent_href?: string | null;
-  /** En az biri yeterli (örn. malzeme veya stok görüntüleme) */
   required_any?: string[] | null;
 }
 
-export interface AuthorizationCatalogResponse {
-  permissions: PermissionCatalogItem[];
-  routes: PermissionRouteItem[];
+export interface NavigationCatalogResponse {
+  routes: CatalogRouteItem[];
   screen_override_route_ids: string[];
 }
 

@@ -3,34 +3,18 @@
 import { useMemo } from 'react';
 import { Sparkles, Warehouse } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { STOCK_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function StockHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
-  const canView = hasAllPermissions([STOCK_VIEW]);
+  const canSuite = true;
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/materials',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/materials', catalogRoutes),
+    [catalogRoutes],
   );
-
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

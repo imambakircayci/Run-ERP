@@ -1,15 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { Building2, FileSpreadsheet, List, PlusCircle, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import {
-  ACCOUNTING_GL_VIEW,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   getBankAccountVoucherBalanceSummary,
   listBankAccounts,
@@ -19,8 +15,7 @@ import {
 import { formatTrAmount } from '@/features/partners/cariMoney';
 
 export default function BankaHesapListePage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW, ACCOUNTING_GL_VIEW]);
+  const canView = true;
   const [rows, setRows] = useState<BankAccountRow[]>([]);
   const [balanceMap, setBalanceMap] = useState<Map<string, BankAccountVoucherBalanceRow>>(() => new Map());
   const [loading, setLoading] = useState(true);

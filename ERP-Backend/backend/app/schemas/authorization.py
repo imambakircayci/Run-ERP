@@ -3,17 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class PermissionCatalogResponseItem(BaseModel):
-    key: str
-    label: str
-    description: str
-    group: str
-    kind: Literal["screen", "tab", "action"]
-    assignable: bool = True
-    requires: list[str] = Field(default_factory=list)
-
-
-class PermissionRouteResponseItem(BaseModel):
+class NavigationRouteResponseItem(BaseModel):
     id: str
     href: str
     label: str
@@ -32,7 +22,7 @@ class PermissionRouteResponseItem(BaseModel):
     required_any: list[str] | None = None
 
 
-class AuthorizationCatalogResponse(BaseModel):
-    permissions: list[PermissionCatalogResponseItem] = Field(default_factory=list)
-    routes: list[PermissionRouteResponseItem] = Field(default_factory=list)
+class NavigationCatalogResponse(BaseModel):
+    """Menü kataloğu; kullanıcı başına atanabilir izin listesi yok."""
+    routes: list[NavigationRouteResponseItem] = Field(default_factory=list)
     screen_override_route_ids: list[str] = Field(default_factory=list)

@@ -14,7 +14,6 @@ from app.core.constants import (
 )
 from app.core.system_uoms import ensure_system_units_of_measure
 from app.core.exceptions import DuplicateRecordError
-from app.core.permissions import normalize_permissions
 from app.core.security import hash_password
 from app.db.base import TenantBase
 from app.db.session import engine
@@ -45,28 +44,6 @@ def _dedupe_preserve_order(values: list[str]) -> list[str]:
     return out
 
 
-def _package_names_from_company_license(company) -> list[str]:
-    if not company:
-        return []
-    names: list[str] = []
-    for p in company.selected_packages or []:
-        if isinstance(p, dict):
-            n = (p.get("package_name") or "").strip()
-            if n:
-                names.append(n)
-    return _dedupe_preserve_order(names)
-
-
-def _groups_from_item_dicts(items: list | None) -> list[str]:
-    groups: list[str] = []
-    for it in items or []:
-        if isinstance(it, dict):
-            g = (it.get("group") or "").strip()
-            if g:
-                groups.append(g)
-    return _dedupe_preserve_order(groups)
-
-
 @dataclass(frozen=True)
 class UserCounts:
     total: int
@@ -84,6 +61,7 @@ class TenantService:
         data: TenantCreate,
         *,
         must_change_password: bool = False,
+        admin_email_verified: bool = False,
         admin_is_superuser: bool = True,
         admin_permissions: list[str] | None = None,
     ) -> Tenant:
@@ -116,6 +94,7 @@ class TenantService:
             password=data.admin_password,
             full_name=data.admin_full_name,
             must_change_password=must_change_password,
+            email_verified=admin_email_verified,
             is_superuser=admin_is_superuser,
             is_primary_admin=True,
             permissions=admin_permissions or [],
@@ -225,9 +204,6 @@ class TenantService:
             id=tenant.id,
             name=tenant.name,
             slug=tenant.slug,
-            license_package_name=tenant.license_package_name,
-            license_start_at=tenant.license_start_at,
-            license_end_at=tenant.license_end_at,
             is_active=tenant.is_active,
             total_user_count=stats.total_user_count,
             active_user_count=stats.active_user_count,
@@ -297,6 +273,7 @@ class TenantService:
         password: str,
         full_name: str,
         must_change_password: bool = False,
+        email_verified: bool = False,
         is_superuser: bool = True,
         is_primary_admin: bool = False,
         permissions: list[str] | None = None,
@@ -304,12 +281,12 @@ class TenantService:
         """Yeni tenant şemasında ilk admin kullanıcısını oluşturur."""
         hashed = hash_password(password)
         admin_email = normalize_email(email)
-        normalized_permissions = [] if is_superuser else normalize_permissions(permissions or [])
+        normalized_permissions: list[str] = []
         await self._session.execute(
             text(
                 f'INSERT INTO "{schema_name}".users '
                 "(id, email, hashed_password, full_name, is_active, is_superuser, is_primary_admin, permissions, must_change_password, email_verified) "
-                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, :is_primary_admin, CAST(:permissions AS jsonb), :must_change_password, false)"
+                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, :is_primary_admin, CAST(:permissions AS jsonb), :must_change_password, :email_verified)"
             ),
             {
                 "id": str(uuid.uuid4()),
@@ -320,6 +297,7 @@ class TenantService:
                 "is_primary_admin": is_primary_admin,
                 "permissions": json.dumps(normalized_permissions),
                 "must_change_password": must_change_password,
+                "email_verified": email_verified,
             },
         )
 
@@ -382,12 +360,7 @@ class TenantService:
         effective_is_superuser = (
             is_superuser if is_superuser is not None else bool(row["is_superuser"])
         )
-        current_permissions = list(row["permissions"] or [])
-        effective_permissions = (
-            [] if effective_is_superuser else normalize_permissions(
-                permissions if permissions is not None else current_permissions,
-            )
-        )
+        effective_permissions: list[str] = []
 
         await self._session.execute(
             text(
@@ -406,7 +379,7 @@ class TenantService:
 
         await self._sync_non_primary_user_permissions(
             schema_name=schema_name,
-            allowed_permissions=effective_permissions,
+            _allowed_permissions=effective_permissions,
             primary_is_superuser=effective_is_superuser,
             primary_user_id=str(row["id"]),
         )
@@ -415,7 +388,7 @@ class TenantService:
         self,
         *,
         schema_name: str,
-        allowed_permissions: list[str],
+        _allowed_permissions: list[str],
         primary_is_superuser: bool,
         primary_user_id: str,
     ) -> None:
@@ -430,14 +403,10 @@ class TenantService:
             {"primary_user_id": primary_user_id},
         )
         rows = result.mappings().all()
-        allowed_set = set(allowed_permissions)
 
         for row in rows:
             if row["is_superuser"]:
                 continue
-
-            current_permissions = normalize_permissions(list(row["permissions"] or []))
-            capped_permissions = [permission for permission in current_permissions if permission in allowed_set]
 
             await self._session.execute(
                 text(
@@ -447,7 +416,7 @@ class TenantService:
                 ),
                 {
                     "user_id": str(row["id"]),
-                    "permissions": json.dumps(capped_permissions),
+                    "permissions": json.dumps([]),
                 },
             )
 
@@ -461,15 +430,6 @@ class TenantService:
             return None
         if not SCHEMA_NAME_PATTERN.match(tenant.schema_name):
             return None
-
-        from app.services.tenant_license_service import TenantLicenseService
-
-        tls = TenantLicenseService(self._session)
-        company = await tls.get_active_license(tenant_id)
-        company_pkg_names = _package_names_from_company_license(company)
-        company_groups = _groups_from_item_dicts(
-            list(company.selected_items) if company else None,
-        )
 
         result = await self._session.execute(
             text(
@@ -493,38 +453,9 @@ class TenantService:
                 passive_n += 1
             is_primary = bool(row["is_primary_admin"])
 
-            if is_primary:
-                pkg_txt = ", ".join(company_pkg_names) if company_pkg_names else "Sirket sozlesmesi"
-                mod_txt = ", ".join(company_groups) if company_groups else "—"
-                lic_txt = (
-                    "Sirket lisansi aktif"
-                    if company
-                    else "Lisans baslatmayi bekliyor"
-                )
-            else:
-                assigned_permissions = list(row["permissions"] or [])
-                entitled_permissions = await tls.get_entitled_permissions_for_user(
-                    tenant_id=tenant_id,
-                    schema_name=tenant.schema_name,
-                    user_id=uid,
-                )
-                company_items = list(company.selected_items or []) if company else []
-                scoped_items = [
-                    item
-                    for item in company_items
-                    if str(item.get("permission_key") or "").strip() in entitled_permissions
-                ]
-                pkg_txt = ", ".join(_dedupe_preserve_order([
-                    str(item.get("package_name") or "").strip() for item in scoped_items
-                    if str(item.get("package_name") or "").strip()
-                ])) or "—"
-                mod_txt = ", ".join(_groups_from_item_dicts(scoped_items)) or "—"
-                if not company:
-                    lic_txt = "Sirket lisansi aktif degil"
-                elif assigned_permissions:
-                    lic_txt = "Yetki atanmis"
-                else:
-                    lic_txt = "Temel erisim"
+            pkg_txt = "—"
+            mod_txt = "—"
+            lic_txt = "—"
 
             items.append(
                 TenantUserOverviewItem(

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { Landmark, LayoutDashboard, Settings2, Sparkles } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
@@ -14,16 +13,10 @@ import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCan
  */
 export default function FinanceHubDashboard() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/finance-management',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/finance-management', catalogRoutes),
+    [catalogRoutes],
   );
 
   const tips = [

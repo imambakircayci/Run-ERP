@@ -8,18 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_any_permission, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import (
-    VOUCHER_ENTRY_CANCEL,
-    VOUCHER_ENTRY_MANAGE,
-    VOUCHER_ENTRY_TAB_ADAPTATIONS,
-    VOUCHER_ENTRY_TAB_BANK,
-    VOUCHER_ENTRY_TAB_FIS,
-    VOUCHER_ENTRY_TAB_KASA_MASTER,
-    VOUCHER_ENTRY_TAB_VIRMAN,
-    VOUCHER_ENTRY_VIEW,
-)
 from app.models.finance.cash_transaction_type import CashTransactionTypeRow
 from app.models.finance.kasa_currency_adaptation import KasaCurrencyAdaptation
 from app.models.user import User
@@ -49,35 +39,7 @@ def _to_response(hdr) -> dict:
 @router.get("/meta/cash-transaction-types", response_model=APIResponse)
 async def list_cash_transaction_types(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(
-        require_any_permission(
-            VOUCHER_ENTRY_TAB_FIS,
-            VOUCHER_ENTRY_TAB_BANK,
-            VOUCHER_ENTRY_TAB_VIRMAN,
-            VOUCHER_ENTRY_TAB_KASA_MASTER,
-        ),
-    ),
-) -> APIResponse:
-    result = await session.execute(
-        select(CashTransactionTypeRow).order_by(CashTransactionTypeRow.cash_trans_type_num),
-    )
-    rows = result.scalars().all()
-    return APIResponse(
-        data=[
-            {
-                "cash_trans_type_num": r.cash_trans_type_num,
-                "cash_trans_type": r.cash_trans_type,
-                "dc_indicator": r.dc_indicator,
-            }
-            for r in rows
-        ],
-    )
-
-
-@router.get("/meta/kasa-currency-adaptations", response_model=APIResponse)
-async def list_kasa_currency_adaptations(
-    session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_TAB_ADAPTATIONS)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     result = await session.execute(
         select(KasaCurrencyAdaptation).order_by(
@@ -99,7 +61,7 @@ async def list_kasa_currency_adaptations(
 async def create_kasa_currency_adaptation(
     body: KasaCurrencyAdaptationCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = KasaCurrencyAdaptation(
         kasa_code=body.kasa_code.strip(),
@@ -128,7 +90,7 @@ async def update_kasa_currency_adaptation(
     row_id: uuid.UUID,
     body: KasaCurrencyAdaptationUpdate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await session.get(KasaCurrencyAdaptation, row_id)
     if not row:
@@ -162,7 +124,7 @@ async def update_kasa_currency_adaptation(
 async def delete_kasa_currency_adaptation(
     row_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await session.get(KasaCurrencyAdaptation, row_id)
     if not row:
@@ -174,32 +136,7 @@ async def delete_kasa_currency_adaptation(
 @router.get("/meta/general-bank-codes", response_model=APIResponse)
 async def list_general_bank_codes_for_tenant(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(
-        require_any_permission(VOUCHER_ENTRY_TAB_ADAPTATIONS, VOUCHER_ENTRY_TAB_BANK),
-    ),
-) -> APIResponse:
-    rows = await UserBankCodeService(session).list_general_templates()
-    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
-
-
-@router.get("/meta/user-bank-codes", response_model=APIResponse)
-async def list_user_bank_codes(
-    session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(
-        require_any_permission(VOUCHER_ENTRY_TAB_ADAPTATIONS, VOUCHER_ENTRY_TAB_BANK),
-    ),
-) -> APIResponse:
-    rows = await UserBankCodeService(session).list_all()
-    return APIResponse(
-        data=[r.model_dump(mode="json") for r in rows],
-    )
-
-
-@router.post("/meta/user-bank-codes", response_model=APIResponse)
-async def create_user_bank_code(
-    body: UserBankCodeCreate,
-    session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await UserBankCodeService(session).create(body)
     return APIResponse(
@@ -212,7 +149,7 @@ async def create_user_bank_code(
 async def update_user_bank_code(
     body: UserBankCodePutBody,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await UserBankCodeService(session).update(body)
     return APIResponse(
@@ -224,7 +161,7 @@ async def update_user_bank_code(
 @router.delete("/meta/user-bank-codes", response_model=APIResponse)
 async def delete_user_bank_code(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
     body: UserBankCodeKeyBody = Body(...),
 ) -> APIResponse:
     await UserBankCodeService(session).delete(
@@ -248,7 +185,7 @@ async def list_voucher_entries(
     document_date_from: date | None = None,
     document_date_to: date | None = None,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await VoucherEntryService(session).list_entries(
         skip=skip,
@@ -267,7 +204,7 @@ async def list_voucher_entries(
 async def get_voucher_entry(
     entry_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await VoucherEntryService(session).get(entry_id)
     if not row:
@@ -279,7 +216,7 @@ async def get_voucher_entry(
 async def create_voucher_entry(
     body: VoucherEntryCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await VoucherEntryService(session).create_posted(body, user_id=current_user.id)
@@ -293,7 +230,7 @@ async def update_voucher_entry(
     entry_id: uuid.UUID,
     body: VoucherEntryUpdate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await VoucherEntryService(session).update_draft_and_post(entry_id, body)
@@ -306,7 +243,7 @@ async def update_voucher_entry(
 async def cancel_voucher_entry(
     entry_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_any_permission(VOUCHER_ENTRY_CANCEL, VOUCHER_ENTRY_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         row = await VoucherEntryService(session).cancel(entry_id)

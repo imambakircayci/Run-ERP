@@ -1,14 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import {
-  SALES_ORDER_VIEW,
-  SALES_ORDER_WRITE,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
@@ -93,10 +87,8 @@ function orderTotals(order: SalesOrderHeaderResponse) {
 
 export default function SalesOrderPage() {
   const searchParams = useSearchParams();
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([SALES_ORDER_VIEW]);
-  const canWrite = hasAllPermissions([SALES_ORDER_WRITE]);
-
+  const canView = true;
+  const canWrite = true;
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [loadingRefs, setLoadingRefs] = useState(true);

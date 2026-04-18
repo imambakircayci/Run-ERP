@@ -3,36 +3,18 @@
 import { useMemo } from 'react';
 import { Sparkles, Store } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { SALES_SUITE_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 export default function SalesHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
-  const canSuite = hasAllPermissions([SALES_SUITE_VIEW]);
+  const canSuite = true;
 
   const candidates = useMemo(
     () =>
-      buildSectionShortcutCandidates(
-        '/dashboard/sales',
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+      buildSectionShortcutCandidates('/dashboard/sales', catalogRoutes),
+    [catalogRoutes],
   );
-
-  if (!canSuite) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu bölümü görüntülemek için &quot;Satış süreçleri (menü)&quot; yetkisi gerekir. Lisans paketine{' '}
-        <code className="rounded bg-slate-100 px-1 text-xs">dashboard.sales.suite.view</code> ve ilgili satış
-        anahtarlarını ekleyin.
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

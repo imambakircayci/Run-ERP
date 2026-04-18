@@ -1,5 +1,7 @@
 'use client';
 
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -17,9 +19,6 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MATERIAL_UPDATE, MATERIAL_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { materialActiveLabel, materialTypeLabel } from '@/features/materials/materialLabels';
 import { listMaterials, patchMaterial } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
@@ -225,10 +224,8 @@ function PriceCell({ row }: { row: MaterialResponse }) {
 }
 
 export default function MaterialsListePage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([MATERIAL_VIEW]);
-  const canUpdate = hasAllPermissions([MATERIAL_UPDATE]);
-
+  const canView = true;
+  const canUpdate = true;
   const [list, setList] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
   const [onHandById, setOnHandById] = useState<Map<string, number>>(new Map());

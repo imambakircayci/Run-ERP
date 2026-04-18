@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import MATERIAL_CREATE, MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.unit_of_measure_conversion import (
@@ -25,7 +24,7 @@ async def list_uom_conversions(
     material_id: uuid.UUID | None = None,
     global_only: bool = Query(False, description="Yalnızca malzemeye bağlı olmayan (global) dönüşümler"),
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureConversionService(session)
     rows = await service.list_conversions(
@@ -43,7 +42,7 @@ async def list_uom_conversions(
 async def get_uom_conversion(
     conversion_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureConversionService(session)
     row = await service.get(conversion_id)
@@ -58,7 +57,7 @@ async def get_uom_conversion(
 async def create_uom_conversion(
     body: UnitOfMeasureConversionCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_CREATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureConversionService(session)
     try:
@@ -76,7 +75,7 @@ async def patch_uom_conversion(
     conversion_id: uuid.UUID,
     body: UnitOfMeasureConversionPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureConversionService(session)
     try:

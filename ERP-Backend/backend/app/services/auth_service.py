@@ -13,7 +13,6 @@ from app.core.security import (
 )
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import TokenResponse
-from app.services.tenant_license_service import TenantLicenseService
 
 
 class AuthService:
@@ -53,11 +52,6 @@ class AuthService:
 
         if not user.is_active:
             raise InvalidCredentialsError()
-        if not user.is_superuser and not user.is_primary_admin:
-            if not await TenantLicenseService(self._session).has_active_company_license(
-                self._tenant_id,
-            ):
-                raise InvalidCredentialsError()
 
         payload = {
             "sub": str(user.id),
@@ -87,11 +81,6 @@ class AuthService:
         if not user or not user.is_active:
             raise InvalidCredentialsError()
         self._assert_token_email_matches_user(data.get("email"), user.email)
-        if not user.is_superuser and not user.is_primary_admin:
-            if not await TenantLicenseService(self._session).has_active_company_license(
-                self._tenant_id,
-            ):
-                raise InvalidCredentialsError()
 
         payload = {
             "sub": str(user.id),

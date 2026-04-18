@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import PROCUREMENT_ORDER_CREATE, PROCUREMENT_ORDER_VIEW
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -42,7 +41,7 @@ async def list_purchase_orders(
     skip: int = 0,
     limit: int = 100,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(PROCUREMENT_ORDER_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PurchaseOrderService(session)
     rows = await service.list_recent(skip=skip, limit=limit)
@@ -53,7 +52,7 @@ async def list_purchase_orders(
 async def get_purchase_order(
     order_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(PROCUREMENT_ORDER_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PurchaseOrderService(session)
     row = await service.get(order_id)
@@ -66,7 +65,7 @@ async def get_purchase_order(
 async def create_purchase_order(
     body: PurchaseOrderCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(PROCUREMENT_ORDER_CREATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PurchaseOrderService(session)
     row = await service.create(body, user_id=current_user.id)

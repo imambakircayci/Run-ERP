@@ -1,37 +1,23 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BriefcaseBusiness,
   Building2,
-  CalendarClock,
   KeyRound,
   Layers,
   Package,
   RefreshCw,
   ShoppingCart,
   Sparkles,
-  UserCog,
-  Users,
   Warehouse,
 } from 'lucide-react';
-import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import {
-  BOM_VIEW,
-  CARI_VIEW,
-  MATERIAL_VIEW,
-  PROCUREMENT_ORDER_VIEW,
-  PROCUREMENT_RECEIPT_VIEW,
-  STOCK_VIEW,
-  WAREHOUSE_VIEW,
-} from '@/features/authorization/permissionRegistry';
+import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { useAuthStore } from '@/features/auth/store/authStore';
-import { getCurrentLicenseState } from '@/features/licenses/services/licenseApi';
 import { listBoms } from '@/features/bom/services/bomApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
@@ -44,13 +30,12 @@ import {
   DASHBOARD_HOME_SECTION_KEY,
   buildDashboardHomeShortcutCandidates,
 } from '@/features/ui-layout/shortcutCandidates';
-import type { LicenseCurrentStateResponse, TenantCurrentSummary } from '@/types';
+import type { TenantCurrentSummary } from '@/types';
 import { cn } from '@/utils/cn';
 
 type DashboardSnapshot = {
   tenantSummary: TenantCurrentSummary | null;
   partners: { total: number; active: number; passive: number } | null;
-  license: LicenseCurrentStateResponse | null;
   materialsCount: number | null;
   materialsCapped: boolean;
   stockLinesWithQty: number | null;
@@ -60,16 +45,6 @@ type DashboardSnapshot = {
   openPurchaseOrders: number | null;
   draftPurchaseReceipts: number | null;
 };
-
-function daysUntil(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const end = new Date(iso);
-  if (Number.isNaN(end.getTime())) return null;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
-  return Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-}
 
 async function safe<T>(promise: Promise<T>): Promise<T | null> {
   try {
@@ -83,31 +58,24 @@ export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const catalogRoutes = useAuthorizationStore((state) => state.catalog?.routes);
   const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
 
-  const canViewCari = hasAllPermissions([CARI_VIEW]);
-  const canMaterial = hasAllPermissions([MATERIAL_VIEW]);
-  const canStock = hasAllPermissions([STOCK_VIEW]);
-  const canBom = hasAllPermissions([BOM_VIEW]);
-  const canWarehouse = hasAllPermissions([WAREHOUSE_VIEW]);
-  const canPo = hasAllPermissions([PROCUREMENT_ORDER_VIEW]);
-  const canReceipt = hasAllPermissions([PROCUREMENT_RECEIPT_VIEW]);
+  const canViewCari = true;
+  const canStock = true;
+  const canWarehouse = true;
+  const canReceipt = true;
+  const canMaterial = true;
+  const canBom = true;
+  const canPo = true;
 
   const homeShortcutCandidates = useMemo(
-    () =>
-      buildDashboardHomeShortcutCandidates(
-        catalogRoutes,
-        hasAllPermissions,
-        hasAnyPermission,
-      ),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+    () => buildDashboardHomeShortcutCandidates(catalogRoutes),
+    [catalogRoutes],
   );
 
   const [loading, setLoading] = useState(true);
   const [snap, setSnap] = useState<DashboardSnapshot>({
     tenantSummary: null,
     partners: null,
-    license: null,
     materialsCount: null,
     materialsCapped: false,
     stockLinesWithQty: null,
@@ -128,7 +96,6 @@ export default function DashboardPage() {
     const [
       tenantSummary,
       partnersRows,
-      license,
       materials,
       balances,
       movements,
@@ -139,7 +106,6 @@ export default function DashboardPage() {
     ] = await Promise.all([
       safe(getCurrentTenantSummary()),
       canViewCari ? safe(getPartners()) : Promise.resolve(null),
-      safe(getCurrentLicenseState()),
       canMaterial ? safe(listMaterials({ limit: 2001 })) : Promise.resolve(null),
       canStock ? safe(listBalances({ limit: 5000 })) : Promise.resolve(null),
       canStock ? safe(listMovements({ date_from: dateFrom, limit: 800 })) : Promise.resolve(null),
@@ -202,7 +168,6 @@ export default function DashboardPage() {
     setSnap({
       tenantSummary,
       partners,
-      license,
       materialsCount,
       materialsCapped,
       stockLinesWithQty,
@@ -228,19 +193,9 @@ export default function DashboardPage() {
   }, [loadDashboard]);
 
   const tenantSummary = snap.tenantSummary;
-  const license = snap.license;
-  const companyLicense = license?.company_license;
-  const pendingPayments = license?.payment_requests?.filter((p) => p.status === 'pending').length ?? 0;
-  const daysLeft = daysUntil(companyLicense?.ends_at ?? tenantSummary?.license_end_at ?? null);
 
   const recommendations = useMemo(() => {
     const items: string[] = [];
-    if (daysLeft !== null && daysLeft <= 30 && daysLeft >= 0) {
-      items.push(`Lisans sürenizin dolmasına ${daysLeft} gün kaldı. Yenileme ve ödemeler için lisans ekranını kullanabilirsiniz.`);
-    }
-    if (pendingPayments > 0) {
-      items.push(`${pendingPayments} adet ödeme bildirimi onay bekliyor. Lisans yönetiminden işleme alabilirsiniz.`);
-    }
     if (snap.partners && snap.partners.active === 0 && snap.partners.total > 0) {
       items.push('Aktif cari hesabınız bulunmuyor; iş ortaklarınızı cari kartları üzerinden güncelleyebilirsiniz.');
     }
@@ -254,35 +209,10 @@ export default function DashboardPage() {
       items.push('Özet bilgileriniz güncel. İşlemlerinize aşağıdaki bağlantılardan devam edebilirsiniz.');
     }
     return items.slice(0, 4);
-  }, [daysLeft, pendingPayments, snap.partners, snap.stockLinesWithQty, snap.movementsLast7Days, canViewCari, canStock]);
+  }, [snap.partners, snap.stockLinesWithQty, snap.movementsLast7Days, canViewCari, canStock]);
 
   const coreStats = useMemo(() => {
-    const tu = tenantSummary?.total_user_count ?? 0;
-    const au = tenantSummary?.active_user_count ?? 0;
-    const pu = tenantSummary?.passive_user_count ?? 0;
-    const passivePct = tu > 0 ? Math.round((pu / tu) * 100) : 0;
-
     return [
-      {
-        label: 'Aktif kullanıcı',
-        value: tenantSummary?.active_user_count,
-        lines: tenantSummary
-          ? [`Toplam ${tu} kullanıcı`, pu > 0 ? `Pasif: ${pu}` : 'Pasif kullanıcı yok']
-          : [],
-        icon: Users,
-        tone: 'text-emerald-700',
-        bg: 'bg-emerald-50',
-        ring: 'ring-emerald-100/80',
-      },
-      {
-        label: 'Pasif kullanıcı',
-        value: tenantSummary?.passive_user_count,
-        lines: tenantSummary ? [`Pasif oranı %${passivePct}`, `Aktif: ${au}`] : [],
-        icon: UserCog,
-        tone: 'text-slate-700',
-        bg: 'bg-slate-100',
-        ring: 'ring-slate-200/80',
-      },
       {
         label: 'Aktif cari',
         value: snap.partners?.active,
@@ -300,27 +230,46 @@ export default function DashboardPage() {
         href: canViewCari ? '/dashboard/cari/liste' : undefined,
       },
       {
-        label: 'Kullanılabilir kullanıcı',
-        value: companyLicense?.remaining_seat_count ?? null,
-        lines:
-          companyLicense != null
-            ? [
-                `Dolu ${companyLicense.used_seat_count ?? 0} / ${companyLicense.seat_count ?? 0} hak`,
-                daysLeft !== null && daysLeft >= 0
-                  ? `Lisans: ${daysLeft} gün`
-                  : daysLeft !== null && daysLeft < 0
-                    ? 'Lisans süresi kontrol edin'
-                    : 'Lisans tarihi —',
-              ]
-            : [],
-        icon: KeyRound,
-        tone: 'text-primary',
-        bg: 'bg-primary-soft/90',
-        ring: 'ring-primary/15',
-        href: '/dashboard/license/management',
+        label: 'Malzeme kartı',
+        value: snap.materialsCount != null ? (snap.materialsCapped ? `${snap.materialsCount}+` : snap.materialsCount) : null,
+        lines: snap.materialsCapped ? ['İlk 2000+ kayıt'] : ['Malzeme ana verisi'],
+        icon: Package,
+        tone: 'text-sky-800',
+        bg: 'bg-sky-50',
+        ring: 'ring-sky-100/80',
+        href: '/dashboard/materials/liste',
+      },
+      {
+        label: 'Stok satırı (elde)',
+        value: snap.stockLinesWithQty,
+        lines: snap.movementsLast7Days != null ? [`Son 7 gün: ${snap.movementsLast7Days} hareket`] : [],
+        icon: Warehouse,
+        tone: 'text-emerald-800',
+        bg: 'bg-emerald-50',
+        ring: 'ring-emerald-100/80',
+        href: '/dashboard/stock/bakiyeler',
+      },
+      {
+        label: 'Depo',
+        value: snap.warehouseCount,
+        lines: ['Lokasyon tanımları'],
+        icon: Building2,
+        tone: 'text-slate-800',
+        bg: 'bg-slate-50',
+        ring: 'ring-slate-200/80',
+        href: '/dashboard/materials/depolar',
       },
     ];
-  }, [tenantSummary, snap.partners, companyLicense, daysLeft, canViewCari, loading]);
+  }, [
+    snap.partners,
+    snap.materialsCount,
+    snap.materialsCapped,
+    snap.stockLinesWithQty,
+    snap.movementsLast7Days,
+    snap.warehouseCount,
+    canViewCari,
+    loading,
+  ]);
 
   const moduleTiles: {
     key: string;
@@ -417,36 +366,12 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-white/16 bg-white/10 p-4 backdrop-blur-sm sm:max-w-[280px]">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/58">Lisans paketi</p>
-                <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug">
-                  {loading
-                    ? '…'
-                    : (tenantSummary?.license_package_name ??
-                        (companyLicense ? 'Mevcut lisans' : '—'))}
-                </p>
-              </div>
-              {daysLeft !== null && (
-                <span
-                  className={cn(
-                    'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold',
-                    daysLeft <= 14 ? 'bg-amber-400/25 text-amber-100' : 'bg-white/12 text-white/90',
-                  )}
-                >
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  {daysLeft < 0 ? 'Süresi doldu' : `${daysLeft} gün`}
-                </span>
-              )}
-            </div>
-            {(tenantSummary?.license_end_at || companyLicense?.ends_at) && (
-              <p className="text-xs text-white/72">
-                Bitiş:{' '}
-                {new Date(
-                  (companyLicense?.ends_at ?? tenantSummary?.license_end_at) as string,
-                ).toLocaleDateString('tr-TR')}
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/58">Şirket</p>
+              <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug">
+                {loading ? '…' : (tenantSummary?.name ?? '—')}
               </p>
-            )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
@@ -459,10 +384,10 @@ export default function DashboardPage() {
                 Yenile
               </Button>
               <Link
-                href="/dashboard/license/management"
+                href="/dashboard/security"
                 className="inline-flex h-9 min-w-[6.5rem] flex-1 items-center justify-center rounded-lg border border-white/25 bg-white/90 px-3 text-xs font-semibold text-primary shadow-sm transition hover:bg-white sm:flex-none"
               >
-                Lisans
+                Güvenlik
               </Link>
             </div>
           </div>
@@ -552,7 +477,7 @@ export default function DashboardPage() {
       <div className="grid gap-3 lg:grid-cols-5">
         <Card className="rounded-xl p-4 lg:col-span-3">
           <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Öneriler</h2>
-          <p className="mt-1 text-xs font-medium text-slate-600">Lisans ve operasyonunuza özel kısa uyarılar.</p>
+          <p className="mt-1 text-xs font-medium text-slate-600">Operasyonunuza özel kısa uyarılar.</p>
           <ul className="mt-3 space-y-2">
             {recommendations.map((item) => (
               <li
@@ -566,34 +491,23 @@ export default function DashboardPage() {
         </Card>
 
         <Card className="rounded-xl p-4 lg:col-span-2">
-          <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Kullanıcı dengesi</h2>
-          <p className="mt-1 text-xs font-medium text-slate-600">Aktif kullanıcıların toplam içindeki payı.</p>
-          <div className="mt-3 rounded-lg border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-3.5">
-            <div className="mb-2 flex justify-between text-xs font-semibold text-slate-800">
-              <span>Aktif</span>
-              <span className="tabular-nums">
-                {loading
-                  ? '…'
-                  : `${tenantSummary?.active_user_count ?? 0} / ${tenantSummary?.total_user_count ?? 0}`}
-              </span>
-            </div>
-            <div className="h-2.5 overflow-hidden rounded-full bg-slate-200/90">
-              <div
-                className="h-2.5 rounded-full bg-gradient-to-r from-primary to-sky-500 transition-all"
-                style={{
-                  width: `${Math.min(
-                    ((tenantSummary?.active_user_count ?? 0) / Math.max(tenantSummary?.total_user_count ?? 1, 1)) * 100,
-                    100,
-                  )}%`,
-                }}
-              />
-            </div>
+          <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Hesap güvenliği</h2>
+          <p className="mt-1 text-xs font-medium text-slate-600">
+            E-posta doğrulama ve oturum ayarları tek hesapta yönetilir.
+          </p>
+          <div className="mt-3 flex items-start gap-3 rounded-lg border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-3.5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
+              <KeyRound className="h-5 w-5" aria-hidden />
+            </span>
+            <p className="text-sm leading-snug text-slate-700">
+              Şifre değişikliği ve doğrulama kodu işlemleri için güvenlik ekranına gidin.
+            </p>
           </div>
           <Link
-            href="/dashboard/users"
+            href="/dashboard/security"
             className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline"
           >
-            Kullanıcı listesi
+            Güvenlik ekranı
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </Card>

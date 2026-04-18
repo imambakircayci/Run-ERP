@@ -1,7 +1,7 @@
 import api from '@/services/api';
-import type { APIResponse, AuthorizationCatalogResponse } from '@/types';
+import type { APIResponse, NavigationCatalogResponse } from '@/types';
 
-export async function getAuthorizationCatalog(): Promise<AuthorizationCatalogResponse> {
-  const { data } = await api.get<APIResponse<AuthorizationCatalogResponse>>('/api/v1/authorization/catalog');
+export async function getNavigationCatalog(): Promise<NavigationCatalogResponse> {
+  const { data } = await api.get<APIResponse<NavigationCatalogResponse>>('/api/v1/authorization/catalog');
   return data.data!;
 }

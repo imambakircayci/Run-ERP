@@ -1,14 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
-import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getTenantStockSettings, postWarehouseTransfer } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -20,10 +19,8 @@ const selectClass =
   'block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
 
 export default function DepoTransferPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([STOCK_VIEW]);
-  const canPost = hasAllPermissions([STOCK_POST]);
-
+  const canView = true;
+  const canPost = true;
   const [multiWh, setMultiWh] = useState(false);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);

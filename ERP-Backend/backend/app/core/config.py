@@ -9,7 +9,11 @@ class Settings(BaseSettings):
     VERSION: str = "1.0.0"
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
-    ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
+    # localhost ile 127.0.0.1 aynı makine olsa da tarayıcıda farklı origin sayılır; ikisini de ekleyin.
+    ALLOWED_ORIGINS: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    )
 
     # PostgreSQL
     POSTGRES_USER: str
@@ -44,6 +48,13 @@ class Settings(BaseSettings):
     FRONTEND_BASE_URL: str = "http://localhost:3000"
     EMAIL_VERIFICATION_TOKEN_EXPIRE_MINUTES: int = 15
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 15
+
+    @field_validator("SYSTEM_API_KEY", mode="before")
+    @classmethod
+    def _strip_system_api_key(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
 
     @field_validator(
         "SMTP_HOST",

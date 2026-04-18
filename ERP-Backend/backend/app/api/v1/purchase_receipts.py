@@ -4,17 +4,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    get_current_user,
     get_purchase_receipt_service,
     get_tenant_session,
-    require_all_permissions,
-    require_permission,
 )
 from app.core.exceptions import ERPException
-from app.core.permissions import (
-    PROCUREMENT_RECEIPT_CREATE,
-    PROCUREMENT_RECEIPT_POST,
-    PROCUREMENT_RECEIPT_VIEW,
-)
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
@@ -53,7 +47,7 @@ async def list_purchase_receipts(
     skip: int = 0,
     limit: int = 100,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
-    _user: User = Depends(require_permission(PROCUREMENT_RECEIPT_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await service.list_recent(skip=skip, limit=limit)
     return APIResponse(data=[_header_to_response(r) for r in rows])
@@ -63,7 +57,7 @@ async def list_purchase_receipts(
 async def get_purchase_receipt(
     receipt_id: uuid.UUID,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
-    _user: User = Depends(require_permission(PROCUREMENT_RECEIPT_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.get(receipt_id)
     if not row:
@@ -75,7 +69,7 @@ async def get_purchase_receipt(
 async def create_purchase_receipt(
     body: PurchaseReceiptCreate,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
-    current_user: User = Depends(require_permission(PROCUREMENT_RECEIPT_CREATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.create_draft(body, user_id=current_user.id)
     return APIResponse(
@@ -88,22 +82,7 @@ async def create_purchase_receipt(
 async def create_and_post_purchase_receipt(
     body: PurchaseReceiptCreate,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
-    current_user: User = Depends(
-        require_all_permissions(PROCUREMENT_RECEIPT_CREATE, PROCUREMENT_RECEIPT_POST),
-    ),
-) -> APIResponse:
-    row = await service.create_and_post(body, user_id=current_user.id)
-    return APIResponse(
-        message="Mal kabul stoka işlendi; 101 hareketi ve MAP güncellendi.",
-        data=_header_to_response(row),
-    )
-
-
-@router.post("/{receipt_id}/post", response_model=APIResponse)
-async def post_purchase_receipt(
-    receipt_id: uuid.UUID,
-    service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
-    current_user: User = Depends(require_permission(PROCUREMENT_RECEIPT_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.post(receipt_id, user_id=current_user.id)
     return APIResponse(

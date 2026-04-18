@@ -1,13 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2, Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import { PROCUREMENT_ORDER_CREATE, PROCUREMENT_ORDER_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
@@ -40,10 +39,8 @@ function todayIsoDate(): string {
 }
 
 export default function SatinAlmaSiparisPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([PROCUREMENT_ORDER_VIEW]);
-  const canCreate = hasAllPermissions([PROCUREMENT_ORDER_CREATE]);
-
+  const canView = true;
+  const canCreate = true;
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);

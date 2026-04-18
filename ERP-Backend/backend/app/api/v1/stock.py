@@ -4,13 +4,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import (
+    get_current_user,
     get_stock_service,
     get_tenant_stock_settings_service,
-    require_any_permission,
-    require_permission,
 )
 from app.core.exceptions import ERPException
-from app.core.permissions import MATERIAL_VIEW, STOCK_POST, STOCK_SETTINGS_MANAGE, STOCK_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.warehouse import TenantStockSettingsResponse, TenantStockSettingsUpdate
@@ -33,7 +31,7 @@ def _user_display(u: User) -> str:
 @router.get("/tenant-settings", response_model=APIResponse)
 async def get_tenant_stock_settings(
     svc: TenantStockSettingsService = Depends(get_tenant_stock_settings_service),
-    _user: User = Depends(require_any_permission(MATERIAL_VIEW, STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     t = await svc.get_settings()
     payload = TenantStockSettingsResponse(
@@ -46,7 +44,7 @@ async def get_tenant_stock_settings(
 async def patch_tenant_stock_settings(
     body: TenantStockSettingsUpdate,
     svc: TenantStockSettingsService = Depends(get_tenant_stock_settings_service),
-    _user: User = Depends(require_permission(STOCK_SETTINGS_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     t = await svc.update_multi_warehouse(body.stock_multi_warehouse_enabled)
     payload = TenantStockSettingsResponse(
@@ -61,7 +59,7 @@ async def patch_tenant_stock_settings(
 @router.get("/movement-types", response_model=APIResponse)
 async def list_movement_types(
     manual_only: bool = False,
-    _user: User = Depends(require_permission(STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = StockService.list_movement_types(manual_only=manual_only)
     return APIResponse(data=rows)
@@ -74,7 +72,7 @@ async def list_balances(
     warehouse_id: uuid.UUID | None = Query(None),
     material_id: uuid.UUID | None = Query(None),
     service: StockService = Depends(get_stock_service),
-    _user: User = Depends(require_permission(STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await service.list_balances(
         skip=skip,
@@ -90,7 +88,7 @@ async def get_balance(
     material_id: uuid.UUID,
     warehouse_id: uuid.UUID | None = Query(None),
     service: StockService = Depends(get_stock_service),
-    _user: User = Depends(require_permission(STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.get_balance(material_id, warehouse_id=warehouse_id)
     if not row:
@@ -108,7 +106,7 @@ async def list_movements(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     service: StockService = Depends(get_stock_service),
-    _user: User = Depends(require_permission(STOCK_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await service.list_movements(
         material_id=material_id,
@@ -126,7 +124,7 @@ async def list_movements(
 async def post_movement(
     body: StockMovementCreate,
     service: StockService = Depends(get_stock_service),
-    current_user: User = Depends(require_permission(STOCK_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.post_movement(body, user_id=current_user.id)
     return APIResponse(
@@ -141,7 +139,7 @@ async def post_movement(
 async def warehouse_transfer(
     body: StockWarehouseTransferRequest,
     service: StockService = Depends(get_stock_service),
-    current_user: User = Depends(require_permission(STOCK_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     out301, out303 = await service.post_warehouse_transfer(
         from_warehouse_id=body.from_warehouse_id,
@@ -165,7 +163,7 @@ async def warehouse_transfer(
 async def reset_balance(
     body: StockResetRequest,
     service: StockService = Depends(get_stock_service),
-    current_user: User = Depends(require_permission(STOCK_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await service.reset_balance(
         body.material_id,
@@ -187,7 +185,7 @@ async def reset_balance(
 async def transfer_stock(
     body: StockTransferRequest,
     service: StockService = Depends(get_stock_service),
-    current_user: User = Depends(require_permission(STOCK_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     src_mov, tgt_mov = await service.transfer_stock(
         body.source_material_id,

@@ -1,8 +1,23 @@
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosError } from 'axios';
 import type { APIResponse } from '@/types';
 
+/**
+ * Tarayıcıda: boş baseURL → istekler sayfanın host:port’una gider (/api…); Next rewrites backend’e iletir.
+ * Sunucuda (RSC/SSR): doğrudan backend adresi (Docker içinde backend:8000).
+ */
+function resolveApiBaseURL(): string {
+  const publicUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (publicUrl) return publicUrl;
+  if (typeof window !== 'undefined') return '';
+  return (
+    process.env.API_SERVER_INTERNAL_URL?.trim() ||
+    process.env.INTERNAL_API_URL?.trim() ||
+    'http://127.0.0.1:8000'
+  );
+}
+
 const api: AxiosInstance = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000',
+  baseURL: resolveApiBaseURL(),
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',

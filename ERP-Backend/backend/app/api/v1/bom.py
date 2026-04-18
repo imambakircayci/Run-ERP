@@ -1,9 +1,8 @@
 import uuid
 
 from fastapi import APIRouter, Depends
-from app.api.deps import get_bom_service, require_permission
+from app.api.deps import get_bom_service, get_current_user
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import BOM_CREATE, BOM_PRODUCE, BOM_UPDATE, BOM_VIEW
 from app.models.user import User
 from app.schemas.bom import BomHeaderCreate, BomHeaderPatch, BomProduceRequest
 from app.schemas.common import APIResponse
@@ -18,7 +17,7 @@ async def list_boms(
     skip: int = 0,
     limit: int = 200,
     service: BomService = Depends(get_bom_service),
-    _user: User = Depends(require_permission(BOM_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await service.list_all(skip=skip, limit=limit)
     out = []
@@ -31,7 +30,7 @@ async def list_boms(
 async def list_boms_by_material(
     material_id: uuid.UUID,
     service: BomService = Depends(get_bom_service),
-    _user: User = Depends(require_permission(BOM_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await service.list_by_material(material_id)
     out = []
@@ -44,7 +43,7 @@ async def list_boms_by_material(
 async def get_bom(
     bom_id: uuid.UUID,
     service: BomService = Depends(get_bom_service),
-    _user: User = Depends(require_permission(BOM_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     header = await service.get(bom_id)
     if not header:
@@ -57,7 +56,7 @@ async def get_bom(
 async def create_bom(
     body: BomHeaderCreate,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_CREATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         header = await service.create(body, user_id=current_user.id)
@@ -75,7 +74,7 @@ async def patch_bom(
     bom_id: uuid.UUID,
     body: BomHeaderPatch,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_UPDATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     header = await service.patch(bom_id, body, user_id=current_user.id)
     if not header:
@@ -91,7 +90,7 @@ async def patch_bom(
 async def activate_bom(
     bom_id: uuid.UUID,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_UPDATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     header = await service.activate(bom_id, user_id=current_user.id)
     if not header:
@@ -107,7 +106,7 @@ async def activate_bom(
 async def deactivate_bom(
     bom_id: uuid.UUID,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_UPDATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     header = await service.deactivate(bom_id, user_id=current_user.id)
     if not header:
@@ -123,7 +122,7 @@ async def deactivate_bom(
 async def bom_tree(
     bom_id: uuid.UUID,
     service: BomService = Depends(get_bom_service),
-    _user: User = Depends(require_permission(BOM_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     tree = await service.build_tree(bom_id)
     if not tree:
@@ -136,7 +135,7 @@ async def bom_produce(
     bom_id: uuid.UUID,
     body: BomProduceRequest,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_PRODUCE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     movements = await service.produce(bom_id, body.quantity, user_id=current_user.id)
     return APIResponse(
@@ -152,7 +151,7 @@ async def bom_explode_bundle(
     bom_id: uuid.UUID,
     body: BomProduceRequest,
     service: BomService = Depends(get_bom_service),
-    current_user: User = Depends(require_permission(BOM_PRODUCE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     """Dinamik paket satışında bileşenleri stoktan düşer (paketin kendi stoğu tutulmaz)."""
     movements = await service.explode_bundle_for_sale(bom_id, body.quantity, user_id=current_user.id)

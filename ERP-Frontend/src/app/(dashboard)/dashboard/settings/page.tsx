@@ -5,7 +5,6 @@ import { RefreshCw, Settings } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { getMe } from '@/features/auth/services/userApi';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
@@ -18,13 +17,11 @@ export default function SettingsPage() {
   const setUser = useAuthStore((s) => s.setUser);
   const loadCatalog = useAuthorizationStore((s) => s.loadCatalog);
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [loading, setLoading] = useState(false);
 
   const candidates = useMemo(
-    () =>
-      buildSettingsHubShortcutCandidates(catalogRoutes, hasAllPermissions, hasAnyPermission),
-    [catalogRoutes, hasAllPermissions, hasAnyPermission],
+    () => buildSettingsHubShortcutCandidates(catalogRoutes),
+    [catalogRoutes],
   );
 
   const refresh = useCallback(async () => {
@@ -48,8 +45,7 @@ export default function SettingsPage() {
             </div>
             <h1 className="text-2xl font-semibold">Ayarlar</h1>
             <p className="max-w-2xl text-sm font-medium text-white/88">
-              Lisans, güvenlik ve kullanıcı yönetimi bağlantılarına buradan ulaşın. Yenile, profil ve yetki
-              bilgilerinizi günceller.
+              Güvenlik ve genel ayar bağlantılarına buradan ulaşın. Yenile ile profilinizi güncellersiniz.
             </p>
           </div>
           <Button
@@ -74,8 +70,7 @@ export default function SettingsPage() {
 
       <Card className="rounded-[1.6rem]">
         <p className="text-sm text-text-body">
-          Kullanıcı ve lisans süreçlerine <span className="font-semibold text-text-heading">Lisans yönetimi</span>{' '}
-          üzerinden de erişebilirsiniz. Şirket tercihleri bu bölümde bir araya getirilmektedir.
+          Şirket tercihleri ve güvenlik ayarları bu bölümde toplanır; kısayolları aşağıdan düzenleyebilirsiniz.
         </p>
       </Card>
     </div>

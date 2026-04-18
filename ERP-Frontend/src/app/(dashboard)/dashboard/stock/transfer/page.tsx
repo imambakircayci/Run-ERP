@@ -1,14 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, useId, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
-import { STOCK_POST, STOCK_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getBalance, getTenantStockSettings, transferStock } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -59,10 +58,8 @@ function BalanceCard({ balance, loading }: { balance: StockBalanceResponse | nul
 }
 
 export default function MalzemeTransferiPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([STOCK_VIEW]);
-  const canPost = hasAllPermissions([STOCK_POST]);
-
+  const canView = true;
+  const canPost = true;
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [multiWh, setMultiWh] = useState(false);

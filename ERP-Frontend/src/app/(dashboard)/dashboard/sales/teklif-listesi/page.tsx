@@ -1,12 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Copy, Eye, Pencil } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { SALES_QUOTE_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   duplicateQuote,
   loadQuoteIndex,
@@ -19,8 +18,7 @@ import type { PartnerResponse } from '@/types';
 
 export default function TeklifListesiPage() {
   const router = useRouter();
-  const { hasAllPermissions } = usePermissions();
-  const canQuote = hasAllPermissions([SALES_QUOTE_VIEW]);
+  const canQuote = true;
 
   const [rows, setRows] = useState<SavedQuoteRecord[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);

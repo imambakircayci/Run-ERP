@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import { RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import { STOCK_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getTenantStockSettings, listMovementTypes, listMovements } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -23,8 +22,7 @@ const selectClass =
   'block w-full h-11 px-3 rounded-xl border border-border bg-white text-text-heading text-sm focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary disabled:opacity-60';
 
 export default function StockHareketlerPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([STOCK_VIEW]);
+  const canView = true;
 
   const [movements, setMovements] = useState<StockMovementResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);

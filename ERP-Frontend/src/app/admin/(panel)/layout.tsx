@@ -1,48 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import {
-  BarChart3,
-  BellRing,
-  FileText,
-  Layers,
-  LogOut,
-  Menu,
-  Settings2,
-  Shield,
-  Users,
-  ChevronDown,
-  X,
-} from 'lucide-react';
-import { getLicenseActivationRequests } from '@/features/admin/services/adminApi';
+import { FileText, LogOut, Menu, Settings2, Shield, Users, ChevronDown, X } from 'lucide-react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import type { CompanyLicenseActivationGroup } from '@/types';
 import { cn } from '@/utils/cn';
 import BrandLogo from '@/components/BrandLogo';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 
 const navItems = [
-  { href: '/admin', label: 'Başvurular', icon: FileText },
-  { href: '/admin/finance', label: 'Finans özeti', icon: BarChart3 },
+  { href: '/admin', label: 'Özet', icon: FileText },
   {
     href: '/admin/companies',
-    label: 'Lisans yönetimi',
+    label: 'Şirketler',
     icon: Users,
-    children: [
-      { href: '/admin/companies', label: 'Şirketler' },
-      { href: '/admin/companies/approvals', label: 'Ödeme onayı' },
-    ],
-  },
-  {
-    href: '/admin/packages',
-    label: 'Paketler',
-    icon: Layers,
-    children: [
-      { href: '/admin/packages', label: 'Paket listesi' },
-      { href: '/admin/packages/yeni', label: 'Yeni paket' },
-    ],
+    children: [{ href: '/admin/companies', label: 'Liste' }],
   },
   {
     href: '/admin/settings',
@@ -56,8 +29,8 @@ const navItems = [
   },
 ];
 
-/** Alt sayfa (ör. …/approvals, …/yeni) varken üst menü öğesinin yanlışlıkla seçili görünmesini önler. */
-const ADMIN_INDEX_EXACT = new Set(['/admin/companies', '/admin/packages']);
+/** Alt sayfa varken üst menü öğesinin yanlışlıkla seçili görünmesini önler. */
+const ADMIN_INDEX_EXACT = new Set(['/admin/companies']);
 
 function pathMatches(pathname: string, href: string): boolean {
   const p = pathname.replace(/\/$/, '') || '/';
@@ -84,44 +57,13 @@ function getMatchScore(pathname: string, href: string): number {
   return href.length;
 }
 
-/** Bildirim çekmecesi öğesi; şimdilik lisans kuyruğu, ileride başka kaynaklar eklenebilir. */
-type AdminNotificationFeedItem = {
-  id: string;
-  tenantId: string;
-  tenantName: string;
-  title: string;
-  detail: string;
-  hint: string;
-  href: string;
-};
-
 export default function AdminPanelLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { token, systemKey, logout, hydrate } = useAdminStore();
+  const { token, logout, hydrate } = useAdminStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hoveredSection, setHoveredSection] = useState<string | null>(null);
-  const [notificationOpen, setNotificationOpen] = useState(false);
-  const [licenseGroups, setLicenseGroups] = useState<CompanyLicenseActivationGroup[]>([]);
   const [ready, setReady] = useState(false);
-
-  const notificationFeed = useMemo<AdminNotificationFeedItem[]>(
-    () =>
-      licenseGroups.flatMap((group) =>
-        group.requests
-          .filter((request) => request.status === 'pending')
-          .map((request) => ({
-            id: request.id,
-            tenantId: group.tenant_id,
-            tenantName: group.tenant_name ?? group.tenant_id,
-            title: request.is_renewal ? 'Lisans uzatma — ödeme bekleniyor' : 'Lisans başvurusu — ödeme bekleniyor',
-            detail: `${request.package_name} · ${request.seat_count} kullanıcı`,
-            hint: 'Ödeme onayına git',
-            href: `/admin/companies/approvals?tenant=${group.tenant_id}&tab=pending`,
-          })),
-      ),
-    [licenseGroups],
-  );
 
   const activeSectionHref = navItems.reduce<string | null>((best, item) => {
     const candidates = [item.href, ...(item.children?.map((child) => child.href) ?? [])];
@@ -150,30 +92,6 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
     }
   }, [ready, token, router]);
 
-  const loadNotifications = useCallback(async () => {
-    if (!systemKey) return;
-    try {
-      const rows = await getLicenseActivationRequests(systemKey);
-      setLicenseGroups(rows);
-    } catch {
-      setLicenseGroups([]);
-    }
-  }, [systemKey]);
-
-  useEffect(() => {
-    if (!ready || !token || !systemKey) return;
-    const initialTimeoutId = window.setTimeout(() => {
-      void loadNotifications();
-    }, 0);
-    const intervalId = window.setInterval(() => {
-      void loadNotifications();
-    }, 20000);
-    return () => {
-      window.clearTimeout(initialTimeoutId);
-      window.clearInterval(intervalId);
-    };
-  }, [ready, token, systemKey, loadNotifications]);
-
   if (!ready || !token) return null;
 
   function handleLogout() {
@@ -192,13 +110,6 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      {notificationOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-950/20 backdrop-blur-[1px]"
-          onClick={() => setNotificationOpen(false)}
-        />
-      )}
-
       <aside
         className={cn(
           'fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-white/60 bg-white/72 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
@@ -223,7 +134,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
             </button>
           </div>
           <p className="mt-4 text-sm font-medium leading-relaxed text-slate-600">
-            Kurumsal başvurular, lisans ve ödeme süreçlerini tek ekrandan yönetin.
+            Şirketler ve sistem uyarlamalarını buradan yönetin.
           </p>
         </div>
 
@@ -319,26 +230,10 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
             </button>
             <BrandLogo compact showSubtitle subtitle="Admin" className="min-w-0 lg:hidden" />
             <div className="hidden lg:block">
-              <p className="text-sm font-semibold text-text-heading">Bildirimler</p>
-              <p className="text-xs text-text-muted">
-                Ödeme bekleyen lisans talepleri ve önemli uyarılar burada özetlenir.
-              </p>
+              <p className="text-sm font-semibold text-text-heading">Yönetim</p>
+              <p className="text-xs text-text-muted">Tenant ve genel ayarlar</p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setNotificationOpen((prev) => !prev)}
-            className="relative inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-text-body shadow-sm transition hover:bg-slate-50"
-          >
-            <BellRing className="h-4 w-4" />
-            <span className="hidden sm:inline">Bildirimler</span>
-            {notificationFeed.length > 0 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">
-                {notificationFeed.length}
-              </span>
-            )}
-          </button>
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
@@ -349,59 +244,6 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
         </main>
       </div>
 
-      <aside
-        className={cn(
-          'fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-[0_24px_60px_rgba(8,31,72,0.18)] transition-transform duration-200',
-          notificationOpen ? 'translate-x-0' : 'translate-x-full',
-        )}
-        aria-label="Bildirim paneli"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <p className="text-base font-semibold text-text-heading">Bildirimler</p>
-            <p className="text-xs text-text-muted">Lisans başvuruları ve ödeme bildirimleri.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotificationOpen(false)}
-            className="rounded-xl p-2 text-text-muted transition hover:bg-slate-100"
-            aria-label="Bildirim panelini kapat"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-4">
-          {notificationFeed.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5 text-sm text-text-muted">
-              Bekleyen bildiriminiz bulunmuyor.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {notificationFeed.map((item) => (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  onClick={() => setNotificationOpen(false)}
-                  className="block rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-4 transition hover:border-amber-300 hover:bg-amber-50"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-text-heading">{item.tenantName}</p>
-                      <p className="mt-1 text-xs font-medium text-amber-900/90">{item.title}</p>
-                      <p className="mt-1 text-sm text-text-body">{item.detail}</p>
-                      <p className="mt-1 text-xs text-amber-800">{item.hint}</p>
-                    </div>
-                    <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 shadow-sm">
-                      Yeni
-                    </span>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>
-      </aside>
     </div>
   );
 }

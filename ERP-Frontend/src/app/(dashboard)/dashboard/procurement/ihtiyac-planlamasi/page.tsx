@@ -3,12 +3,9 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { PROCUREMENT_REQUIREMENTS_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 
 export default function ProcurementIhtiyacPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([PROCUREMENT_REQUIREMENTS_VIEW]);
+  const can = true;
 
   if (!can) {
     return (

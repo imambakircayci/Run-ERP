@@ -1,10 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  listBranches,
-  type AccountingBranch,
-} from '@/features/finance/services/accountingSetupApi';
+import { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -22,16 +18,10 @@ import {
   ScanLine,
   Trash2,
 } from 'lucide-react';
+
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import {
-  PROCUREMENT_RECEIPT_CREATE,
-  PROCUREMENT_RECEIPT_POST,
-  PROCUREMENT_RECEIPT_VIEW,
-  STOCK_POST,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
@@ -43,6 +33,7 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getTenantStockSettings } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type {
@@ -270,10 +261,9 @@ export type MalKabulScreenProps = {
 };
 
 export default function MalKabulScreen({ entryContext, initialMaterialId }: MalKabulScreenProps) {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([PROCUREMENT_RECEIPT_VIEW]);
-  const canCreate = hasAllPermissions([PROCUREMENT_RECEIPT_CREATE]);
-  const canPost = hasAllPermissions([PROCUREMENT_RECEIPT_POST, STOCK_POST]);
+  const canView = true;
+  const canPost = true;
+  const canCreate = true;
   const canDirectPost = canCreate && canPost;
 
   const defaultMode: ReceiptMode = entryContext === 'procurement' ? 'sas' : 'free';

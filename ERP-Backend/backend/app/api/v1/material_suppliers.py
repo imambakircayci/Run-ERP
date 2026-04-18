@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.material_supplier import (
@@ -22,7 +21,7 @@ router = APIRouter()
 async def list_material_suppliers(
     material_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialSupplierService(session)
     rows = await service.list_for_material(material_id)
@@ -36,7 +35,7 @@ async def create_material_supplier(
     material_id: uuid.UUID,
     body: MaterialSupplierCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialSupplierService(session)
     try:
@@ -55,7 +54,7 @@ async def patch_material_supplier(
     link_id: uuid.UUID,
     body: MaterialSupplierPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialSupplierService(session)
     row = await service.patch(link_id, material_id, body)
@@ -72,7 +71,7 @@ async def delete_material_supplier(
     material_id: uuid.UUID,
     link_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialSupplierService(session)
     ok = await service.delete(link_id, material_id)

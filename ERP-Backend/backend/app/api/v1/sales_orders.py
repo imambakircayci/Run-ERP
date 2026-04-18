@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, get_tenant_uuid, require_permission
+from app.api.deps import get_current_user, get_tenant_session, get_tenant_uuid
 from app.core.exceptions import ERPException
-from app.core.permissions import SALES_ORDER_VIEW, SALES_ORDER_WRITE
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -57,7 +56,7 @@ async def list_sales_orders(
     limit: int = 100,
     session: AsyncSession = Depends(get_tenant_session),
     svc: SalesOrderService = Depends(get_sales_order_service),
-    _user: User = Depends(require_permission(SALES_ORDER_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await svc.list_recent(skip=skip, limit=limit)
     return APIResponse(data=[_header_to_response(r) for r in rows])
@@ -67,7 +66,7 @@ async def list_sales_orders(
 async def get_sales_order(
     order_id: uuid.UUID,
     svc: SalesOrderService = Depends(get_sales_order_service),
-    _user: User = Depends(require_permission(SALES_ORDER_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.get(order_id)
     if not row:
@@ -79,7 +78,7 @@ async def get_sales_order(
 async def create_sales_order(
     body: SalesOrderCreate,
     svc: SalesOrderService = Depends(get_sales_order_service),
-    current_user: User = Depends(require_permission(SALES_ORDER_WRITE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.create(body, user_id=current_user.id)
     return APIResponse(message="Satış siparişi oluşturuldu.", data=_header_to_response(row))
@@ -89,7 +88,7 @@ async def create_sales_order(
 async def confirm_sales_order(
     order_id: uuid.UUID,
     svc: SalesOrderService = Depends(get_sales_order_service),
-    current_user: User = Depends(require_permission(SALES_ORDER_WRITE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.confirm(order_id, user_id=current_user.id)
     return APIResponse(message="Sipariş onaylandı; stok rezervasyonu yapıldı.", data=_header_to_response(row))
@@ -99,7 +98,7 @@ async def confirm_sales_order(
 async def cancel_sales_order(
     order_id: uuid.UUID,
     svc: SalesOrderService = Depends(get_sales_order_service),
-    _user: User = Depends(require_permission(SALES_ORDER_WRITE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.cancel_confirmed(order_id)
     return APIResponse(message="Sipariş iptal edildi; rezervasyonlar serbest bırakıldı.", data=_header_to_response(row))

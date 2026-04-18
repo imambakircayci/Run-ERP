@@ -21,20 +21,14 @@ import {
   getSectionNavBranches,
   getSidebarRoutes,
   isPathAllowed,
-  mapPermissionRoute,
-  normalizePermissionKeys,
-} from '@/features/authorization/permissionRegistry';
-import type { SidebarSectionBranch } from '@/features/authorization/permissionRegistry';
+} from '@/features/authorization/navigationCatalog';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { cn } from '@/utils/cn';
 
 const SETTINGS_HUB_PATHS = [
   '/dashboard/settings',
   '/dashboard/settings/satis-paket',
-  '/dashboard/license',
   '/dashboard/security',
-  '/dashboard/users',
 ] as const;
 
 const SIDEBAR_LIST_BOX =
@@ -125,10 +119,9 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     loadCatalog,
     clearCatalog,
   } = useAuthorizationStore();
-  const { hasAllPermissions, hasAnyPermission } = usePermissions();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [hoveredSection, setHoveredSection] = useState<string | null>(null);
-  /** BOM / Stok / Lisans alt hub’ları: rota değişince ilgili dal otomatik açılır; chevron ile elle değiştirilebilir. */
+  /** BOM / Stok alt hub’ları: rota değişince ilgili dal otomatik açılır; chevron ile elle değiştirilebilir. */
   const [nestedNavExpanded, setNestedNavExpanded] = useState<Partial<Record<string, boolean>>>({});
   /** Ayarlar alt menüsü: ilk yüklemede kapalı; chevron veya satıra tıklanınca açılır. */
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
@@ -137,57 +130,20 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     () => getEffectiveRoutes(catalog?.routes, catalog?.screen_override_route_ids),
     [catalog?.routes, catalog?.screen_override_route_ids],
   );
-  const visibleNavItems = useMemo(
-    () => getSidebarRoutes(effectiveRoutes).filter((item) => hasAllPermissions(item.required)),
-    [effectiveRoutes, hasAllPermissions],
-  );
+  const visibleNavItems = useMemo(() => getSidebarRoutes(effectiveRoutes), [effectiveRoutes]);
   const primaryNavItems = useMemo(
-    () => visibleNavItems.filter((item) => item.href !== '/dashboard/settings' && item.href !== '/dashboard/license'),
+    () => visibleNavItems.filter((item) => item.href !== '/dashboard/settings'),
     [visibleNavItems],
   );
   const settingsRouteEntry = useMemo(
     () => visibleNavItems.find((i) => i.href === '/dashboard/settings'),
     [visibleNavItems],
   );
-  const licenseRouteEntry = useMemo(
-    () => visibleNavItems.find((i) => i.href === '/dashboard/license'),
-    [visibleNavItems],
-  );
-  const licenseBranches = useMemo(
-    () =>
-      licenseRouteEntry
-        ? getSectionNavBranches('/dashboard/license', effectiveRoutes, hasAllPermissions, hasAnyPermission)
-        : [],
-    [licenseRouteEntry, effectiveRoutes, hasAllPermissions, hasAnyPermission],
-  );
-  const licenseBranchesUsers = useMemo(
-    () => licenseBranches.find((b) => b.route.href === '/dashboard/license/users') ?? null,
-    [licenseBranches],
-  );
-  const licenseBranchesRest = useMemo(
-    () => licenseBranches.filter((b) => b.route.href !== '/dashboard/license/users'),
-    [licenseBranches],
-  );
-  const usersRouteRaw = useMemo(
-    () => effectiveRoutes.find((r) => r.id === 'dashboard-users'),
-    [effectiveRoutes],
-  );
-  const usersNavMapped = useMemo(() => {
-    if (!usersRouteRaw) return null;
-    if (usersRouteRaw.required_any && usersRouteRaw.required_any.length > 0) {
-      if (!hasAnyPermission(usersRouteRaw.required_any)) return null;
-    } else if (!hasAllPermissions(usersRouteRaw.required)) {
-      return null;
-    }
-    return mapPermissionRoute(usersRouteRaw);
-  }, [usersRouteRaw, hasAllPermissions, hasAnyPermission]);
   const SettingsLinkIcon = settingsRouteEntry?.icon;
-  const LicenseLinkIcon = licenseRouteEntry?.icon;
   const settingsRootHref = useMemo(
-    () => settingsRouteEntry?.href ?? licenseRouteEntry?.href ?? '/dashboard/security',
-    [settingsRouteEntry?.href, licenseRouteEntry?.href],
+    () => settingsRouteEntry?.href ?? '/dashboard/security',
+    [settingsRouteEntry?.href],
   );
-  /** Ayarlar grubu: en az Güvenlik linki her zaman; lisans/ayarlar yetkiye bağlı. */
   const showSettingsHub = true;
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   
@@ -205,7 +161,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         useAuthorizationStore.setState({
           loading: false,
           error:
-            'Yetki kataloğu yanıt vermedi. API adresini (NEXT_PUBLIC_API_URL) kontrol edin; Docker kullanıyorsanız genelde http://localhost (Nginx :80) olmalıdır.',
+            'Menü kataloğu yanıt vermedi. API adresini (NEXT_PUBLIC_API_URL) kontrol edin; Docker kullanıyorsanız genelde http://localhost (Nginx :80) olmalıdır.',
         });
       }
     }, 25000);
@@ -215,19 +171,17 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const refreshCurrentUser = useCallback(async () => {
     if (!token) return;
     try {
-      const previousPermissionSnapshot = JSON.stringify(
-        normalizePermissionKeys(user?.permissions),
-      );
-      const previousSuperuserFlag = Boolean(user?.is_superuser);
+      const previousRoleSnapshot = JSON.stringify({
+        permissions: user?.permissions ?? [],
+        su: Boolean(user?.is_superuser),
+      });
       const nextUser = await getMe();
       setUser(nextUser);
-      const nextPermissionSnapshot = JSON.stringify(
-        normalizePermissionKeys(nextUser.permissions),
-      );
-      if (
-        previousPermissionSnapshot !== nextPermissionSnapshot ||
-        previousSuperuserFlag !== Boolean(nextUser.is_superuser)
-      ) {
+      const nextRoleSnapshot = JSON.stringify({
+        permissions: nextUser.permissions ?? [],
+        su: Boolean(nextUser.is_superuser),
+      });
+      if (previousRoleSnapshot !== nextRoleSnapshot) {
         await loadCatalog(true).catch(() => undefined);
       }
       const nextMust =
@@ -311,31 +265,20 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (pathname.startsWith('/dashboard/license')) {
-        next['/dashboard/license/management'] = pathname.startsWith('/dashboard/license/management');
-        next['/dashboard/license/users'] = pathname.startsWith('/dashboard/license/users');
-      }
-
       return next;
     });
   }, [pathname]);
 
   useEffect(() => {
-    if (
-      pathname.startsWith('/dashboard/settings') ||
-      pathname.startsWith('/dashboard/license') ||
-      pathname.startsWith('/dashboard/security') ||
-      pathname.startsWith('/dashboard/users')
-    ) {
+    if (pathname.startsWith('/dashboard/settings') || pathname.startsWith('/dashboard/security')) {
       setSettingsMenuOpen(true);
     }
   }, [pathname]);
 
   const firstAllowedRoute =
-    primaryNavItems[0]?.href ?? settingsRouteEntry?.href ?? licenseRouteEntry?.href ?? '/dashboard/security';
+    primaryNavItems[0]?.href ?? settingsRouteEntry?.href ?? '/dashboard/security';
   const pathAllowed =
-    pathname === '/dashboard/change-password' ||
-    isPathAllowed(pathname, effectiveRoutes, hasAllPermissions, hasAnyPermission);
+    pathname === '/dashboard/change-password' || isPathAllowed(pathname, effectiveRoutes);
 
   useEffect(() => {
     if (!ready || !token || !user || passwordGate || !user.email_verified) return;
@@ -354,83 +297,6 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     clearCatalog();
     logout();
     router.replace('/login');
-  }
-
-  function renderLicenseNavBranch(branch: SidebarSectionBranch) {
-    const BranchIcon = branch.route.icon;
-    const branchActive = navItemActive(pathname, branch.route.href, fisContext);
-    const href = branch.route.href;
-    const hasNested = branch.children.length > 0;
-    const defaultNestedOpen =
-      branchActive || branch.children.some((c) => navItemActive(pathname, c.href, fisContext));
-    const nestedOpen = hasNested ? (nestedNavExpanded[href] ?? defaultNestedOpen) : true;
-
-    return (
-      <div className="space-y-1">
-        <div className="flex items-stretch gap-0.5 rounded-lg">
-          {hasNested && (
-            <button
-              type="button"
-              className="flex w-8 shrink-0 items-center justify-center rounded-l-lg text-text-body hover:bg-slate-100/90 transition-colors"
-              aria-expanded={nestedOpen}
-              aria-label={nestedOpen ? 'Alt menüyü kapat' : 'Alt menüyü aç'}
-              onClick={(e) => {
-                e.preventDefault();
-                setNestedNavExpanded((prev) => {
-                  const current = prev[href] ?? defaultNestedOpen;
-                  return { ...prev, [href]: !current };
-                });
-              }}
-            >
-              <ChevronDown
-                className={cn(
-                  'h-4 w-4 shrink-0 transition-transform duration-200',
-                  nestedOpen ? 'rotate-180' : 'rotate-0',
-                )}
-              />
-            </button>
-          )}
-          <Link
-            href={branch.route.href}
-            className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors',
-              hasNested ? 'rounded-l-none' : '',
-              branchActive
-                ? 'bg-primary-soft text-primary font-semibold'
-                : 'text-text-body hover:bg-slate-50 hover:text-primary',
-            )}
-            onClick={() => setSidebarOpen(false)}
-          >
-            <BranchIcon className="h-4 w-4 shrink-0" />
-            <span className="truncate">{branch.route.label}</span>
-          </Link>
-        </div>
-        {hasNested && nestedOpen && (
-          <div className={cn(SIDEBAR_LIST_BOX, 'space-y-0.5')}>
-            {branch.children.map((child) => {
-              const ChildIcon = child.icon;
-              const childItemActive = navItemActive(pathname, child.href, fisContext);
-              return (
-                <Link
-                  key={child.href}
-                  href={child.href}
-                  className={cn(
-                    'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',
-                    childItemActive
-                      ? 'bg-primary-soft/80 text-primary font-semibold'
-                      : 'text-text-body hover:bg-slate-50 hover:text-primary',
-                  )}
-                  onClick={() => setSidebarOpen(false)}
-                >
-                  <ChildIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                  <span className="truncate">{child.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
   }
 
   if (!ready || !token) return null;
@@ -599,12 +465,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         <div className="flex min-h-0 flex-1 flex-col">
         <nav className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
           {primaryNavItems.map((item) => {
-            const branches = getSectionNavBranches(
-              item.href,
-              effectiveRoutes,
-              hasAllPermissions,
-              hasAnyPermission,
-            );
+            const branches = getSectionNavBranches(item.href, effectiveRoutes);
             const itemActive = navItemActive(pathname, item.href, fisContext);
             const childActive = branches.some(
               (b) =>
@@ -799,66 +660,6 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                       </Link>
                     </div>
                   )}
-
-                  {licenseRouteEntry && LicenseLinkIcon && (
-                    <div className={SIDEBAR_LIST_BOX}>
-                      <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-                        Lisans
-                      </p>
-                      <Link
-                        href={licenseRouteEntry.href}
-                        className={cn(
-                          'flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                          navItemActive(pathname, licenseRouteEntry.href, fisContext)
-                            ? 'bg-primary-soft text-primary font-semibold'
-                            : 'text-text-body hover:bg-slate-50 hover:text-primary',
-                        )}
-                        onClick={() => setSidebarOpen(false)}
-                      >
-                        <LicenseLinkIcon className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{licenseRouteEntry.label}</span>
-                      </Link>
-                      {licenseBranchesRest.length > 0 ? (
-                        <div className="mt-2 space-y-2 border-t border-slate-200/60 pt-2">
-                          {licenseBranchesRest.map((branch) => (
-                            <div key={branch.route.href}>{renderLicenseNavBranch(branch)}</div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
-
-                  {licenseBranchesUsers ? (
-                    <div className={SIDEBAR_LIST_BOX}>
-                      {renderLicenseNavBranch(licenseBranchesUsers)}
-                    </div>
-                  ) : null}
-
-                  {usersNavMapped
-                    ? (() => {
-                        const TenantUsersIcon = usersNavMapped.icon;
-                        return (
-                          <div className={SIDEBAR_LIST_BOX}>
-                            <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-                              Kullanıcılar
-                            </p>
-                            <Link
-                              href={usersNavMapped.href}
-                              className={cn(
-                                'flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors',
-                                navItemActive(pathname, usersNavMapped.href, fisContext)
-                                  ? 'bg-primary-soft text-primary font-semibold'
-                                  : 'text-text-body hover:bg-slate-50 hover:text-primary',
-                              )}
-                              onClick={() => setSidebarOpen(false)}
-                            >
-                              <TenantUsersIcon className="h-4 w-4 shrink-0" />
-                              <span className="truncate">{usersNavMapped.label}</span>
-                            </Link>
-                          </div>
-                        );
-                      })()
-                    : null}
 
                   <div className={SIDEBAR_LIST_BOX}>
                     <Link

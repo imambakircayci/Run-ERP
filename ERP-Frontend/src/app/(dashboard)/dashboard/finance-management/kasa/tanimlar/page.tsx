@@ -1,16 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import {
-  ACCOUNTING_GL_VIEW,
-  ACCOUNTING_SETUP_MANAGE,
-  VOUCHER_ENTRY_TAB_KASA_MASTER,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   createCashJournal,
   listBranches,
@@ -37,14 +31,8 @@ function errMsg(e: unknown): string {
 }
 
 export default function FinanceManagementKasaYaratmaPage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([
-    VOUCHER_ENTRY_VIEW,
-    VOUCHER_ENTRY_TAB_KASA_MASTER,
-    ACCOUNTING_GL_VIEW,
-  ]);
-  const canManage = hasAllPermissions([ACCOUNTING_SETUP_MANAGE]);
-
+  const canView = true;
+  const canManage = true;
   const [rows, setRows] = useState<CashJournalRow[]>([]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [kasaAdaptations, setKasaAdaptations] = useState<KasaCurrencyAdaptationRow[]>([]);

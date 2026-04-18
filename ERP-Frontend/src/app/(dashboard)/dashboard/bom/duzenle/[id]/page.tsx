@@ -1,18 +1,8 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import Link from 'next/link';
+import { Suspense, useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { ArrowLeft, GitBranch, Loader2, Plus, Trash2 } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
-import Input from '@/components/ui/Input';
-import {
-  BOM_PRODUCE,
-  BOM_UPDATE,
-  BOM_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   activateBom,
   deactivateBom,
@@ -26,6 +16,11 @@ import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureA
 import type { BomHeaderResponse, BomLineInput, BomTreeNode, MaterialResponse, UnitOfMeasureResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
+import Link from 'next/link';
+import { ArrowLeft, GitBranch, Loader2, Plus, Trash2 } from 'lucide-react';
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import Input from '@/components/ui/Input';
 
 type LineDraft = {
   key: string;
@@ -81,11 +76,9 @@ function BomDuzenleContent() {
   const searchParams = useSearchParams();
   const id = typeof params.id === 'string' ? params.id : '';
   const viewOnly = searchParams.get('view') === 'true';
-
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([BOM_VIEW]);
-  const canUpdate = hasAllPermissions([BOM_UPDATE]);
-  const canProduce = hasAllPermissions([BOM_PRODUCE]);
+  const canView = true;
+  const canUpdate = true;
+  const canProduce = true;
   const isReadOnly = viewOnly || !canUpdate;
 
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);

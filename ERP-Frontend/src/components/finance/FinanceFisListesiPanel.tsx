@@ -1,13 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { Eye, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { cn } from '@/utils/cn';
-import { VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listCashJournals, type CashJournalRow } from '@/features/finance/services/accountingSetupApi';
 import { listVoucherEntries, type VoucherEntryResponse } from '@/features/finance/services/voucherEntryApi';
 import FisListPeriodFilters, {
@@ -68,8 +67,7 @@ export default function FinanceFisListesiPanel({
   filterCashJournalId,
   filterBankAccountId,
 }: Props) {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
+  const canView = true;
   const [rows, setRows] = useState<VoucherEntryResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');

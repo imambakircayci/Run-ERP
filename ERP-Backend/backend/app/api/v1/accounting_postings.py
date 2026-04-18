@@ -3,9 +3,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
-from app.core.permissions import ACCOUNTING_FI_POST
 from app.models.user import User
 from app.schemas.accounting import BankPostingRequest, CashPostingRequest, PartnerSubledgerPostingRequest
 from app.schemas.common import APIResponse
@@ -19,7 +18,7 @@ router = APIRouter()
 async def posting_cash(
     body: CashPostingRequest,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         doc_id = await SubledgerPostingService(session).post_cash(body, user_id=current_user.id)
@@ -36,7 +35,7 @@ async def posting_cash(
 async def posting_bank(
     body: BankPostingRequest,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         doc_id = await SubledgerPostingService(session).post_bank(body, user_id=current_user.id)
@@ -53,7 +52,7 @@ async def posting_bank(
 async def posting_partner(
     body: PartnerSubledgerPostingRequest,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(ACCOUNTING_FI_POST)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     try:
         doc_id = await SubledgerPostingService(session).post_partner(body, user_id=current_user.id)

@@ -1,20 +1,24 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Dices, Layers, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Dices,
+  Layers,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import {
-  BOM_VIEW,
-  MATERIAL_CREATE,
-  MATERIAL_UPDATE,
-  MATERIAL_VIEW,
-  STOCK_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { listBomsByMaterial, produceBom } from '@/features/bom/services/bomApi';
 import { materialTypeToNumberCategory } from '@/features/materials/materialNumberCategory';
@@ -129,11 +133,10 @@ export default function MaterialForm({
   onSaved,
 }: MaterialFormProps) {
   const router = useRouter();
-  const { hasAllPermissions } = usePermissions();
-  const canCreate = hasAllPermissions([MATERIAL_VIEW, MATERIAL_CREATE]);
-  const canUpdate = hasAllPermissions([MATERIAL_VIEW, MATERIAL_UPDATE]);
-  const canViewBom = hasAllPermissions([BOM_VIEW]);
-  const canViewStock = hasAllPermissions([STOCK_VIEW]);
+  const canCreate = true;
+  const canViewBom = true;
+  const canViewStock = true;
+  const canUpdate = true;
   const isReadOnly = readOnly || (mode === 'edit' && !canUpdate);
   const creationScopeResolved = creationScope ?? (mode === 'create' ? 'standard' : 'full');
   const hidePackageOnCreate = mode === 'create' && creationScopeResolved === 'standard';
@@ -681,7 +684,7 @@ export default function MaterialForm({
   }
 
   const showForm =
-    (mode === 'create' && canCreate) || (mode === 'edit' && initialMaterial && hasAllPermissions([MATERIAL_VIEW]));
+    (mode === 'create' && canCreate) || (mode === 'edit' && initialMaterial && true);
 
   if (!showForm) {
     return (

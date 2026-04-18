@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
-from app.core.permissions import SALES_SETTINGS_MANAGE
+from app.api.deps import get_current_user, get_tenant_session
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.sales import SalesSettingsPatch, SalesSettingsResponse
@@ -18,7 +17,7 @@ def _to_response(row) -> dict:
 @router.get("", response_model=APIResponse)
 async def get_sales_settings(
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(SALES_SETTINGS_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     svc = SalesSettingsService(session)
     row = await svc.get_or_create_defaults()
@@ -29,7 +28,7 @@ async def get_sales_settings(
 async def patch_sales_settings(
     body: SalesSettingsPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(SALES_SETTINGS_MANAGE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     svc = SalesSettingsService(session)
     row = await svc.patch(body)

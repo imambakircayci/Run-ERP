@@ -3,12 +3,9 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { PROCUREMENT_INVOICE_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 
 export default function ProcurementFaturaPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([PROCUREMENT_INVOICE_VIEW]);
+  const can = true;
 
   if (!can) {
     return (

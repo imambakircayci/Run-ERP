@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
-from app.core.permissions import MATERIAL_VIEW
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.turkey_vat_rates import TURKEY_KDV_RATE_OPTIONS
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -13,7 +12,7 @@ router = APIRouter()
 @router.get("", response_model=APIResponse)
 async def list_turkey_vat_rates(
     _session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     data = [
         {"rate_percent": str(opt.rate_percent), "label": opt.label}

@@ -1,22 +1,22 @@
 import axios from 'axios';
 import { create } from 'zustand';
-import { getAuthorizationCatalog } from '@/features/authorization/services/authorizationApi';
-import type { AuthorizationCatalogResponse } from '@/types';
+import { getNavigationCatalog } from '@/features/authorization/services/authorizationApi';
+import type { NavigationCatalogResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
 interface AuthorizationState {
-  catalog: AuthorizationCatalogResponse | null;
+  catalog: NavigationCatalogResponse | null;
   loading: boolean;
   loaded: boolean;
   error: string | null;
-  setCatalog: (catalog: AuthorizationCatalogResponse) => void;
+  setCatalog: (catalog: NavigationCatalogResponse) => void;
   clearCatalog: () => void;
   loadCatalog: (force?: boolean) => Promise<void>;
 }
 
 let pendingLoad: Promise<void> | null = null;
 
-function sanitizeCatalog(catalog: AuthorizationCatalogResponse): AuthorizationCatalogResponse {
+function sanitizeCatalog(catalog: NavigationCatalogResponse): NavigationCatalogResponse {
   return {
     ...catalog,
     screen_override_route_ids: Array.isArray(catalog.screen_override_route_ids)
@@ -69,7 +69,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
 
     const fetchCatalog = async () => {
       try {
-        return await getAuthorizationCatalog();
+        return await getNavigationCatalog();
       } catch (first: unknown) {
         /** İlk girişte oturum/koşullar hazır olmadan gelen geçici 403 için tek tekrar. */
         if (
@@ -77,7 +77,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
           first.response?.status === 403
         ) {
           await new Promise((r) => setTimeout(r, 450));
-          return await getAuthorizationCatalog();
+          return await getNavigationCatalog();
         }
         throw first;
       }
@@ -97,7 +97,7 @@ export const useAuthorizationStore = create<AuthorizationState>((set, get) => ({
           catalog: null,
           loading: false,
           loaded: false,
-          error: getAxiosErrorMessage(error, 'Yetki kataloğu yüklenemedi.'),
+          error: getAxiosErrorMessage(error, 'Menü kataloğu yüklenemedi.'),
         });
         throw error;
       })

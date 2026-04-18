@@ -1,23 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { useAuthStore } from '@/features/auth/store/authStore';
-import { LEDGER_MANAGE, LEDGER_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   listBranches,
   type AccountingBranch,
 } from '@/features/finance/services/accountingSetupApi';
 import { createKasa, listGlacc, listKasa, type FiGlacc, type FiKasa } from '@/features/finance/services/fiLedgerApi';
+import { useAuthStore } from '@/features/auth/store/authStore';
 
 export default function FinanceKasaPage() {
   const tenantId = useAuthStore((s) => s.tenantId);
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([LEDGER_VIEW]);
-  const canManage = hasAllPermissions([LEDGER_MANAGE]);
+  const canView = true;
+  const canManage = true;
   const [rows, setRows] = useState<FiKasa[]>([]);
   const [glacc, setGlacc] = useState<FiGlacc[]>([]);
   const [loading, setLoading] = useState(true);

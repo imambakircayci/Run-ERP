@@ -1,9 +1,8 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useState, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { MATERIAL_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import MaterialForm, { type MaterialFormTabId } from '@/features/materials/MaterialForm';
 import { getMaterial } from '@/features/materials/services/materialApi';
 import type { MaterialResponse } from '@/types';
@@ -27,9 +26,7 @@ function DuzenleMalzemeInner() {
       : tabParam === 'units'
         ? 'general'
         : undefined;
-
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([MATERIAL_VIEW]);
+  const canView = true;
   const [material, setMaterial] = useState<MaterialResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

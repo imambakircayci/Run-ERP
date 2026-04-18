@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import MATERIAL_CREATE, MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.material_group import MaterialGroupCreate, MaterialGroupPatch, MaterialGroupResponse
@@ -19,7 +18,7 @@ async def list_material_groups(
     skip: int = 0,
     limit: int = 200,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialGroupService(session)
     rows = await service.list_groups(skip=skip, limit=limit)
@@ -32,7 +31,7 @@ async def list_material_groups(
 async def get_material_group(
     group_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialGroupService(session)
     row = await service.get(group_id)
@@ -45,7 +44,7 @@ async def get_material_group(
 async def create_material_group(
     body: MaterialGroupCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_CREATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialGroupService(session)
     try:
@@ -63,7 +62,7 @@ async def patch_material_group(
     group_id: uuid.UUID,
     body: MaterialGroupPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialGroupService(session)
     try:

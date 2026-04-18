@@ -1,15 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import Link from 'next/link';
+import { useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+
 import { ArrowLeft, Dices, Loader2, Plus, Trash2 } from 'lucide-react';
+
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
-import { BOM_CREATE, BOM_VIEW, MATERIAL_CREATE, MATERIAL_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { activateBom, createBom } from '@/features/bom/services/bomApi';
 import type { MaterialNumberCategory } from '@/features/materials/materialNumberCategory';
 import { createMaterial, getNextMaterialNumber, listMaterials } from '@/features/materials/services/materialApi';
@@ -39,8 +40,7 @@ function numFromApi(v: string | null | undefined): string {
 
 export default function PackageMaterialWizard() {
   const router = useRouter();
-  const { hasAllPermissions } = usePermissions();
-  const canAccess = hasAllPermissions([MATERIAL_VIEW, MATERIAL_CREATE, BOM_VIEW, BOM_CREATE]);
+  const canAccess = true;
 
   const [bundleKind, setBundleKind] = useState<'STATIC' | 'DYNAMIC'>('STATIC');
   const [materialNumber, setMaterialNumber] = useState('');

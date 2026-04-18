@@ -1,25 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Eye, FileSpreadsheet, Pencil } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
-import {
-  CARI_FIS_LIST,
-  CARI_STATUS,
-  CARI_UPDATE,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   getPartner,
   getPartnerVoucherBalanceSummary,
   patchPartner,
 } from '@/features/partners/services/partnerApi';
+import Link from 'next/link';
+import { Eye, FileSpreadsheet, Pencil } from 'lucide-react';
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
 import { formatTrAmount } from '@/features/partners/cariMoney';
 import {
   partnerDisplayName,
@@ -41,12 +35,10 @@ export default function CariGoruntulePage() {
   const params = useParams();
   const router = useRouter();
   const id = typeof params.id === 'string' ? params.id : '';
-  const { hasAllPermissions } = usePermissions();
-  const canUpdate = hasAllPermissions([CARI_UPDATE]);
-  const canToggleStatus = hasAllPermissions([CARI_STATUS]);
-  const canSeeFisBalance = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  const canOpenFisList = hasAllPermissions([CARI_FIS_LIST]);
-
+  const canUpdate = true;
+  const canOpenFisList = true;
+  const canToggleStatus = true;
+  const canSeeFisBalance = true;
   const [partner, setPartner] = useState<PartnerResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');

@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import MATERIAL_CREATE, MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.unit_of_measure import UnitOfMeasureCreate, UnitOfMeasurePatch, UnitOfMeasureResponse
@@ -19,7 +18,7 @@ async def list_units_of_measure(
     skip: int = 0,
     limit: int = 500,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureService(session)
     rows = await service.list_units(skip=skip, limit=limit)
@@ -32,7 +31,7 @@ async def list_units_of_measure(
 async def get_unit_of_measure(
     unit_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureService(session)
     row = await service.get(unit_id)
@@ -45,7 +44,7 @@ async def get_unit_of_measure(
 async def create_unit_of_measure(
     body: UnitOfMeasureCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_CREATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureService(session)
     try:
@@ -63,7 +62,7 @@ async def patch_unit_of_measure(
     unit_id: uuid.UUID,
     body: UnitOfMeasurePatch,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = UnitOfMeasureService(session)
     try:

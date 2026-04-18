@@ -3,9 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session, require_permission
+from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.core.permissions import MATERIAL_CREATE, MATERIAL_UPDATE, MATERIAL_VIEW
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.material import (
@@ -27,7 +26,7 @@ async def get_next_material_number(
         "service, static_package, dynamic_package. Boşsa finished_good (M-).",
     ),
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialService(session)
     next_number = await service.next_suggested_material_number(category)
@@ -41,7 +40,7 @@ async def list_materials(
     bundle_type: str | None = None,
     bundles_only: bool = False,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialService(session)
     rows = await service.list_materials(
@@ -60,7 +59,7 @@ async def list_materials(
 async def get_material(
     material_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(require_permission(MATERIAL_VIEW)),
+    _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialService(session)
     row = await service.get(material_id)
@@ -80,7 +79,7 @@ async def get_material(
 async def create_material(
     body: MaterialCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(MATERIAL_CREATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialService(session)
     try:
@@ -103,7 +102,7 @@ async def patch_material(
     material_id: uuid.UUID,
     body: MaterialPatch,
     session: AsyncSession = Depends(get_tenant_session),
-    current_user: User = Depends(require_permission(MATERIAL_UPDATE)),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = MaterialService(session)
     try:

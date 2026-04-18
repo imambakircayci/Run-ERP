@@ -27,7 +27,6 @@ from app.models.inventory import (
     UnitOfMeasureConversion,
     WithholdingCodeSetting,
 )
-from app.models.license_activation_request import LicenseActivationRequest
 from app.models.procurement import (
     PurchaseOrderHeader,
     PurchaseOrderLine,
@@ -39,9 +38,7 @@ from app.models.partner_branch import PartnerBranch
 from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
-from app.models.permission_package import PermissionPackage, PermissionPackageItem
 from app.models.registration import RegistrationRequest
-from app.models.registration_package_selection import RegistrationPackageSelection
 from app.models.sales import (
     SalesDeliveryHeader,
     SalesDeliveryLine,
@@ -53,7 +50,6 @@ from app.models.sales import (
     SalesStockReservation,
 )
 from app.models.tenant import Tenant
-from app.models.tenant_license import TenantLicense
 from app.models.user import User
 
 __all__ = [
@@ -74,23 +70,18 @@ __all__ = [
     "BomHeader",
     "BomLine",
     "MaterialGroup",
-    "MaterialBranch",
     "MaterialMaster",
     "MaterialSupplier",
-    "LicenseActivationRequest",
     "Partner",
     "PartnerBranch",
     "ExchangeRate",
     "GeneralBankCode",
     "PartnerCodeSetting",
-    "PermissionPackage",
-    "PermissionPackageItem",
     "PurchaseOrderHeader",
     "PurchaseOrderLine",
     "PurchaseReceiptHeader",
     "PurchaseReceiptLine",
     "RegistrationRequest",
-    "RegistrationPackageSelection",
     "SalesDeliveryHeader",
     "SalesDeliveryLine",
     "SalesInvoiceHeader",
@@ -103,7 +94,6 @@ __all__ = [
     "StockMovement",
     "Warehouse",
     "Tenant",
-    "TenantLicense",
     "UnitOfMeasure",
     "UnitOfMeasureConversion",
     "User",

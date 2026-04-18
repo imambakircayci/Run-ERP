@@ -1,19 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { SALES_SETTINGS_MANAGE } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { getSalesSettings, patchSalesSettings, type SalesSettingsResponse } from '@/features/sales/services/salesApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
 export default function SalesPackageSettingsPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([SALES_SETTINGS_MANAGE]);
+  const can = true;
 
   const [row, setRow] = useState<SalesSettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);

@@ -27,7 +27,6 @@ from app.core.exceptions import (
     TokenExpiredError,
     TokenInvalidError,
 )
-from app.core.permissions import normalize_permissions
 from app.core.security import decode_token
 from app.db.session import get_db_session
 from app.models.tenant import Tenant
@@ -35,7 +34,6 @@ from app.models.user import User
 from app.services.bom_service import BomService
 from app.services.purchase_receipt_service import PurchaseReceiptService
 from app.services.stock_service import StockService
-from app.services.tenant_license_service import TenantLicenseService
 from app.services.tenant_stock_settings_service import TenantStockSettingsService
 from app.services.warehouse_service import WarehouseService
 
@@ -180,82 +178,6 @@ async def require_superuser(
     if not current_user.is_superuser:
         raise ForbiddenError("Bu işlem sadece yöneticiler içindir.")
     return current_user
-
-
-def has_permission(user: User, permission: str, entitled_permissions: set[str] | None = None) -> bool:
-    if entitled_permissions is not None and permission not in entitled_permissions:
-        return False
-    if user.is_superuser or user.is_primary_admin:
-        return True
-    return permission in normalize_permissions(user.permissions)
-
-
-def require_permission(permission: str):
-    async def dependency(
-        request: Request,
-        session: AsyncSession = Depends(get_tenant_session),
-        current_user: User = Depends(get_current_user),
-    ) -> User:
-        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
-            tenant_id=uuid.UUID(request.state.tenant_id),
-            schema_name=request.state.schema_name,
-            user_id=current_user.id,
-        )
-        if not has_permission(current_user, permission, set(entitlements)):
-            raise ForbiddenError("Bu işlem için yetkiniz yok.")
-        return current_user
-
-    return dependency
-
-
-def require_any_permission(*permissions: str):
-    """Verilen yetkilerden en az biri yeterli (lisans kapsamı + kullanıcı izinleri)."""
-
-    if not permissions:
-        raise ValueError("require_any_permission en az bir izin anahtarı bekler.")
-
-    async def dependency(
-        request: Request,
-        session: AsyncSession = Depends(get_tenant_session),
-        current_user: User = Depends(get_current_user),
-    ) -> User:
-        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
-            tenant_id=uuid.UUID(request.state.tenant_id),
-            schema_name=request.state.schema_name,
-            user_id=current_user.id,
-        )
-        ent_set = set(entitlements)
-        for p in permissions:
-            if has_permission(current_user, p, ent_set):
-                return current_user
-        raise ForbiddenError("Bu işlem için yetkiniz yok.")
-
-    return dependency
-
-
-def require_all_permissions(*permissions: str):
-    """Verilen yetkilerin hepsi gerekli (lisans kapsamı + kullanıcı izinleri)."""
-
-    if not permissions:
-        raise ValueError("require_all_permissions en az bir izin anahtarı bekler.")
-
-    async def dependency(
-        request: Request,
-        session: AsyncSession = Depends(get_tenant_session),
-        current_user: User = Depends(get_current_user),
-    ) -> User:
-        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
-            tenant_id=uuid.UUID(request.state.tenant_id),
-            schema_name=request.state.schema_name,
-            user_id=current_user.id,
-        )
-        ent_set = set(entitlements)
-        for p in permissions:
-            if not has_permission(current_user, p, ent_set):
-                raise ForbiddenError("Bu işlem için yetkiniz yok.")
-        return current_user
-
-    return dependency
 
 
 async def verify_system_api_key(

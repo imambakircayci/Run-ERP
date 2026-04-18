@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Eye, FileSpreadsheet, Pencil, RefreshCw, Search } from 'lucide-react';
-import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
-import { CARI_FIS_LIST, CARI_UPDATE, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+import Card from '@/components/ui/Card';
 import { getPartnerVoucherBalanceSummary, getPartners } from '@/features/partners/services/partnerApi';
 import { formatTrAmount } from '@/features/partners/cariMoney';
 import {
@@ -17,17 +15,15 @@ import {
 import type { PartnerResponse } from '@/types';
 
 export default function CariListePage() {
-  const { hasAllPermissions } = usePermissions();
   const [list, setList] = useState<PartnerResponse[]>([]);
   const [balanceMap, setBalanceMap] = useState<Map<string, { borc: string; alacak: string; bakiye: string }>>(
     () => new Map(),
   );
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const canUpdate = hasAllPermissions([CARI_UPDATE]);
-  const canFinanceFis = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  const canFisList = hasAllPermissions([CARI_FIS_LIST]);
-
+  const canFinanceFis = true;
+  const canUpdate = true;
+  const canFisList = canFinanceFis;
   const fetchList = useCallback(async () => {
     setLoading(true);
     try {

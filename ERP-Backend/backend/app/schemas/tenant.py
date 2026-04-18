@@ -23,9 +23,6 @@ class TenantResponse(BaseModel):
     slug: str
     schema_name: str
     api_key: str
-    license_package_name: str | None = None
-    license_start_at: datetime | None = None
-    license_end_at: datetime | None = None
     is_active: bool
     screen_override_route_ids: list[str] = Field(default_factory=list)
     created_at: datetime
@@ -67,9 +64,6 @@ class TenantCurrentSummary(BaseModel):
     id: uuid.UUID
     name: str
     slug: str
-    license_package_name: str | None = None
-    license_start_at: datetime | None = None
-    license_end_at: datetime | None = None
     is_active: bool
     total_user_count: int = 0
     active_user_count: int = 0

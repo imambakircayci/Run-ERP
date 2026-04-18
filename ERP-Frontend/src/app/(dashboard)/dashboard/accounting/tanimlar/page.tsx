@@ -3,12 +3,9 @@
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Building2 } from 'lucide-react';
 import Card from '@/components/ui/Card';
-import { ACCOUNTING_SETUP_MANAGE } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 
 export default function AccountingSetupPage() {
-  const { hasAllPermissions } = usePermissions();
-  const can = hasAllPermissions([ACCOUNTING_SETUP_MANAGE]);
+  const can = true;
 
   if (!can) {
     return (

@@ -1,15 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Banknote, Plus, RefreshCw, Table, Trash2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import {
-  VOUCHER_ENTRY_MANAGE,
-  VOUCHER_ENTRY_TAB_ADAPTATIONS,
-  VOUCHER_ENTRY_VIEW,
-} from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import {
   listBranches,
   type AccountingBranch,
@@ -49,10 +44,8 @@ function errMessage(e: unknown): string {
 }
 
 export default function KasaUyarlamalarPanel() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW, VOUCHER_ENTRY_TAB_ADAPTATIONS]);
-  const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
-
+  const canView = true;
+  const canManage = true;
   const [rows, setRows] = useState<KasaCurrencyAdaptationRow[]>([]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [loading, setLoading] = useState(true);

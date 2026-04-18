@@ -1,20 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { Eye, Pencil, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import { BOM_UPDATE, BOM_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+
 import { listBoms } from '@/features/bom/services/bomApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import type { BomHeaderResponse, MaterialResponse } from '@/types';
 
 export default function BomListePage() {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([BOM_VIEW]);
-  const canUpdate = hasAllPermissions([BOM_UPDATE]);
+  const canView = true;
+  const canUpdate = true;
   const [list, setList] = useState<BomHeaderResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [loading, setLoading] = useState(true);

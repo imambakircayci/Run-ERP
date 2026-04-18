@@ -56,9 +56,12 @@ services:
       context: ./ERP-Frontend
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: http://localhost
+        # Göreli /api + Next rewrite (CORS/port karışıklığını önler). Boş = tarayıcıda ''.
+        NEXT_PUBLIC_API_URL: ""
+        API_PROXY_TARGET: http://backend:8000
     environment:
       NODE_ENV: production
+      API_SERVER_INTERNAL_URL: http://backend:8000
     ports:
       - "3000:3000"
     restart: unless-stopped

@@ -1,24 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { LucideIcon } from 'lucide-react';
-import { isAxiosError } from 'axios';
-import {
-  ChevronRight,
-  CircleDollarSign,
-  FileText,
-  ListOrdered,
-  Plus,
-  Receipt,
-  Search,
-  Trash2,
-} from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
-import { cn } from '@/utils/cn';
-import MessageDialog from '@/components/ui/MessageDialog';
-import { VOUCHER_ENTRY_MANAGE, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+
 import {
   listBankAccounts,
   listBranches,
@@ -40,6 +23,22 @@ import {
   type VoucherLineIn,
   type VoucherType,
 } from '@/features/finance/services/voucherEntryApi';
+import { isAxiosError } from 'axios';
+import {
+  ChevronRight,
+  CircleDollarSign,
+  FileText,
+  ListOrdered,
+  Plus,
+  Receipt,
+  Search,
+  Trash2,
+  type LucideIcon,
+} from 'lucide-react';
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import MessageDialog from '@/components/ui/MessageDialog';
+import { cn } from '@/utils/cn';
 
 /** Kasa hareket türleri; belge türü seçime bağlıdır. */
 const KASA_FIS_TYPES = [
@@ -386,10 +385,8 @@ export default function FisGirisForm({
   /** URL `bank_account_id` — banka hesap listesinden */
   initialBankAccountId?: string | null;
 }) {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
-
+  const canView = true;
+  const canManage = true;
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [cashJournals, setCashJournals] = useState<CashJournalRow[]>([]);
