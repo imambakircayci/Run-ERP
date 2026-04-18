@@ -1,5 +1,5 @@
 import api from '@/services/api';
-import type { APIResponse } from '@/types';
+import type { APIResponse, ExchangeRateDatePayload } from '@/types';
 
 export type SalesSettingsResponse = {
   id: string;
@@ -128,6 +128,17 @@ export type SalesInvoiceCreatePayload = {
   warehouse_id?: string | null;
   lines: SalesInvoiceLineInput[];
 };
+
+export async function getGeneralExchangeRatesByDate(params: {
+  date: string;
+  currency_code?: string;
+  max_fallback_days?: number;
+}): Promise<ExchangeRateDatePayload> {
+  const { data } = await api.get<APIResponse<ExchangeRateDatePayload>>('/api/v1/exchange-rates', {
+    params,
+  });
+  return data.data!;
+}
 
 export async function getSalesSettings(): Promise<SalesSettingsResponse> {
   const { data } = await api.get<APIResponse<SalesSettingsResponse>>('/api/v1/sales/settings');

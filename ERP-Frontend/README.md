@@ -2,6 +2,8 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 Bu klasör monorepo içinde **`ERP-Frontend/`** olarak durur; API ve Docker için üst dizindeki **`ERP-Backend/`** bölümüne bakın (`../ERP-Backend/README.md`).
 
+Kalite / senaryo özeti: monorepo kökünde **`../TEST_RAPORU_ERP.md`**. Tip kontrolü: `npx tsc --noEmit`; lint: `npm run lint`.
+
 ## Getting Started
 
 Önce bu dizinde (`ERP-Frontend/`) olun, ardından geliştirme sunucusunu çalıştırın:

@@ -116,6 +116,17 @@ export async function createPurchaseReceipt(
   return data.data!;
 }
 
+/** Taslak oluşturup aynı istekte post eder (stok 101 + MAP). */
+export async function createAndPostPurchaseReceipt(
+  payload: PurchaseReceiptCreatePayload,
+): Promise<PurchaseReceiptHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
+    '/api/v1/purchase-receipts/direct-post',
+    payload,
+  );
+  return data.data!;
+}
+
 export async function postPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
   const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
     `/api/v1/purchase-receipts/${receiptId}/post`,

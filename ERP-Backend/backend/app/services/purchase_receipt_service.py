@@ -103,6 +103,16 @@ class PurchaseReceiptService:
     async def list_recent(self, *, skip: int = 0, limit: int = 100) -> list[PurchaseReceiptHeader]:
         return await self._header_repo.list_recent(skip=skip, limit=limit)
 
+    async def create_and_post(
+        self,
+        data: PurchaseReceiptCreate,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> PurchaseReceiptHeader:
+        """Taslak oluşturup aynı transaction içinde post eder (tek HTTP isteği)."""
+        header = await self.create_draft(data, user_id=user_id)
+        return await self.post(header.id, user_id=user_id)
+
     async def post(
         self,
         header_id: uuid.UUID,

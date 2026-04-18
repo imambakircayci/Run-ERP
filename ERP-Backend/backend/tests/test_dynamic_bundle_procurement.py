@@ -61,6 +61,48 @@ async def test_mal_kabul_taslak_dinamik_paket_satir_reddedilir() -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_and_post_calls_create_draft_then_post() -> None:
+    """Tek adımlı mal kabul: önce taslak, ardından post (aynı transaction içinde servis sırası)."""
+    session = MagicMock()
+    tenant_id = uuid.uuid4()
+    svc = PurchaseReceiptService(session, tenant_id=tenant_id)
+
+    header_id = uuid.uuid4()
+    calls: list[str] = []
+
+    async def fake_create_draft(data: PurchaseReceiptCreate, user_id=None):
+        calls.append("draft")
+        return SimpleNamespace(id=header_id)
+
+    async def fake_post(header_id_arg: uuid.UUID, user_id=None):
+        calls.append("post")
+        assert header_id_arg == header_id
+        return SimpleNamespace(id=header_id_arg, status="posted")
+
+    svc.create_draft = fake_create_draft  # type: ignore[method-assign]
+    svc.post = fake_post  # type: ignore[method-assign]
+
+    mid = uuid.uuid4()
+    uid = uuid.uuid4()
+    data = PurchaseReceiptCreate(
+        receipt_date=date.today(),
+        currency_code="TRY",
+        lines=[
+            PurchaseReceiptLineCreate(
+                material_id=mid,
+                unit_of_measure_id=uid,
+                quantity=Decimal("1"),
+                unit_price=Decimal("1"),
+            )
+        ],
+    )
+
+    out = await svc.create_and_post(data)
+    assert calls == ["draft", "post"]
+    assert getattr(out, "status") == "posted"
+
+
+@pytest.mark.asyncio
 async def test_manuel_stok_501_dinamik_paket_reddedilir() -> None:
     session = AsyncMock()
     tenant_id = uuid.uuid4()

@@ -16,6 +16,7 @@ import {
   lineGrossExVat,
   lineVatAmount,
 } from '@/features/sales/utils/salesTotals';
+import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
 import {
   deleteQuote,
   duplicateQuote,
@@ -32,7 +33,15 @@ import {
 } from '@/features/sales/utils/documentNumbering';
 import { getBomTree, listBomsByMaterial } from '@/features/bom/services/bomApi';
 import { materialTypeLabel, procurementTypeLabel } from '@/features/materials/materialLabels';
-import type { BomTreeNode, MaterialResponse, PartnerAddressDto, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
+import type {
+  BomTreeNode,
+  ExchangeRateDatePayload,
+  MaterialResponse,
+  PartnerAddressDto,
+  PartnerResponse,
+  UnitOfMeasureResponse,
+  WarehouseResponse,
+} from '@/types';
 
 /** Mockup benzeri kompakt alanlar */
 const qField =
@@ -43,6 +52,7 @@ const qCardHead = 'flex items-center justify-between border-b border-border bg-s
 const qCardHeadTitle = 'text-[10px] font-bold uppercase tracking-[0.09em] text-text-muted';
 const qSep = 'my-3.5 h-px bg-border';
 const CURRENCY_OPTIONS = ['TRY', 'USD', 'EUR', 'GBP'] as const;
+const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
 
 function todayIsoDate(): string {
   const d = new Date();
@@ -367,12 +377,45 @@ export function SalesQuoteWorkspace({
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [showProfitability, setShowProfitability] = useState(false);
+  const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
+  const [generalRatesLoading, setGeneralRatesLoading] = useState(false);
+  const [generalRatesError, setGeneralRatesError] = useState('');
 
   useEffect(() => {
     void listBranches()
       .then(setBranches)
       .catch(() => setBranches([]));
   }, []);
+
+  useEffect(() => {
+    if (!orderDate) {
+      setGeneralRatesData(null);
+      setGeneralRatesError('');
+      return;
+    }
+    let cancelled = false;
+    setGeneralRatesLoading(true);
+    setGeneralRatesError('');
+    void getGeneralExchangeRatesByDate({
+      date: orderDate,
+      max_fallback_days: MAX_EXCHANGE_RATE_FALLBACK_DAYS,
+    })
+      .then((payload) => {
+        if (cancelled) return;
+        setGeneralRatesData(payload);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGeneralRatesData(null);
+        setGeneralRatesError('Genel kur tablosu yüklenemedi.');
+      })
+      .finally(() => {
+        if (!cancelled) setGeneralRatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orderDate]);
 
   const warehousesForBranch = useMemo(() => {
     if (!branchId.trim()) return warehouses;
@@ -466,13 +509,77 @@ export function SalesQuoteWorkspace({
     });
   }, [lines, materialById, headerDiscountType, headerDiscountValue]);
 
+  const selectedCurrencyCode = useMemo(() => currency.trim().toUpperCase(), [currency]);
+  const generalRatesByCurrency = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of generalRatesData?.rates ?? []) {
+      const unit = Number(row.unit) > 0 ? Number(row.unit) : 1;
+      const rawValue = parseNum(String(row.value)) ?? Number(String(row.value).replace(',', '.'));
+      if (!Number.isFinite(rawValue) || rawValue <= 0) continue;
+      const ratePerOne = rawValue / unit;
+      if (Number.isFinite(ratePerOne) && ratePerOne > 0) {
+        map.set(row.currency_code.toUpperCase(), ratePerOne);
+      }
+    }
+    return map;
+  }, [generalRatesData]);
+  const selectedCurrencyGeneralRate = useMemo(() => {
+    if (selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL') return null;
+    return generalRatesByCurrency.get(selectedCurrencyCode) ?? null;
+  }, [generalRatesByCurrency, selectedCurrencyCode]);
+  const canAutoUseGeneralRate = selectedCurrencyGeneralRate != null && selectedCurrencyGeneralRate > 0;
+
+  useEffect(() => {
+    if (selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL') {
+      if (exchangeRateToTry) setExchangeRateToTry('');
+      return;
+    }
+    if (!canAutoUseGeneralRate || selectedCurrencyGeneralRate == null) return;
+    const formattedRate = selectedCurrencyGeneralRate.toLocaleString('tr-TR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 6,
+    });
+    setExchangeRateToTry((prev) => (prev === formattedRate ? prev : formattedRate));
+    const nextNote = generalRatesData
+      ? `Genel kur (${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ', fallback' : ''})`
+      : 'Genel kur';
+    setExchangeNote((prev) => (prev === nextNote ? prev : nextNote));
+  }, [
+    canAutoUseGeneralRate,
+    exchangeRateToTry,
+    generalRatesData,
+    selectedCurrencyCode,
+    selectedCurrencyGeneralRate,
+  ]);
+
+  const effectiveRateToTry = useMemo(() => {
+    if (selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL') return null;
+    if (selectedCurrencyGeneralRate != null && selectedCurrencyGeneralRate > 0) return selectedCurrencyGeneralRate;
+    const parsed = parseNum(exchangeRateToTry);
+    if (parsed == null || parsed <= 0) return null;
+    return parsed;
+  }, [exchangeRateToTry, selectedCurrencyCode, selectedCurrencyGeneralRate]);
+
   const tryEquivalent = useMemo(() => {
-    const cur = currency.trim().toUpperCase();
-    if (cur === 'TRY' || cur === 'TL') return null;
-    const r = parseNum(exchangeRateToTry);
-    if (r == null || r <= 0) return null;
-    return totalsInput.grandIncVat * r;
-  }, [currency, exchangeRateToTry, totalsInput.grandIncVat]);
+    if (effectiveRateToTry == null || effectiveRateToTry <= 0) return null;
+    return totalsInput.grandIncVat * effectiveRateToTry;
+  }, [effectiveRateToTry, totalsInput.grandIncVat]);
+  const totalsByCurrency = useMemo(() => {
+    const cur = selectedCurrencyCode;
+    const baseRateToTry = cur === 'TRY' || cur === 'TL' ? 1 : effectiveRateToTry;
+    if (baseRateToTry == null || baseRateToTry <= 0) return [];
+    const totalTry = totalsInput.grandIncVat * baseRateToTry;
+    return CURRENCY_OPTIONS.map((target) => {
+      if (target === 'TRY') {
+        return { currency: target, amount: totalTry };
+      }
+      const targetRateToTry = generalRatesByCurrency.get(target);
+      if (targetRateToTry == null || targetRateToTry <= 0) {
+        return { currency: target, amount: null };
+      }
+      return { currency: target, amount: totalTry / targetRateToTry };
+    });
+  }, [effectiveRateToTry, generalRatesByCurrency, selectedCurrencyCode, totalsInput.grandIncVat]);
 
   const buildPersistedDraftForOrder = useCallback((quoteNo: string): PersistedSalesDraft => {
     return {
@@ -1220,9 +1327,23 @@ export function SalesQuoteWorkspace({
                     onChange={(e) => setExchangeRateToTry(sanitizeDecimalInput(e.target.value))}
                     onBlur={() => setExchangeRateToTry((prev) => formatDecimalInput(prev, 6, 2))}
                     placeholder={currency.toUpperCase() === 'TRY' ? 'TRY için gerekmez' : 'Örn. 34,25'}
-                    disabled={dis || currency.toUpperCase() === 'TRY' || currency === 'TL'}
+                    disabled={dis || selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL' || canAutoUseGeneralRate}
                     inputMode="decimal"
                   />
+                  {selectedCurrencyCode !== 'TRY' && selectedCurrencyCode !== 'TL' ? (
+                    <p className="text-[11px] text-text-muted">
+                      {generalRatesLoading
+                        ? 'Genel kur tablosu yükleniyor...'
+                        : canAutoUseGeneralRate && generalRatesData
+                          ? `Genel kurdan otomatik: 1 ${selectedCurrencyCode} = ${formatMoneyTr(
+                              selectedCurrencyGeneralRate ?? 0,
+                              'TRY',
+                            )} (${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ', fallback' : ''})`
+                          : generalRatesError
+                            ? 'Genel kur bulunamadı; manuel kur girebilirsiniz.'
+                            : 'Seçili para birimi için genel kur kaydı yok; manuel kur girebilirsiniz.'}
+                    </p>
+                  ) : null}
                 </div>
               </div>
               <div className="flex flex-col gap-1">
@@ -1346,6 +1467,22 @@ export function SalesQuoteWorkspace({
                   Yaklaşık TRY: <span className="font-semibold tabular-nums text-[#534AB7]">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
                 </p>
               ) : null}
+              <div className="mt-3 rounded-lg border border-[#ecebfa] bg-[#faf9ff] px-2.5 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#6b67b8]">Kur bazlı toplam</p>
+                <div className="mt-1.5 space-y-1.5">
+                  {totalsByCurrency.map((row) => (
+                    <div key={row.currency} className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#666]">{row.currency}</span>
+                      <span className="font-semibold tabular-nums text-[#333]">
+                        {row.amount == null ? '—' : formatMoneyTr(row.amount, row.currency)}
+                      </span>
+                    </div>
+                  ))}
+                  {totalsByCurrency.length === 0 ? (
+                    <p className="text-[11px] text-[#888]">Kur dönüşümü için seçili para biriminin TRY kuru gerekli.</p>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </div>
         </div>

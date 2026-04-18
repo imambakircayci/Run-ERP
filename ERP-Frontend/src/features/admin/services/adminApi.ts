@@ -3,6 +3,7 @@ import type {
   APIResponse,
   AuthorizationCatalogResponse,
   CompanyLicenseActivationGroup,
+  ExchangeRateDatePayload,
   GeneralBankCodeRow,
   LicenseActivationRequestResponse,
   PartnerCodeSettingItem,
@@ -196,6 +197,29 @@ export async function deleteGeneralBankCode(
     params: { bankcode: key.bankcode, bank: key.bank },
     headers: { 'X-System-API-Key': token },
   });
+}
+
+export async function getAdminExchangeRates(
+  token: string,
+  params: { date: string; currency_code?: string; max_fallback_days?: number },
+): Promise<ExchangeRateDatePayload> {
+  const { data } = await api.get<APIResponse<ExchangeRateDatePayload>>('/api/v1/admin/exchange-rates', {
+    params,
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function pullAdminExchangeRates(
+  token: string,
+  payload: { date: string; max_fallback_days?: number },
+): Promise<ExchangeRateDatePayload> {
+  const { data } = await api.post<APIResponse<ExchangeRateDatePayload>>(
+    '/api/v1/admin/exchange-rates/pull',
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
 }
 
 export async function getPermissionPackages(token: string): Promise<PermissionPackageDto[]> {

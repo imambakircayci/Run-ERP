@@ -51,6 +51,7 @@ const navItems = [
     children: [
       { href: '/admin/settings/partner-code', label: 'Partner kodları' },
       { href: '/admin/settings/bank-general', label: 'Banka tanımları' },
+      { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar' },
     ],
   },
 ];

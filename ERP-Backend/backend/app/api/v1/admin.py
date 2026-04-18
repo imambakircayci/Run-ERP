@@ -20,6 +20,11 @@ from app.schemas.general_bank_code import (
     GeneralBankCodePutBody,
     GeneralBankCodeUpdate,
 )
+from app.schemas.exchange_rate import (
+    ExchangeRateDateResponse,
+    ExchangeRateListQuery,
+    ExchangeRatePullRequest,
+)
 from app.schemas.partner_code_setting import PartnerCodeSettingsUpdateRequest
 from app.schemas.permission_package import PermissionPackageCreate, PermissionPackageUpdate
 from app.schemas.tenant import (
@@ -32,6 +37,7 @@ from app.services.general_bank_code_service import GeneralBankCodeService
 from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.permission_package_service import PermissionPackageService
 from app.services.admin_finance_service import AdminFinanceService
+from app.services.tcmb_exchange_rate_service import TcmbExchangeRateService
 from app.services.tenant_license_service import TenantLicenseService
 from app.services.tenant_service import TenantService
 
@@ -259,6 +265,59 @@ async def delete_general_bank_code(
     key = GeneralBankCodeDeleteQuery(bankcode=bankcode, bank=bank)
     await GeneralBankCodeService(session).delete(key.bankcode, key.bank)
     return APIResponse(message="Banka kodu silindi.", data=None)
+
+
+@router.get(
+    "/exchange-rates",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def list_admin_exchange_rates(
+    report_date: date = Query(..., alias="date"),
+    currency_code: str | None = Query(default=None, min_length=3, max_length=3),
+    max_fallback_days: int = Query(default=7, ge=0, le=14),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    query = ExchangeRateListQuery(
+        date=report_date,
+        currency_code=currency_code,
+        max_fallback_days=max_fallback_days,
+    )
+    result = await TcmbExchangeRateService(session).get_rates_by_date(
+        requested_date=query.date,
+        currency_code=query.currency_code,
+        max_fallback_days=query.max_fallback_days,
+    )
+    payload = ExchangeRateDateResponse(
+        requested_date=result.requested_date,
+        resolved_date=result.resolved_date,
+        used_fallback=result.used_fallback,
+        rates=result.rates,
+    ).model_dump(mode="json")
+    return APIResponse(data=payload)
+
+
+@router.post(
+    "/exchange-rates/pull",
+    response_model=APIResponse,
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def pull_admin_exchange_rates(
+    body: ExchangeRatePullRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    result = await TcmbExchangeRateService(session).pull_and_upsert_for_date(
+        requested_date=body.date,
+        max_fallback_days=body.max_fallback_days,
+    )
+    payload = ExchangeRateDateResponse(
+        requested_date=result.requested_date,
+        resolved_date=result.resolved_date,
+        used_fallback=result.used_fallback,
+        rates=result.rates,
+    ).model_dump(mode="json")
+    message = "TCMB kurları başarıyla güncellendi."
+    return APIResponse(message=message, data=payload)
 
 
 @router.get(

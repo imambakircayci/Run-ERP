@@ -132,6 +132,15 @@ curl http://localhost:80/api/v1/users \
 
 JWT'deki `tenant_id` ile header'daki `X-Tenant-ID` eşleşmezse → **403 Forbidden**.
 
+## Birim testleri ve entegrasyon raporu
+
+```bash
+cd backend
+python -m pytest tests -q
+```
+
+Monorepo kökündeki **[../TEST_RAPORU_ERP.md](../TEST_RAPORU_ERP.md)** dosyası güncel pytest sayısı, senaryo kodları (S11–S26) ve manuel doğrulama adımlarını içerir.
+
 ## Teknoloji Yığını
 
 | Teknoloji | Versiyon | Rol |

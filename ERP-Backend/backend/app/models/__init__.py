@@ -36,6 +36,7 @@ from app.models.procurement import (
 )
 from app.models.partner import Partner
 from app.models.partner_branch import PartnerBranch
+from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
 from app.models.permission_package import PermissionPackage, PermissionPackageItem
@@ -79,6 +80,7 @@ __all__ = [
     "LicenseActivationRequest",
     "Partner",
     "PartnerBranch",
+    "ExchangeRate",
     "GeneralBankCode",
     "PartnerCodeSetting",
     "PermissionPackage",

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Building2, ChevronRight, Landmark, SlidersHorizontal } from 'lucide-react';
+import { Building2, ChevronRight, Landmark, Settings2, SlidersHorizontal } from 'lucide-react';
 
 const cards = [
   {
@@ -13,6 +13,12 @@ const cards = [
     title: 'Banka tanımları',
     description: 'Merkezi banka listesi ve muhasebe kodlarını yönetin.',
     icon: Landmark,
+  },
+  {
+    href: '/admin/settings/genel-kurlar',
+    title: 'Genel kurlar',
+    description: 'TCMB tarih bazlı kur verisini çekin ve görüntüleyin.',
+    icon: Settings2,
   },
 ] as const;
 
@@ -30,7 +36,7 @@ export default function AdminSettingsDashboardPage() {
               <h1 className="text-2xl font-semibold tracking-tight">Uyarlamalar</h1>
               <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/92">
                 Aşağıdaki kısayollardan ilgili ekrana geçin. Değişiklikler kaydedildikten sonra müşteri şirketlerinin
-                cari ve banka ekranlarında kullanılır.
+                cari, banka ve kur ekranlarında kullanılır.
               </p>
             </div>
           </div>
@@ -39,7 +45,7 @@ export default function AdminSettingsDashboardPage() {
 
       <div>
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-[0.14em] text-text-muted">Kısayollar</h2>
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {cards.map((card) => {
             const Icon = card.icon;
             return (

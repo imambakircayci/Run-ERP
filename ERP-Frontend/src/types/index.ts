@@ -220,6 +220,24 @@ export interface GeneralBankCodeRow {
   swift: string | null;
 }
 
+export interface ExchangeRateRow {
+  rate_date: string;
+  currency_code: string;
+  rate_type: string;
+  unit: number;
+  value: string;
+  source_url: string;
+  fetched_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ExchangeRateDatePayload {
+  requested_date: string;
+  resolved_date: string;
+  used_fallback: boolean;
+  rates: ExchangeRateRow[];
+}
+
 export interface PartnerCodePreviewResponse {
   group_code: string;
   configured_partner_code: string;
@@ -763,6 +781,7 @@ export interface MaterialResponse {
   last_purchase_at?: string | null;
   average_purchase_unit_price?: string | null;
   currency: string;
+  brand: string | null;
   vat_rate: string;
   purchase_vat_rate: string | null;
   sales_vat_rate: string | null;
@@ -791,6 +810,8 @@ export interface MaterialResponse {
   movement_analytics?: MaterialMovementAnalytics | null;
   all_branches?: boolean;
   branch_ids?: string[];
+  /** Varsayılan depo (mal kabul / stok önerisi) */
+  default_warehouse_id?: string | null;
 }
 
 /** PATCH /api/v1/materials/:id — alanların çoğu opsiyonel */
@@ -806,6 +827,7 @@ export interface MaterialPatchPayload {
   purchase_price?: number;
   sales_price?: number;
   currency?: string;
+  brand?: string | null;
   vat_rate?: number;
   purchase_vat_rate?: number | null;
   sales_vat_rate?: number | null;
@@ -829,6 +851,7 @@ export interface MaterialPatchPayload {
   migration_notes?: string | null;
   all_branches?: boolean;
   branch_ids?: string[];
+  default_warehouse_id?: string | null;
 }
 
 export interface NextMaterialNumberResponse {
@@ -869,6 +892,7 @@ export interface MaterialCreatePayload {
   purchase_price?: number;
   sales_price?: number;
   currency?: string;
+  brand?: string | null;
   vat_rate?: number;
   purchase_vat_rate?: number | null;
   sales_vat_rate?: number | null;
@@ -892,6 +916,7 @@ export interface MaterialCreatePayload {
   migration_notes?: string | null;
   all_branches?: boolean;
   branch_ids?: string[];
+  default_warehouse_id?: string | null;
 }
 
 export interface UnitOfMeasureCreatePayload {
