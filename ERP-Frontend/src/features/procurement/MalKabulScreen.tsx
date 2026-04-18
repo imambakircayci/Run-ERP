@@ -8,7 +8,6 @@ import {
 import Link from 'next/link';
 import {
   ArrowLeft,
-  Banknote,
   Building2,
   Check,
   CircleAlert,
@@ -35,6 +34,7 @@ import {
 import { usePermissions } from '@/features/authorization/usePermissions';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
+import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   createAndPostPurchaseReceipt,
@@ -45,21 +45,123 @@ import {
 } from '@/features/procurement/services/procurementApi';
 import { getTenantStockSettings } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
-import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
+import type {
+  MaterialResponse,
+  PartnerResponse,
+  TurkeyVatRateOption,
+  UnitOfMeasureResponse,
+  WarehouseResponse,
+} from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 import type { AxiosError } from 'axios';
 
+const CONTENT_MAX = 'max-w-[1100px]';
+
+const cardMockClass =
+  'overflow-hidden rounded-[10px] border border-border bg-card shadow-[0_1px_4px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.04]';
+
 const selectClass =
-  'block w-full h-9 rounded-lg border border-border bg-muted/30 px-2.5 text-sm text-text-heading focus:outline-none focus:ring-2 focus:ring-primary/15 focus:border-primary disabled:opacity-60';
+  'block w-full h-9 rounded-md border border-border bg-slate-50/90 px-2.5 text-sm text-text-heading outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/15 disabled:opacity-60';
 
 const tdInputClass =
-  'h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-right text-sm text-text-heading tabular-nums outline-none focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
+  'h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-right text-sm text-text-heading tabular-nums outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
 
 const tdSelectClass =
-  'h-8 w-full min-w-0 rounded-md border border-border bg-muted/20 px-2 text-left text-sm text-text-heading outline-none focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
+  'h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-left text-sm text-text-heading outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
 
 const fieldLabelClass = 'mb-1 block text-[11px] font-bold uppercase tracking-wide text-text-muted';
+
+const cardIconBox = 'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md';
+const cardHeaderRow = 'flex items-center gap-2 border-b border-border px-4 py-3.5';
+
+const FALLBACK_TURKEY_VAT_OPTIONS: TurkeyVatRateOption[] = [
+  { rate_percent: '0', label: '%0 — İstisna / sıfır oran' },
+  { rate_percent: '1', label: '%1 — Temel gıda, kitap, bazı mal ve hizmetler' },
+  { rate_percent: '10', label: '%10 — İndirimli oran' },
+  { rate_percent: '20', label: '%20 — Genel oran' },
+];
+
+function canonicalVatRateKey(raw: string): string {
+  const n = Number(raw.trim());
+  return Number.isFinite(n) ? String(n) : raw.trim();
+}
+
+function buildVatSelectOptions(catalog: TurkeyVatRateOption[], currentPercent: string): TurkeyVatRateOption[] {
+  const base = catalog.length ? catalog : FALLBACK_TURKEY_VAT_OPTIONS;
+  const keys = new Set(base.map((o) => canonicalVatRateKey(o.rate_percent)));
+  const k = canonicalVatRateKey(currentPercent);
+  if (!k || keys.has(k)) return base;
+  return [...base, { rate_percent: k, label: `%${k} — Malzeme / elle` }];
+}
+
+function formatAmount(raw: string): string {
+  if (raw === '' || raw === '-' || raw === '.') return '';
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return '';
+  return n.toLocaleString('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
+}
+
+function parseAmount(input: string): string {
+  const cleaned = input.replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
+  if (cleaned === '' || cleaned === '-') return '';
+  if (!/^-?\d*(?:\.\d*)?$/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function LineUnitPriceInput({
+  value,
+  onChange,
+  disabled,
+  currency,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  currency: string;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState('');
+  const display = focused ? draft : formatAmount(value);
+  return (
+    <div className="relative min-w-[6.5rem]">
+      <input
+        type="text"
+        inputMode="decimal"
+        value={display}
+        disabled={disabled}
+        onFocus={() => {
+          const n = Number(value);
+          setDraft(value && Number.isFinite(n) ? String(n).replace('.', ',') : '');
+          setFocused(true);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          const parsed = parseAmount(next);
+          if (parsed !== '' || next === '') onChange(parsed);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          const parsed = parseAmount(draft);
+          onChange(parsed);
+        }}
+        placeholder="0,00"
+        className={cn(
+          tdInputClass,
+          'h-9 pr-10 text-right text-[13px] font-semibold tabular-nums',
+          Number(value) > 0 && 'border-primary/40 bg-primary-soft/30',
+        )}
+      />
+      <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded bg-muted px-1 py-px text-[9px] font-extrabold uppercase tracking-wide text-text-muted">
+        {currency || 'TRY'}
+      </span>
+    </div>
+  );
+}
 
 export type MalKabulEntryContext = 'materials' | 'procurement';
 
@@ -71,7 +173,6 @@ type LineDraft = {
   unit_price: string;
   vat_rate_percent: string;
   additional_tax_rate_percent: string;
-  purchase_order_line_id: string;
 };
 
 function lineMoney(line: LineDraft): { net: number; vat: number; extra: number; gross: number } {
@@ -119,7 +220,6 @@ function emptyLine(): LineDraft {
     unit_price: '0',
     vat_rate_percent: '0',
     additional_tax_rate_percent: '0',
-    purchase_order_line_id: '',
   };
 }
 
@@ -187,6 +287,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
+  const [vatRateOptions, setVatRateOptions] = useState<TurkeyVatRateOption[]>([]);
   const [loadingRefs, setLoadingRefs] = useState(true);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -196,6 +297,8 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
+  /** SAS modunda tüm satırlara uygulanır (API satır bazında aynı UUID gönderilir). */
+  const [headerPurchaseOrderLineId, setHeaderPurchaseOrderLineId] = useState('');
 
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
@@ -213,6 +316,12 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
     () => materials.filter((m) => String(m.bundle_type ?? '').toUpperCase() !== 'DYNAMIC'),
     [materials],
   );
+
+  const unitById = useMemo(() => {
+    const m = new Map<string, UnitOfMeasureResponse>();
+    for (const u of units) m.set(u.id, u);
+    return m;
+  }, [units]);
 
   const warehousesForBranch = useMemo(() => {
     if (!receiptBranchId) return warehouses;
@@ -247,15 +356,6 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
     [lines],
   );
 
-  const totalQty = useMemo(() => {
-    let q = 0;
-    for (const line of lines) {
-      if (!line.material_id || !line.unit_of_measure_id) continue;
-      q += Number(line.quantity) || 0;
-    }
-    return q;
-  }, [lines]);
-
   const filteredReceipts = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
     if (!q) return receipts;
@@ -268,14 +368,17 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
 
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
-    const [sRes, mRes, uRes] = await Promise.allSettled([
+    const [sRes, mRes, uRes, vatRes] = await Promise.allSettled([
       getSuppliers(),
       listMaterials({ limit: 10000 }),
       listUnitsOfMeasure(),
+      listTurkeyVatRates(),
     ]);
     setSuppliers(sRes.status === 'fulfilled' ? sRes.value : []);
     setMaterials(mRes.status === 'fulfilled' ? mRes.value : []);
     setUnits(uRes.status === 'fulfilled' ? uRes.value : []);
+    const vatList = vatRes.status === 'fulfilled' ? vatRes.value : [];
+    setVatRateOptions(vatList.length ? vatList : FALLBACK_TURKEY_VAT_OPTIONS);
     try {
       const [settings, whs, brs] = await Promise.all([
         getTenantStockSettings(),
@@ -367,12 +470,16 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
         if (patch.material_id != null && patch.material_id !== l.material_id) {
-          const mat = materials.find((m) => m.id === patch.material_id);
-          if (mat) {
-            next.unit_of_measure_id = mat.base_unit_of_measure_id;
-            Object.assign(next, taxRatesFromMaterial(mat));
-            if (mat.default_warehouse_id) {
-              suggestedWarehouseId = mat.default_warehouse_id;
+          if (!patch.material_id) {
+            next.unit_of_measure_id = '';
+          } else {
+            const mat = materials.find((m) => m.id === patch.material_id);
+            if (mat) {
+              next.unit_of_measure_id = mat.base_unit_of_measure_id;
+              Object.assign(next, taxRatesFromMaterial(mat));
+              if (mat.default_warehouse_id) {
+                suggestedWarehouseId = mat.default_warehouse_id;
+              }
             }
           }
         }
@@ -388,6 +495,8 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   };
 
   function buildPayloadLines() {
+    const sasId =
+      receiptMode === 'sas' && headerPurchaseOrderLineId.trim() ? headerPurchaseOrderLineId.trim() : null;
     return lines
       .filter((l) => l.material_id && l.unit_of_measure_id)
       .map((l) => ({
@@ -397,7 +506,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
         unit_price: Number(l.unit_price),
         vat_rate_percent: Number(l.vat_rate_percent),
         additional_tax_rate_percent: Number(l.additional_tax_rate_percent),
-        purchase_order_line_id: l.purchase_order_line_id.trim() || null,
+        purchase_order_line_id: sasId,
       }));
   }
 
@@ -406,6 +515,9 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   ): string | null {
     if (!payloadLines.length) {
       return 'En az bir geçerli satır (malzeme ve birim) girin.';
+    }
+    if (receiptMode === 'sas' && !headerPurchaseOrderLineId.trim()) {
+      return 'SAS bağlantılı modda satın alma sipariş satırı (UUID) belge bilgilerinde zorunludur.';
     }
     for (const pl of payloadLines) {
       if (!Number.isFinite(pl.quantity) || pl.quantity <= 0) {
@@ -462,6 +574,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
       setLines([emptyLine()]);
       setPartnerId('');
       setDocumentNo('');
+      setHeaderPurchaseOrderLineId('');
       setNotesLocal('');
       setReceiptDate(todayIsoDate());
       await loadReceipts();
@@ -512,7 +625,10 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
     <button
       key={mode}
       type="button"
-      onClick={() => setReceiptMode(mode)}
+      onClick={() => {
+        setReceiptMode(mode);
+        if (mode === 'free') setHeaderPurchaseOrderLineId('');
+      }}
       className={cn(
         'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
         receiptMode === mode
@@ -524,6 +640,8 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
     </button>
   );
 
+  const modeToggleWrapClass = 'flex rounded-lg bg-slate-100 p-[3px] gap-0.5';
+
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
@@ -533,11 +651,11 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
   }
 
   return (
-    <div className="min-h-0 bg-background">
-      <header className="sticky top-0 z-40 flex h-14 flex-wrap items-center gap-3 border-b border-border bg-card px-4 shadow-sm sm:h-14 sm:flex-nowrap">
+    <div className="flex min-h-screen flex-col bg-background">
+      <header className="sticky top-0 z-40 flex h-14 flex-wrap items-center gap-3 border-b border-border bg-card px-5 shadow-[0_1px_3px_rgba(0,0,0,0.06)] sm:h-14 sm:flex-nowrap">
         <Link
           href={backHref}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-text-body transition-colors hover:bg-primary-soft hover:text-primary"
+          className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-border text-text-body transition-colors hover:bg-primary-soft hover:text-primary"
           aria-label="Geri"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -551,7 +669,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
             'inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold',
             submitting
               ? 'bg-primary-soft text-primary'
-              : 'bg-muted text-text-muted',
+              : 'bg-slate-100 text-slate-600',
           )}
         >
           {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
@@ -559,7 +677,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
         </span>
         <div className="hidden flex-1 sm:block" />
         <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          <div className="flex rounded-lg bg-muted/80 p-0.5">
+          <div className={modeToggleWrapClass}>
             {modeToggleBtn('free', 'Serbest giriş')}
             {modeToggleBtn('sas', 'SAS bağlantılı')}
           </div>
@@ -609,7 +727,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1400px] px-4 pb-10 pt-4 sm:px-5">
+      <div className={cn('mx-auto flex w-full flex-1 flex-col px-5 pb-6 pt-4', CONTENT_MAX)}>
         {(formError || success) && (
           <div
             className={cn(
@@ -624,14 +742,13 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_300px] lg:items-start">
-          <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5">
             {canCreate && (
               <>
-                <Card className="overflow-hidden rounded-[10px] border border-border p-0 shadow-sm">
-                  <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                      <FileText className="h-4 w-4" />
+                <Card className={cn(cardMockClass, 'p-0')}>
+                  <div className={cardHeaderRow}>
+                    <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
+                      <FileText className="h-[15px] w-[15px]" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-bold text-text-heading">Belge bilgileri</p>
@@ -644,7 +761,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                     </div>
                   </div>
                   <div className="p-4">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <div>
                         <label className={fieldLabelClass}>Tedarikçi</label>
                         <select
@@ -692,13 +809,31 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                         <p className="mt-1 text-[11px] text-text-muted">İrsaliye veya tedarikçi fatura numarası</p>
                       </div>
                     </div>
+                    {receiptMode === 'sas' && (
+                      <div className="mt-3 border-t border-border pt-3">
+                        <label className={fieldLabelClass}>SAS satır (UUID)</label>
+                        <input
+                          type="text"
+                          className={cn(selectClass, 'font-mono text-xs')}
+                          value={headerPurchaseOrderLineId}
+                          onChange={(e) => setHeaderPurchaseOrderLineId(e.target.value)}
+                          placeholder="Satın alma sipariş satırı UUID"
+                          maxLength={64}
+                          disabled={loadingRefs}
+                          spellCheck={false}
+                        />
+                        <p className="mt-1 text-[11px] text-text-muted">
+                          Tüm satırlara uygulanır; her satırın malzemesi ve birimi bu sipariş satırı ile uyumlu olmalıdır.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </Card>
 
-                <Card className="overflow-hidden rounded-[10px] border border-primary/20 bg-primary-soft/20 p-0 shadow-sm">
-                  <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                      <Building2 className="h-4 w-4" />
+                <Card className={cn(cardMockClass, 'p-0')}>
+                  <div className={cardHeaderRow}>
+                    <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
+                      <Building2 className="h-[15px] w-[15px]" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-bold text-text-heading">Şube ve giriş deposu</p>
@@ -711,14 +846,15 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                     </Link>
                   </div>
                   <div className="p-4">
-                    <div className="mb-3 flex gap-2 rounded-lg border border-primary/20 bg-card/80 px-3 py-2 text-xs text-primary">
+                    <div className="mb-3 flex gap-2 rounded-lg border border-primary/25 bg-primary-soft/40 px-3 py-2.5 text-xs text-primary">
                       <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
                       <p>
                         Önce şubeyi seçin; depo listesi otomatik filtrelenir. Malzeme şube kapsamı dışındaysa satır
                         eklenmez.
                       </p>
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-primary/20 bg-primary-soft/30 p-3">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {loadingRefs ? (
                         <p className="text-xs text-text-muted">Şube ve depolar yükleniyor…</p>
                       ) : warehouses.length === 0 ? (
@@ -728,7 +864,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                           <div>
                             <label className={fieldLabelClass}>Şube</label>
                             <select
-                              className={selectClass}
+                              className={cn(selectClass, 'border-primary/25 bg-card font-semibold text-text-heading')}
                               value={receiptBranchId}
                               onChange={(e) => setReceiptBranchId(e.target.value)}
                               disabled={loadingRefs || branchCatalog.length === 0}
@@ -751,7 +887,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                             <div>
                               <label className={fieldLabelClass}>Giriş deposu</label>
                               <select
-                                className={selectClass}
+                                className={cn(selectClass, 'border-primary/25 bg-card font-semibold text-text-heading')}
                                 value={receiptWarehouseId}
                                 onChange={(e) => setReceiptWarehouseId(e.target.value)}
                                 disabled={loadingRefs}
@@ -767,7 +903,11 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                           ) : (
                             <div>
                               <label className={fieldLabelClass}>Giriş deposu</label>
-                              <select className={selectClass} value={receiptWarehouseId} disabled>
+                              <select
+                                className={cn(selectClass, 'border-primary/25 bg-card font-semibold text-text-heading')}
+                                value={receiptWarehouseId}
+                                disabled
+                              >
                                 {warehousesForBranch.map((w) => (
                                   <option key={w.id} value={w.id}>
                                     {w.code} — {w.name}
@@ -780,13 +920,14 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                         </>
                       )}
                     </div>
+                    </div>
                   </div>
                 </Card>
 
-                <Card className="overflow-hidden rounded-[10px] border border-border p-0 shadow-sm">
-                  <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                      <List className="h-4 w-4" />
+                <Card className={cn(cardMockClass, 'p-0')}>
+                  <div className={cn(cardHeaderRow, 'flex-wrap gap-3')}>
+                    <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
+                      <List className="h-[15px] w-[15px]" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-bold text-text-heading">Satırlar</p>
@@ -795,8 +936,8 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-1.5 text-[11px] text-text-muted">
-                        <ScanLine className="h-3.5 w-3.5 shrink-0" />
+                      <div className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-[#f8fafd] px-2.5 py-2 text-xs text-text-muted">
+                        <ScanLine className="h-3.5 w-3.5 shrink-0 text-text-muted" />
                         Barkod ile ekle
                       </div>
                       <Button type="button" variant="secondary" size="sm" className="gap-1" onClick={addLine}>
@@ -806,26 +947,26 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                     </div>
                   </div>
                   {receiptMode === 'sas' && (
-                    <div className="border-b border-primary/15 bg-primary-soft/30 px-4 py-2 text-xs font-semibold text-primary">
-                      SAS modu: Satın alma siparişi satırı (UUID) bilgisini ilgili satıra girin.
+                    <div className="border-b border-violet-200 bg-violet-50 px-4 py-2.5 text-xs font-semibold text-violet-800">
+                      SAS modu: Satın alma sipariş satırı UUID değerini{' '}
+                      <strong className="font-bold">Belge bilgileri</strong> bölümünde girin (tabloda satır bazlı
+                      alan yok).
                     </div>
                   )}
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[820px] border-collapse text-sm">
+                    <table className="w-full min-w-[880px] border-collapse text-[13px]">
                       <thead>
-                        <tr className="border-b border-border text-left text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                          <th className="w-8 px-1 py-2 pl-2">#</th>
-                          <th className="min-w-[200px] px-2 py-2">Malzeme</th>
-                          <th className="w-20 px-2 py-2">Birim</th>
-                          <th className="w-24 px-2 py-2 text-right">Miktar</th>
-                          <th className="w-28 px-2 py-2 text-right">Birim fiyat</th>
-                          <th className="w-20 px-2 py-2 text-right">KDV %</th>
-                          <th className="w-20 px-2 py-2 text-right">ÖTV %</th>
-                          <th className="min-w-[7.5rem] px-2 py-2">
-                            {receiptMode === 'sas' ? 'SAS satır' : 'SAS (ops.)'}
-                          </th>
-                          <th className="w-28 px-2 py-2 text-right">Satır toplam</th>
-                          <th className="w-10 px-1 py-2" />
+                        <tr className="border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">
+                          <th className="w-8 px-1 py-3 pl-2 align-middle">#</th>
+                          <th className="min-w-[200px] px-2 py-3 align-middle">Malzeme</th>
+                          <th className="w-20 px-2 py-3 align-middle">Birim</th>
+                          <th className="w-24 px-2 py-3 text-right align-middle">Miktar</th>
+                          <th className="min-w-[7.5rem] px-2 py-3 text-right align-middle">Birim fiyat (net)</th>
+                          <th className="min-w-[11rem] px-2 py-3 align-middle">KDV</th>
+                          <th className="w-24 px-2 py-3 text-right align-middle">KDV tutarı</th>
+                          <th className="w-20 px-2 py-3 text-right align-middle">ÖTV %</th>
+                          <th className="w-28 px-2 py-3 text-right align-middle">Satır toplam</th>
+                          <th className="w-10 px-1 py-3 align-middle" />
                         </tr>
                       </thead>
                       <tbody>
@@ -846,8 +987,8 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                               <tr
                                 key={line.key}
                                 className={cn(
-                                  'border-b border-border/60 transition-colors hover:bg-muted/20',
-                                  invalid && 'bg-error/5',
+                                  'border-b border-slate-100 transition-colors hover:bg-slate-50/80',
+                                  invalid && 'bg-red-50/60',
                                 )}
                               >
                                 <td className="px-1 py-1.5 pl-2 align-middle">
@@ -857,7 +998,10 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
                                   <select
-                                    className={tdSelectClass}
+                                    className={cn(
+                                      tdSelectClass,
+                                      'h-9 rounded-md border border-border/70 bg-slate-50/80 px-2 text-left',
+                                    )}
                                     value={line.material_id}
                                     onChange={(e) => updateLine(line.key, { material_id: e.target.value })}
                                     disabled={loadingRefs}
@@ -870,24 +1014,20 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                                       </option>
                                     ))}
                                   </select>
-                                  <p className="mt-0.5 text-[10px] text-text-muted">
-                                    Dinamik paketler listede yok; bileşenler ayrı stoklanır.
-                                  </p>
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
-                                  <select
-                                    className={tdSelectClass}
-                                    value={line.unit_of_measure_id}
-                                    onChange={(e) => updateLine(line.key, { unit_of_measure_id: e.target.value })}
-                                    disabled={loadingRefs}
+                                  <span
+                                    className={cn(
+                                      tdSelectClass,
+                                      'inline-flex h-9 items-center border-transparent bg-muted/40 text-xs font-semibold text-text-heading',
+                                      !line.material_id && 'text-text-muted',
+                                    )}
+                                    title="Malzeme ana verisindeki temel birim"
                                   >
-                                    <option value="">—</option>
-                                    {units.map((u) => (
-                                      <option key={u.id} value={u.id}>
-                                        {u.code}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    {line.material_id && line.unit_of_measure_id
+                                      ? unitById.get(line.unit_of_measure_id)?.code ?? '—'
+                                      : '—'}
+                                  </span>
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
                                   <input
@@ -900,25 +1040,34 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                                   />
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
-                                  <input
-                                    type="number"
-                                    step="0.0001"
-                                    min="0"
-                                    className={tdInputClass}
+                                  <LineUnitPriceInput
                                     value={line.unit_price}
-                                    onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
+                                    onChange={(v) => updateLine(line.key, { unit_price: v })}
+                                    disabled={loadingRefs}
+                                    currency={currency}
                                   />
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    max="100"
-                                    className={tdInputClass}
-                                    value={line.vat_rate_percent}
-                                    onChange={(e) => updateLine(line.key, { vat_rate_percent: e.target.value })}
-                                  />
+                                  <select
+                                    className={cn(
+                                      tdSelectClass,
+                                      'h-9 rounded-md border border-border/70 bg-slate-50/80 px-2 text-left text-xs font-medium',
+                                    )}
+                                    value={canonicalVatRateKey(line.vat_rate_percent)}
+                                    onChange={(e) =>
+                                      updateLine(line.key, { vat_rate_percent: e.target.value })
+                                    }
+                                    disabled={loadingRefs}
+                                  >
+                                    {buildVatSelectOptions(vatRateOptions, line.vat_rate_percent).map((o) => (
+                                      <option key={canonicalVatRateKey(o.rate_percent)} value={o.rate_percent}>
+                                        {o.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-2 py-1.5 text-right align-middle text-xs font-semibold tabular-nums text-text-heading">
+                                  {mat ? `${fmtMoney(mat.vat)} ${currency}` : '—'}
                                 </td>
                                 <td className="px-2 py-1.5 align-middle">
                                   <input
@@ -930,19 +1079,6 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                                     value={line.additional_tax_rate_percent}
                                     onChange={(e) =>
                                       updateLine(line.key, { additional_tax_rate_percent: e.target.value })
-                                    }
-                                  />
-                                </td>
-                                <td className="px-2 py-1.5 align-middle">
-                                  <input
-                                    type="text"
-                                    className={cn(tdInputClass, 'text-left font-mono text-xs')}
-                                    placeholder={
-                                      receiptMode === 'sas' ? 'SAS satır UUID' : 'İsteğe bağlı SAS UUID'
-                                    }
-                                    value={line.purchase_order_line_id}
-                                    onChange={(e) =>
-                                      updateLine(line.key, { purchase_order_line_id: e.target.value })
                                     }
                                   />
                                 </td>
@@ -967,34 +1103,25 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                       </tbody>
                     </table>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2.5 text-xs">
-                    <span className="text-text-muted">{lines.length} satır</span>
-                    <div className="flex flex-wrap gap-4 text-text-body">
-                      <span>
-                        Net toplam:{' '}
-                        <strong className="tabular-nums text-text-heading">{fmtMoney(draftTotals.net)}</strong>{' '}
-                        {currency}
-                      </span>
-                      <span>
-                        KDV:{' '}
-                        <strong className="tabular-nums text-text-heading">{fmtMoney(draftTotals.vat)}</strong>{' '}
-                        {currency}
-                      </span>
-                    </div>
+                  <div className="flex items-center gap-2 border-t border-border bg-[#f8fafd] px-4 py-2 text-xs text-text-muted">
+                    <span>Toplam</span>
+                    <span className="rounded-full bg-slate-200/90 px-2.5 py-0.5 text-xs font-bold text-text-heading">
+                      {lines.length} satır
+                    </span>
                   </div>
                 </Card>
 
-                <Card className="overflow-hidden rounded-[10px] border border-border p-0 shadow-sm">
-                  <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-warning/15 text-warning">
-                      <PenLine className="h-4 w-4" />
+                <Card className={cn(cardMockClass, 'p-0')}>
+                  <div className={cardHeaderRow}>
+                    <div className={cn(cardIconBox, 'bg-amber-100 text-amber-700')}>
+                      <PenLine className="h-[15px] w-[15px]" />
                     </div>
                     <p className="text-[13px] font-bold text-text-heading">Notlar ve açıklama</p>
                   </div>
                   <div className="p-4">
                     <textarea
                       rows={3}
-                      className="w-full resize-y rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-text-heading outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                      className="w-full resize-y rounded-lg border border-border bg-slate-50/90 px-3 py-2.5 text-sm text-text-heading outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/10"
                       placeholder="İrsaliye notu, özel koşullar, teslim bilgileri…"
                       value={notesLocal}
                       onChange={(e) => setNotesLocal(e.target.value)}
@@ -1004,87 +1131,14 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                     </p>
                   </div>
                 </Card>
+
               </>
             )}
-          </div>
 
-          <aside className="flex flex-col gap-4 lg:sticky lg:top-[4.5rem]">
-            {canCreate && (
-              <Card className="overflow-hidden rounded-[10px] border border-border p-0 shadow-sm">
-                <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-success/15 text-success">
-                    <Banknote className="h-4 w-4" />
-                  </div>
-                  <p className="flex-1 text-[13px] font-bold text-text-heading">Belge özeti</p>
-                  <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-extrabold text-primary">
-                    {currency}
-                  </span>
-                </div>
-                <div className="space-y-0 px-4 py-3 text-[13px]">
-                  <div className="flex justify-between border-b border-border/60 py-2">
-                    <span className="text-text-body">Satır sayısı</span>
-                    <span className="font-semibold tabular-nums text-text-heading">{validLineCount} satır</span>
-                  </div>
-                  <div className="flex justify-between border-b border-border/60 py-2">
-                    <span className="text-text-body">Toplam miktar</span>
-                    <span className="font-semibold tabular-nums text-text-heading">{fmtMoney(totalQty)}</span>
-                  </div>
-                  <div className="my-2 border-t-2 border-border" />
-                  <div className="flex justify-between py-2">
-                    <span className="text-text-body">Net tutar</span>
-                    <span className="font-semibold tabular-nums text-text-heading">
-                      {fmtMoney(draftTotals.net)} {currency}
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-text-body">KDV</span>
-                    <span className="font-semibold tabular-nums text-text-heading">
-                      {fmtMoney(draftTotals.vat)} {currency}
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-text-body">ÖTV / ek vergi</span>
-                    <span className="font-semibold tabular-nums text-text-heading">
-                      {fmtMoney(draftTotals.extra)} {currency}
-                    </span>
-                  </div>
-                  <div className="my-2 border-t-2 border-border" />
-                  <div className="flex justify-between py-2 text-[15px] font-extrabold text-primary">
-                    <span className="text-text-heading">GENEL TOPLAM</span>
-                    <span className="tabular-nums">
-                      {fmtMoney(draftTotals.gross)} {currency}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2 border-t border-border p-4">
-                  {!canDirectPost && canCreate ? (
-                    <p className="text-center text-xs text-text-muted">
-                      Stoka işlemek için mal kabul post ve stok post yetkileri gerekir.
-                    </p>
-                  ) : null}
-                  <Button
-                    type="button"
-                    className="w-full justify-center gap-2 py-2.5"
-                    onClick={requestDirectPost}
-                    disabled={submitting || loadingRefs || !canDirectPost}
-                  >
-                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                    Stoka işle
-                  </Button>
-                  <Link
-                    href={backHref}
-                    className="inline-flex w-full items-center justify-center rounded-lg py-2 text-sm font-medium text-text-muted transition-colors hover:bg-primary-soft/70 hover:text-text-heading"
-                  >
-                    İptal
-                  </Link>
-                </div>
-              </Card>
-            )}
-
-            <Card className="rounded-[10px] border border-border p-0 shadow-sm">
-              <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-warning/15 text-warning">
-                  <CircleAlert className="h-4 w-4" />
+            <Card className={cn(cardMockClass, 'p-0')}>
+              <div className={cardHeaderRow}>
+                <div className={cn(cardIconBox, 'bg-amber-100 text-amber-700')}>
+                  <CircleAlert className="h-[15px] w-[15px]" />
                 </div>
                 <p className="text-[13px] font-bold text-text-heading">Bilgi</p>
               </div>
@@ -1109,15 +1163,14 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                 </p>
               </div>
             </Card>
-          </aside>
 
           {historyOpen && (
-            <div id="mal-kabul-history" className="lg:col-span-2">
-              <Card className="overflow-hidden rounded-[10px] border border-border p-0 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+            <div id="mal-kabul-history" className="w-full">
+              <Card className={cn(cardMockClass, 'p-0')}>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
                   <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                      <History className="h-4 w-4" />
+                    <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
+                      <History className="h-[15px] w-[15px]" />
                     </div>
                     <p className="text-[13px] font-bold text-text-heading">Son mal kabul belgeleri</p>
                   </div>
@@ -1141,7 +1194,7 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                 ) : (
                   <div className="overflow-x-auto">
                     <div className="min-w-[720px]">
-                      <div className="grid grid-cols-[130px_1fr_80px_80px_80px_100px_120px] gap-2 border-b border-border bg-muted/30 px-4 py-2 text-[10px] font-bold uppercase tracking-wide text-text-muted">
+                      <div className="grid grid-cols-[130px_1fr_80px_80px_80px_100px_120px] gap-2 border-b border-border bg-[#f8fafd] px-4 py-2 text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">
                         <span>Belge no</span>
                         <span>Tedarikçi</span>
                         <span className="text-right">Net</span>
@@ -1156,22 +1209,24 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
                         return (
                           <div
                             key={r.id}
-                            className="grid grid-cols-[130px_1fr_80px_80px_80px_100px_120px] items-center gap-2 border-b border-border/60 px-4 py-2.5 text-[13px] hover:bg-muted/20"
+                            className="grid grid-cols-[130px_1fr_80px_80px_80px_100px_120px] cursor-default items-center gap-2 border-t border-slate-100 px-4 py-2.5 text-[13px] first:border-t-0 hover:bg-[#f8fafd]"
                           >
                             <span className="font-mono text-xs font-bold text-primary">{docLabel}</span>
-                            <span className="truncate text-text-body">{partnerLabel(r.partner_id, suppliers)}</span>
-                            <span className="text-right font-semibold tabular-nums text-text-heading">
+                            <span className="truncate text-sm text-text-body">{partnerLabel(r.partner_id, suppliers)}</span>
+                            <span className="text-right text-sm font-semibold tabular-nums text-text-heading">
                               {fmtMoney(t.net)}
                             </span>
-                            <span className="text-right tabular-nums text-text-muted">{fmtMoney(t.vat)}</span>
-                            <span className="text-right font-semibold tabular-nums text-primary">{fmtMoney(t.gross)}</span>
+                            <span className="text-right text-sm tabular-nums text-text-muted">{fmtMoney(t.vat)}</span>
+                            <span className="text-right text-sm font-semibold tabular-nums text-primary">
+                              {fmtMoney(t.gross)}
+                            </span>
                             <span>
                               {r.status === 'posted' ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-bold text-success">
-                                  Post
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                                  Post edildi
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-bold text-warning">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
                                   Taslak
                                 </span>
                               )}
@@ -1202,6 +1257,60 @@ export default function MalKabulScreen({ entryContext, initialMaterialId }: MalK
             </div>
           )}
         </div>
+
+        {canCreate && (
+          <div className="sticky bottom-0 z-30 mt-4 rounded-xl border border-border bg-card/95 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-6px_24px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.03] backdrop-blur-md">
+            <div className="flex min-w-0 flex-wrap items-stretch gap-2 sm:flex-nowrap">
+              <div className="flex min-w-0 flex-1 items-stretch divide-x divide-slate-200/70 overflow-x-auto rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-200/70">
+                <div className="flex min-w-[4.5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">Satır</span>
+                  <span className="text-sm font-bold tabular-nums text-text-heading">{validLineCount}</span>
+                </div>
+                <div className="flex min-w-[5.5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">Net tutar</span>
+                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.net)}</span>
+                </div>
+                <div className="flex min-w-[5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">KDV</span>
+                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.vat)}</span>
+                </div>
+                <div className="flex min-w-[5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">ÖTV</span>
+                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.extra)}</span>
+                </div>
+                <div className="flex min-w-[7.5rem] flex-[1.15] flex-col justify-center gap-px bg-gradient-to-br from-primary-soft/70 via-primary-soft/55 to-primary-soft/30 px-3 py-2 ring-1 ring-inset ring-primary/15">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-primary">Genel toplam</span>
+                  <span className="text-base font-extrabold tabular-nums text-primary">
+                    {fmtMoney(draftTotals.gross)} {currency}
+                  </span>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {!canDirectPost ? (
+                  <p className="hidden max-w-[10rem] text-[10px] leading-snug text-text-muted lg:block">
+                    Stoka işlemek için mal kabul post ve stok post yetkileri gerekir.
+                  </p>
+                ) : null}
+                <Link
+                  href={backHref}
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-3 text-sm font-semibold text-text-muted transition-colors hover:bg-slate-100 hover:text-text-heading"
+                >
+                  İptal
+                </Link>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 shrink-0 gap-2 px-5 font-semibold shadow-sm"
+                  onClick={requestDirectPost}
+                  disabled={submitting || loadingRefs || !canDirectPost}
+                >
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                  Stoka işle
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <ConfirmDialog
