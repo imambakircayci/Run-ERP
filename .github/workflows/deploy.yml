@@ -1,0 +1,39 @@
+name: Sunucu Otomatik Guncelleme
+
+on:
+  push:
+    branches: [ main ] # Sadece main branch'ine push attığında tetiklenir
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Sunucuya Baglan ve Guncelle
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SERVER_IP }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # Bağlantı portun farklıysa (örneğin 22 değilse) buraya ekleyebilirsin:
+          # port: 22 
+          script: |
+            echo "--- Sunucuya ulasildi: /root/Run-ERP klasorune gidiliyor ---"
+            cd /root/Run-ERP || { echo "Hata: Proje klasoru bulunamadi!"; exit 1; }
+            
+            echo "--- GitHub'dan guncel kodlar cekiliyor ---"
+            git fetch --all
+            # Sunucudaki yerel degisiklikleri temizleyip GitHub ile esitler
+            git reset --hard origin/main
+            git pull origin main
+            
+            echo "--- Docker Konteynirlari Yeniden Olusturuluyor ---"
+            # Sadece degisen kisimlari build eder ve sistemi ayaga kaldirir
+            docker-compose up -d --build
+            
+            echo "--- Kullanilmayan eski imajlar temizleniyor ---"
+            docker system prune -f
+            
+            echo "--- OTOMATIK DEPLOY BASARIYLA TAMAMLANDI ---"
