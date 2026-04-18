@@ -2,7 +2,7 @@ name: Sunucu Otomatik Guncelleme
 
 on:
   push:
-    branches: [ main ] # Sadece main branch'ine push attığında tetiklenir
+    branches: [ main ]
 
 jobs:
   deploy:
@@ -17,23 +17,29 @@ jobs:
           host: ${{ secrets.SERVER_IP }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          # Bağlantı portun farklıysa (örneğin 22 değilse) buraya ekleyebilirsin:
-          # port: 22 
           script: |
             echo "--- Sunucuya ulasildi: /root/Run-ERP klasorune gidiliyor ---"
             cd /root/Run-ERP || { echo "Hata: Proje klasoru bulunamadi!"; exit 1; }
             
             echo "--- GitHub'dan guncel kodlar cekiliyor ---"
             git fetch --all
-            # Sunucudaki yerel degisiklikleri temizleyip GitHub ile esitler
             git reset --hard origin/main
-            git pull origin main
             
-            echo "--- Docker Konteynirlari Yeniden Olusturuluyor ---"
-            # Sadece degisen kisimlari build eder ve sistemi ayaga kaldirir
-            docker-compose up -d --build
+            echo "--- Sistemin Saglikli Baslamasi Icin Temizlik ---"
+            # 1. Mevcut konteynirlari durdur (özellikle asili kalan backend'i temizler)
+            docker-compose down
             
-            echo "--- Kullanilmayan eski imajlar temizleniyor ---"
+            echo "--- Docker Konteynirlari Yeniden Olusturuluyor (Zorunlu Build) ---"
+            # 2. --build ve --force-recreate ile manuel yaptigin islemi otomatige aliyoruz
+            docker-compose up -d --build --force-recreate
+            
+            echo "--- Temizlik yapiliyor ---"
+            # Kullanilmayan imajlari silerek sunucu diskini korur
             docker system prune -f
+            
+            echo "--- Backend Kontrol Ediliyor ---"
+            # Backend'in gercekten ayaga kalkip kalkmadigini terminale basar
+            sleep 5
+            docker ps | grep backend
             
             echo "--- OTOMATIK DEPLOY BASARIYLA TAMAMLANDI ---"
