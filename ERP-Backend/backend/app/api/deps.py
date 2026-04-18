@@ -233,6 +233,31 @@ def require_any_permission(*permissions: str):
     return dependency
 
 
+def require_all_permissions(*permissions: str):
+    """Verilen yetkilerin hepsi gerekli (lisans kapsamı + kullanıcı izinleri)."""
+
+    if not permissions:
+        raise ValueError("require_all_permissions en az bir izin anahtarı bekler.")
+
+    async def dependency(
+        request: Request,
+        session: AsyncSession = Depends(get_tenant_session),
+        current_user: User = Depends(get_current_user),
+    ) -> User:
+        entitlements = await TenantLicenseService(session).get_entitled_permissions_for_user(
+            tenant_id=uuid.UUID(request.state.tenant_id),
+            schema_name=request.state.schema_name,
+            user_id=current_user.id,
+        )
+        ent_set = set(entitlements)
+        for p in permissions:
+            if not has_permission(current_user, p, ent_set):
+                raise ForbiddenError("Bu işlem için yetkiniz yok.")
+        return current_user
+
+    return dependency
+
+
 async def verify_system_api_key(
     x_system_api_key: str = Header(..., alias="X-System-API-Key"),
 ) -> None:

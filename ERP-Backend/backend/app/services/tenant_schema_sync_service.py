@@ -347,6 +347,15 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            # Varsayılan depo (mal kabul / stok önerisi)
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    f'ADD COLUMN IF NOT EXISTS default_warehouse_id UUID '
+                    f'REFERENCES "{schema_name}".warehouses(id) ON DELETE SET NULL'
+                ),
+            )
+
             # Mal kabul sonrası hesaplanan değerleme özetleri
             await connection.execute(
                 text(
@@ -364,6 +373,12 @@ class TenantSchemaSyncService:
                 text(
                     f'ALTER TABLE "{schema_name}".material_master '
                     "ADD COLUMN IF NOT EXISTS average_purchase_unit_price NUMERIC(18,4)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_master '
+                    "ADD COLUMN IF NOT EXISTS brand VARCHAR(120)"
                 ),
             )
 

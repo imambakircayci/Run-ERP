@@ -1,19 +1,24 @@
 # RUN ERP — Entegrasyon / Senaryo test raporu
 
-**Tarih:** 2026-04-12  
-**Kapsam:** Cari, malzeme, paket, mal kabul, stok, depo, **şube (branch_id) kapsamı**, muhasebe kasa/banka/fiş; backend birim testleri, frontend doğrulama, Docker.
+**Son güncelleme:** 2026-04-18  
+**Önceki referans tarihi:** 2026-04-16  
+**Kapsam:** Cari, malzeme, paket, mal kabul (**direct-post** + UI), stok, depo, **şube (branch_id) kapsamı**, muhasebe kasa/banka/fiş; backend birim testleri, frontend doğrulama, Docker. Ayrıca **malzeme oluşturma UI** (zorunlu alanlar, numara üretimi, marka) senaryoları.
 
 ---
 
-## Özet
+## Özet (2026-04-18 çalıştırma)
 
 | Alan | Sonuç |
 |------|--------|
-| Backend birim testleri (`pytest tests`) | **58 passed** |
-| Şube şeması + fiş kasa/banka hizası (yeni) | `test_branch_scope_and_finance.py` — **14** senaryo |
-| Dinamik paket + mal kabul / stok kuralları | Önceki rapor ile uyumlu; testler yeşil |
-| Frontend `npm run lint` | **1 error** (`dashboard/layout.tsx` — effect içinde setState); **uyarılar** (`FisGirisForm`, stok transfer sayfası) |
-| Tam E2E (tarayıcı + gerçek tenant DB) | Manuel senaryo listesi aşağıda; Playwright/API zinciri önerilir |
+| Backend birim testleri (`python -m pytest tests -q`) | **60 passed** (~10–55 s, ortam: yerel Python) |
+| Toplanan test sayısı (`pytest --collect-only`) | **60** |
+| Şube şeması + fiş kasa/banka hizası | `test_branch_scope_and_finance.py` — **14** senaryo (envanterde) |
+| Dinamik paket + mal kabul / stok kuralları | `test_dynamic_bundle_procurement.py` — dinamik paket reddi + **`create_and_post` sıra testi** |
+| Mal kabul API | `POST /api/v1/purchase-receipts/direct-post` — taslak + post tek istek; yetki: **CREATE + POST** (`require_all_permissions`) |
+| Frontend | `MalKabulScreen.tsx` + `procurementApi.ts` hedefli ESLint **temiz**; `npx tsc --noEmit` **temiz** |
+| Tam E2E (tarayıcı + gerçek tenant DB) | Bu raporda otomatik çalıştırılmadı; **S15 / S26** manuel senaryoları güncel UI ve API ile uyumlu; Playwright önerisi geçerli |
+
+**Önceki rapora göre fark:** Mal kabul **doğrudan stoka işleme** akışı, yeni backend endpoint’i, `PurchaseReceiptService.create_and_post` birim testi (+1 test → **60**). Eski taslak + ayrı post ekranı yedeği: `MalKabulScreen.snapshot.tsx` (referans / regresyon karşılaştırması).
 
 ---
 
@@ -25,7 +30,7 @@
 | **Cari** | `partners.all_branches` + `partner_branches` ilişki tablosu. API: `all_branches`, `branch_ids`. `all_branches=true` iken `branch_ids` gönderilmemeli (şema reddeder). |
 | **Malzeme / paket** | `material_master.all_branches` + `material_branches`. Aynı kural; stokta depo şubesine göre **malzeme şube kapsamı** kontrolü. |
 | **Depo** | `warehouses.branch_id` zorunlu; oluşturma/güncellemede şube doğrulanır. UI: depo formu + liste şube filtresi. |
-| **Mal kabul** | Önce **şube**, sonra o şubeye bağlı **depolar**; `warehouse_id` ile uyum. |
+| **Mal kabul** | Önce **şube**, sonra o şubeye bağlı **depolar**; `warehouse_id` ile uyum. Yeni giriş: UI **Stoka işle** → onay → `POST .../purchase-receipts/direct-post` (tek transaction’da taslak + 101 + MAP). Eski **taslak** belgeler geçmişte **Post et** ile tamamlanabilir. |
 | **Kasa / banka** | `cash_journals.branch_id`, `bank_accounts.branch_id` zorunlu; tanım ekranlarında şube seçimi. |
 | **Fiş (KOBİ)** | `VoucherEntryHeader.branch_id`; kasa ve GL banka satırları header şubesi ile **aynı** olmalı (`_assert_cash_bank_branch`). UI: şube seçilince kasa/banka listeleri filtrelenir. |
 
@@ -38,6 +43,16 @@
 - **Backend şema:** `MaterialCreate` / `MaterialPatch`, `PartnerCreate`, `WarehouseCreate`, `BankAccountCreate`, `CashJournalCreate`, `BranchCreate`.
 - **Backend servis:** `VoucherEntryService._assert_cash_bank_branch`, `create_draft` şube + kasa/banka hizası.
 - **Frontend:** `BranchScopeFields`, `PartnerCariForm` (Şube kapsamı sekmesi), `MaterialForm` / `PackageMaterialWizard`, `depolar` sayfası, `MalKabulScreen`, `FisGirisForm`, kasa/banka tanım sayfaları, `accountingSetupApi` / `fiLedgerApi`.
+
+---
+
+## Malzeme kartı — ek notlar (ürün geliştirmeleri)
+
+Aşağıdakiler manuel doğrulama ve regresyon için rapora eklendi (otomatik pytest kapsamında olmayabilir):
+
+- **Malzeme numarası:** Oluşturma akışında numara, ihtiyaç anında (kayıt öncesi) üretilebilir; sıra mantığı backend `GET /materials/next-number` ve servis kuralları ile uyumlu olmalı.
+- **Marka (`brand`):** API ve tenant şemasında alan; formlarda genel veriler bölümünde.
+- **UI:** Malzeme formu adım/stepper düzeni; özet paneli kaldırılabilir (ürün kararı).
 
 ---
 
@@ -83,7 +98,7 @@ docker compose up -d --build
 
 ## Test senaryoları ve akışlar (manuel / E2E rehberi)
 
-Önceki senaryolar **S1–S10** geçerlidir. Aşağıdakiler **şube** odaklıdır; yetki ve lisans katalog anahtarları gerekir.
+Önceki senaryolar **S1–S10** geçerlidir. **S11–S21** şube odaklıdır; yetki ve lisans katalog anahtarları gerekir.
 
 ### S11 — Şube yönetimi (master)
 
@@ -111,11 +126,15 @@ docker compose up -d --build
 2. Listede **Şubeye göre filtre**.  
 3. **Beklenen:** `POST /warehouses` `branch_id` olmadan 422; merkez depo kartında şube kodu görünür.
 
-### S15 — Mal kabul: şube → depo
+### S15 — Mal kabul: şube → depo → stoka işle
 
-1. **Mal kabul** → önce **şube**, sonra o şubedeki **giriş deposu**.  
-2. Çoklu depo kapalıyken bile şube filtresi uygulanır.  
-3. **Beklenen:** Seçilen depo `branch_id` ile şube uyumlu; uyumsuz kombinasyon yok.
+1. **Mal kabul** (`/dashboard/materials/mal-kabul` veya `/dashboard/procurement/mal-kabul`): sticky üst çubukta **Serbest giriş** / **SAS bağlantılı** modu.  
+2. **Belge bilgileri** (tedarikçi opsiyonel, tarih, PB, ref. no) ve **Şube & giriş deposu** (önce şube; depo listesi şubeye göre filtrelenir). Çoklu depo kapalıyken depo seçimi salt okunur olsa da şube filtresi geçerlidir.  
+3. **Satırlar:** malzeme, birim, miktar, net birim fiyat, KDV %, ÖTV %; **SAS (ops.)** sütunu her iki modda görünür (serbestte isteğe bağlı sipariş satırı UUID; SAS modunda zorunlu pratikte operasyonel kontrol backend’de).  
+4. **Stoka işle:** doğrulama geçerliyse `ConfirmDialog` (geri alınamaz uyarısı) → `POST /api/v1/purchase-receipts/direct-post`. **Beklenen:** Yanıtta `status: posted`; stok 101 ve MAP güncellenir; başarı mesajı ve form sıfırlanır.  
+5. **Yetki:** Doğrudan post için hem `PROCUREMENT_RECEIPT_CREATE` hem `PROCUREMENT_RECEIPT_POST` (katalogda POST, `STOCK_POST` bağımlılığı ile) gerekir; yalnızca taslak oluşturma yetkisi varsa buton devre dışı ve bilgi metni gösterilir.  
+6. **Geçmiş:** Üst çubuktan açılır; arama ve CSV dışa aktarma. Eski **taslak** satırlarda **Post et** → `POST .../{id}/post` hâlâ geçerli.  
+7. **Beklenen:** Seçilen depo `branch_id` şube ile uyumlu; malzeme dinamik paket ise satır reddi (backend + liste filtresi).
 
 ### S16 — Kasa tanımı + şube
 
@@ -155,13 +174,60 @@ Değişmedi; stok/mal kabul için ayrı izinler geçerli.
 
 ---
 
+### S22 — Yeni malzeme: zorunlu alanlar ve odak (UI)
+
+1. **Malzemeler** → **Yeni malzeme** (`/dashboard/materials/yeni`).  
+2. **Zorunlu:** malzeme **adı**, **türü**, **genel birim** (temel ölçü birimi), **şube kapsamı** (en az bir şube veya «Tüm şubeler»). **Açıklama** alanı isteğe bağlıdır (gönderilmez veya boş bırakılabilir).  
+3. Kayıt öncesi **onay penceresi** (`window.confirm`) gösterilir; iptal edilirse kayıt yapılmaz.  
+4. **Beklenen:** Eksik zorunlu alanlarda sunucuya geçmeden anlamlı hata mesajı; ilgili input/select odakta.  
+5. **Not:** İlk açılışta genel birime otomatik değer atanmaması beklenir (kullanıcı seçer).
+
+### S23 — Yeni malzeme: numara ve “Sıradaki”
+
+1. Malzeme türü seçilmeden **Sıradaki** (numara önizleme) kullanılamamalı veya tür seçimi istenmeli.  
+2. Otomatik numara modunda numara, **kayıt anında** atanır; kullanıcı isterse önizleme için sıradaki numarayı alır.  
+3. **Beklenen:** Duplicate numara backend’de reddedilir; kullanıcıya mesaj düşer.
+
+### S24 — Yeni malzeme: kayıt davranışı (Enter ve onay)
+
+1. Form alanlarında **Enter** ile doğrudan submit olmamalı (textarea hariç beklenen davranış).  
+2. **Oluştur / Güncelle** öncesi tarayıcı **onay** diyaloğu (`window.confirm`) gösterilir.  
+3. **Beklenen:** İptal edilirse kayıt yapılmaz.
+
+### S25 — Yeni malzeme: marka ve para birimi
+
+1. Genel verilerde **para birimi** ve **marka** doldurulur.  
+2. Kayıt sonrası düzenleme ekranında veya API yanıtında değerler tutarlı görünür.  
+3. **Beklenen:** `brand` ve `currency` alanları kayıtta korunur (tenant şemasında kolon senkronu gerekir).
+
+### S26 — Mal kabul: direct-post API ve geri alınamazlık (manuel / API)
+
+1. Yetkili kullanıcı ile geçerli satırlarla **Stoka işle** → onaylayın.  
+2. **Beklenen:** `POST /api/v1/purchase-receipts/direct-post` **201/200** ve gövdede `status: posted`; aynı istekte taslak oluşturulmaz (kullanıcı akışında ayrı “taslak kaydet” yok).  
+3. Yetkisiz veya yalnızca CREATE veya yalnızca POST izni: **403** veya UI’da işlem yapılamaz.  
+4. Hata durumunda (ör. dinamik paket, SAS miktar aşımı): transaction rollback; kullanıcıya hata mesajı.
+
+---
+
+## Mal kabul — teknik referans (API / UI)
+
+| Öğe | Açıklama |
+|-----|----------|
+| `POST /api/v1/purchase-receipts` | Yalnızca taslak oluşturur (entegrasyon / eski istemciler). |
+| `POST /api/v1/purchase-receipts/direct-post` | `PurchaseReceiptCreate` gövdesi ile taslak + post ardışık; başarısızlıkta rollback. |
+| `POST /api/v1/purchase-receipts/{id}/post` | Mevcut taslağı post eder (geçmiş taslaklar). |
+| `require_all_permissions` | `deps.py` — direct-post için CREATE + POST. |
+| Frontend | `createAndPostPurchaseReceipt` → `procurementApi.ts`; ekran `MalKabulScreen.tsx`; yedek UI `MalKabulScreen.snapshot.tsx`. |
+
+---
+
 ## Otomatik test envanteri (pytest)
 
 | Dosya | Konu |
 |-------|------|
 | `test_permissions.py` | İzin normalizasyonu |
 | `test_material_bundle_schema.py` | bundle_type şema |
-| `test_dynamic_bundle_procurement.py` | Dinamik paket + mal kabul / 501 |
+| `test_dynamic_bundle_procurement.py` | Dinamik paket + mal kabul taslak reddi; manuel 501; **`create_and_post` sıra doğrulaması** |
 | `test_movement_types.py` | Hareket kataloğu |
 | `test_stock_reversal_map.py` | İptal eşlemesi |
 | `test_license_renewal.py` | Lisans |
@@ -172,9 +238,45 @@ Değişmedi; stok/mal kabul için ayrı izinler geçerli.
 
 ---
 
+## Frontend lint — bilinen teknik borç (örneklem)
+
+| Dosya | Kural | Not |
+|-------|--------|-----|
+| `src/app/(dashboard)/layout.tsx` | `react-hooks/set-state-in-effect` | `setNestedNavExpanded`, `setSettingsMenuOpen` — effect içinde senkron setState; refaktör: türetilmiş state veya `useLayoutEffect` / event tabanlı senkronizasyon |
+
+Tam proje `eslint` çalıştırması yavaş olabilir; CI’de paralel veya cache önerilir.
+
+### ESLint borç özeti (tam `npm run lint`, 2026-04-18)
+
+Komut: `cd ERP-Frontend && npm run lint` — süre ~1,5 dk, **çıkış kodu 1** (error nedeniyle).
+
+| Metrik | Değer |
+|--------|--------|
+| Toplam problem | **101** |
+| **error** | **77** |
+| **warning** | **24** |
+
+**Error kural / dosya dağılımı (özet):**
+
+| Kural / kaynak | Adet | Ana dosyalar |
+|----------------|------|----------------|
+| `react-hooks/refs` (“Cannot access refs during render”) | **51** | `MaterialForm.tsx` — `GeneralStep` içinde `ref={...}` ile React 19 compiler uyumu; ref kullanımı render dışına taşınmalı veya bileşen yapısı sadeleştirilmeli |
+| React Compiler: `Compilation Skipped: Existing memoization could not be preserved` | **11** | `SalesOrderDraftForm.tsx` (satır ~176) |
+| `react-hooks/set-state-in-effect` | **9** | `layout.tsx` (2), `teklif-listesi/page.tsx`, `SalesOrderDraftForm.tsx`, `SalesQuoteWorkspace.tsx` (4), `SectionShortcutEditorModal.tsx` |
+| `react-hooks/rules-of-hooks` (koşullu hook) | **6** | `procurement/talep/page.tsx` |
+
+**Warning dağılımı:**
+
+| Kural | Adet | Dosya |
+|--------|------|--------|
+| `@typescript-eslint/no-unused-vars` | **21** | `sales/siparis/page.tsx` (20), `SalesOrderDraftForm.tsx` (`mat`, 1) |
+| `react-hooks/exhaustive-deps` | **4** | `stock/transfer/page.tsx` (2), `FisGirisForm.tsx` (2) |
+
+---
+
 ## Sonuç
 
-- **Şube master**, **cari/malzeme kapsamı**, **depo**, **mal kabul**, **kasa/banka** ve **fiş** uçları tek bir iş kuralı çizgisinde hizalanmış durumda; backend’de şema ve fiş hizası **birim testleriyle** doğrulanıyor.  
-- **58** pytest senaryosu geçti (`python -m pytest tests -q`).  
-- Frontend lint: **layout.tsx** hatası ve birkaç uyarı teknik borç olarak kaldı; şube filtrelemesi için `FisGirisForm` uyarıları ileride `useEffect` bağımlılıkları ile sadeleştirilebilir.  
-- Üretim için imaj güncellemesi: `docker compose build --pull` (bkz. üst bölüm).
+- **Backend:** `pytest` ile **60** test **passed** (2026-04-18).  
+- **Frontend:** Mal kabul / procurement hedefli dosyalarda ESLint ve `tsc` temiz. Dashboard `layout.tsx` için bilinen **react-hooks/set-state-in-effect** uyarıları önceki raporda olduğu gibi geçerli olabilir; tam proje `npm run lint` ayrıca koşturulabilir.  
+- **Regresyon önerisi:** Şube (S11–S21) + malzeme (S22–S25) + mal kabul **S15 / S26** smoke.  
+- **Üretim:** İmaj güncellemesi için `docker compose build --pull` (üst bölümdeki komutlar).

@@ -18,11 +18,15 @@ function DuzenleMalzemeInner() {
     tabParam === 'bom' ||
     tabParam === 'general' ||
     tabParam === 'stock' ||
-    tabParam === 'migration' ||
+    tabParam === 'tax' ||
     tabParam === 'suppliers' ||
+    tabParam === 'accounting' ||
+    tabParam === 'migration' ||
     tabParam === 'movements'
       ? (tabParam as MaterialFormTabId)
-      : undefined;
+      : tabParam === 'units'
+        ? 'general'
+        : undefined;
 
   const { hasAllPermissions } = usePermissions();
   const canView = hasAllPermissions([MATERIAL_VIEW]);

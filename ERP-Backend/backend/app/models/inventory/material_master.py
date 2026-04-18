@@ -71,6 +71,7 @@ class MaterialMaster(TenantBase):
     last_purchase_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     average_purchase_unit_price: Mapped[float | None] = mapped_column(Numeric(18, 4), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
     vat_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=20)
     purchase_vat_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     sales_vat_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
@@ -95,6 +96,12 @@ class MaterialMaster(TenantBase):
 
     all_branches: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false"),
+    )
+
+    default_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     bundle_type: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)

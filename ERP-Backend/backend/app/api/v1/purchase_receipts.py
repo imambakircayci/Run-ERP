@@ -3,7 +3,12 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_purchase_receipt_service, get_tenant_session, require_permission
+from app.api.deps import (
+    get_purchase_receipt_service,
+    get_tenant_session,
+    require_all_permissions,
+    require_permission,
+)
 from app.core.exceptions import ERPException
 from app.core.permissions import (
     PROCUREMENT_RECEIPT_CREATE,
@@ -75,6 +80,21 @@ async def create_purchase_receipt(
     row = await service.create_draft(body, user_id=current_user.id)
     return APIResponse(
         message="Mal kabul taslağı oluşturuldu.",
+        data=_header_to_response(row),
+    )
+
+
+@router.post("/direct-post", response_model=APIResponse)
+async def create_and_post_purchase_receipt(
+    body: PurchaseReceiptCreate,
+    service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
+    current_user: User = Depends(
+        require_all_permissions(PROCUREMENT_RECEIPT_CREATE, PROCUREMENT_RECEIPT_POST),
+    ),
+) -> APIResponse:
+    row = await service.create_and_post(body, user_id=current_user.id)
+    return APIResponse(
+        message="Mal kabul stoka işlendi; 101 hareketi ve MAP güncellendi.",
         data=_header_to_response(row),
     )
 

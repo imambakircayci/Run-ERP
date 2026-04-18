@@ -26,6 +26,7 @@ class MaterialCreate(BaseModel):
     purchase_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
     sales_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
     currency: str = Field(default="TRY", max_length=3)
+    brand: str | None = Field(None, max_length=120)
     vat_rate: Annotated[Decimal, Field(default=Decimal("20"))] = Decimal("20")
     purchase_vat_rate: Annotated[Decimal | None, Field(None)] = None
     sales_vat_rate: Annotated[Decimal | None, Field(None)] = None
@@ -53,6 +54,7 @@ class MaterialCreate(BaseModel):
     migration_notes: str | None = None
     all_branches: bool = False
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
+    default_warehouse_id: uuid.UUID | None = None
 
     @field_validator("bundle_type")
     @classmethod
@@ -126,6 +128,7 @@ class MaterialPatch(BaseModel):
     purchase_price: Annotated[Decimal | None, Field(None, ge=0)] = None
     sales_price: Annotated[Decimal | None, Field(None, ge=0)] = None
     currency: str | None = Field(None, max_length=3)
+    brand: str | None = Field(None, max_length=120)
     vat_rate: Decimal | None = None
     purchase_vat_rate: Decimal | None = None
     sales_vat_rate: Decimal | None = None
@@ -149,6 +152,7 @@ class MaterialPatch(BaseModel):
     migration_notes: str | None = None
     all_branches: bool | None = None
     branch_ids: list[uuid.UUID] | None = None
+    default_warehouse_id: uuid.UUID | None = None
 
     @field_validator("bundle_type")
     @classmethod
@@ -221,6 +225,7 @@ class MaterialResponse(BaseModel):
     last_purchase_at: datetime | None = None
     average_purchase_unit_price: Decimal | None = None
     currency: str
+    brand: str | None
     vat_rate: Decimal
     purchase_vat_rate: Decimal | None
     sales_vat_rate: Decimal | None
@@ -249,5 +254,6 @@ class MaterialResponse(BaseModel):
     movement_analytics: MaterialMovementAnalytics | None = None
     all_branches: bool = False
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
+    default_warehouse_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}

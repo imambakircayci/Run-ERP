@@ -51,6 +51,7 @@ const navItems = [
     children: [
       { href: '/admin/settings/partner-code', label: 'Partner kodu' },
       { href: '/admin/settings/bank-general', label: 'Banka (genel)' },
+      { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar' },
     ],
   },
 ];

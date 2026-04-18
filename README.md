@@ -25,6 +25,10 @@ Backend için `ERP-Backend/.env` dosyasını örnek değişkenlere göre dolduru
 - Backend: `ERP-Backend/backend` — `uvicorn` ile çalışır (Docker içinde `--reload`).
 - Frontend: `ERP-Frontend` — `npm run dev` veya `docker compose -f docker-compose.dev.yml`.
 
+## Test ve entegrasyon raporu
+
+Senaryo özeti, pytest envanteri, Docker komutları ve manuel E2E rehberi için kök dizindeki **[TEST_RAPORU_ERP.md](TEST_RAPORU_ERP.md)** dosyasına bakın. Şube (branch) yayılım sırası: **[docs/branch-migration-rollout.md](docs/branch-migration-rollout.md)**.
+
 ## Lisans
 
 Proje içi kullanım.
