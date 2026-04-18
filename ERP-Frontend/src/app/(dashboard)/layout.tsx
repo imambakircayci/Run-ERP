@@ -731,7 +731,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
       <ConfirmDialog
         open={logoutConfirmOpen}
-        title="Çıkış yapılsın mı?"
+        title="Çıkış yapılsın mı"
         description="Oturumunuz kapatılacak. Çıkış yapmak istiyor musunuz?"
         confirmLabel="Çıkış yap"
         tone="danger"
