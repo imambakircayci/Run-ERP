@@ -45,6 +45,14 @@ class SalesInvoiceHeader(TenantBase):
         index=True,
     )
 
+    e_invoice_uuid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    e_invoice_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    e_invoice_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    e_invoice_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    e_invoice_response_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    e_invoice_response_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    e_invoice_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

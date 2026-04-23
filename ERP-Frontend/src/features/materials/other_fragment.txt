@@ -1,0 +1,521 @@
+          {tab === 'physical' && (
+            <div className="flex flex-col gap-4">
+              <SectionCard title="Fiziksel" icon={Ruler}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Net ağırlık (kg)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={weightNet}
+                      onChange={(e) => setWeightNet(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Brüt ağırlık (kg)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={weightGross}
+                      onChange={(e) => setWeightGross(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Hacim (m³)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={volume}
+                      onChange={(e) => setVolume(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Boyut U / G / Y (cm)">
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={lengthCm}
+                        onChange={(e) => setLengthCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="U"
+                      />
+                      <input
+                        type="text"
+                        value={widthCm}
+                        onChange={(e) => setWidthCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="G"
+                      />
+                      <input
+                        type="text"
+                        value={heightCm}
+                        onChange={(e) => setHeightCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="Y"
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Ambalaj tipi">
+                    <select
+                      value={packageType}
+                      onChange={(e) => setPackageType(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!packageType)}
+                    >
+                      <option value="">—</option>
+                      <option value="KOLI">Koli</option>
+                      <option value="PALET">Palet</option>
+                      <option value="VARIL">Varil</option>
+                      <option value="TORBA">Torba</option>
+                      <option value="DIGER">Diğer</option>
+                    </select>
+                  </Field>
+                  <Field label="Paket başına adet">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={unitsPerPackage}
+                      onChange={(e) => setUnitsPerPackage(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </SectionCard>
+              <SectionCard title="Gümrük / menşei" icon={FileText}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="GTİP">
+                    <input
+                      type="text"
+                      value={customsTariff}
+                      onChange={(e) => setCustomsTariff(e.target.value)}
+                      maxLength={12}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Menşei (ISO-2)">
+                    <input
+                      type="text"
+                      value={countryOrigin}
+                      onChange={(e) => setCountryOrigin(e.target.value.toUpperCase())}
+                      maxLength={2}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="İthalat vergi %">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={importDutyRate}
+                      onChange={(e) => setImportDutyRate(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </SectionCard>
+              <SectionCard title="Raf ömrü / depolama" icon={Warehouse}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Raf ömrü (gün)">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={shelfLifeDays}
+                      onChange={(e) => setShelfLifeDays(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <ToggleRow
+                    title="SKT takibi"
+                    on={expiryTracking}
+                    onChange={setExpiryTracking}
+                    disabled={isReadOnly}
+                  />
+                  {expiryTracking && (
+                    <Field label="Min. kalan raf ömrü %" className="sm:col-span-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={minRemainingShelfPct}
+                        onChange={(e) => setMinRemainingShelfPct(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </Field>
+                  )}
+                  <Field label="Sıcaklık min / max (°C)">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={storageTempMin}
+                        onChange={(e) => setStorageTempMin(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                      <input
+                        type="text"
+                        value={storageTempMax}
+                        onChange={(e) => setStorageTempMax(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Nem min / max (%)">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={humidityMin}
+                        onChange={(e) => setHumidityMin(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                      <input
+                        type="text"
+                        value={humidityMax}
+                        onChange={(e) => setHumidityMax(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Depolama koşulları" className="sm:col-span-2">
+                    <textarea
+                      value={storageConditions}
+                      onChange={(e) => setStorageConditions(e.target.value)}
+                      disabled={isReadOnly}
+                      rows={2}
+                      className={textareaClass}
+                    />
+                  </Field>
+                  <ToggleRow
+                    title="Tehlikeli madde"
+                    on={hazardousMaterial}
+                    onChange={setHazardousMaterial}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="ADR sınıfı">
+                    <input
+                      type="text"
+                      value={hazardousClass}
+                      onChange={(e) => setHazardousClass(e.target.value)}
+                      disabled={isReadOnly || !hazardousMaterial}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </SectionCard>
+              <SectionCard title="Kalite kontrol" icon={ShieldCheck}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ToggleRow
+                    title="Giriş kalite kontrolü zorunlu"
+                    on={qualityInspection}
+                    onChange={setQualityInspection}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="Denetim türü">
+                    <select
+                      value={inspectionType}
+                      onChange={(e) => setInspectionType(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!inspectionType)}
+                    >
+                      <option value="">—</option>
+                      <option value="INCOMING">Giriş</option>
+                      <option value="OUTGOING">Çıkış</option>
+                      <option value="BOTH">Her ikisi</option>
+                    </select>
+                  </Field>
+                  <ToggleRow
+                    title="Sertifika zorunlu"
+                    on={certificateRequired}
+                    onChange={setCertificateRequired}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="+ Tolerans %">
+                    <input
+                      type="text"
+                      value={tolerancePlus}
+                      onChange={(e) => setTolerancePlus(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="- Tolerans %">
+                    <input
+                      type="text"
+                      value={toleranceMinus}
+                      onChange={(e) => setToleranceMinus(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </SectionCard>
+            </div>
+          )}
+
+          {tab === 'alternates' && mode === 'edit' && materialId && (
+            <SectionCard title="Alternatif malzemeler" icon={Shuffle}>
+              {alternativesLoading ? (
+                <p className="text-sm text-text-muted">Yükleniyor…</p>
+              ) : (
+                <>
+                  <div className="mb-3 flex flex-wrap items-end gap-2">
+                    <Field label="Malzeme ara" className="min-w-[180px] flex-1">
+                      <input
+                        type="text"
+                        value={altSearch}
+                        onChange={(e) => setAltSearch(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="No veya ad…"
+                      />
+                    </Field>
+                    <Field label="Alternatif seç" className="min-w-[220px] flex-1">
+                      <select
+                        value={altPickId}
+                        onChange={(e) => setAltPickId(e.target.value)}
+                        disabled={isReadOnly}
+                        className={selectCls(!!altPickId)}
+                      >
+                        <option value="">—</option>
+                        {altCatalog
+                          .filter((m) => {
+                            const q = altSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              m.material_number.toLowerCase().includes(q) ||
+                              m.name.toLowerCase().includes(q)
+                            );
+                          })
+                          .slice(0, 80)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.material_number} — {m.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || !canUpdate || !altPickId || altBusy}
+                      onClick={() => void addAltRow()}
+                      className="inline-flex h-[38px] items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      <Plus className="h-4 w-4" /> Ekle
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                        <tr>
+                          <th className="px-3 py-2">Alt. malzeme ID</th>
+                          <th className="px-3 py-2">Öncelik</th>
+                          <th className="px-3 py-2">Mod</th>
+                          <th className="px-3 py-2 w-24" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {alternatives.map((a) => (
+                          <tr key={a.id} className="border-t border-border">
+                            <td className="px-3 py-2 font-mono text-xs">{a.alternative_material_id}</td>
+                            <td className="px-3 py-2">{a.priority}</td>
+                            <td className="px-3 py-2">{a.substitution_mode}</td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                disabled={isReadOnly || !canUpdate || altBusy}
+                                onClick={() => void removeAltRow(a.id)}
+                                className="text-error hover:underline text-xs font-semibold"
+                              >
+                                Sil
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {alternatives.length === 0 && (
+                          <tr>
+                            <td colSpan={4} className="px-3 py-4 text-center text-text-muted">
+                              Kayıt yok.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </SectionCard>
+          )}
+
+          {tab === 'customers' && mode === 'edit' && materialId && (
+            <div className="flex flex-col gap-4">
+              <SectionCard title="Müşteri malzeme kodları" icon={Building2}>
+                {customersLoading ? (
+                  <p className="text-sm text-text-muted">Yükleniyor…</p>
+                ) : (
+                  <>
+                    <div className="mb-3 grid gap-2 sm:grid-cols-3">
+                      <Field label="İş ortağı">
+                        <select
+                          value={custPartnerId}
+                          onChange={(e) => setCustPartnerId(e.target.value)}
+                          disabled={isReadOnly}
+                          className={selectCls(!!custPartnerId)}
+                        >
+                          <option value="">—</option>
+                          {supplierCatalog.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.code} — {p.legal_name || p.search_name || p.id}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Müşteri kodu">
+                        <input
+                          type="text"
+                          value={custCode}
+                          onChange={(e) => setCustCode(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Müşteri adı">
+                        <input
+                          type="text"
+                          value={custName}
+                          onChange={(e) => setCustName(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-3">
+                        <button
+                          type="button"
+                          disabled={isReadOnly || !canUpdate || !custPartnerId || custBusy}
+                          onClick={() => void addCustomerRow()}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          <Plus className="h-4 w-4" /> Ekle
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-border">
+                      <table className="min-w-full text-sm">
+                        <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                          <tr>
+                            <th className="px-3 py-2">Partner</th>
+                            <th className="px-3 py-2">Kod</th>
+                            <th className="px-3 py-2">Ad</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {customers.map((c) => (
+                            <tr key={c.id} className="border-t border-border">
+                              <td className="px-3 py-2 font-mono text-xs">{c.partner_id}</td>
+                              <td className="px-3 py-2">{c.customer_material_code}</td>
+                              <td className="px-3 py-2">{c.customer_material_name ?? '—'}</td>
+                            </tr>
+                          ))}
+                          {customers.length === 0 && (
+                            <tr>
+                              <td colSpan={3} className="px-3 py-4 text-center text-text-muted">
+                                Kayıt yok.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </SectionCard>
+              <SectionCard title="Fiyat geçmişi" icon={BarChart3}>
+                {priceHistoryLoading ? (
+                  <p className="text-sm text-text-muted">Yükleniyor…</p>
+                ) : (
+                  <>
+                    <div className="mb-3 grid gap-2 sm:grid-cols-4">
+                      <Field label="Geçerlilik">
+                        <input
+                          type="date"
+                          value={phDate}
+                          onChange={(e) => setPhDate(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Birim fiyat">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={phPrice}
+                          onChange={(e) => setPhPrice(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Not" className="sm:col-span-2">
+                        <input
+                          type="text"
+                          value={phNotes}
+                          onChange={(e) => setPhNotes(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-4">
+                        <button
+                          type="button"
+                          disabled={isReadOnly || !canUpdate || phBusy}
+                          onClick={() => void addPriceRow()}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          <Plus className="h-4 w-4" /> Kayıt ekle
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-border">
+                      <table className="min-w-full text-sm">
+                        <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                          <tr>
+                            <th className="px-3 py-2">Tarih</th>
+                            <th className="px-3 py-2">Fiyat</th>
+                            <th className="px-3 py-2">PB</th>
+                            <th className="px-3 py-2">Kaynak</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {priceHistory.map((h) => (
+                            <tr key={h.id} className="border-t border-border">
+                              <td className="px-3 py-2">{h.effective_date}</td>
+                              <td className="px-3 py-2">{h.unit_price}</td>
+                              <td className="px-3 py-2">{h.currency}</td>
+                              <td className="px-3 py-2">{h.source}</td>
+                            </tr>
+                          ))}
+                          {priceHistory.length === 0 && (
+                            <tr>
+                              <td colSpan={4} className="px-3 py-4 text-center text-text-muted">
+                                Kayıt yok.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </SectionCard>
+            </div>
+          )}
+

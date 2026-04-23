@@ -183,6 +183,80 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            # Satış siparişi başlık/satırları — bazı tenant şemalarında migration eksik kalabiliyor.
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    "ADD COLUMN IF NOT EXISTS exchange_rate NUMERIC(18,6)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    "ADD COLUMN IF NOT EXISTS exchange_rate_date DATE"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    "ADD COLUMN IF NOT EXISTS quote_reference VARCHAR(100)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    "ADD COLUMN IF NOT EXISTS quote_date DATE"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_lines '
+                    "ADD COLUMN IF NOT EXISTS otv_rate NUMERIC(5,2) NOT NULL DEFAULT 0"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_uuid VARCHAR(64)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_status VARCHAR(32)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_sent_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_response_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_response_code VARCHAR(32)"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_response_note TEXT"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS e_invoice_type VARCHAR(32)"
+                ),
+            )
+
             # Varsayılan depo (mal kabul / stok önerisi)
             await connection.execute(
                 text(
@@ -266,6 +340,172 @@ class TenantSchemaSyncService:
                 text(
                     f'ALTER TABLE "{schema_name}".material_master '
                     "ADD COLUMN IF NOT EXISTS all_branches BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+
+            # material_master — genişletilmiş ana veri sütunları
+            for mm_ddl in (
+                "ADD COLUMN IF NOT EXISTS weight_net NUMERIC(10,4)",
+                "ADD COLUMN IF NOT EXISTS weight_gross NUMERIC(10,4)",
+                "ADD COLUMN IF NOT EXISTS volume NUMERIC(10,6)",
+                "ADD COLUMN IF NOT EXISTS length NUMERIC(10,2)",
+                "ADD COLUMN IF NOT EXISTS width NUMERIC(10,2)",
+                "ADD COLUMN IF NOT EXISTS height NUMERIC(10,2)",
+                "ADD COLUMN IF NOT EXISTS package_type VARCHAR(40)",
+                "ADD COLUMN IF NOT EXISTS units_per_package INTEGER",
+                "ADD COLUMN IF NOT EXISTS customs_tariff_number VARCHAR(12)",
+                "ADD COLUMN IF NOT EXISTS country_of_origin VARCHAR(2)",
+                "ADD COLUMN IF NOT EXISTS import_duty_rate NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS shelf_life_days INTEGER",
+                "ADD COLUMN IF NOT EXISTS expiry_tracking_enabled BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS min_remaining_shelf_life_pct NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS storage_temperature_min NUMERIC(5,1)",
+                "ADD COLUMN IF NOT EXISTS storage_temperature_max NUMERIC(5,1)",
+                "ADD COLUMN IF NOT EXISTS humidity_min NUMERIC(5,1)",
+                "ADD COLUMN IF NOT EXISTS humidity_max NUMERIC(5,1)",
+                "ADD COLUMN IF NOT EXISTS storage_conditions TEXT",
+                "ADD COLUMN IF NOT EXISTS hazardous_material BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS hazardous_class VARCHAR(20)",
+                "ADD COLUMN IF NOT EXISTS quality_inspection_required BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS inspection_type VARCHAR(20)",
+                "ADD COLUMN IF NOT EXISTS certificate_required BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS tolerance_plus NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS tolerance_minus NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS purchase_blocked BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS sales_blocked BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS production_blocked BOOLEAN NOT NULL DEFAULT false",
+                "ADD COLUMN IF NOT EXISTS discontinuation_date DATE",
+                "ADD COLUMN IF NOT EXISTS abc_class VARCHAR(1)",
+                "ADD COLUMN IF NOT EXISTS xyz_class VARCHAR(1)",
+                "ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)",
+                "ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(500)",
+                "ADD COLUMN IF NOT EXISTS document_urls JSONB",
+                "ADD COLUMN IF NOT EXISTS gl_accounts JSONB",
+            ):
+                await connection.execute(
+                    text(f'ALTER TABLE "{schema_name}".material_master {mm_ddl}'),
+                )
+
+            s = schema_name
+            await connection.execute(
+                text(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS "{s}".material_alternatives (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        material_id UUID NOT NULL REFERENCES "{s}".material_master(id) ON DELETE CASCADE,
+                        alternative_material_id UUID NOT NULL REFERENCES "{s}".material_master(id) ON DELETE CASCADE,
+                        priority INTEGER NOT NULL DEFAULT 0,
+                        substitution_mode VARCHAR(20) NOT NULL DEFAULT 'EQUIVALENT',
+                        notes TEXT,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """,
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE UNIQUE INDEX IF NOT EXISTS uq_material_alternative_pair ON '
+                    f'"{s}".material_alternatives (material_id, alternative_material_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_material_alternatives_material_id ON '
+                    f'"{s}".material_alternatives (material_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS "{s}".material_customers (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        material_id UUID NOT NULL REFERENCES "{s}".material_master(id) ON DELETE CASCADE,
+                        partner_id UUID NOT NULL REFERENCES "{s}".partners(id) ON DELETE CASCADE,
+                        customer_material_code VARCHAR(60) NOT NULL,
+                        customer_material_name VARCHAR(200),
+                        notes TEXT,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """,
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE UNIQUE INDEX IF NOT EXISTS uq_material_customer_pair ON '
+                    f'"{s}".material_customers (material_id, partner_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_material_customers_material_id ON '
+                    f'"{s}".material_customers (material_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS "{s}".material_price_history (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        material_id UUID NOT NULL REFERENCES "{s}".material_master(id) ON DELETE CASCADE,
+                        effective_date DATE NOT NULL,
+                        unit_price NUMERIC(18,4) NOT NULL,
+                        currency VARCHAR(3) NOT NULL DEFAULT 'TRY',
+                        source VARCHAR(40) NOT NULL DEFAULT 'MANUAL',
+                        reference_id UUID,
+                        notes TEXT,
+                        entry_kind VARCHAR(40) NOT NULL DEFAULT 'manual_form',
+                        partner_id UUID REFERENCES "{s}".partners(id) ON DELETE SET NULL,
+                        quantity NUMERIC(18,4),
+                        moving_average_unit_price NUMERIC(18,4),
+                        created_by UUID,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """,
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_material_price_history_material_id ON '
+                    f'"{s}".material_price_history (material_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_material_price_history_effective_date ON '
+                    f'"{s}".material_price_history (material_id, effective_date DESC)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_price_history '
+                    "ADD COLUMN IF NOT EXISTS entry_kind VARCHAR(40) NOT NULL DEFAULT 'manual_form'",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_price_history '
+                    f'ADD COLUMN IF NOT EXISTS partner_id UUID REFERENCES "{schema_name}".partners(id) '
+                    "ON DELETE SET NULL",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_price_history '
+                    "ADD COLUMN IF NOT EXISTS quantity NUMERIC(18,4)",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".material_price_history '
+                    "ADD COLUMN IF NOT EXISTS moving_average_unit_price NUMERIC(18,4)",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_material_price_history_partner_id ON '
+                    f'"{schema_name}".material_price_history (partner_id)',
                 ),
             )
 

@@ -84,7 +84,7 @@ async def create_and_post_purchase_receipt(
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
-    row = await service.post(receipt_id, user_id=current_user.id)
+    row = await service.create_and_post(body, user_id=current_user.id)
     return APIResponse(
         message="Mal kabul post edildi; stok 101 ve değerleme güncellendi.",
         data=_header_to_response(row),

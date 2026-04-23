@@ -30,6 +30,7 @@ export type SalesOrderLineInput = {
   line_discount_percent?: number | null;
   line_discount_amount?: number | null;
   vat_rate?: number | null;
+  otv_rate?: number | null;
 };
 
 export type SalesOrderCreatePayload = {
@@ -39,12 +40,19 @@ export type SalesOrderCreatePayload = {
   document_no?: string | null;
   reference_no?: string | null;
   currency_code?: string;
+  exchange_rate?: number | null;
+  exchange_rate_date?: string | null;
   delivery_note_policy: 'REQUIRED' | 'NOT_USED';
   warehouse_id?: string | null;
   header_discount_type?: 'none' | 'percent' | 'amount';
   header_discount_value?: number | null;
   notes?: string | null;
   lines: SalesOrderLineInput[];
+};
+
+export type SalesOrderCreateFromQuotePayload = SalesOrderCreatePayload & {
+  quote_reference: string;
+  quote_date: string;
 };
 
 export type SalesOrderLineResponse = {
@@ -63,6 +71,7 @@ export type SalesOrderLineResponse = {
   line_discount_percent: string | null;
   line_discount_amount: string | null;
   vat_rate: string;
+  otv_rate: string;
   bom_header_id_snapshot: string | null;
   delivered_quantity: string;
   invoiced_quantity: string;
@@ -81,6 +90,10 @@ export type SalesOrderHeaderResponse = {
   reference_no: string | null;
   status: string;
   currency_code: string;
+  exchange_rate?: string | null;
+  exchange_rate_date?: string | null;
+  quote_reference?: string | null;
+  quote_date?: string | null;
   delivery_note_policy: string;
   warehouse_id: string | null;
   header_discount_type: string;
@@ -150,9 +163,66 @@ export async function patchSalesSettings(body: SalesSettingsPatchPayload): Promi
   return data.data!;
 }
 
-export async function listSalesOrders(params?: { skip?: number; limit?: number }): Promise<SalesOrderHeaderResponse[]> {
+export type ListSalesOrdersParams = {
+  skip?: number;
+  limit?: number;
+  /** Virgülle çoklu (backend tek `status` string ile) — tek değer gönderilir */
+  status?: string;
+  partner_id?: string;
+  order_date_from?: string;
+  order_date_to?: string;
+  document_no?: string;
+  currency_code?: string;
+};
+
+export async function listSalesOrders(params?: ListSalesOrdersParams): Promise<SalesOrderHeaderResponse[]> {
   const { data } = await api.get<APIResponse<SalesOrderHeaderResponse[]>>('/api/v1/sales/orders', { params });
   return data.data ?? [];
+}
+
+/** Sipariş listesi ekranı — teklif→sipariş→teslimat→fatura→e-fatura özeti (GET /sales/orders/flow-summary). */
+export type SalesOrderFlowSummaryItem = {
+  id: string;
+  partner_id: string;
+  order_date: string;
+  due_date?: string | null;
+  document_no: string | null;
+  reference_no: string | null;
+  status: string;
+  currency_code: string;
+  quote_reference?: string | null;
+  quote_date?: string | null;
+  created_at: string;
+  updated_at: string;
+  delivery_ratio: number;
+  invoice_ratio: number;
+  posted_delivery_count: number;
+  posted_invoice_count: number;
+  teklif_step: 'linked' | 'none';
+  siparis_step: 'draft' | 'active' | 'cancelled';
+  teslimat_step: 'pending' | 'partial' | 'done' | 'not_applicable';
+  fatura_step: 'pending' | 'partial' | 'done' | 'not_applicable';
+  efatura_step: 'pending' | 'partial' | 'done' | 'not_applicable';
+  e_invoice_status?: string | null;
+  e_invoice_sent_at?: string | null;
+  e_invoice_uuid?: string | null;
+  latest_posted_invoice_id?: string | null;
+};
+
+export type ListSalesOrdersFlowSummaryParams = ListSalesOrdersParams;
+
+export async function listSalesOrdersFlowSummary(
+  params?: ListSalesOrdersFlowSummaryParams,
+): Promise<SalesOrderFlowSummaryItem[]> {
+  const { data } = await api.get<APIResponse<SalesOrderFlowSummaryItem[]>>('/api/v1/sales/orders/flow-summary', {
+    params,
+  });
+  return data.data ?? [];
+}
+
+/** Hub ekranı: fatura sekmesinde gösterilecek satır filtresi. */
+export function isInvoiceFlowRow(row: SalesOrderFlowSummaryItem): boolean {
+  return row.posted_invoice_count > 0 || row.fatura_step !== 'pending';
 }
 
 export async function getSalesOrder(id: string): Promise<SalesOrderHeaderResponse> {
@@ -162,6 +232,13 @@ export async function getSalesOrder(id: string): Promise<SalesOrderHeaderRespons
 
 export async function createSalesOrder(body: SalesOrderCreatePayload): Promise<SalesOrderHeaderResponse> {
   const { data } = await api.post<APIResponse<SalesOrderHeaderResponse>>('/api/v1/sales/orders', body);
+  return data.data!;
+}
+
+export async function createSalesOrderFromQuote(
+  body: SalesOrderCreateFromQuotePayload,
+): Promise<SalesOrderHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesOrderHeaderResponse>>('/api/v1/sales/orders/from-quote', body);
   return data.data!;
 }
 
@@ -180,7 +257,31 @@ export async function postSalesDelivery(body: SalesDeliveryCreatePayload): Promi
   return data.data;
 }
 
-export async function postSalesInvoice(body: SalesInvoiceCreatePayload): Promise<unknown> {
-  const { data } = await api.post<APIResponse<unknown>>('/api/v1/sales/invoices', body);
-  return data.data;
+export type SalesInvoiceHeaderResponse = {
+  id: string;
+  sales_order_id: string;
+  sales_delivery_id: string | null;
+  invoice_date: string;
+  document_no: string | null;
+  status: string;
+  note: string | null;
+  ship_to_address_snapshot: string | null;
+  billing_address_snapshot: string | null;
+  warehouse_id: string | null;
+  e_invoice_uuid?: string | null;
+  e_invoice_status?: string | null;
+  e_invoice_sent_at?: string | null;
+  e_invoice_response_at?: string | null;
+  e_invoice_response_code?: string | null;
+  e_invoice_response_note?: string | null;
+  e_invoice_type?: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  lines: { id: string; header_id: string; sales_order_line_id: string; quantity: string; created_at: string; updated_at: string }[];
+};
+
+export async function postSalesInvoice(body: SalesInvoiceCreatePayload): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>('/api/v1/sales/invoices', body);
+  return data.data!;
 }

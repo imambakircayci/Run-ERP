@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Package, Sparkles } from 'lucide-react';
+import Link from 'next/link';
+import { FileSpreadsheet, Package, Sparkles } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
@@ -14,8 +15,7 @@ export default function MaterialsHubPage() {
   const [loading, setLoading] = useState(true);
 
   const candidates = useMemo(
-    () =>
-      buildSectionShortcutCandidates('/dashboard/materials', catalogRoutes),
+    () => buildSectionShortcutCandidates('/dashboard/materials', catalogRoutes),
     [catalogRoutes],
   );
 
@@ -34,6 +34,14 @@ export default function MaterialsHubPage() {
   useEffect(() => {
     if (canView) void load();
   }, [canView, load]);
+
+  if (!canView) {
+    return (
+      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
+        Bu sayfayı görüntülemek için yetkiniz yok.
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -74,6 +82,22 @@ export default function MaterialsHubPage() {
           </div>
         </div>
       </section>
+
+      <Link
+        href="/dashboard/materials/toplu-aktarim"
+        className="flex items-center gap-4 rounded-2xl border border-primary/20 bg-primary-soft/35 p-5 shadow-sm transition-colors hover:bg-primary-soft/55"
+      >
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary text-white">
+          <FileSpreadsheet className="h-6 w-6" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-text-heading">Toplu malzeme aktarımı (Excel)</p>
+          <p className="text-sm text-text-muted">
+            Şablon indir, Excel yükle, satırları düzenle ve toplu olarak kaydet.
+          </p>
+        </div>
+        <span className="shrink-0 text-sm font-semibold text-primary">Aç →</span>
+      </Link>
 
       <SectionShortcutGrid
         sectionKey="/dashboard/materials"

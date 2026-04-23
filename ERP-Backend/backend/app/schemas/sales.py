@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class SalesSettingsResponse(BaseModel):
@@ -38,6 +38,7 @@ class SalesOrderLineInput(BaseModel):
     line_discount_percent: Decimal | None = None
     line_discount_amount: Decimal | None = None
     vat_rate: Decimal | None = None
+    otv_rate: Decimal | None = None
 
 
 class SalesOrderCreate(BaseModel):
@@ -47,12 +48,29 @@ class SalesOrderCreate(BaseModel):
     document_no: str | None = None
     reference_no: str | None = None
     currency_code: str = "TRY"
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
     delivery_note_policy: Literal["REQUIRED", "NOT_USED"]
     warehouse_id: uuid.UUID | None = None
     header_discount_type: Literal["none", "percent", "amount"] = "none"
     header_discount_value: Decimal | None = None
     notes: str | None = None
     lines: list[SalesOrderLineInput]
+
+    @field_validator("currency_code", mode="before")
+    @classmethod
+    def normalize_currency_try(cls, v: object) -> str:
+        if v is None:
+            return "TRY"
+        s = str(v).strip().upper()[:3]
+        if s == "TL":
+            return "TRY"
+        return s
+
+
+class SalesOrderCreateFromQuote(SalesOrderCreate):
+    quote_reference: str = Field(..., min_length=1, max_length=100)
+    quote_date: date
 
 
 class SalesOrderLineResponse(BaseModel):
@@ -71,6 +89,7 @@ class SalesOrderLineResponse(BaseModel):
     line_discount_percent: Decimal | None
     line_discount_amount: Decimal | None
     vat_rate: Decimal
+    otv_rate: Decimal
     bom_header_id_snapshot: uuid.UUID | None
     delivered_quantity: Decimal
     invoiced_quantity: Decimal
@@ -90,6 +109,10 @@ class SalesOrderHeaderResponse(BaseModel):
     reference_no: str | None
     status: str
     currency_code: str
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
+    quote_reference: str | None = None
+    quote_date: date | None = None
     delivery_note_policy: str
     warehouse_id: uuid.UUID | None
     header_discount_type: str
@@ -190,9 +213,49 @@ class SalesInvoiceHeaderResponse(BaseModel):
     ship_to_address_snapshot: str | None
     billing_address_snapshot: str | None
     warehouse_id: uuid.UUID | None
+    e_invoice_uuid: str | None = None
+    e_invoice_status: str | None = None
+    e_invoice_sent_at: datetime | None = None
+    e_invoice_response_at: datetime | None = None
+    e_invoice_response_code: str | None = None
+    e_invoice_response_note: str | None = None
+    e_invoice_type: str | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
     lines: list[SalesInvoiceLineResponse]
 
     model_config = {"from_attributes": True}
+
+
+class SalesOrderFlowSummaryItem(BaseModel):
+    """Sipariş satırı için teklif→sipariş→teslimat→fatura→e-fatura akış özeti (liste ekranı)."""
+
+    id: uuid.UUID
+    partner_id: uuid.UUID
+    order_date: date
+    due_date: date | None = None
+    document_no: str | None = None
+    reference_no: str | None = None
+    status: str
+    currency_code: str
+    quote_reference: str | None = None
+    quote_date: date | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    delivery_ratio: float = Field(ge=0.0, le=1.0, description="Satır bazlı teslim / sipariş miktarı oranı")
+    invoice_ratio: float = Field(ge=0.0, le=1.0, description="Satır bazlı faturalanan / sipariş miktarı oranı")
+    posted_delivery_count: int = Field(ge=0)
+    posted_invoice_count: int = Field(ge=0)
+
+    teklif_step: Literal["linked", "none"]
+    siparis_step: Literal["draft", "active", "cancelled"]
+    teslimat_step: Literal["pending", "partial", "done", "not_applicable"]
+    fatura_step: Literal["pending", "partial", "done", "not_applicable"]
+    efatura_step: Literal["pending", "partial", "done", "not_applicable"]
+
+    e_invoice_status: str | None = None
+    e_invoice_sent_at: datetime | None = None
+    e_invoice_uuid: str | None = None
+    latest_posted_invoice_id: uuid.UUID | None = None

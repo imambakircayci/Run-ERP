@@ -1,6 +1,16 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useRef, useId, type FormEvent, type ReactNode } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -8,9 +18,19 @@ import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { listBomsByMaterial } from '@/features/bom/services/bomApi';
 import { materialTypeToNumberCategory } from '@/features/materials/materialNumberCategory';
 import {
+  addMaterialAlternative,
+  addMaterialCustomerCode,
+  addMaterialPriceHistory,
   createMaterial,
+  deleteMaterialImage,
+  deleteMaterialAlternative,
   getNextMaterialNumber,
+  listMaterialAlternatives,
+  listMaterialCustomerCodes,
+  listMaterialPriceHistory,
+  listMaterials,
   patchMaterial,
+  uploadMaterialImage,
 } from '@/features/materials/services/materialApi';
 import {
   createMaterialSupplier,
@@ -27,7 +47,10 @@ import { materialTypeLabel } from '@/features/materials/materialLabels';
 import type {
   APIResponse,
   BomHeaderResponse,
+  MaterialAlternativeResponse,
+  MaterialCustomerResponse,
   MaterialGroupResponse,
+  MaterialPriceHistoryResponse,
   MaterialResponse,
   MaterialSupplierResponse,
   PartnerResponse,
@@ -49,26 +72,35 @@ import {
   BarChart3,
   Boxes,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Dices,
   FileText,
   Home,
+  ImagePlus,
   Info,
   Layers,
   Loader2,
   Monitor,
+  MoreHorizontal,
   Package,
   Pencil,
   Plus,
+  Ruler,
   Save,
+  ShieldCheck,
+  Shuffle,
   Trash2,
   Users,
   Warehouse,
+  Building2,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import AuthorizedImage from '@/components/ui/AuthorizedImage';
 
 const MATERIAL_TYPES = [
   { value: 'raw_material', label: 'Hammadde', prefix: 'HM' },
@@ -91,6 +123,10 @@ const FALLBACK_TURKEY_VAT_OPTIONS: TurkeyVatRateOption[] = [
   { rate_percent: '10', label: '%10 — İndirimli oran' },
   { rate_percent: '20', label: '%20 — Genel oran' },
 ];
+
+const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MIN_IMAGE_EDGE_PX = 64;
+const ACCEPTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function canonicalVatRateKey(raw: string): string {
   const n = Number(raw.trim());
@@ -117,15 +153,61 @@ function fmtAnalyticsTs(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('tr-TR');
 }
 
+function parseJsonObject(raw: string): Record<string, unknown> | null | undefined {
+  const t = raw.trim();
+  if (t === '') return undefined;
+  try {
+    const o = JSON.parse(t) as unknown;
+    if (o && typeof o === 'object' && !Array.isArray(o)) return o as Record<string, unknown>;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function optionalIntString(s: string): number | null | undefined {
+  const t = s.trim();
+  if (t === '') return undefined;
+  const n = parseInt(t, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+function optionalDecimalString(s: string): number | string | null | undefined {
+  const t = s.trim();
+  if (t === '') return undefined;
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+async function getImageDimensions(file: File): Promise<{ width: number; height: number }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const dims = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      image.onerror = () => reject(new Error('Görsel okunamadı.'));
+      image.src = objectUrl;
+    });
+    return dims;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export type MaterialFormTabId =
   | 'general'
+  | 'physical'
+  | 'quality'
   | 'stock'
   | 'tax'
   | 'suppliers'
   | 'accounting'
   | 'migration'
+  | 'alternates'
+  | 'customers'
   | 'bom'
-  | 'movements';
+  | 'movements'
+  | 'other';
 
 type TabId = MaterialFormTabId;
 
@@ -166,6 +248,158 @@ function selectCls(hasValue: boolean, extra?: string): string {
 const textareaClass =
   'block w-full min-h-[80px] rounded-lg border border-border bg-white px-3 py-2 text-sm text-text-heading outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/10 disabled:bg-slate-50 disabled:text-text-muted';
 
+function priceHistoryEntryLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    manual_form: 'Manuel kayıt',
+    material_card_purchase: 'Liste alış (kart)',
+    material_card_sales: 'Liste satış (kart)',
+    purchase_receipt_line: 'Mal kabul',
+    sales_delivery_line: 'Satış teslimat',
+    sales_invoice_line: 'Satış fatura',
+  };
+  return labels[kind] ?? kind;
+}
+
+function AccordionPanel({
+  title,
+  icon: Icon,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  icon: LucideIcon;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-white">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-semibold text-text-heading transition hover:bg-slate-50"
+        aria-expanded={open}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className="h-4 w-4 shrink-0 text-primary" />
+          <span className="truncate">{title}</span>
+        </span>
+        <ChevronDown
+          className={cn('h-4 w-4 shrink-0 text-text-muted transition-transform', open && 'rotate-180')}
+          aria-hidden
+        />
+      </button>
+      {open ? <div className="border-t border-border px-4 py-4">{children}</div> : null}
+    </div>
+  );
+}
+
+function MaterialImageUpload({
+  disabled,
+  readOnly,
+  currentImageUrl,
+  pendingImageUrl,
+  pendingFileName,
+  markedForRemoval,
+  busy,
+  onPickFile,
+  onMarkRemoval,
+}: {
+  disabled: boolean;
+  readOnly: boolean;
+  currentImageUrl: string;
+  pendingImageUrl: string;
+  pendingFileName: string;
+  markedForRemoval: boolean;
+  busy: boolean;
+  onPickFile: (file: File) => void;
+  onMarkRemoval: () => void;
+}) {
+  const shownImage = pendingImageUrl || (markedForRemoval ? '' : currentImageUrl);
+
+  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) onPickFile(file);
+    e.currentTarget.value = '';
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (disabled) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) onPickFile(file);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDrop}
+        className={cn(
+          'rounded-lg border border-dashed border-border bg-slate-50 p-3',
+          disabled ? 'opacity-70' : 'hover:border-primary/50 hover:bg-primary-soft/20',
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="h-[64px] w-[64px] overflow-hidden rounded-md border border-border bg-white">
+            {shownImage ? (
+              <AuthorizedImage
+                src={shownImage}
+                alt="Malzeme görseli"
+                width={64}
+                height={64}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-text-muted">
+                <Package className="h-5 w-5" />
+              </div>
+            )}
+          </div>
+          <div className="min-w-[180px] flex-1">
+            <p className="text-xs font-semibold text-text-body">JPG/PNG/WEBP, max 5 MB, min 64x64 px</p>
+            <p className="mt-0.5 text-[11px] text-text-muted">
+              {markedForRemoval
+                ? 'Görsel kayıttan kaldırılacak.'
+                : pendingFileName
+                  ? `Yeni dosya: ${pendingFileName}`
+                  : shownImage
+                    ? 'Kayıtlı görsel'
+                    : 'Henüz görsel yüklenmedi'}
+            </p>
+          </div>
+          {!readOnly ? (
+            <div className="flex flex-wrap gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-white px-2.5 py-1.5 text-xs font-semibold text-text-body transition hover:bg-slate-50">
+                <ImagePlus className="h-3.5 w-3.5" />
+                {shownImage ? 'Değiştir' : 'Dosya seç'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  disabled={disabled}
+                  onChange={handleInputChange}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={disabled || (!shownImage && !pendingFileName)}
+                onClick={onMarkRemoval}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-white px-2.5 py-1.5 text-xs font-semibold text-text-body transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Kaldır
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {busy ? <p className="text-[11px] text-text-muted">Görsel işleniyor...</p> : null}
+    </div>
+  );
+}
+
 export default function MaterialForm({
   mode,
   materialId,
@@ -186,7 +420,22 @@ export default function MaterialForm({
   const [tab, setTab] = useState<TabId>(() => initialTab ?? 'general');
 
   useEffect(() => {
-    if (initialTab) setTab(initialTab);
+    if (!initialTab) return;
+    if (initialTab === 'accounting') {
+      setTab('tax');
+      return;
+    }
+    if (
+      initialTab === 'quality' ||
+      initialTab === 'physical' ||
+      initialTab === 'migration' ||
+      initialTab === 'alternates' ||
+      initialTab === 'customers'
+    ) {
+      setTab('other');
+      return;
+    }
+    setTab(initialTab);
   }, [initialTab]);
 
   const [units, setUnits] = useState<UnitOfMeasureResponse[]>([]);
@@ -202,6 +451,18 @@ export default function MaterialForm({
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [submitConfirmed, setSubmitConfirmed] = useState(false);
+  /** Diğer sekmesi (`other-*`) burada yok → varsayılan kapalı; diğer sekmelerde accordion’lar açık başlar. */
+  const [accordionOpen, setAccordionOpen] = useState<Record<string, boolean>>({
+    'gen-ops': true,
+    'tax-vergi': true,
+    'tax-accounting': true,
+  });
+  const toggleAccordion = useCallback((key: string) => {
+    setAccordionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+  const isAccordionOpen = useCallback((key: string) => Boolean(accordionOpen[key]), [accordionOpen]);
 
   const [materialNumber, setMaterialNumber] = useState('');
   const [name, setName] = useState('');
@@ -256,10 +517,73 @@ export default function MaterialForm({
   const [warehousesLoading, setWarehousesLoading] = useState(true);
   const [defaultWarehouseId, setDefaultWarehouseId] = useState('');
 
+  const [weightNet, setWeightNet] = useState('');
+  const [weightGross, setWeightGross] = useState('');
+  const [volume, setVolume] = useState('');
+  const [lengthCm, setLengthCm] = useState('');
+  const [widthCm, setWidthCm] = useState('');
+  const [heightCm, setHeightCm] = useState('');
+  const [packageType, setPackageType] = useState('');
+  const [unitsPerPackage, setUnitsPerPackage] = useState('');
+  const [customsTariff, setCustomsTariff] = useState('');
+  const [countryOrigin, setCountryOrigin] = useState('');
+  const [importDutyRate, setImportDutyRate] = useState('');
+  const [shelfLifeDays, setShelfLifeDays] = useState('');
+  const [expiryTracking, setExpiryTracking] = useState(false);
+  const [minRemainingShelfPct, setMinRemainingShelfPct] = useState('');
+  const [storageTempMin, setStorageTempMin] = useState('');
+  const [storageTempMax, setStorageTempMax] = useState('');
+  const [humidityMin, setHumidityMin] = useState('');
+  const [humidityMax, setHumidityMax] = useState('');
+  const [storageConditions, setStorageConditions] = useState('');
+  const [hazardousMaterial, setHazardousMaterial] = useState(false);
+  const [hazardousClass, setHazardousClass] = useState('');
+  const [qualityInspection, setQualityInspection] = useState(false);
+  const [inspectionType, setInspectionType] = useState('');
+  const [certificateRequired, setCertificateRequired] = useState(false);
+  const [tolerancePlus, setTolerancePlus] = useState('');
+  const [toleranceMinus, setToleranceMinus] = useState('');
+  const [purchaseBlocked, setPurchaseBlocked] = useState(false);
+  const [salesBlocked, setSalesBlocked] = useState(false);
+  const [productionBlocked, setProductionBlocked] = useState(false);
+  const [discontinuationDate, setDiscontinuationDate] = useState('');
+  const [abcClass, setAbcClass] = useState('');
+  const [xyzClass, setXyzClass] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [pendingImagePreviewUrl, setPendingImagePreviewUrl] = useState('');
+  const [removeImageRequested, setRemoveImageRequested] = useState(false);
+  const [imageActionBusy, setImageActionBusy] = useState(false);
+  const [documentUrlsJson, setDocumentUrlsJson] = useState('');
+  const [glAccountsJson, setGlAccountsJson] = useState('');
+
+  const [alternatives, setAlternatives] = useState<MaterialAlternativeResponse[]>([]);
+  const [alternativesLoading, setAlternativesLoading] = useState(false);
+  const [altSearch, setAltSearch] = useState('');
+  const [altPickId, setAltPickId] = useState('');
+  const [altCatalog, setAltCatalog] = useState<MaterialResponse[]>([]);
+  const [altBusy, setAltBusy] = useState(false);
+
+  const [customers, setCustomers] = useState<MaterialCustomerResponse[]>([]);
+  const [customersLoading, setCustomersLoading] = useState(false);
+  const [custPartnerId, setCustPartnerId] = useState('');
+  const [custCode, setCustCode] = useState('');
+  const [custName, setCustName] = useState('');
+  const [custBusy, setCustBusy] = useState(false);
+
+  const [priceHistory, setPriceHistory] = useState<MaterialPriceHistoryResponse[]>([]);
+  const [priceHistoryLoading, setPriceHistoryLoading] = useState(false);
+  const [phDate, setPhDate] = useState('');
+  const [phPrice, setPhPrice] = useState('');
+  const [phNotes, setPhNotes] = useState('');
+  const [phBusy, setPhBusy] = useState(false);
+
   const materialNumberInputRef = useRef<HTMLInputElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const baseUnitSelectRef = useRef<HTMLSelectElement | null>(null);
   const descriptionTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
@@ -353,6 +677,53 @@ export default function MaterialForm({
     setAllBranchesMaterial(Boolean(m.all_branches));
     setBranchIdsMaterial(Array.isArray(m.branch_ids) ? [...m.branch_ids] : []);
     setDefaultWarehouseId(m.default_warehouse_id ?? '');
+    setWeightNet(numFromApi(m.weight_net ?? undefined, ''));
+    setWeightGross(numFromApi(m.weight_gross ?? undefined, ''));
+    setVolume(numFromApi(m.volume ?? undefined, ''));
+    setLengthCm(numFromApi(m.length ?? undefined, ''));
+    setWidthCm(numFromApi(m.width ?? undefined, ''));
+    setHeightCm(numFromApi(m.height ?? undefined, ''));
+    setPackageType(m.package_type ?? '');
+    setUnitsPerPackage(m.units_per_package != null ? String(m.units_per_package) : '');
+    setCustomsTariff(m.customs_tariff_number ?? '');
+    setCountryOrigin((m.country_of_origin ?? '').toUpperCase());
+    setImportDutyRate(numFromApi(m.import_duty_rate ?? undefined, ''));
+    setShelfLifeDays(m.shelf_life_days != null ? String(m.shelf_life_days) : '');
+    setExpiryTracking(Boolean(m.expiry_tracking_enabled));
+    setMinRemainingShelfPct(numFromApi(m.min_remaining_shelf_life_pct ?? undefined, ''));
+    setStorageTempMin(numFromApi(m.storage_temperature_min ?? undefined, ''));
+    setStorageTempMax(numFromApi(m.storage_temperature_max ?? undefined, ''));
+    setHumidityMin(numFromApi(m.humidity_min ?? undefined, ''));
+    setHumidityMax(numFromApi(m.humidity_max ?? undefined, ''));
+    setStorageConditions(m.storage_conditions ?? '');
+    setHazardousMaterial(Boolean(m.hazardous_material));
+    setHazardousClass(m.hazardous_class ?? '');
+    setQualityInspection(Boolean(m.quality_inspection_required));
+    setInspectionType(m.inspection_type ?? '');
+    setCertificateRequired(Boolean(m.certificate_required));
+    setTolerancePlus(numFromApi(m.tolerance_plus ?? undefined, ''));
+    setToleranceMinus(numFromApi(m.tolerance_minus ?? undefined, ''));
+    setPurchaseBlocked(Boolean(m.purchase_blocked));
+    setSalesBlocked(Boolean(m.sales_blocked));
+    setProductionBlocked(Boolean(m.production_blocked));
+    setDiscontinuationDate(m.discontinuation_date?.slice(0, 10) ?? '');
+    setAbcClass((m.abc_class ?? '').toUpperCase());
+    setXyzClass((m.xyz_class ?? '').toUpperCase());
+    setImageUrl(m.image_url ?? '');
+    setThumbnailUrl(m.thumbnail_url ?? '');
+    setPendingImageFile(null);
+    setPendingImagePreviewUrl('');
+    setRemoveImageRequested(false);
+    try {
+      setDocumentUrlsJson(m.document_urls ? JSON.stringify(m.document_urls, null, 2) : '');
+    } catch {
+      setDocumentUrlsJson('');
+    }
+    try {
+      setGlAccountsJson(m.gl_accounts ? JSON.stringify(m.gl_accounts, null, 2) : '');
+    } catch {
+      setGlAccountsJson('');
+    }
   }, [mode, initialMaterial]);
 
   useEffect(() => {
@@ -420,10 +791,63 @@ export default function MaterialForm({
   }, [mode, materialId, tab, canViewStock]);
 
   useEffect(() => {
+    if (mode !== 'edit' || !materialId || tab !== 'other') return;
+    let cancelled = false;
+    setAlternativesLoading(true);
+    setCustomersLoading(true);
+    setPriceHistoryLoading(true);
+    void Promise.all([
+      listMaterialAlternatives(materialId),
+      listMaterials({ limit: 400 }),
+      listMaterialCustomerCodes(materialId),
+      listMaterialPriceHistory(materialId),
+    ])
+      .then(([altRows, matRows, custRows, phRows]) => {
+        if (!cancelled) {
+          setAlternatives(altRows);
+          setAltCatalog(matRows.filter((r) => r.id !== materialId));
+          setCustomers(custRows);
+          setPriceHistory(phRows);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAlternatives([]);
+          setAltCatalog([]);
+          setCustomers([]);
+          setPriceHistory([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAlternativesLoading(false);
+          setCustomersLoading(false);
+          setPriceHistoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, materialId, tab]);
+
+  useEffect(() => {
+    if ((tab === 'bom' || tab === 'movements') && mode === 'create') setTab('general');
     if (tab === 'bom' && !canViewBom) setTab('general');
     if (tab === 'bom' && mode === 'edit' && !materialId) setTab('general');
-    if (tab === 'movements' && (!canViewStock || mode !== 'edit' || !materialId)) setTab('general');
+    if (tab === 'movements' && !canViewStock) setTab('general');
+    if (tab === 'movements' && mode === 'edit' && !materialId) setTab('general');
+    if (tab === 'quality' || tab === 'physical' || tab === 'migration') setTab('other');
+    if (tab === 'accounting') setTab('tax');
+    if (tab === 'alternates' || tab === 'customers') setTab('other');
   }, [tab, canViewBom, canViewStock, mode, materialId]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingImagePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(pendingImagePreviewUrl);
+      }
+    };
+  }, [pendingImagePreviewUrl]);
 
   const isService = materialType === 'service';
 
@@ -466,19 +890,17 @@ export default function MaterialForm({
     const base: StepDef[] = [
       { id: 'general', label: 'Genel', icon: ClipboardList },
       { id: 'stock', label: 'Stok & Fiyat', icon: Package },
-      { id: 'tax', label: 'Vergi', icon: FileText },
-      { id: 'suppliers', label: 'Tedarikçiler', icon: Users },
-      { id: 'accounting', label: 'Muhasebe', icon: Monitor },
-      { id: 'migration', label: 'Migrasyon', icon: ArrowUpRight },
+      { id: 'tax', label: 'Vergi & Muhasebe', icon: FileText },
+      { id: 'suppliers', label: 'Tedarikçi', icon: Users },
+      { id: 'bom', label: 'BOM', icon: Layers },
+      { id: 'movements', label: 'Stok hareketler', icon: Activity },
+      { id: 'other', label: 'Diğer', icon: MoreHorizontal },
     ];
-    if (mode === 'edit' && materialId && canViewBom) {
-      base.push({ id: 'bom', label: 'BOM', icon: Layers });
-    }
-    if (mode === 'edit' && materialId && canViewStock) {
-      base.push({ id: 'movements', label: 'Stok hareketleri', icon: Activity });
+    if (mode === 'create') {
+      return base.filter((s) => s.id !== 'bom' && s.id !== 'movements');
     }
     return base;
-  }, [mode, materialId, canViewBom, canViewStock]);
+  }, [mode]);
 
   const activeIndex = Math.max(0, steps.findIndex((s) => s.id === tab));
   const goIndex = useCallback(
@@ -543,6 +965,132 @@ export default function MaterialForm({
     }
   }
 
+  async function addAltRow() {
+    if (!materialId || !altPickId || isReadOnly || !canUpdate) return;
+    setAltBusy(true);
+    setFormError('');
+    try {
+      const row = await addMaterialAlternative(materialId, {
+        alternative_material_id: altPickId,
+        priority: 0,
+        substitution_mode: 'EQUIVALENT',
+      });
+      setAlternatives((prev) => [...prev, row]);
+      setAltPickId('');
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setAltBusy(false);
+    }
+  }
+
+  async function removeAltRow(altId: string) {
+    if (!materialId || isReadOnly || !canUpdate) return;
+    setAltBusy(true);
+    setFormError('');
+    try {
+      await deleteMaterialAlternative(materialId, altId);
+      setAlternatives((prev) => prev.filter((x) => x.id !== altId));
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setAltBusy(false);
+    }
+  }
+
+  async function addCustomerRow() {
+    if (!materialId || !custPartnerId || !custCode.trim() || isReadOnly || !canUpdate) return;
+    setCustBusy(true);
+    setFormError('');
+    try {
+      const row = await addMaterialCustomerCode(materialId, {
+        partner_id: custPartnerId,
+        customer_material_code: custCode.trim(),
+        customer_material_name: custName.trim() || undefined,
+      });
+      setCustomers((prev) => [...prev, row]);
+      setCustPartnerId('');
+      setCustCode('');
+      setCustName('');
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setCustBusy(false);
+    }
+  }
+
+  async function addPriceRow() {
+    if (!materialId || !phDate || isReadOnly || !canUpdate) return;
+    const p = Number(phPrice.replace(',', '.'));
+    if (!Number.isFinite(p)) {
+      setFormError('Geçerli bir fiyat girin.');
+      return;
+    }
+    setPhBusy(true);
+    setFormError('');
+    try {
+      const row = await addMaterialPriceHistory(materialId, {
+        effective_date: phDate,
+        unit_price: p,
+        currency: currency.trim().toUpperCase() || 'TRY',
+        source: 'MANUAL',
+        entry_kind: 'manual_form',
+        notes: phNotes.trim() || undefined,
+      });
+      setPriceHistory((prev) => [row, ...prev]);
+      setPhDate('');
+      setPhPrice('');
+      setPhNotes('');
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setPhBusy(false);
+    }
+  }
+
+  async function handlePickImage(file: File) {
+    if (isReadOnly || !canSubmit || submitting) return;
+    if (!ACCEPTED_IMAGE_TYPES.has(file.type)) {
+      setFormError('Sadece JPG, PNG veya WEBP yükleyebilirsiniz.');
+      setTab('other');
+      return;
+    }
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+      setFormError('Görsel boyutu 5 MB limitini aşıyor.');
+      setTab('other');
+      return;
+    }
+    try {
+      const dims = await getImageDimensions(file);
+      if (Math.min(dims.width, dims.height) < MIN_IMAGE_EDGE_PX) {
+        setFormError('Görselin kısa kenarı en az 64 px olmalı.');
+        setTab('other');
+        return;
+      }
+    } catch {
+      setFormError('Görsel dosyası okunamadı.');
+      setTab('other');
+      return;
+    }
+    if (pendingImagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingImagePreviewUrl);
+    }
+    setPendingImageFile(file);
+    setPendingImagePreviewUrl(URL.createObjectURL(file));
+    setRemoveImageRequested(false);
+    setFormError('');
+  }
+
+  function handleRemoveImageRequest() {
+    if (isReadOnly || !canSubmit || submitting) return;
+    if (pendingImagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingImagePreviewUrl);
+    }
+    setPendingImagePreviewUrl('');
+    setPendingImageFile(null);
+    setRemoveImageRequested(true);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
@@ -580,11 +1128,117 @@ export default function MaterialForm({
       setTab('general');
       return;
     }
-    const confirmationMessage =
-      mode === 'create'
-        ? 'Malzeme kaydedilecektir. Devam etmek istiyor musunuz?'
-        : 'Malzeme güncellenecektir. Devam etmek istiyor musunuz?';
-    if (!window.confirm(confirmationMessage)) return;
+    if (!submitConfirmed) {
+      setConfirmOpen(true);
+      return;
+    }
+    setSubmitConfirmed(false);
+
+    const docUrls = parseJsonObject(documentUrlsJson);
+    const glAcc = parseJsonObject(glAccountsJson);
+    if (documentUrlsJson.trim() && docUrls === null) {
+      setFormError('Döküman URL’leri JSON formatında olmalıdır.');
+      setTab('other');
+      return;
+    }
+    if (glAccountsJson.trim() && glAcc === null) {
+      setFormError('GL hesapları JSON formatında olmalıdır.');
+      setTab('other');
+      return;
+    }
+
+    const extendedCreate: Record<string, unknown> = {
+      expiry_tracking_enabled: expiryTracking,
+      hazardous_material: hazardousMaterial,
+      quality_inspection_required: qualityInspection,
+      certificate_required: certificateRequired,
+      purchase_blocked: purchaseBlocked,
+      sales_blocked: salesBlocked,
+      production_blocked: productionBlocked,
+    };
+    const wn = optionalDecimalString(weightNet);
+    if (wn !== undefined) extendedCreate.weight_net = wn;
+    const wg = optionalDecimalString(weightGross);
+    if (wg !== undefined) extendedCreate.weight_gross = wg;
+    const vol = optionalDecimalString(volume);
+    if (vol !== undefined) extendedCreate.volume = vol;
+    const len = optionalDecimalString(lengthCm);
+    if (len !== undefined) extendedCreate.length = len;
+    const wid = optionalDecimalString(widthCm);
+    if (wid !== undefined) extendedCreate.width = wid;
+    const hei = optionalDecimalString(heightCm);
+    if (hei !== undefined) extendedCreate.height = hei;
+    if (packageType.trim()) extendedCreate.package_type = packageType.trim().toUpperCase();
+    const upp = optionalIntString(unitsPerPackage);
+    if (upp !== undefined) extendedCreate.units_per_package = upp;
+    if (customsTariff.trim()) extendedCreate.customs_tariff_number = customsTariff.trim();
+    if (countryOrigin.trim()) extendedCreate.country_of_origin = countryOrigin.trim().toUpperCase();
+    const idr = optionalDecimalString(importDutyRate);
+    if (idr !== undefined) extendedCreate.import_duty_rate = idr;
+    const sld = optionalIntString(shelfLifeDays);
+    if (sld !== undefined) extendedCreate.shelf_life_days = sld;
+    const mr = optionalDecimalString(minRemainingShelfPct);
+    if (mr !== undefined) extendedCreate.min_remaining_shelf_life_pct = mr;
+    const stmin = optionalDecimalString(storageTempMin);
+    if (stmin !== undefined) extendedCreate.storage_temperature_min = stmin;
+    const stmax = optionalDecimalString(storageTempMax);
+    if (stmax !== undefined) extendedCreate.storage_temperature_max = stmax;
+    const hmin = optionalDecimalString(humidityMin);
+    if (hmin !== undefined) extendedCreate.humidity_min = hmin;
+    const hmax = optionalDecimalString(humidityMax);
+    if (hmax !== undefined) extendedCreate.humidity_max = hmax;
+    if (storageConditions.trim()) extendedCreate.storage_conditions = storageConditions.trim();
+    if (hazardousClass.trim()) extendedCreate.hazardous_class = hazardousClass.trim();
+    if (inspectionType.trim()) extendedCreate.inspection_type = inspectionType.trim().toUpperCase();
+    const tp = optionalDecimalString(tolerancePlus);
+    if (tp !== undefined) extendedCreate.tolerance_plus = tp;
+    const tm = optionalDecimalString(toleranceMinus);
+    if (tm !== undefined) extendedCreate.tolerance_minus = tm;
+    if (discontinuationDate.trim()) extendedCreate.discontinuation_date = discontinuationDate.trim();
+    if (abcClass.trim()) extendedCreate.abc_class = abcClass.trim().toUpperCase();
+    if (xyzClass.trim()) extendedCreate.xyz_class = xyzClass.trim().toUpperCase();
+    if (docUrls !== undefined) extendedCreate.document_urls = docUrls ?? null;
+    if (glAcc !== undefined) extendedCreate.gl_accounts = glAcc ?? null;
+
+    const extendedPatch: Record<string, unknown> = {
+      expiry_tracking_enabled: expiryTracking,
+      hazardous_material: hazardousMaterial,
+      quality_inspection_required: qualityInspection,
+      certificate_required: certificateRequired,
+      purchase_blocked: purchaseBlocked,
+      sales_blocked: salesBlocked,
+      production_blocked: productionBlocked,
+      weight_net: weightNet.trim() === '' ? null : optionalDecimalString(weightNet) ?? null,
+      weight_gross: weightGross.trim() === '' ? null : optionalDecimalString(weightGross) ?? null,
+      volume: volume.trim() === '' ? null : optionalDecimalString(volume) ?? null,
+      length: lengthCm.trim() === '' ? null : optionalDecimalString(lengthCm) ?? null,
+      width: widthCm.trim() === '' ? null : optionalDecimalString(widthCm) ?? null,
+      height: heightCm.trim() === '' ? null : optionalDecimalString(heightCm) ?? null,
+      package_type: packageType.trim() === '' ? null : packageType.trim().toUpperCase(),
+      units_per_package: unitsPerPackage.trim() === '' ? null : optionalIntString(unitsPerPackage) ?? null,
+      customs_tariff_number: customsTariff.trim() === '' ? null : customsTariff.trim(),
+      country_of_origin: countryOrigin.trim() === '' ? null : countryOrigin.trim().toUpperCase(),
+      import_duty_rate: importDutyRate.trim() === '' ? null : optionalDecimalString(importDutyRate) ?? null,
+      shelf_life_days: shelfLifeDays.trim() === '' ? null : optionalIntString(shelfLifeDays) ?? null,
+      min_remaining_shelf_life_pct:
+        minRemainingShelfPct.trim() === '' ? null : optionalDecimalString(minRemainingShelfPct) ?? null,
+      storage_temperature_min:
+        storageTempMin.trim() === '' ? null : optionalDecimalString(storageTempMin) ?? null,
+      storage_temperature_max:
+        storageTempMax.trim() === '' ? null : optionalDecimalString(storageTempMax) ?? null,
+      humidity_min: humidityMin.trim() === '' ? null : optionalDecimalString(humidityMin) ?? null,
+      humidity_max: humidityMax.trim() === '' ? null : optionalDecimalString(humidityMax) ?? null,
+      storage_conditions: storageConditions.trim() === '' ? null : storageConditions.trim(),
+      hazardous_class: hazardousClass.trim() === '' ? null : hazardousClass.trim(),
+      inspection_type: inspectionType.trim() === '' ? null : inspectionType.trim().toUpperCase(),
+      tolerance_plus: tolerancePlus.trim() === '' ? null : optionalDecimalString(tolerancePlus) ?? null,
+      tolerance_minus: toleranceMinus.trim() === '' ? null : optionalDecimalString(toleranceMinus) ?? null,
+      discontinuation_date: discontinuationDate.trim() === '' ? null : discontinuationDate.trim(),
+      abc_class: abcClass.trim() === '' ? null : abcClass.trim().toUpperCase(),
+      xyz_class: xyzClass.trim() === '' ? null : xyzClass.trim().toUpperCase(),
+      document_urls: documentUrlsJson.trim() === '' ? null : docUrls ?? null,
+      gl_accounts: glAccountsJson.trim() === '' ? null : glAcc ?? null,
+    };
 
     let finalMaterialNumber = materialNumber.trim();
     if (mode === 'create') {
@@ -606,6 +1260,7 @@ export default function MaterialForm({
 
     setSubmitting(true);
     try {
+      let savedMaterialId = materialId ?? '';
       if (mode === 'create') {
         const created = await createMaterial({
           material_number: finalMaterialNumber,
@@ -646,10 +1301,10 @@ export default function MaterialForm({
           all_branches: allBranchesMaterial,
           branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
           ...(isService ? {} : { default_warehouse_id: defaultWarehouseId || undefined }),
-        });
+          ...extendedCreate,
+        } as import('@/types').MaterialCreatePayload);
+        savedMaterialId = created.id;
         setSuccess('Malzeme oluşturuldu.');
-        router.replace(`/dashboard/materials/duzenle/${created.id}?view=true`);
-        return;
       } else if (materialId) {
         await patchMaterial(materialId, {
           name: name.trim(),
@@ -687,14 +1342,45 @@ export default function MaterialForm({
           all_branches: allBranchesMaterial,
           branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
           default_warehouse_id: isService ? null : defaultWarehouseId || null,
-        });
+          ...extendedPatch,
+        } as import('@/types').MaterialPatchPayload);
+        savedMaterialId = materialId;
         setSuccess('Malzeme güncellendi.');
       }
+
+      if (savedMaterialId && pendingImageFile) {
+        setImageActionBusy(true);
+        const uploaded = await uploadMaterialImage(savedMaterialId, pendingImageFile);
+        setImageUrl(uploaded.image_url);
+        setThumbnailUrl(uploaded.thumbnail_url);
+        if (pendingImagePreviewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(pendingImagePreviewUrl);
+        }
+        setPendingImagePreviewUrl('');
+        setPendingImageFile(null);
+        setRemoveImageRequested(false);
+      } else if (savedMaterialId && removeImageRequested) {
+        setImageActionBusy(true);
+        await deleteMaterialImage(savedMaterialId);
+        if (pendingImagePreviewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(pendingImagePreviewUrl);
+        }
+        setPendingImagePreviewUrl('');
+        setPendingImageFile(null);
+        setRemoveImageRequested(false);
+        setImageUrl('');
+        setThumbnailUrl('');
+      }
+
       onSaved?.();
+      if (mode === 'create' && savedMaterialId) {
+        router.replace(`/dashboard/materials/duzenle/${savedMaterialId}?view=true`);
+      }
     } catch (err) {
       const axiosErr = err as AxiosError<APIResponse>;
       setFormError(axiosErr.response?.data?.message || 'İşlem tamamlanamadı.');
     } finally {
+      setImageActionBusy(false);
       setSubmitting(false);
     }
   }
@@ -717,6 +1403,7 @@ export default function MaterialForm({
 
   return (
     <form
+      ref={formRef}
       id="material-form"
       onSubmit={handleSubmit}
       onKeyDown={(event) => {
@@ -844,52 +1531,747 @@ export default function MaterialForm({
 
         <div className="flex flex-col gap-4">
           {tab === 'general' && (
-            <GeneralStep
-              mode={mode}
-              isReadOnly={isReadOnly}
-              nextBusy={nextBusy}
-              onSuggestNumber={handleSuggestNumber}
-              materialType={materialType}
-              setMaterialType={setMaterialType}
-              name={name}
-              setName={setName}
-              nameInputRef={nameInputRef}
-              shortName={shortName}
-              setShortName={setShortName}
-              description={description}
-              setDescription={setDescription}
-              descriptionTextareaRef={descriptionTextareaRef}
-              materialGroupId={materialGroupId}
-              setMaterialGroupId={setMaterialGroupId}
-              groups={groups}
-              loadingRefs={loadingRefs}
-              procurementType={procurementType}
-              setProcurementType={setProcurementType}
-              brand={brand}
-              setBrand={setBrand}
-              gtin={gtin}
-              setGtin={setGtin}
-              materialNumber={materialNumber}
-              setMaterialNumber={setMaterialNumber}
-              materialNumberInputRef={materialNumberInputRef}
-              manualMaterialNumber={manualMaterialNumber}
-              setManualMaterialNumber={setManualMaterialNumber}
-              baseUnitId={baseUnitId}
-              setBaseUnitId={setBaseUnitId}
-              baseUnitSelectRef={baseUnitSelectRef}
-              units={units}
-              setPurchaseUnitId={setPurchaseUnitId}
-              setSalesUnitId={setSalesUnitId}
-              setStockUnitId={setStockUnitId}
-              branches={branchCatalog}
-              branchesLoading={branchesLoading}
-              allBranchesMaterial={allBranchesMaterial}
-              setAllBranchesMaterial={setAllBranchesMaterial}
-              branchIdsMaterial={branchIdsMaterial}
-              setBranchIdsMaterial={setBranchIdsMaterial}
-              isActive={isActive}
-              setIsActive={setIsActive}
-            />
+            <>
+              <GeneralStep
+                mode={mode}
+                isReadOnly={isReadOnly}
+                nextBusy={nextBusy}
+                onSuggestNumber={handleSuggestNumber}
+                materialType={materialType}
+                setMaterialType={setMaterialType}
+                name={name}
+                setName={setName}
+                nameInputRef={nameInputRef}
+                shortName={shortName}
+                setShortName={setShortName}
+                description={description}
+                setDescription={setDescription}
+                descriptionTextareaRef={descriptionTextareaRef}
+                materialGroupId={materialGroupId}
+                setMaterialGroupId={setMaterialGroupId}
+                groups={groups}
+                loadingRefs={loadingRefs}
+                procurementType={procurementType}
+                setProcurementType={setProcurementType}
+                brand={brand}
+                setBrand={setBrand}
+                gtin={gtin}
+                setGtin={setGtin}
+                materialNumber={materialNumber}
+                setMaterialNumber={setMaterialNumber}
+                materialNumberInputRef={materialNumberInputRef}
+                manualMaterialNumber={manualMaterialNumber}
+                setManualMaterialNumber={setManualMaterialNumber}
+                baseUnitId={baseUnitId}
+                setBaseUnitId={setBaseUnitId}
+                baseUnitSelectRef={baseUnitSelectRef}
+                units={units}
+                setPurchaseUnitId={setPurchaseUnitId}
+                setSalesUnitId={setSalesUnitId}
+                setStockUnitId={setStockUnitId}
+                branches={branchCatalog}
+                branchesLoading={branchesLoading}
+                allBranchesMaterial={allBranchesMaterial}
+                setAllBranchesMaterial={setAllBranchesMaterial}
+                branchIdsMaterial={branchIdsMaterial}
+                setBranchIdsMaterial={setBranchIdsMaterial}
+                isActive={isActive}
+                setIsActive={setIsActive}
+              />
+              <AccordionPanel
+                title="İşlem blokları ve sınıflandırma"
+                icon={Monitor}
+                open={isAccordionOpen('gen-ops')}
+                onToggle={() => toggleAccordion('gen-ops')}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ToggleRow
+                    title="Satınalma bloğu"
+                    on={purchaseBlocked}
+                    onChange={setPurchaseBlocked}
+                    disabled={isReadOnly}
+                  />
+                  <ToggleRow
+                    title="Satış bloğu"
+                    on={salesBlocked}
+                    onChange={setSalesBlocked}
+                    disabled={isReadOnly}
+                  />
+                  <ToggleRow
+                    title="Üretim bloğu"
+                    on={productionBlocked}
+                    onChange={setProductionBlocked}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="Üretimden kalkış tarihi">
+                    <input
+                      type="date"
+                      value={discontinuationDate}
+                      onChange={(e) => setDiscontinuationDate(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="ABC sınıfı">
+                    <select
+                      value={abcClass}
+                      onChange={(e) => setAbcClass(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!abcClass)}
+                    >
+                      <option value="">—</option>
+                      <option value="A">A</option>
+                      <option value="B">B</option>
+                      <option value="C">C</option>
+                    </select>
+                  </Field>
+                  <Field label="XYZ sınıfı">
+                    <select
+                      value={xyzClass}
+                      onChange={(e) => setXyzClass(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!xyzClass)}
+                    >
+                      <option value="">—</option>
+                      <option value="X">X</option>
+                      <option value="Y">Y</option>
+                      <option value="Z">Z</option>
+                    </select>
+                  </Field>
+                  <Field label="Ürün görseli" className="sm:col-span-2">
+                    <MaterialImageUpload
+                      disabled={isReadOnly || submitting || imageActionBusy}
+                      readOnly={isReadOnly}
+                      currentImageUrl={thumbnailUrl || imageUrl}
+                      pendingImageUrl={pendingImagePreviewUrl}
+                      pendingFileName={pendingImageFile?.name ?? ''}
+                      markedForRemoval={removeImageRequested}
+                      busy={imageActionBusy}
+                      onPickFile={(file) => {
+                        void handlePickImage(file);
+                      }}
+                      onMarkRemoval={handleRemoveImageRequest}
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+            </>
+          )}
+
+          {tab === 'other' && (
+            <div className="flex flex-col gap-3">
+              <p className="rounded-lg border border-border bg-white px-3 py-2 text-xs leading-relaxed text-text-muted">
+                Fiziksel ölçüler, gümrük, depolama, kalite, migrasyon ve ilişkili kayıtlar. Tüm bölümler varsayılan
+                olarak kapalıdır; ihtiyaç duyduğunuzda açın.
+              </p>
+              <AccordionPanel
+                title="Fiziksel"
+                icon={Ruler}
+                open={isAccordionOpen('other-physical')}
+                onToggle={() => toggleAccordion('other-physical')}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Net ağırlık (kg)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={weightNet}
+                      onChange={(e) => setWeightNet(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Brüt ağırlık (kg)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={weightGross}
+                      onChange={(e) => setWeightGross(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Hacim (m³)">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={volume}
+                      onChange={(e) => setVolume(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Boyut U / G / Y (cm)">
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={lengthCm}
+                        onChange={(e) => setLengthCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="U"
+                      />
+                      <input
+                        type="text"
+                        value={widthCm}
+                        onChange={(e) => setWidthCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="G"
+                      />
+                      <input
+                        type="text"
+                        value={heightCm}
+                        onChange={(e) => setHeightCm(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="Y"
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Ambalaj tipi">
+                    <select
+                      value={packageType}
+                      onChange={(e) => setPackageType(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!packageType)}
+                    >
+                      <option value="">—</option>
+                      <option value="KOLI">Koli</option>
+                      <option value="PALET">Palet</option>
+                      <option value="VARIL">Varil</option>
+                      <option value="TORBA">Torba</option>
+                      <option value="DIGER">Diğer</option>
+                    </select>
+                  </Field>
+                  <Field label="Paket başına adet">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={unitsPerPackage}
+                      onChange={(e) => setUnitsPerPackage(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+              <AccordionPanel
+                title="Gümrük / menşei"
+                icon={FileText}
+                open={isAccordionOpen('other-customs')}
+                onToggle={() => toggleAccordion('other-customs')}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="GTİP">
+                    <input
+                      type="text"
+                      value={customsTariff}
+                      onChange={(e) => setCustomsTariff(e.target.value)}
+                      maxLength={12}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Menşei (ISO-2)">
+                    <input
+                      type="text"
+                      value={countryOrigin}
+                      onChange={(e) => setCountryOrigin(e.target.value.toUpperCase())}
+                      maxLength={2}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="İthalat vergi %">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={importDutyRate}
+                      onChange={(e) => setImportDutyRate(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+              <AccordionPanel
+                title="Raf ömrü / depolama"
+                icon={Warehouse}
+                open={isAccordionOpen('other-storage')}
+                onToggle={() => toggleAccordion('other-storage')}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Raf ömrü (gün)">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={shelfLifeDays}
+                      onChange={(e) => setShelfLifeDays(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <ToggleRow
+                    title="SKT takibi"
+                    on={expiryTracking}
+                    onChange={setExpiryTracking}
+                    disabled={isReadOnly}
+                  />
+                  {expiryTracking && (
+                    <Field label="Min. kalan raf ömrü %" className="sm:col-span-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={minRemainingShelfPct}
+                        onChange={(e) => setMinRemainingShelfPct(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </Field>
+                  )}
+                  <Field label="Sıcaklık min / max (°C)">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={storageTempMin}
+                        onChange={(e) => setStorageTempMin(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                      <input
+                        type="text"
+                        value={storageTempMax}
+                        onChange={(e) => setStorageTempMax(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Nem min / max (%)">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={humidityMin}
+                        onChange={(e) => setHumidityMin(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                      <input
+                        type="text"
+                        value={humidityMax}
+                        onChange={(e) => setHumidityMax(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Depolama koşulları" className="sm:col-span-2">
+                    <textarea
+                      value={storageConditions}
+                      onChange={(e) => setStorageConditions(e.target.value)}
+                      disabled={isReadOnly}
+                      rows={2}
+                      className={textareaClass}
+                    />
+                  </Field>
+                  <ToggleRow
+                    title="Tehlikeli madde"
+                    on={hazardousMaterial}
+                    onChange={setHazardousMaterial}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="ADR sınıfı">
+                    <input
+                      type="text"
+                      value={hazardousClass}
+                      onChange={(e) => setHazardousClass(e.target.value)}
+                      disabled={isReadOnly || !hazardousMaterial}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+              <AccordionPanel
+                title="Kalite kontrol"
+                icon={ShieldCheck}
+                open={isAccordionOpen('other-quality')}
+                onToggle={() => toggleAccordion('other-quality')}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ToggleRow
+                    title="Giriş kalite kontrolü zorunlu"
+                    on={qualityInspection}
+                    onChange={setQualityInspection}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="Denetim türü">
+                    <select
+                      value={inspectionType}
+                      onChange={(e) => setInspectionType(e.target.value)}
+                      disabled={isReadOnly}
+                      className={selectCls(!!inspectionType)}
+                    >
+                      <option value="">—</option>
+                      <option value="INCOMING">Giriş</option>
+                      <option value="OUTGOING">Çıkış</option>
+                      <option value="BOTH">Her ikisi</option>
+                    </select>
+                  </Field>
+                  <ToggleRow
+                    title="Sertifika zorunlu"
+                    on={certificateRequired}
+                    onChange={setCertificateRequired}
+                    disabled={isReadOnly}
+                  />
+                  <Field label="+ Tolerans %">
+                    <input
+                      type="text"
+                      value={tolerancePlus}
+                      onChange={(e) => setTolerancePlus(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="- Tolerans %">
+                    <input
+                      type="text"
+                      value={toleranceMinus}
+                      onChange={(e) => setToleranceMinus(e.target.value)}
+                      disabled={isReadOnly}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+              <AccordionPanel
+                title="Migrasyon"
+                icon={ArrowUpRight}
+                open={isAccordionOpen('other-migration')}
+                onToggle={() => toggleAccordion('other-migration')}
+              >
+                <MigrationStep
+                  isReadOnly={isReadOnly}
+                  legacyNumber={legacyNumber}
+                  setLegacyNumber={setLegacyNumber}
+                  sourceSystem={sourceSystem}
+                  setSourceSystem={setSourceSystem}
+                  migrationNotes={migrationNotes}
+                  setMigrationNotes={setMigrationNotes}
+                  bare
+                />
+              </AccordionPanel>
+              <AccordionPanel
+                title="Teknik alanlar (JSON)"
+                icon={FileText}
+                open={isAccordionOpen('other-json')}
+                onToggle={() => toggleAccordion('other-json')}
+              >
+                <div className="grid gap-3 sm:grid-cols-1">
+                  <Field label="Döküman URL’leri (JSON)">
+                    <textarea
+                      value={documentUrlsJson}
+                      onChange={(e) => setDocumentUrlsJson(e.target.value)}
+                      disabled={isReadOnly}
+                      rows={3}
+                      className={textareaClass}
+                      placeholder='{"msds":"…"}'
+                    />
+                  </Field>
+                  <Field label="GL hesapları (JSON)">
+                    <textarea
+                      value={glAccountsJson}
+                      onChange={(e) => setGlAccountsJson(e.target.value)}
+                      disabled={isReadOnly}
+                      rows={3}
+                      className={textareaClass}
+                      placeholder='{"stock":"150.01","cogs":"620.01"}'
+                    />
+                  </Field>
+                </div>
+              </AccordionPanel>
+
+              {mode === 'edit' && materialId ? (
+                <>
+                  <AccordionPanel
+                    title="Alternatif malzemeler"
+                    icon={Shuffle}
+                    open={isAccordionOpen('other-alternates')}
+                    onToggle={() => toggleAccordion('other-alternates')}
+                  >
+              {alternativesLoading ? (
+                <p className="text-sm text-text-muted">Yükleniyor…</p>
+              ) : (
+                <>
+                  <div className="mb-3 flex flex-wrap items-end gap-2">
+                    <Field label="Malzeme ara" className="min-w-[180px] flex-1">
+                      <input
+                        type="text"
+                        value={altSearch}
+                        onChange={(e) => setAltSearch(e.target.value)}
+                        disabled={isReadOnly}
+                        className={inputClass}
+                        placeholder="No veya ad…"
+                      />
+                    </Field>
+                    <Field label="Alternatif seç" className="min-w-[220px] flex-1">
+                      <select
+                        value={altPickId}
+                        onChange={(e) => setAltPickId(e.target.value)}
+                        disabled={isReadOnly}
+                        className={selectCls(!!altPickId)}
+                      >
+                        <option value="">—</option>
+                        {altCatalog
+                          .filter((m) => {
+                            const q = altSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              m.material_number.toLowerCase().includes(q) ||
+                              m.name.toLowerCase().includes(q)
+                            );
+                          })
+                          .slice(0, 80)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.material_number} — {m.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || !canUpdate || !altPickId || altBusy}
+                      onClick={() => void addAltRow()}
+                      className="inline-flex h-[38px] items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      <Plus className="h-4 w-4" /> Ekle
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                        <tr>
+                          <th className="px-3 py-2">Alt. malzeme ID</th>
+                          <th className="px-3 py-2">Öncelik</th>
+                          <th className="px-3 py-2">Mod</th>
+                          <th className="px-3 py-2 w-24" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {alternatives.map((a) => (
+                          <tr key={a.id} className="border-t border-border">
+                            <td className="px-3 py-2 font-mono text-xs">{a.alternative_material_id}</td>
+                            <td className="px-3 py-2">{a.priority}</td>
+                            <td className="px-3 py-2">{a.substitution_mode}</td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                disabled={isReadOnly || !canUpdate || altBusy}
+                                onClick={() => void removeAltRow(a.id)}
+                                className="text-error hover:underline text-xs font-semibold"
+                              >
+                                Sil
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {alternatives.length === 0 && (
+                          <tr>
+                            <td colSpan={4} className="px-3 py-4 text-center text-text-muted">
+                              Kayıt yok.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+                  </AccordionPanel>
+
+                  <AccordionPanel
+                    title="Müşteri malzeme kodları"
+                    icon={Building2}
+                    open={isAccordionOpen('other-customers')}
+                    onToggle={() => toggleAccordion('other-customers')}
+                  >
+                {customersLoading ? (
+                  <p className="text-sm text-text-muted">Yükleniyor…</p>
+                ) : (
+                  <>
+                    <div className="mb-3 grid gap-2 sm:grid-cols-3">
+                      <Field label="İş ortağı">
+                        <select
+                          value={custPartnerId}
+                          onChange={(e) => setCustPartnerId(e.target.value)}
+                          disabled={isReadOnly}
+                          className={selectCls(!!custPartnerId)}
+                        >
+                          <option value="">—</option>
+                          {supplierCatalog.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.code} — {p.legal_name || p.search_name || p.id}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Müşteri kodu">
+                        <input
+                          type="text"
+                          value={custCode}
+                          onChange={(e) => setCustCode(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Müşteri adı">
+                        <input
+                          type="text"
+                          value={custName}
+                          onChange={(e) => setCustName(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-3">
+                        <button
+                          type="button"
+                          disabled={isReadOnly || !canUpdate || !custPartnerId || custBusy}
+                          onClick={() => void addCustomerRow()}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          <Plus className="h-4 w-4" /> Ekle
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-border">
+                      <table className="min-w-full text-sm">
+                        <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                          <tr>
+                            <th className="px-3 py-2">Partner</th>
+                            <th className="px-3 py-2">Kod</th>
+                            <th className="px-3 py-2">Ad</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {customers.map((c) => (
+                            <tr key={c.id} className="border-t border-border">
+                              <td className="px-3 py-2 font-mono text-xs">{c.partner_id}</td>
+                              <td className="px-3 py-2">{c.customer_material_code}</td>
+                              <td className="px-3 py-2">{c.customer_material_name ?? '—'}</td>
+                            </tr>
+                          ))}
+                          {customers.length === 0 && (
+                            <tr>
+                              <td colSpan={3} className="px-3 py-4 text-center text-text-muted">
+                                Kayıt yok.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                  </AccordionPanel>
+                  <AccordionPanel
+                    title="Fiyat geçmişi"
+                    icon={BarChart3}
+                    open={isAccordionOpen('other-pricehist')}
+                    onToggle={() => toggleAccordion('other-pricehist')}
+                  >
+                {priceHistoryLoading ? (
+                  <p className="text-sm text-text-muted">Yükleniyor…</p>
+                ) : (
+                  <>
+                    <div className="mb-3 grid gap-2 sm:grid-cols-4">
+                      <Field label="Geçerlilik">
+                        <input
+                          type="date"
+                          value={phDate}
+                          onChange={(e) => setPhDate(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Birim fiyat">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={phPrice}
+                          onChange={(e) => setPhPrice(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Not" className="sm:col-span-2">
+                        <input
+                          type="text"
+                          value={phNotes}
+                          onChange={(e) => setPhNotes(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-4">
+                        <button
+                          type="button"
+                          disabled={isReadOnly || !canUpdate || phBusy}
+                          onClick={() => void addPriceRow()}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          <Plus className="h-4 w-4" /> Kayıt ekle
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-border">
+                      <table className="min-w-full text-sm">
+                        <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-text-muted">
+                          <tr>
+                            <th className="px-3 py-2">Tarih</th>
+                            <th className="px-3 py-2">Olay</th>
+                            <th className="px-3 py-2">Birim fiyat</th>
+                            <th className="px-3 py-2">Miktar</th>
+                            <th className="px-3 py-2">Ort. alış</th>
+                            <th className="px-3 py-2">PB</th>
+                            <th className="px-3 py-2">Kaynak</th>
+                            <th className="px-3 py-2">Not</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {priceHistory.map((h) => (
+                            <tr key={h.id} className="border-t border-border">
+                              <td className="px-3 py-2 whitespace-nowrap">{h.effective_date}</td>
+                              <td className="px-3 py-2 text-xs">
+                                {priceHistoryEntryLabel(h.entry_kind ?? 'manual_form')}
+                              </td>
+                              <td className="px-3 py-2">{h.unit_price}</td>
+                              <td className="px-3 py-2">{h.quantity ?? '—'}</td>
+                              <td className="px-3 py-2">{h.moving_average_unit_price ?? '—'}</td>
+                              <td className="px-3 py-2">{h.currency}</td>
+                              <td className="px-3 py-2 text-xs">{h.source}</td>
+                              <td className="max-w-[200px] truncate px-3 py-2 text-xs text-text-muted" title={h.notes ?? ''}>
+                                {h.notes ?? '—'}
+                              </td>
+                            </tr>
+                          ))}
+                          {priceHistory.length === 0 && (
+                            <tr>
+                              <td colSpan={8} className="px-3 py-4 text-center text-text-muted">
+                                Kayıt yok.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                  </AccordionPanel>
+                </>
+              ) : null}
+            </div>
           )}
 
           {tab === 'stock' && (
@@ -933,20 +2315,45 @@ export default function MaterialForm({
           )}
 
           {tab === 'tax' && (
-            <TaxStep
-              isReadOnly={isReadOnly}
-              loadingRefs={loadingRefs}
-              vatSelectOptions={vatSelectOptions}
-              purchaseVatRate={purchaseVatRate}
-              setPurchaseVatRate={setPurchaseVatRate}
-              salesVatRate={salesVatRate}
-              setSalesVatRate={setSalesVatRate}
-              otvRate={otvRate}
-              setOtvRate={setOtvRate}
-              withholdingCode={withholdingCode}
-              setWithholdingCode={setWithholdingCode}
-              withholdingOptions={enabledWithholdingOptions}
-            />
+            <div className="flex flex-col gap-3">
+              <AccordionPanel
+                title="Vergi alanları"
+                icon={FileText}
+                open={isAccordionOpen('tax-vergi')}
+                onToggle={() => toggleAccordion('tax-vergi')}
+              >
+                <TaxStep
+                  bare
+                  isReadOnly={isReadOnly}
+                  loadingRefs={loadingRefs}
+                  vatSelectOptions={vatSelectOptions}
+                  purchaseVatRate={purchaseVatRate}
+                  setPurchaseVatRate={setPurchaseVatRate}
+                  salesVatRate={salesVatRate}
+                  setSalesVatRate={setSalesVatRate}
+                  otvRate={otvRate}
+                  setOtvRate={setOtvRate}
+                  withholdingCode={withholdingCode}
+                  setWithholdingCode={setWithholdingCode}
+                  withholdingOptions={enabledWithholdingOptions}
+                />
+              </AccordionPanel>
+              <AccordionPanel
+                title="Muhasebe alanları"
+                icon={Monitor}
+                open={isAccordionOpen('tax-accounting')}
+                onToggle={() => toggleAccordion('tax-accounting')}
+              >
+                <AccountingStep
+                  bare
+                  isReadOnly={isReadOnly}
+                  glAccountCode={glAccountCode}
+                  setGlAccountCode={setGlAccountCode}
+                  currency={currency}
+                  setCurrency={setCurrency}
+                />
+              </AccordionPanel>
+            </div>
           )}
 
           {tab === 'suppliers' && (
@@ -966,35 +2373,13 @@ export default function MaterialForm({
             />
           )}
 
-          {tab === 'accounting' && (
-            <AccountingStep
-              isReadOnly={isReadOnly}
-              glAccountCode={glAccountCode}
-              setGlAccountCode={setGlAccountCode}
-              currency={currency}
-              setCurrency={setCurrency}
-            />
-          )}
-
-          {tab === 'migration' && (
-            <MigrationStep
-              isReadOnly={isReadOnly}
-              legacyNumber={legacyNumber}
-              setLegacyNumber={setLegacyNumber}
-              sourceSystem={sourceSystem}
-              setSourceSystem={setSourceSystem}
-              migrationNotes={migrationNotes}
-              setMigrationNotes={setMigrationNotes}
-            />
-          )}
-
-          {tab === 'bom' && mode === 'edit' && canViewBom && materialId && (
+          {tab === 'bom' && mode === 'edit' && materialId && canViewBom ? (
             <BomStep bomLoading={bomLoading} bomList={bomList} materialId={materialId} />
-          )}
+          ) : null}
 
-          {tab === 'movements' && mode === 'edit' && canViewStock && materialId && (
+          {tab === 'movements' && mode === 'edit' && materialId && canViewStock ? (
             <MovementsStep movementsLoading={movementsLoading} stockMovements={stockMovements} />
-          )}
+          ) : null}
 
           {/* NAV ROW */}
           <div className="mt-1 flex items-center justify-between border-t border-border pt-3">
@@ -1017,21 +2402,33 @@ export default function MaterialForm({
               >
                 Sonraki <ChevronRight className="h-4 w-4" />
               </button>
-            ) : canSubmit ? (
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
-              >
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {submitting ? 'Kaydediliyor…' : submitLabel}
-              </button>
             ) : (
-              <span className="inline-flex h-9 items-center" />
+              <span className="inline-flex h-9 w-20 items-center" aria-hidden />
             )}
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmOpen}
+        title={mode === 'create' ? 'Malzeme oluşturulsun mu?' : 'Malzeme güncellensin mi?'}
+        description={
+          mode === 'create'
+            ? 'Kaydettiğinizde yeni malzeme kartı oluşturulacak. Devam etmek istiyor musunuz?'
+            : 'Yaptığınız değişiklikler malzeme kartına kaydedilecek. Devam etmek istiyor musunuz?'
+        }
+        confirmLabel={mode === 'create' ? 'Oluştur' : 'Güncelle'}
+        cancelLabel="Vazgeç"
+        loading={submitting}
+        onClose={() => {
+          setConfirmOpen(false);
+          setSubmitConfirmed(false);
+        }}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          setSubmitConfirmed(true);
+          requestAnimationFrame(() => formRef.current?.requestSubmit());
+        }}
+      />
     </form>
   );
 }
@@ -1639,10 +3036,24 @@ type StockStepProps = {
 
 function StockStep(p: StockStepProps) {
   const disabled = p.isReadOnly || p.isService;
+  /** Özet satırları (bakiye / sistem özeti) kapalı; ana stok alanları açık. Diğer sekme mantığıyla uyumlu. */
+  const [stAcc, setStAcc] = useState<Record<string, boolean>>(() => ({
+    'stk-price': true,
+    'stk-wh': true,
+    'stk-levels': true,
+    'stk-mgr': true,
+  }));
+  const stToggle = (key: string) => setStAcc((prev) => ({ ...prev, [key]: !prev[key] }));
+  const stOpen = (key: string) => Boolean(stAcc[key]);
   return (
-    <>
+    <div className="flex flex-col gap-3">
       {p.mode === 'edit' && p.canViewStock && (
-        <SectionCard title="Güncel stok bakiyesi" icon={BarChart3}>
+        <AccordionPanel
+          title="Güncel stok bakiyesi"
+          icon={BarChart3}
+          open={stOpen('stk-bal')}
+          onToggle={() => stToggle('stk-bal')}
+        >
           {p.stockBalance ? (
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="rounded-lg border border-border bg-slate-50 p-3 text-center">
@@ -1667,11 +3078,16 @@ function StockStep(p: StockStepProps) {
           ) : (
             <p className="text-sm text-text-muted">Stok hareketi bulunamadı veya yükleniyor…</p>
           )}
-        </SectionCard>
+        </AccordionPanel>
       )}
 
       {p.mode === 'edit' && p.initialMaterial && (
-        <SectionCard title="Sistem özeti (salt okunur)" icon={BarChart3}>
+        <AccordionPanel
+          title="Sistem özeti (salt okunur)"
+          icon={BarChart3}
+          open={stOpen('stk-sys')}
+          onToggle={() => stToggle('stk-sys')}
+        >
           <p className="mb-2 text-[11px] text-text-muted">
             Karttaki alış/satış fiyatları manuel referanstır. Aşağıdakiler mal kabul (101) ve satış teslimat (601)
             hareketlerinden hesaplanır.
@@ -1698,113 +3114,15 @@ function StockStep(p: StockStepProps) {
               </p>
             </div>
           </div>
-        </SectionCard>
+        </AccordionPanel>
       )}
 
-      <SectionCard title="Stok yönetimi" icon={Package}>
-        <div className="flex flex-col gap-2">
-          <ToggleRow
-            title="Stok takibi aktif"
-            subtitle="Bakiye ve hareketler tutulur"
-            on={p.isService ? false : p.stockManagement}
-            onChange={p.setStockManagement}
-            disabled={disabled}
-          />
-          <ToggleRow
-            title="Negatif stoka izin ver"
-            subtitle="Bakiye sıfırın altına düşebilir"
-            on={p.isService ? false : p.allowNegative}
-            onChange={p.setAllowNegative}
-            disabled={disabled}
-          />
-          <ToggleRow
-            title="Parti (batch) takibi"
-            subtitle="Her hareket için lot numarası zorunlu"
-            on={p.isService ? false : p.batchTracking}
-            onChange={p.setBatchTracking}
-            disabled={disabled}
-          />
-          <ToggleRow
-            title="Seri numarası takibi"
-            subtitle="Her birim için benzersiz seri no"
-            on={p.isService ? false : p.serialTracking}
-            onChange={p.setSerialTracking}
-            disabled={disabled}
-          />
-        </div>
-      </SectionCard>
-
-      {!p.isService && (
-        <SectionCard title="Depo yönetimi" icon={Warehouse}>
-          <Field
-            label="Varsayılan depo"
-            hint="Mal kabul ve stok işlemlerinde önerilen depo. Genel adımdaki şube kapsamı ile uyumlu olmalıdır."
-          >
-            <select
-              value={p.defaultWarehouseId}
-              onChange={(e) => p.setDefaultWarehouseId(e.target.value)}
-              disabled={p.isReadOnly || p.warehousesLoading}
-              className={selectCls(!!p.defaultWarehouseId)}
-            >
-              <option value="">— Seçin (opsiyonel) —</option>
-              {p.warehousesForMaterialScope.map((w) => {
-                const br = p.branchCatalog.find((b) => b.id === w.branch_id);
-                const brLabel = br ? `${br.code} — ${br.name}` : w.branch_id.slice(0, 8);
-                return (
-                  <option key={w.id} value={w.id}>
-                    {w.code} — {w.name} ({brLabel})
-                  </option>
-                );
-              })}
-            </select>
-          </Field>
-          {!p.warehousesLoading && p.warehousesForMaterialScope.length === 0 ? (
-            <p className="mt-2 text-[11px] text-amber-700">
-              Bu malzemenin şube kapsamına uygun aktif depo yok.{' '}
-              <Link href="/dashboard/materials/depolar" className="font-semibold text-primary underline">
-                Depolar
-              </Link>{' '}
-              ekranından tanımlayın.
-            </p>
-          ) : null}
-        </SectionCard>
-      )}
-
-      <SectionCard title="Stok seviyeleri" icon={Layers}>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <StockBox label="Min" value={p.minStock} onChange={p.setMinStock} disabled={disabled} />
-          <StockBox
-            label="Kritik"
-            value={p.criticalStock}
-            onChange={p.setCriticalStock}
-            disabled={disabled}
-            accent="amber"
-          />
-          <StockBox label="Max" value={p.maxStock} onChange={p.setMaxStock} disabled={disabled} />
-          <StockBox
-            label="Sipariş"
-            value={p.reorderQty}
-            onChange={p.setReorderQty}
-            disabled={disabled}
-            placeholder="—"
-          />
-        </div>
-        <div className="mt-3">
-          <Field label="Temin süresi (gün)" hint="Yeniden sipariş için ortalama tedarik süresi">
-            <input
-              type="number"
-              min="0"
-              value={p.leadTimeDays}
-              onChange={(e) => p.setLeadTimeDays(e.target.value)}
-              placeholder="Örn: 7"
-              disabled={disabled}
-              className={inputClass}
-            />
-          </Field>
-        </div>
-      </SectionCard>
-
-      <SectionCard title="Fiyat" icon={FileText}>
+      <AccordionPanel
+        title="Fiyat bilgileri"
+        icon={FileText}
+        open={stOpen('stk-price')}
+        onToggle={() => stToggle('stk-price')}
+      >
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Alış fiyatı" hint="Birim tutar, KDV hariç">
             <AmountInput
@@ -1836,8 +3154,126 @@ function StockStep(p: StockStepProps) {
             </select>
           </Field>
         </div>
-      </SectionCard>
-    </>
+      </AccordionPanel>
+
+      {!p.isService && (
+        <AccordionPanel
+          title="Depo yönetimi"
+          icon={Warehouse}
+          open={stOpen('stk-wh')}
+          onToggle={() => stToggle('stk-wh')}
+        >
+          <Field
+            label="Varsayılan depo"
+            hint="Mal kabul ve stok işlemlerinde önerilen depo. Genel adımdaki şube kapsamı ile uyumlu olmalıdır."
+          >
+            <select
+              value={p.defaultWarehouseId}
+              onChange={(e) => p.setDefaultWarehouseId(e.target.value)}
+              disabled={p.isReadOnly || p.warehousesLoading}
+              className={selectCls(!!p.defaultWarehouseId)}
+            >
+              <option value="">— Seçin (opsiyonel) —</option>
+              {p.warehousesForMaterialScope.map((w) => {
+                const br = p.branchCatalog.find((b) => b.id === w.branch_id);
+                const brLabel = br ? `${br.code} — ${br.name}` : w.branch_id.slice(0, 8);
+                return (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name} ({brLabel})
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+          {!p.warehousesLoading && p.warehousesForMaterialScope.length === 0 ? (
+            <p className="mt-2 text-[11px] text-amber-700">
+              Bu malzemenin şube kapsamına uygun aktif depo yok.{' '}
+              <Link href="/dashboard/materials/depolar" className="font-semibold text-primary underline">
+                Depolar
+              </Link>{' '}
+              ekranından tanımlayın.
+            </p>
+          ) : null}
+        </AccordionPanel>
+      )}
+
+      <AccordionPanel
+        title="Stok bilgileri"
+        icon={Layers}
+        open={stOpen('stk-levels')}
+        onToggle={() => stToggle('stk-levels')}
+      >
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <StockBox label="Min" value={p.minStock} onChange={p.setMinStock} disabled={disabled} />
+          <StockBox
+            label="Kritik"
+            value={p.criticalStock}
+            onChange={p.setCriticalStock}
+            disabled={disabled}
+            accent="amber"
+          />
+          <StockBox label="Max" value={p.maxStock} onChange={p.setMaxStock} disabled={disabled} />
+          <StockBox
+            label="Sipariş"
+            value={p.reorderQty}
+            onChange={p.setReorderQty}
+            disabled={disabled}
+            placeholder="—"
+          />
+        </div>
+        <div className="mt-3">
+          <Field label="Temin süresi (gün)" hint="Yeniden sipariş için ortalama tedarik süresi">
+            <input
+              type="number"
+              min="0"
+              value={p.leadTimeDays}
+              onChange={(e) => p.setLeadTimeDays(e.target.value)}
+              placeholder="Örn: 7"
+              disabled={disabled}
+              className={inputClass}
+            />
+          </Field>
+        </div>
+      </AccordionPanel>
+
+      <AccordionPanel
+        title="Stok yönetimi"
+        icon={Package}
+        open={stOpen('stk-mgr')}
+        onToggle={() => stToggle('stk-mgr')}
+      >
+        <div className="flex flex-col gap-2">
+          <ToggleRow
+            title="Stok takibi aktif"
+            subtitle="Bakiye ve hareketler tutulur"
+            on={p.isService ? false : p.stockManagement}
+            onChange={p.setStockManagement}
+            disabled={disabled}
+          />
+          <ToggleRow
+            title="Negatif stoka izin ver"
+            subtitle="Bakiye sıfırın altına düşebilir"
+            on={p.isService ? false : p.allowNegative}
+            onChange={p.setAllowNegative}
+            disabled={disabled}
+          />
+          <ToggleRow
+            title="Parti (batch) takibi"
+            subtitle="Her hareket için lot numarası zorunlu"
+            on={p.isService ? false : p.batchTracking}
+            onChange={p.setBatchTracking}
+            disabled={disabled}
+          />
+          <ToggleRow
+            title="Seri numarası takibi"
+            subtitle="Her birim için benzersiz seri no"
+            on={p.isService ? false : p.serialTracking}
+            onChange={p.setSerialTracking}
+            disabled={disabled}
+          />
+        </div>
+      </AccordionPanel>
+    </div>
   );
 }
 
@@ -1898,9 +3334,10 @@ function TaxStep(p: {
   withholdingCode: string;
   setWithholdingCode: (v: string) => void;
   withholdingOptions: WithholdingCodeOption[];
+  bare?: boolean;
 }) {
-  return (
-    <SectionCard title="KDV ve vergiler" icon={FileText}>
+  const inner = (
+    <>
       <div className="grid gap-2 sm:grid-cols-3">
         <div className="rounded-lg border border-border bg-slate-50 p-2.5">
           <p className="mb-1.5 text-[11px] font-semibold text-text-muted">Alış KDV %</p>
@@ -1967,6 +3404,12 @@ function TaxStep(p: {
       <div className="mt-3">
         <Note>Türkiye standart KDV dilimleri; yalnızca listedekiler kaydedilir.</Note>
       </div>
+    </>
+  );
+  if (p.bare) return inner;
+  return (
+    <SectionCard title="KDV ve vergiler" icon={FileText}>
+      {inner}
     </SectionCard>
   );
 }
@@ -2116,35 +3559,40 @@ function AccountingStep(p: {
   setGlAccountCode: (v: string) => void;
   currency: string;
   setCurrency: (v: string) => void;
+  bare?: boolean;
 }) {
+  const inner = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="GL Hesap kodu" hint="Muhasebe kayıtlarında kullanılacak hesap">
+        <input
+          type="text"
+          value={p.glAccountCode}
+          onChange={(e) => p.setGlAccountCode(e.target.value)}
+          placeholder="Örn: 150.01.001"
+          maxLength={20}
+          disabled={p.isReadOnly}
+          className={inputClass}
+        />
+      </Field>
+      <Field label="Para birimi">
+        <select
+          value={p.currency}
+          onChange={(e) => p.setCurrency(e.target.value)}
+          disabled={p.isReadOnly}
+          className={selectCls(!!p.currency)}
+        >
+          <option value="TRY">TRY — Türk Lirası</option>
+          <option value="USD">USD</option>
+          <option value="EUR">EUR</option>
+          <option value="GBP">GBP</option>
+        </select>
+      </Field>
+    </div>
+  );
+  if (p.bare) return inner;
   return (
     <SectionCard title="Muhasebe" icon={Monitor}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="GL Hesap kodu" hint="Muhasebe kayıtlarında kullanılacak hesap">
-          <input
-            type="text"
-            value={p.glAccountCode}
-            onChange={(e) => p.setGlAccountCode(e.target.value)}
-            placeholder="Örn: 150.01.001"
-            maxLength={20}
-            disabled={p.isReadOnly}
-            className={inputClass}
-          />
-        </Field>
-        <Field label="Para birimi">
-          <select
-            value={p.currency}
-            onChange={(e) => p.setCurrency(e.target.value)}
-            disabled={p.isReadOnly}
-            className={selectCls(!!p.currency)}
-          >
-            <option value="TRY">TRY — Türk Lirası</option>
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="GBP">GBP</option>
-          </select>
-        </Field>
-      </div>
+      {inner}
     </SectionCard>
   );
 }
@@ -2159,43 +3607,48 @@ function MigrationStep(p: {
   setSourceSystem: (v: string) => void;
   migrationNotes: string;
   setMigrationNotes: (v: string) => void;
+  bare?: boolean;
 }) {
+  const inner = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Eski sistem numarası">
+        <input
+          type="text"
+          value={p.legacyNumber}
+          onChange={(e) => p.setLegacyNumber(e.target.value)}
+          placeholder="Eski koddaki malzeme no"
+          maxLength={50}
+          disabled={p.isReadOnly}
+          className={inputClass}
+        />
+      </Field>
+      <Field label="Kaynak sistem">
+        <input
+          type="text"
+          value={p.sourceSystem}
+          onChange={(e) => p.setSourceSystem(e.target.value)}
+          placeholder="Örn: SAP, LOGO, NETSIS…"
+          maxLength={50}
+          disabled={p.isReadOnly}
+          className={inputClass}
+        />
+      </Field>
+      <Field label="Notlar" className="sm:col-span-2">
+        <textarea
+          value={p.migrationNotes}
+          onChange={(e) => p.setMigrationNotes(e.target.value)}
+          placeholder="Aktarım sırasında dikkat edilecekler…"
+          rows={3}
+          disabled={p.isReadOnly}
+          className={textareaClass}
+        />
+      </Field>
+    </div>
+  );
+  if (p.bare) return inner;
   return (
     <SectionCard title="Migrasyon" icon={ArrowUpRight}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Eski sistem numarası">
-          <input
-            type="text"
-            value={p.legacyNumber}
-            onChange={(e) => p.setLegacyNumber(e.target.value)}
-            placeholder="Eski koddaki malzeme no"
-            maxLength={50}
-            disabled={p.isReadOnly}
-            className={inputClass}
-          />
-        </Field>
-        <Field label="Kaynak sistem">
-          <input
-            type="text"
-            value={p.sourceSystem}
-            onChange={(e) => p.setSourceSystem(e.target.value)}
-            placeholder="Örn: SAP, LOGO, NETSIS…"
-            maxLength={50}
-            disabled={p.isReadOnly}
-            className={inputClass}
-          />
-        </Field>
-        <Field label="Notlar" className="sm:col-span-2">
-          <textarea
-            value={p.migrationNotes}
-            onChange={(e) => p.setMigrationNotes(e.target.value)}
-            placeholder="Aktarım sırasında dikkat edilecekler…"
-            rows={3}
-            disabled={p.isReadOnly}
-            className={textareaClass}
-          />
-        </Field>
-      </div>
+      {inner}
     </SectionCard>
   );
 }

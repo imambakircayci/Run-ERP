@@ -1,10 +1,13 @@
 """Malzeme ana verisi — tenant şemasında (MARA + basit MARC/MBEW alanları, v1)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Optional
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -15,7 +18,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import TenantBase
@@ -121,3 +124,140 @@ class MaterialMaster(TenantBase):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+    # ── Fiziksel özellikler ──────────────────────────────────────────────────────
+    weight_net: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 4), nullable=True, comment="Net ağırlık (kg)",
+    )
+    weight_gross: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 4), nullable=True, comment="Brüt ağırlık — ambalajlı (kg)",
+    )
+    volume: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 6), nullable=True, comment="Hacim (m³)",
+    )
+    length: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2), nullable=True, comment="Uzunluk (cm)",
+    )
+    width: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2), nullable=True, comment="Genişlik (cm)",
+    )
+    height: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2), nullable=True, comment="Yükseklik (cm)",
+    )
+    package_type: Mapped[Optional[str]] = mapped_column(
+        String(40), nullable=True, comment="Ambalaj tipi: KOLI / PALET / VARIL / TORBA / DIGER",
+    )
+    units_per_package: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, comment="Paket başına birim adedi",
+    )
+
+    # ── Gümrük / Menşei ──────────────────────────────────────────────────────────
+    customs_tariff_number: Mapped[Optional[str]] = mapped_column(
+        String(12), nullable=True, comment="GTİP — gümrük tarife istatistik pozisyonu (12 hane)",
+    )
+    country_of_origin: Mapped[Optional[str]] = mapped_column(
+        String(2), nullable=True, comment="Menşei ülke ISO 3166-1 alpha-2 (TR, DE, CN...)",
+    )
+    import_duty_rate: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 2), nullable=True, comment="İthalat vergi oranı %",
+    )
+
+    # ── Raf ömrü / Depolama ─────────────────────────────────────────────────────
+    shelf_life_days: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, comment="Raf ömrü (gün). 0 veya NULL = sınırsız",
+    )
+    expiry_tracking_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Son kullanma tarihi takibi aktif",
+    )
+    min_remaining_shelf_life_pct: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 2), nullable=True,
+        comment="Mal kabulde kabul edilecek minimum kalan raf ömrü yüzdesi (örn: 70.00)",
+    )
+    storage_temperature_min: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 1), nullable=True, comment="Minimum depolama sıcaklığı (°C)",
+    )
+    storage_temperature_max: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 1), nullable=True, comment="Maksimum depolama sıcaklığı (°C)",
+    )
+    humidity_min: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 1), nullable=True, comment="Minimum nem yüzdesi",
+    )
+    humidity_max: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 1), nullable=True, comment="Maksimum nem yüzdesi",
+    )
+    storage_conditions: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="Depolama koşulları serbest metin",
+    )
+    hazardous_material: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Tehlikeli madde",
+    )
+    hazardous_class: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, comment="ADR tehlike sınıfı (3, 6.1, 8 vb.)",
+    )
+
+    # ── Kalite Kontrol ───────────────────────────────────────────────────────────
+    quality_inspection_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Giriş kalite kontrol zorunlu",
+    )
+    inspection_type: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True,
+        comment="Denetim türü: INCOMING / OUTGOING / BOTH",
+    )
+    certificate_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Malzeme sertifikası zorunlu",
+    )
+    tolerance_plus: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 2), nullable=True, comment="+Tolerans yüzdesi (miktar kabulde)",
+    )
+    tolerance_minus: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 2), nullable=True, comment="-Tolerans yüzdesi",
+    )
+
+    # ── İşlem Blokları ───────────────────────────────────────────────────────────
+    purchase_blocked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Satın alma bloğu",
+    )
+    sales_blocked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Satış bloğu",
+    )
+    production_blocked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+        comment="Üretimde kullanım bloğu",
+    )
+    discontinuation_date: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True, comment="Üretimden kalkış / discontinuation tarihi",
+    )
+
+    # ── ABC / XYZ Analizi ────────────────────────────────────────────────────────
+    abc_class: Mapped[Optional[str]] = mapped_column(
+        String(1), nullable=True,
+        comment="ABC sınıfı: A (yüksek değer) / B (orta) / C (düşük)",
+    )
+    xyz_class: Mapped[Optional[str]] = mapped_column(
+        String(1), nullable=True,
+        comment="XYZ sınıfı: X (sabit talep) / Y (değişken) / Z (düzensiz)",
+    )
+
+    # ── Görsel / Döküman ─────────────────────────────────────────────────────────
+    image_url: Mapped[Optional[str]] = mapped_column(
+        String(500), nullable=True, comment="Ana ürün görseli URL",
+    )
+    thumbnail_url: Mapped[Optional[str]] = mapped_column(
+        String(500), nullable=True, comment="Küçük görsel URL",
+    )
+    document_urls: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=True,
+        comment='Döküman URL\'leri: {"msds": "...", "drawing": "...", "certificate": "..."}',
+    )
+
+    # ── Muhasebe Hesapları ───────────────────────────────────────────────────────
+    gl_accounts: Mapped[Optional[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=True,
+        comment='Muhasebe hesap planı: {"stock": "150.01", "cogs": "620.01", "sales": "600.01", "return": "610.01"}',
+    )

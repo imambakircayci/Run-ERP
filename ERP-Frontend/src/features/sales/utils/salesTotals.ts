@@ -4,6 +4,8 @@ export type LineMoneyInput = {
   quantity: number;
   unitPriceEx: number;
   vatRatePercent: number;
+  /** ÖTV % — net (iskonto sonrası) üzerinden hesaplanır; KDV matrahı net+ÖTV. */
+  otvRatePercent?: number | null;
   lineDiscountPercent: number | null;
   lineDiscountAmount: number | null;
 };
@@ -33,6 +35,11 @@ export function lineVatAmount(netExAfterLineDiscount: number, vatPct: number): n
   return netExAfterLineDiscount * (vatPct / 100);
 }
 
+export function lineOtvAmount(netExAfterLineDiscount: number, otvPct: number): number {
+  if (!Number.isFinite(netExAfterLineDiscount) || !Number.isFinite(otvPct) || otvPct <= 0) return 0;
+  return netExAfterLineDiscount * (otvPct / 100);
+}
+
 export type OrderTotalsInput = {
   lines: LineMoneyInput[];
   headerDiscountType: 'none' | 'percent' | 'amount';
@@ -45,6 +52,7 @@ export type OrderTotalsResult = {
   afterLineDiscountEx: number;
   headerDiscountEx: number;
   netExAfterHeader: number;
+  otvTotal: number;
   vatTotal: number;
   grandIncVat: number;
 };
@@ -53,7 +61,8 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
   const lineNets = input.lines.map((l) => {
     const gross = lineGrossExVat(l.quantity, l.unitPriceEx);
     const after = applyLineDiscounts(gross, l.lineDiscountPercent, l.lineDiscountAmount);
-    return { netEx: after, vat: l.vatRatePercent };
+    const otv = l.otvRatePercent != null && Number.isFinite(l.otvRatePercent) ? l.otvRatePercent : 0;
+    return { netEx: after, vat: l.vatRatePercent, otv };
   });
 
   const subtotalEx = input.lines.reduce((s, l) => s + lineGrossExVat(l.quantity, l.unitPriceEx), 0);
@@ -68,7 +77,7 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     if (Number.isFinite(p) && p > 0) {
       const factor = 1 - p / 100;
       headerDiscountEx = afterLineDiscountEx * (p / 100);
-      adjusted = lineNets.map((x) => ({ netEx: x.netEx * factor, vat: x.vat }));
+      adjusted = lineNets.map((x) => ({ netEx: x.netEx * factor, vat: x.vat, otv: x.otv }));
     }
   } else if (input.headerDiscountType === 'amount' && input.headerDiscountValue != null) {
     const amt = input.headerDiscountValue;
@@ -77,14 +86,18 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
       headerDiscountEx = applied;
       adjusted = lineNets.map((x) => {
         const ratio = x.netEx / afterLineDiscountEx;
-        return { netEx: Math.max(0, x.netEx - applied * ratio), vat: x.vat };
+        return { netEx: Math.max(0, x.netEx - applied * ratio), vat: x.vat, otv: x.otv };
       });
     }
   }
 
   const netExAfterHeader = adjusted.reduce((s, x) => s + x.netEx, 0);
-  const vatTotal = adjusted.reduce((s, x) => s + lineVatAmount(x.netEx, x.vat), 0);
-  const grandIncVat = netExAfterHeader + vatTotal;
+  const otvTotal = adjusted.reduce((s, x) => s + lineOtvAmount(x.netEx, x.otv), 0);
+  const vatTotal = adjusted.reduce((s, x) => {
+    const otvAmt = lineOtvAmount(x.netEx, x.otv);
+    return s + lineVatAmount(x.netEx + otvAmt, x.vat);
+  }, 0);
+  const grandIncVat = netExAfterHeader + otvTotal + vatTotal;
 
   return {
     subtotalEx,
@@ -92,6 +105,7 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     afterLineDiscountEx,
     headerDiscountEx,
     netExAfterHeader,
+    otvTotal,
     vatTotal,
     grandIncVat,
   };

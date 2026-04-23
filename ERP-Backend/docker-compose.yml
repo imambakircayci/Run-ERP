@@ -76,6 +76,28 @@ services:
     volumes:
       - ./backend:/app
 
+  worker:
+    image: run-erp-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: development
+      pull: true
+    init: true
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - erp_network
+    volumes:
+      - ./backend:/app
+    command: ["arq", "app.workers.material_bulk_worker.WorkerSettings"]
+
   # Not: PostgreSQL ana sürüm yükseltmesinde (17→18 vb.) mevcut volume ile uyumsuzluk olabilir; pg_upgrade veya yedekten restore.
   db:
     image: postgres:18-alpine

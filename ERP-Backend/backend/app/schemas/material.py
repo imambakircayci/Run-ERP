@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -56,6 +56,44 @@ class MaterialCreate(BaseModel):
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
     default_warehouse_id: uuid.UUID | None = None
 
+    # Genişletilmiş ana veri (fiziksel / gümrük / raf ömrü / kalite / blok / ABC / görsel / GL JSON)
+    weight_net: Annotated[Decimal | None, Field(None, ge=0)] = None
+    weight_gross: Annotated[Decimal | None, Field(None, ge=0)] = None
+    volume: Annotated[Decimal | None, Field(None, ge=0)] = None
+    length: Annotated[Decimal | None, Field(None, ge=0)] = None
+    width: Annotated[Decimal | None, Field(None, ge=0)] = None
+    height: Annotated[Decimal | None, Field(None, ge=0)] = None
+    package_type: str | None = Field(None, max_length=40)
+    units_per_package: int | None = Field(None, ge=0)
+    customs_tariff_number: str | None = Field(None, max_length=12)
+    country_of_origin: str | None = Field(None, max_length=2)
+    import_duty_rate: Annotated[Decimal | None, Field(None, ge=0)] = None
+    shelf_life_days: int | None = Field(None, ge=0)
+    expiry_tracking_enabled: bool = False
+    min_remaining_shelf_life_pct: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    storage_temperature_min: Decimal | None = None
+    storage_temperature_max: Decimal | None = None
+    humidity_min: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    humidity_max: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    storage_conditions: str | None = None
+    hazardous_material: bool = False
+    hazardous_class: str | None = Field(None, max_length=20)
+    quality_inspection_required: bool = False
+    inspection_type: str | None = Field(None, max_length=20)
+    certificate_required: bool = False
+    tolerance_plus: Annotated[Decimal | None, Field(None, ge=0)] = None
+    tolerance_minus: Annotated[Decimal | None, Field(None, ge=0)] = None
+    purchase_blocked: bool = False
+    sales_blocked: bool = False
+    production_blocked: bool = False
+    discontinuation_date: date | None = None
+    abc_class: str | None = Field(None, max_length=1)
+    xyz_class: str | None = Field(None, max_length=1)
+    image_url: str | None = Field(None, max_length=500)
+    thumbnail_url: str | None = Field(None, max_length=500)
+    document_urls: dict[str, Any] | None = None
+    gl_accounts: dict[str, Any] | None = None
+
     @field_validator("bundle_type")
     @classmethod
     def validate_bundle_type_create(cls, v: str | None) -> str | None:
@@ -109,10 +147,70 @@ class MaterialCreate(BaseModel):
             return v
         return normalize_and_validate_kdv_rate(v)
 
+    @field_validator("package_type")
+    @classmethod
+    def validate_package_type_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"KOLI", "PALET", "VARIL", "TORBA", "DIGER"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"package_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
+        return u
+
+    @field_validator("country_of_origin")
+    @classmethod
+    def validate_country_of_origin_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if len(u) != 2 or not u.isalpha():
+            raise ValueError("country_of_origin ISO 3166-1 alpha-2 (2 harf) olmalıdır.")
+        return u
+
+    @field_validator("inspection_type")
+    @classmethod
+    def validate_inspection_type_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"INCOMING", "OUTGOING", "BOTH"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"inspection_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))}")
+        return u
+
+    @field_validator("abc_class")
+    @classmethod
+    def validate_abc_class_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if u not in {"A", "B", "C"}:
+            raise ValueError("abc_class A, B veya C olmalıdır.")
+        return u
+
+    @field_validator("xyz_class")
+    @classmethod
+    def validate_xyz_class_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if u not in {"X", "Y", "Z"}:
+            raise ValueError("xyz_class X, Y veya Z olmalıdır.")
+        return u
+
     @model_validator(mode="after")
     def validate_branch_scope_create(cls, data: "MaterialCreate") -> "MaterialCreate":
         if data.all_branches and data.branch_ids:
             raise ValueError("Tüm şubeler seçiliyken branch_ids gönderilmemelidir.")
+        if (
+            data.storage_temperature_min is not None
+            and data.storage_temperature_max is not None
+            and data.storage_temperature_min > data.storage_temperature_max
+        ):
+            raise ValueError("storage_temperature_min, storage_temperature_max değerinden büyük olamaz.")
+        if data.humidity_min is not None and data.humidity_max is not None and data.humidity_min > data.humidity_max:
+            raise ValueError("humidity_min, humidity_max değerinden büyük olamaz.")
         return data
 
 
@@ -154,6 +252,43 @@ class MaterialPatch(BaseModel):
     branch_ids: list[uuid.UUID] | None = None
     default_warehouse_id: uuid.UUID | None = None
 
+    weight_net: Annotated[Decimal | None, Field(None, ge=0)] = None
+    weight_gross: Annotated[Decimal | None, Field(None, ge=0)] = None
+    volume: Annotated[Decimal | None, Field(None, ge=0)] = None
+    length: Annotated[Decimal | None, Field(None, ge=0)] = None
+    width: Annotated[Decimal | None, Field(None, ge=0)] = None
+    height: Annotated[Decimal | None, Field(None, ge=0)] = None
+    package_type: str | None = Field(None, max_length=40)
+    units_per_package: int | None = Field(None, ge=0)
+    customs_tariff_number: str | None = Field(None, max_length=12)
+    country_of_origin: str | None = Field(None, max_length=2)
+    import_duty_rate: Annotated[Decimal | None, Field(None, ge=0)] = None
+    shelf_life_days: int | None = Field(None, ge=0)
+    expiry_tracking_enabled: bool | None = None
+    min_remaining_shelf_life_pct: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    storage_temperature_min: Decimal | None = None
+    storage_temperature_max: Decimal | None = None
+    humidity_min: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    humidity_max: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    storage_conditions: str | None = None
+    hazardous_material: bool | None = None
+    hazardous_class: str | None = Field(None, max_length=20)
+    quality_inspection_required: bool | None = None
+    inspection_type: str | None = Field(None, max_length=20)
+    certificate_required: bool | None = None
+    tolerance_plus: Annotated[Decimal | None, Field(None, ge=0)] = None
+    tolerance_minus: Annotated[Decimal | None, Field(None, ge=0)] = None
+    purchase_blocked: bool | None = None
+    sales_blocked: bool | None = None
+    production_blocked: bool | None = None
+    discontinuation_date: date | None = None
+    abc_class: str | None = Field(None, max_length=1)
+    xyz_class: str | None = Field(None, max_length=1)
+    image_url: str | None = Field(None, max_length=500)
+    thumbnail_url: str | None = Field(None, max_length=500)
+    document_urls: dict[str, Any] | None = None
+    gl_accounts: dict[str, Any] | None = None
+
     @field_validator("bundle_type")
     @classmethod
     def validate_bundle_type_patch(cls, v: str | None) -> str | None:
@@ -188,10 +323,70 @@ class MaterialPatch(BaseModel):
             return v
         return normalize_and_validate_kdv_rate(v)
 
+    @field_validator("package_type")
+    @classmethod
+    def validate_package_type_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"KOLI", "PALET", "VARIL", "TORBA", "DIGER"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"package_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
+        return u
+
+    @field_validator("country_of_origin")
+    @classmethod
+    def validate_country_of_origin_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if len(u) != 2 or not u.isalpha():
+            raise ValueError("country_of_origin ISO 3166-1 alpha-2 (2 harf) olmalıdır.")
+        return u
+
+    @field_validator("inspection_type")
+    @classmethod
+    def validate_inspection_type_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"INCOMING", "OUTGOING", "BOTH"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"inspection_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))}")
+        return u
+
+    @field_validator("abc_class")
+    @classmethod
+    def validate_abc_class_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if u not in {"A", "B", "C"}:
+            raise ValueError("abc_class A, B veya C olmalıdır.")
+        return u
+
+    @field_validator("xyz_class")
+    @classmethod
+    def validate_xyz_class_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        u = v.strip().upper()
+        if u not in {"X", "Y", "Z"}:
+            raise ValueError("xyz_class X, Y veya Z olmalıdır.")
+        return u
+
     @model_validator(mode="after")
     def validate_branch_scope_patch(cls, data: "MaterialPatch") -> "MaterialPatch":
         if data.all_branches is True and data.branch_ids:
             raise ValueError("Tüm şubeler seçiliyken branch_ids gönderilmemelidir.")
+        if (
+            data.storage_temperature_min is not None
+            and data.storage_temperature_max is not None
+            and data.storage_temperature_min > data.storage_temperature_max
+        ):
+            raise ValueError("storage_temperature_min, storage_temperature_max değerinden büyük olamaz.")
+        if data.humidity_min is not None and data.humidity_max is not None and data.humidity_min > data.humidity_max:
+            raise ValueError("humidity_min, humidity_max değerinden büyük olamaz.")
         return data
 
 
@@ -256,4 +451,109 @@ class MaterialResponse(BaseModel):
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
     default_warehouse_id: uuid.UUID | None = None
 
+    weight_net: Decimal | None = None
+    weight_gross: Decimal | None = None
+    volume: Decimal | None = None
+    length: Decimal | None = None
+    width: Decimal | None = None
+    height: Decimal | None = None
+    package_type: str | None = None
+    units_per_package: int | None = None
+    customs_tariff_number: str | None = None
+    country_of_origin: str | None = None
+    import_duty_rate: Decimal | None = None
+    shelf_life_days: int | None = None
+    expiry_tracking_enabled: bool = False
+    min_remaining_shelf_life_pct: Decimal | None = None
+    storage_temperature_min: Decimal | None = None
+    storage_temperature_max: Decimal | None = None
+    humidity_min: Decimal | None = None
+    humidity_max: Decimal | None = None
+    storage_conditions: str | None = None
+    hazardous_material: bool = False
+    hazardous_class: str | None = None
+    quality_inspection_required: bool = False
+    inspection_type: str | None = None
+    certificate_required: bool = False
+    tolerance_plus: Decimal | None = None
+    tolerance_minus: Decimal | None = None
+    purchase_blocked: bool = False
+    sales_blocked: bool = False
+    production_blocked: bool = False
+    discontinuation_date: date | None = None
+    abc_class: str | None = None
+    xyz_class: str | None = None
+    image_url: str | None = None
+    thumbnail_url: str | None = None
+    document_urls: dict[str, Any] | None = None
+    gl_accounts: dict[str, Any] | None = None
+
     model_config = {"from_attributes": True}
+
+
+MaterialBulkImportMode = Literal["all_or_nothing", "skip_errors"]
+
+
+class MaterialBulkImportRequest(BaseModel):
+    """Toplu malzeme oluşturma (en fazla 500 satır)."""
+
+    items: Annotated[list[MaterialCreate], Field(..., max_length=500)]
+    mode: MaterialBulkImportMode = "skip_errors"
+
+    @model_validator(mode="after")
+    def validate_items_not_empty(cls, data: "MaterialBulkImportRequest") -> "MaterialBulkImportRequest":
+        if not data.items:
+            raise ValueError("En az bir malzeme satırı gerekli.")
+        return data
+
+
+class MaterialBulkImportResultItem(BaseModel):
+    row_index: int = Field(..., ge=0)
+    ok: bool
+    material_id: uuid.UUID | None = None
+    material_number: str | None = None
+    error: str | None = None
+    field: str | None = None
+
+
+class MaterialBulkImportResponse(BaseModel):
+    total: int
+    success: int
+    failed: int
+    items: list[MaterialBulkImportResultItem]
+
+
+class MaterialBulkQueueItem(MaterialCreate):
+    """Arka plan toplu içe aktarma satırı: numara boşsa worker atar; açılış stoğu opsiyonel."""
+
+    material_number: str = Field(default="", max_length=40)
+    opening_quantity: Annotated[Decimal | None, Field(None, ge=0)] = None
+
+
+class MaterialBulkImportJobRequest(BaseModel):
+    mode: MaterialBulkImportMode = "skip_errors"
+    items: Annotated[list[MaterialBulkQueueItem], Field(..., min_length=1, max_length=20000)]
+
+    @model_validator(mode="after")
+    def validate_items_not_empty(cls, data: "MaterialBulkImportJobRequest") -> "MaterialBulkImportJobRequest":
+        if not data.items:
+            raise ValueError("En az bir malzeme satırı gerekli.")
+        return data
+
+
+class MaterialImportJobCreateResponse(BaseModel):
+    job_id: uuid.UUID
+    status: Literal["pending"] = "pending"
+
+
+class MaterialImportJobStatusResponse(BaseModel):
+    id: uuid.UUID
+    status: str
+    mode: str
+    progress_current: int
+    progress_total: int
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    error_message: str | None
+    result: MaterialBulkImportResponse | None = None

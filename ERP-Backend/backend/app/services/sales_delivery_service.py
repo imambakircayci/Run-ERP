@@ -16,6 +16,7 @@ from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_stock_reservation import SalesStockReservation
 from app.repositories.material_repository import MaterialRepository
 from app.schemas.sales import SalesDeliveryCreate
+from app.services.material_price_history_writer import record_sales_order_line_price_event
 from app.services.stock_service import StockService
 
 
@@ -158,6 +159,25 @@ class SalesDeliveryService:
                 quantity=li.quantity,
             )
             self._session.add(dl)
+            await self._session.flush()
+            if ol.unit_price is not None:
+                await record_sales_order_line_price_event(
+                    self._session,
+                    material_id=ol.material_id,
+                    effective_date=data.delivery_date,
+                    unit_price=Decimal(str(ol.unit_price)),
+                    currency_code=order.currency_code.strip().upper()[:3],
+                    quantity=li.quantity,
+                    entry_kind="sales_delivery_line",
+                    reference_id=dl.id,
+                    partner_id=order.partner_id,
+                    notes=(
+                        f"Teslimat {header.document_no.strip()}"
+                        if header.document_no and header.document_no.strip()
+                        else f"Teslimat ({str(header.id)[:8]}…)"
+                    )[:500],
+                    created_by=user_id,
+                )
             ol.delivered_quantity += li.quantity
 
         header.status = "POSTED"

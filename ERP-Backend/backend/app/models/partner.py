@@ -7,9 +7,10 @@ Her tenant kendi PostgreSQL şemasındaki ``partners`` tablosunu görür; şemal
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, Numeric, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,6 +63,10 @@ class Partner(TenantBase):
     is_personnel: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     customer_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     supplier_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    credit_limit: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    credit_limit_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY", server_default=text("'TRY'"))
+    credit_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -345,6 +346,15 @@ class PartnerCreate(BaseModel):
     supplier: SupplierRoleCreate | None = None
     all_branches: bool = False
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
+    credit_limit: Decimal | None = None
+    credit_limit_currency: str = Field(default="TRY", max_length=3)
+    credit_blocked: bool = False
+
+    @field_validator("credit_limit_currency", mode="before")
+    @classmethod
+    def normalize_credit_currency(cls, value: Any) -> str:
+        text = _clean_text(value) or "TRY"
+        return text.upper()[:3]
 
     @field_validator("code", mode="before")
     @classmethod
@@ -495,6 +505,9 @@ class PartnerPatch(BaseModel):
     search_name: str | None = None
     phone1: str | None = None
     email1: str | None = None
+    credit_limit: Decimal | None = None
+    credit_limit_currency: str | None = Field(default=None, max_length=3)
+    credit_blocked: bool | None = None
 
     @field_validator("status")
     @classmethod
@@ -522,6 +535,14 @@ class PartnerPatch(BaseModel):
     def validate_patch_email(cls, value: str | None) -> str | None:
         return _validate_email(value, "Birincil e-posta")
 
+    @field_validator("credit_limit_currency", mode="before")
+    @classmethod
+    def normalize_patch_credit_currency(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = _clean_text(value)
+        return text.upper()[:3] if text else None
+
 
 class PartnerResponse(BaseModel):
     id: uuid.UUID
@@ -545,6 +566,9 @@ class PartnerResponse(BaseModel):
     email1: str | None
     email2: str | None
     website: str | None
+    credit_limit: Decimal | None = None
+    credit_limit_currency: str = "TRY"
+    credit_blocked: bool = False
     addresses: list[dict[str, Any]]
     contacts: list[dict[str, Any]]
     roles: dict[str, bool]

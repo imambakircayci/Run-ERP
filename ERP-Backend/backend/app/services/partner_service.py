@@ -1,5 +1,6 @@
 import re
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -82,7 +83,18 @@ class PartnerService:
     def _dump_customer(self, customer: Any | None) -> dict[str, Any] | None:
         if customer is None:
             return None
-        return customer.model_dump()
+        data = customer.model_dump()
+        data.pop("credit_limit", None)
+        return data
+
+    def _credit_from_create(self, data: PartnerCreate) -> tuple[Decimal | None, str, bool]:
+        lim: Decimal | None = data.credit_limit
+        if lim is None and data.customer is not None and data.customer.credit_limit is not None:
+            lim = Decimal(str(data.customer.credit_limit))
+        elif lim is not None:
+            lim = Decimal(str(lim))
+        cur = (data.credit_limit_currency or "TRY").strip().upper()[:3]
+        return lim, cur, bool(data.credit_blocked)
 
     def _dump_supplier(self, supplier: Any | None) -> dict[str, Any] | None:
         if supplier is None:
@@ -120,6 +132,9 @@ class PartnerService:
             email1=p.email1,
             email2=p.email2,
             website=p.website,
+            credit_limit=p.credit_limit,
+            credit_limit_currency=p.credit_limit_currency or "TRY",
+            credit_blocked=bool(p.credit_blocked),
             addresses=addresses,
             contacts=contacts,
             roles={
@@ -211,6 +226,7 @@ class PartnerService:
 
         customer_json = self._dump_customer(data.customer) if data.roles.is_customer else None
         supplier_json = self._dump_supplier(data.supplier) if data.roles.is_supplier else None
+        cl, clc, clb = self._credit_from_create(data)
 
         row = Partner(
             code=code,
@@ -241,6 +257,9 @@ class PartnerService:
             is_personnel=data.roles.is_personnel,
             customer_json=customer_json,
             supplier_json=supplier_json,
+            credit_limit=cl,
+            credit_limit_currency=clc,
+            credit_blocked=clb,
             created_by=user_id,
             updated_by=user_id,
         )
@@ -315,6 +334,10 @@ class PartnerService:
         p.supplier_json = supplier_json
         p.all_branches = data.all_branches
         p.updated_by = user_id
+        cl, clc, clb = self._credit_from_create(data)
+        p.credit_limit = cl
+        p.credit_limit_currency = clc
+        p.credit_blocked = clb
 
         await self._session.flush()
         await self._apply_partner_branches(
@@ -352,6 +375,15 @@ class PartnerService:
             changed = True
         if body.email1 is not None:
             p.email1 = body.email1.strip() or None
+            changed = True
+        if "credit_limit" in body.model_fields_set:
+            p.credit_limit = Decimal(str(body.credit_limit)) if body.credit_limit is not None else None
+            changed = True
+        if body.credit_limit_currency is not None:
+            p.credit_limit_currency = body.credit_limit_currency.strip().upper()[:3]
+            changed = True
+        if body.credit_blocked is not None:
+            p.credit_blocked = bool(body.credit_blocked)
             changed = True
 
         if changed:
