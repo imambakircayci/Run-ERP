@@ -21,28 +21,33 @@ jobs:
           script: |
             set -e
 
-            echo "=== 1. Klasore Gidiliyor ==="
+            echo "=== 1. Proje Klasorune Gidiliyor ==="
             cd /root/Run-ERP || { echo "Klasor bulunamadi"; exit 1; }
 
-            echo "=== 2. Guncel Kod Cekiliyor ==="
+            echo "=== 2. Yeni Kodlar Cekiliyor ==="
             git fetch --all
             git reset --hard origin/main
-            echo "Guncel Commit: $(git log -1 --pretty=format:'%h - %s')"
+            echo "Güncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
-            echo "=== 3. Mevcut Yapiyi Durdur ve Temizle ==="
+            echo "=== 3. Mevcut Yapiyi Durdur ==="
+            # Modern sistemlerde tire yerine bosluklu 'docker compose' daha sagliklidir.
             docker compose down --remove-orphans || true
             
-            # Bu komut eski imajlari siler, ekranin guncellenmesi icin mecburidir.
+            echo "=== 4. KRITIK: Eski Imaj ve Cache Temizligi ==="
+            # Bu komut 'ekran neden degismiyor' sorununun kesin ilacidir. 
+            # Tum eski build katmanlarini siler.
             docker system prune -a -f
 
-            echo "=== 4. Docker Build (BuildKit kapali, no-cache) ==="
-            # Monorepo kok docker-compose.yml ile uyumlu; yanlis ./frontend ./backend yolu yok.
+            echo "=== 5. Docker Build (Hata Bypass Modu) ==="
+            # DOCKER_BUILDKIT=0 ile sunucundaki Buildx/BuildKit hatalarini asiyoruz.
+            # --no-cache ile her seyi sifirdan build etmeye zorluyoruz.
             DOCKER_BUILDKIT=0 docker compose build --no-cache
 
-            echo "=== 5. Konteynerlar Yeniden Baslatiliyor ==="
+            echo "=== 6. Konteynerlar Yeni Imajla Baslatiliyor ==="
+            # --force-recreate taze imajin konteynera bindiginden emin olur.
             docker compose up -d --force-recreate
 
-            echo "=== 6. Kontrol ==="
+            echo "=== 7. Durum Kontrolü ==="
             sleep 5
             docker compose ps
 
