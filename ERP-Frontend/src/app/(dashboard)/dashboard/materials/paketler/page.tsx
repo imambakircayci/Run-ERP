@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Package, PackagePlus } from 'lucide-react';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listBomsByMaterial } from '@/features/bom/services/bomApi';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import type { MaterialResponse } from '@/types';
 
 const BUNDLE_TYPE_LABEL: Record<string, string> = {
@@ -49,7 +50,9 @@ export default function PaketlerPage() {
       : materials.filter((m) => m.bundle_type === filter);
 
   return (
-    <div className="space-y-6">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+        <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-text-heading flex items-center gap-2">
@@ -189,6 +192,8 @@ export default function PaketlerPage() {
           </tbody>
         </table>
       </div>
-    </div>
+        </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

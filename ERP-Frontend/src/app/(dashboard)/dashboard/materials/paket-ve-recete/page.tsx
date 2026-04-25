@@ -1,9 +1,12 @@
 import Link from 'next/link';
 import { Layers, Package } from 'lucide-react';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 
 export default function PaketVeReceteHubPage() {
   return (
-    <div className="space-y-6">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+        <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-text-heading">Reçete ve Paket</h1>
         <p className="mt-1 text-sm text-text-muted">
@@ -41,6 +44,8 @@ export default function PaketVeReceteHubPage() {
           </div>
         </Link>
       </div>
-    </div>
+        </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

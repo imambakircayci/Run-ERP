@@ -36,6 +36,7 @@ import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { ExchangeRateDatePayload, PartnerAddressDto, PartnerResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
+import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
 
 type ToastTone = 'brand' | 'success' | 'gray';
 
@@ -551,15 +552,19 @@ export default function SalesInvoicePage() {
 
   if (!canView) {
     return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Satış siparişi görüntüleme yetkisi gerekir.
-      </div>
+      <SalesWorkspaceShell>
+        <SalesWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+          <div className="rounded-lg border border-border bg-card p-6 text-text-body">
+            Satış siparişi görüntüleme yetkisi gerekir.
+          </div>
+        </SalesWorkspaceBody>
+      </SalesWorkspaceShell>
     );
   }
 
   return (
-    <div className="bg-[var(--bg)] text-[var(--text)]" style={pageVars}>
-      <div className="mx-auto max-w-[1280px] px-5 pb-20 pt-5">
+    <SalesWorkspaceShell style={pageVars} className="bg-[var(--bg)] text-[var(--text)]">
+      <SalesWorkspaceBody className="overflow-y-auto pb-20 pt-2 sm:pt-3">
         <div className="sticky top-2 z-[60] mb-3 flex h-[52px] items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
         <Link
           href="/dashboard/sales"
@@ -1222,7 +1227,7 @@ export default function SalesInvoicePage() {
             </div>
           </div>
         </form>
-      </div>
+      </SalesWorkspaceBody>
 
       {toast ? (
         <div
@@ -1238,6 +1243,6 @@ export default function SalesInvoicePage() {
           {toast.message}
         </div>
       ) : null}
-    </div>
+    </SalesWorkspaceShell>
   );
 }

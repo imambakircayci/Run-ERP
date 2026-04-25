@@ -101,6 +101,7 @@ import {
 import { cn } from '@/utils/cn';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import AuthorizedImage from '@/components/ui/AuthorizedImage';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 
 const MATERIAL_TYPES = [
   { value: 'raw_material', label: 'Hammadde', prefix: 'HM' },
@@ -1402,7 +1403,9 @@ export default function MaterialForm({
   const submitLabel = mode === 'create' ? 'Oluştur' : 'Güncelle';
 
   return (
-    <form
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-2 sm:py-3">
+        <form
       ref={formRef}
       id="material-form"
       onSubmit={handleSubmit}
@@ -1416,7 +1419,7 @@ export default function MaterialForm({
           event.preventDefault();
         }
       }}
-      className="flex min-h-[calc(100vh-8rem)] flex-col"
+      className="flex min-h-[calc(100vh-8rem)] w-full min-w-0 max-w-full flex-col"
     >
       {/* HEADER */}
       <div className="rounded-t-2xl border border-b-0 border-border bg-white">
@@ -1513,7 +1516,7 @@ export default function MaterialForm({
       </div>
 
       {/* BODY */}
-      <div className="flex-1 rounded-b-2xl border border-t-0 border-border bg-slate-50 p-4 sm:p-5">
+      <div className="flex-1 rounded-b-2xl border border-t-0 border-border bg-slate-50 p-4 sm:p-5 lg:p-6 xl:px-8">
         {(formError || success) && (
           <div
             className={cn(
@@ -2408,28 +2411,30 @@ export default function MaterialForm({
           </div>
         </div>
       </div>
-      <ConfirmDialog
-        open={confirmOpen}
-        title={mode === 'create' ? 'Malzeme oluşturulsun mu?' : 'Malzeme güncellensin mi?'}
-        description={
-          mode === 'create'
-            ? 'Kaydettiğinizde yeni malzeme kartı oluşturulacak. Devam etmek istiyor musunuz?'
-            : 'Yaptığınız değişiklikler malzeme kartına kaydedilecek. Devam etmek istiyor musunuz?'
-        }
-        confirmLabel={mode === 'create' ? 'Oluştur' : 'Güncelle'}
-        cancelLabel="Vazgeç"
-        loading={submitting}
-        onClose={() => {
-          setConfirmOpen(false);
-          setSubmitConfirmed(false);
-        }}
-        onConfirm={() => {
-          setConfirmOpen(false);
-          setSubmitConfirmed(true);
-          requestAnimationFrame(() => formRef.current?.requestSubmit());
-        }}
-      />
-    </form>
+          <ConfirmDialog
+            open={confirmOpen}
+            title={mode === 'create' ? 'Malzeme oluşturulsun mu?' : 'Malzeme güncellensin mi?'}
+            description={
+              mode === 'create'
+                ? 'Kaydettiğinizde yeni malzeme kartı oluşturulacak. Devam etmek istiyor musunuz?'
+                : 'Yaptığınız değişiklikler malzeme kartına kaydedilecek. Devam etmek istiyor musunuz?'
+            }
+            confirmLabel={mode === 'create' ? 'Oluştur' : 'Güncelle'}
+            cancelLabel="Vazgeç"
+            loading={submitting}
+            onClose={() => {
+              setConfirmOpen(false);
+              setSubmitConfirmed(false);
+            }}
+            onConfirm={() => {
+              setConfirmOpen(false);
+              setSubmitConfirmed(true);
+              requestAnimationFrame(() => formRef.current?.requestSubmit());
+            }}
+          />
+        </form>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }
 

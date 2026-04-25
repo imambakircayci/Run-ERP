@@ -14,6 +14,7 @@ import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { PartnerAddressDto, PartnerResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
+import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
 
 function todayIsoDate(): string {
   const d = new Date();
@@ -180,13 +181,19 @@ export default function SalesDeliveryPage() {
 
   if (!canView) {
     return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Satış siparişi görüntüleme yetkisi gerekir.
-      </div>
+      <SalesWorkspaceShell>
+        <SalesWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+          <div className="rounded-lg border border-border bg-card p-6 text-text-body">
+            Satış siparişi görüntüleme yetkisi gerekir.
+          </div>
+        </SalesWorkspaceBody>
+      </SalesWorkspaceShell>
     );
   }
 
   return (
+    <SalesWorkspaceShell>
+      <SalesWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-4">
         <Link
@@ -344,5 +351,7 @@ export default function SalesDeliveryPage() {
         </form>
       </Card>
     </div>
+      </SalesWorkspaceBody>
+    </SalesWorkspaceShell>
   );
 }

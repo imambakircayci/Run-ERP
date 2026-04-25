@@ -9,21 +9,23 @@ LABEL org.opencontainers.image.title="run-erp-backend" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_ROOT_USER_ACTION=ignore
+    PIP_ROOT_USER_ACTION=ignore \
+    PIP_DEFAULT_TIMEOUT=120
 
 WORKDIR /app
 
+# PyPI: yavaş/bozuk ağ veya SSL kesintisinde (SSLEOF, read timeout) kurulumun düşmemesi için
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip setuptools wheel && \
-    pip install -r requirements.txt
+    pip install --retries 15 --timeout 120 --upgrade pip setuptools wheel && \
+    pip install --retries 15 --timeout 120 -r requirements.txt
 
 # Birim testleri: docker build --target test … veya docker compose --profile test run --rm test
 FROM runtime-base AS test
 
 COPY requirements-dev.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements-dev.txt
+    pip install --retries 15 --timeout 120 -r requirements-dev.txt
 
 COPY . .
 ENV PYTHONPATH=/app

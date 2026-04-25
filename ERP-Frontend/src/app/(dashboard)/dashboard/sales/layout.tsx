@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 
+/** Full-width: üst [dashboard] layout’da `fullWidthWorkspace` (sales) padding’i sınırlar. */
 export default function SalesLayout({ children }: { children: ReactNode }) {
-  return <div className="mx-auto max-w-7xl px-1 sm:px-0">{children}</div>;
+  return <div className="h-full min-h-0 w-full overflow-hidden">{children}</div>;
 }

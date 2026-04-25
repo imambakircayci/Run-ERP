@@ -19,6 +19,7 @@ import type { APIResponse, MaterialResponse, UnitOfMeasureResponse } from '@/typ
 import type { AxiosError } from 'axios';
 import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import { cn } from '@/utils/cn';
 
 const selectClass =
@@ -297,7 +298,9 @@ export default function PackageMaterialWizard() {
   }
 
   return (
-    <div className="space-y-6">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+        <div className="w-full min-w-0 max-w-full space-y-6">
       <div className="flex flex-wrap items-center gap-4">
         <Link
           href="/dashboard/materials/paketler"
@@ -612,6 +615,8 @@ export default function PackageMaterialWizard() {
         onConfirm={() => void performCreate()}
         loading={submitting}
       />
-    </div>
+        </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

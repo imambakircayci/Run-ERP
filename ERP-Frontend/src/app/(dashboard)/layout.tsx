@@ -126,6 +126,14 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const pathNorm = (pathname.replace(/\/$/, '') || '/').toLowerCase();
   /** Satınalma hub’unda üst geri şeridi kalsın; alt süreç sayfalarında (talep, SAS, MAK…) kaldırılır. */
   const hideProcurementChildTopBar = pathNorm.startsWith('/dashboard/procurement/');
+  /** Malzeme yönetimi: sidebar sonrası gerçek workspace alanı. */
+  const materialsWorkspace =
+    pathNorm === '/dashboard/materials' ||
+    pathNorm.startsWith('/dashboard/materials/');
+  /** Satış süreçleri: malzeme ile aynı full-width / p-0 ana alan. */
+  const salesWorkspace =
+    pathNorm === '/dashboard/sales' || pathNorm.startsWith('/dashboard/sales/');
+  const fullWidthWorkspace = materialsWorkspace || salesWorkspace;
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
@@ -551,6 +559,21 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                         ? (nestedNavExpanded[branchKey] ?? defaultNestedOpen)
                         : true;
 
+                      const setNestedAccordion = (key: string, open: boolean) => {
+                        setNestedNavExpanded((prev) => {
+                          if (!open) {
+                            return { ...prev, [key]: false };
+                          }
+                          const next = { ...prev };
+                          for (const b of branches) {
+                            if (b.children.length > 0) {
+                              next[b.route.id] = b.route.id === key;
+                            }
+                          }
+                          return next;
+                        });
+                      };
+
                       return (
                         <div key={branchKey} className="space-y-1">
                           <div className="flex items-stretch gap-0.5 rounded-xl">
@@ -562,10 +585,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                 aria-label={nestedOpen ? 'Alt menüyü kapat' : 'Alt menüyü aç'}
                                 onClick={(e) => {
                                   e.preventDefault();
-                                  setNestedNavExpanded((prev) => {
-                                    const current = prev[branchKey] ?? defaultNestedOpen;
-                                    return { ...prev, [branchKey]: !current };
-                                  });
+                                  const current = nestedNavExpanded[branchKey] ?? defaultNestedOpen;
+                                  setNestedAccordion(branchKey, !current);
                                 }}
                               >
                                 <ChevronDown
@@ -585,7 +606,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                   ? 'bg-primary-soft text-primary font-semibold'
                                   : 'text-text-body hover:bg-slate-50 hover:text-primary',
                               )}
-                              onClick={() => setSidebarOpen(false)}
+                              onClick={() => {
+                                setSidebarOpen(false);
+                                if (hasNested) {
+                                  setNestedAccordion(branchKey, true);
+                                }
+                              }}
                             >
                               <BranchIcon className="h-4 w-4 shrink-0" />
                               <span className="truncate">{branch.route.label}</span>
@@ -745,8 +771,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          {!hideProcurementChildTopBar ? (
+        <main
+          className={cn(
+            'flex-1 overflow-y-auto',
+            fullWidthWorkspace
+              ? 'p-0'
+              : 'p-4 sm:p-6 lg:p-8',
+          )}
+        >
+          {!hideProcurementChildTopBar && !fullWidthWorkspace ? (
             <div className="mb-4">
               <DashboardBackButton />
             </div>

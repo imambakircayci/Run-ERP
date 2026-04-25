@@ -958,6 +958,7 @@ export interface StockMovementResponse {
   warehouse_id: string;
   movement_type: string;
   movement_type_label_tr?: string | null;
+  /** Giriş/artış pozitif, çıkış/azalış negatif (API imzalı miktar) */
   quantity: string;
   unit_of_measure_id: string;
   reference_type: string | null;

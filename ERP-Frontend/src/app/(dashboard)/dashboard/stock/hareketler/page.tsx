@@ -232,7 +232,14 @@ export default function StockHareketlerPage() {
                       <td className="px-4 py-3 text-xs">
                         {wh ? `${wh.code} — ${wh.name}` : row.warehouse_id?.slice(0, 8) ?? '—'}
                       </td>
-                      <td className="px-4 py-3 tabular-nums">{row.quantity}</td>
+                      <td
+                        className={`px-4 py-3 tabular-nums ${
+                          Number(row.quantity) >= 0 ? 'text-emerald-600' : 'text-error'
+                        }`}
+                      >
+                        {Number(row.quantity) >= 0 ? '+' : ''}
+                        {Number(row.quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })}
+                      </td>
                       <td className="px-4 py-3">{un?.code ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-text-muted">
                         {row.reference_type ?? '—'}
