@@ -1,17 +1,8 @@
-# main'e her push: sunucuya SSH ile baglanir, repoyu gunceller, Docker imajlarini yeniden build eder, stack'i ayaga kaldirir.
-#
-# GitHub repo Secrets (Settings > Secrets and variables > Actions):
-#   Zorunlu: SERVER_IP, SERVER_USER, SSH_PRIVATE_KEY
-#   Istege bagli (Docker Hub TLS/limit sorunlari icin onerilir):
-#     DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (Access Token; sifre degil)
-#
-# Sunucuda: proje /root/Run-ERP altinda, kok dizinde docker-compose.yml olmali.
-
 name: Sunucu Otomatik Guncelleme
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
 
 jobs:
   deploy:
@@ -20,64 +11,36 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Sunucuya Baglan ve Docker Guncelle
+      - name: Sunucuya Baglan ve Guncelle
         uses: appleboy/ssh-action@master
-        env:
-          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           host: ${{ secrets.SERVER_IP }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 45m
-          envs: DOCKERHUB_USER,DOCKERHUB_TOKEN
           script: |
-            set -euo pipefail
+            set -e
+            cd /root/Run-ERP || exit 1
 
-            echo "=== 1. Proje klasoru ==="
-            cd /root/Run-ERP || { echo "Klasor bulunamadi: /root/Run-ERP"; exit 1; }
-
-            echo "=== 2. Git: son main ==="
-            git fetch --all --prune
+            echo "=== Kodlar Guncelleniyor ==="
+            git fetch --all
             git reset --hard origin/main
-            echo "Commit: $(git log -1 --oneline)"
 
-            echo "=== 3. Docker Hub (istege bagli) ==="
-            if [ -n "${DOCKERHUB_USER:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
-              echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
-            else
-              echo "DOCKERHUB_USERNAME/TOKEN tanimli degil; anonim cekim (limit dusuk olabilir)."
-            fi
+            echo "=== Temizlik ve Build Hazirlik ==="
+            # Hem tireli hem bosluklu komutu deniyoruz
+            (docker-compose down --remove-orphans || docker compose down --remove-orphans) || true
+            
+            # Ekranin degismesi icin sart: Eski her seyi siliyoruz
+            docker system prune -a -f
 
-            echo "=== 4. Mevcut stack durduruluyor ==="
-            docker compose down --remove-orphans --rmi local || true
-
-            echo "=== 5. Hafif temizlik (dangling; base cache korunur) ==="
-            docker image prune -f || true
-            docker builder prune -f 2>/dev/null || true
-
-            echo "=== 6. Imajlar: pull + no-cache build (3 deneme) ==="
-            # Dockerfile'da RUN --mount=type=cache var; BuildKit ZORUNLU (DOCKER_BUILDKIT=0 bu yuzden kirilir).
+            echo "=== Build Basliyor ==="
+            # Backend Dockerfile: RUN --mount=type=cache -> BuildKit zorunlu
             export DOCKER_BUILDKIT=1
             export COMPOSE_DOCKER_CLI_BUILD=1
-            for attempt in 1 2 3; do
-              echo "Build denemesi $attempt/3..."
-              if docker compose build --pull --no-cache; then
-                break
-              fi
-              if [ "$attempt" -eq 3 ]; then
-                echo "Build basarisiz."
-                exit 1
-              fi
-              echo "45 sn bekleniyor..."
-              sleep 45
-            done
+            (docker-compose build --no-cache || docker compose build --no-cache)
 
-            echo "=== 7. Stack baslatiliyor ==="
-            docker compose up -d --force-recreate
+            echo "=== Yeni Imajla Baslatiliyor ==="
+            (docker-compose up -d --force-recreate || docker compose up -d --force-recreate)
 
-            echo "=== 8. Durum ==="
-            sleep 8
-            docker compose ps
-
-            echo "=== Tamamlandi ==="
+            echo "=== Kontrol ==="
+            sleep 5
+            docker ps
