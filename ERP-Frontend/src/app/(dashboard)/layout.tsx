@@ -146,8 +146,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const effectiveRoutes = useMemo(
-    () => getEffectiveRoutes(catalog?.routes, catalog?.screen_override_route_ids),
-    [catalog?.routes, catalog?.screen_override_route_ids],
+    () => getEffectiveRoutes(catalog?.routes, []),
+    [catalog?.routes],
   );
   const visibleNavItems = useMemo(() => getSidebarRoutes(effectiveRoutes), [effectiveRoutes]);
   const primaryNavItems = useMemo(
@@ -191,13 +191,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     if (!token) return;
     try {
       const previousRoleSnapshot = JSON.stringify({
-        permissions: user?.permissions ?? [],
         su: Boolean(user?.is_superuser),
       });
       const nextUser = await getMe();
       setUser(nextUser);
       const nextRoleSnapshot = JSON.stringify({
-        permissions: nextUser.permissions ?? [],
         su: Boolean(nextUser.is_superuser),
       });
       if (previousRoleSnapshot !== nextRoleSnapshot) {

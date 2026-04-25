@@ -5,8 +5,6 @@ import { useRouter } from 'next/navigation';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 
 import { useAuthStore } from '@/features/auth/store/authStore';
-import { VOUCHER_ENTRY_MANAGE, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
-import { usePermissions } from '@/features/authorization/usePermissions';
 import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
 import {
   listBankAccounts,
@@ -544,9 +542,8 @@ export default function FisGirisForm({
   /** URL `bank_account_id` — banka hesap listesinden */
   initialBankAccountId?: string | null;
 }) {
-  const { hasAllPermissions } = usePermissions();
-  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
-  const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
+  const canView = true;
+  const canManage = true;
   const router = useRouter();
   const authUser = useAuthStore((s) => s.user);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);

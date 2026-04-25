@@ -1,5 +1,3 @@
-import uuid
-
 from fastapi import APIRouter, Depends, Request
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +10,6 @@ from app.schemas.authorization import (
     NavigationRouteResponseItem,
 )
 from app.schemas.common import APIResponse
-from app.services.tenant_service import TenantService
 
 router = APIRouter()
 
@@ -57,17 +54,12 @@ def _build_catalog_response(
 
 @router.get("/catalog", response_model=APIResponse)
 async def get_authorization_catalog(
-    request: Request,
-    session: AsyncSession = Depends(get_tenant_session),
+    _request: Request,
+    _session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
-    tenant_id = uuid.UUID(request.state.tenant_id)
-    tenant = await TenantService(session).get_tenant(tenant_id)
-    configured_route_ids = set(tenant.screen_override_route_ids or []) if tenant else set()
-    override_route_ids = configured_route_ids if configured_route_ids else None
-    data = _build_catalog_response(
-        screen_override_route_ids=override_route_ids,
-    )
+    """Tüm navigasyon rotaları döner; tenant ekran kısıtı / rol menü süzme kullanılmıyor."""
+    data = _build_catalog_response(screen_override_route_ids=None)
 
     return APIResponse(data=data.model_dump(mode="json"))
 
