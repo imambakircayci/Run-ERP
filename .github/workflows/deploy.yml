@@ -25,27 +25,29 @@ jobs:
             cd /root/Run-ERP || { echo "Klasor bulunamadi"; exit 1; }
 
             echo "=== Guncel kod cekiliyor ==="
+            # Git islemleri kodun sunucuya indiginden emin olur
             git fetch --all
             git reset --hard origin/main
             echo "Guncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
-            echo "=== Konteynerlar durduruluyor ==="
-            # Hata riskini azaltmak icin en sade komut
-            docker-compose down --remove-orphans || true
+            echo "=== Mevcut Yapi Durduruluyor ==="
+            # Modern sistemlerde 'docker compose' (bosluklu) tercih edilir
+            docker compose down --remove-orphans || true
 
-            echo "=== TAM TEMIZLIK (Ekran guncellenmeme cozumu) ==="
-            # Eski imajlari zorla siliyoruz ki Docker yeni kodu kullanmaya mecbur kalsin
+            echo "=== KRITIK: Imaj ve Cache Temizligi ==="
+            # Ekranın değişmeme sebebi Docker'ın eski build katmanlarını kullanmasıdır.
+            # Bu komut her şeyi sıfırlar, yeni kodu kullanmaya zorlar.
             docker system prune -a -f
 
-            echo "=== Docker Build (No Cache) ==="
-            # Logdaki hatalara sebep olan tum karmasik parametreleri cikardik
-            docker-compose build --no-cache
+            echo "=== Docker Build (Tertemiz) ==="
+            # --no-cache kullanarak her satırın baştan çalışmasını sağlıyoruz
+            docker compose build --no-cache
 
-            echo "=== Konteynerlar yeniden baslatiliyor ==="
-            docker-compose up -d --force-recreate
+            echo "=== Konteynerlar Yeniden Baslatiliyor ==="
+            docker compose up -d --force-recreate
 
-            echo "=== Durum Kontrolu ==="
+            echo "=== Kontrol Ediliyor ==="
             sleep 5
-            docker ps
+            docker compose ps
             
             echo "=== DEPLOY TAMAMLANDI ==="
