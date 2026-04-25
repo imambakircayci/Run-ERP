@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { BarChart3, ChevronDown, ChevronRight, Copy, Loader2, Package, Plus, Printer, Save, Trash2, X } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listBranches } from '@/features/finance/services/accountingSetupApi';
 import {
@@ -282,6 +283,7 @@ export function SalesQuoteWorkspace({
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [showProfitability, setShowProfitability] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
   const [generalRatesLoading, setGeneralRatesLoading] = useState(false);
   const [generalRatesError, setGeneralRatesError] = useState('');
@@ -1107,11 +1109,12 @@ export function SalesQuoteWorkspace({
     router.replace('/dashboard/sales/teklif');
   };
 
-  const removeSaved = () => {
+  const performDeleteQuote = () => {
     if (!loadQuoteIndex().some((r) => r.id === quoteId)) return;
     deleteQuote(quoteId);
     resetToNewDraft();
     setSuccess('Teklif silindi.');
+    setDeleteConfirmOpen(false);
     router.replace('/dashboard/sales/teklif');
   };
 
@@ -1203,6 +1206,7 @@ export function SalesQuoteWorkspace({
   const readOnly = readOnlyByMode || isConverted;
   const dis = readOnly || loadingRefs;
   const canDeletePersisted = useMemo(() => loadQuoteIndex().some((r) => r.id === quoteId), [quoteId]);
+  const canDeleteQuote = canDeletePersisted && !isConverted;
   const showQuoteActions = canDeletePersisted;
   const hasQuoteNumber = /^1\d{7}$/.test(documentNo.trim());
   const canConvertToOrder = showQuoteActions && hasQuoteNumber;
@@ -1259,7 +1263,8 @@ export function SalesQuoteWorkspace({
   }, [profitabilityRows]);
 
   return (
-    <form className="text-[13px] leading-normal text-text-body">
+    <form className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-4 lg:px-5">
       <WorkspaceTopbar
         title="Satış teklifi"
         subtitle="Teklif kaydı, müşteri seçimi, satır hesapları ve siparişe aktarma işlemleri."
@@ -1274,15 +1279,6 @@ export function SalesQuoteWorkspace({
         }
         actions={
           <>
-            <Button
-              type="button"
-              variant={showProfitability ? 'primary' : 'secondary'}
-              size="sm"
-              onClick={() => setShowProfitability(true)}
-            >
-              <BarChart3 className="mr-1 h-4 w-4" />
-              Karlılık
-            </Button>
             <Button type="button" variant="secondary" size="sm" onClick={handlePrintQuote} disabled={dis || filledLineCount === 0}>
               <Printer className="mr-1 h-4 w-4" />
               Yazdır
@@ -1684,13 +1680,17 @@ export function SalesQuoteWorkspace({
                 <span className="text-[#666]">Net (hariç)</span>
                 <span className="font-semibold tabular-nums text-[#333]">{formatMoneyTr(totalsInput.netExAfterHeader, currency)}</span>
               </div>
-              <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
-                <span className="text-[#666]">ÖTV</span>
-                <span className="tabular-nums text-[#333]">{formatMoneyTr(totalsInput.otvTotal, currency)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-[#f0f0f0] py-2 text-[12px]">
+                <span className="shrink-0 text-[#666]">ÖTV</span>
+                <span className="min-w-0 break-words text-right tabular-nums text-[#333]">
+                  {formatMoneyTr(totalsInput.otvTotal, currency)}
+                </span>
               </div>
-              <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
-                <span className="text-[#666]">KDV</span>
-                <span className="tabular-nums text-[#333]">{formatMoneyTr(totalsInput.vatTotal, currency)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-[#f0f0f0] py-2 text-[12px]">
+                <span className="shrink-0 text-[#666]">KDV</span>
+                <span className="min-w-0 break-words text-right tabular-nums text-[#333]">
+                  {formatMoneyTr(totalsInput.vatTotal, currency)}
+                </span>
               </div>
               <div className="mt-3 rounded-[10px] border border-[#c8c4f0] bg-[#f1f0f8] px-3 py-2.5">
                 <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#534AB7]">Genel toplam</div>
@@ -1740,7 +1740,7 @@ export function SalesQuoteWorkspace({
           ) : null}
         </div>
         <div className="overflow-x-auto p-2 pb-4">
-          <table className="w-full min-w-[1020px] border-collapse table-fixed text-[12px]">
+          <table className="w-full min-w-[1180px] border-collapse table-fixed text-[12px]">
             <thead>
               <tr className="border-b border-[#ebebeb] bg-[#fafafa] text-[10px] font-bold uppercase tracking-wide text-[#888]">
                 <th className="w-8 px-1 py-2 text-center">#</th>
@@ -1750,10 +1750,10 @@ export function SalesQuoteWorkspace({
                 <th className="w-20 px-1 py-2 text-right">Miktar</th>
                 <th className="w-12 px-1 py-2 text-center">Br</th>
                 <th className="w-24 px-1 py-2 text-right">Birim fiyat</th>
-                <th className="w-12 px-1 py-2 text-center">ÖTV%</th>
-                <th className="w-12 px-1 py-2 text-center">KDV%</th>
-                <th className="w-20 px-1 py-2 text-right">ÖTV tut.</th>
-                <th className="w-20 px-1 py-2 text-right">KDV tut.</th>
+                <th className="min-w-[3.5rem] w-14 px-1 py-2 text-center">ÖTV%</th>
+                <th className="min-w-[3.5rem] w-14 px-1 py-2 text-center">KDV%</th>
+                <th className="min-w-[5.5rem] w-24 px-1 py-2 text-right">ÖTV tut.</th>
+                <th className="min-w-[5.5rem] w-24 px-1 py-2 text-right">KDV tut.</th>
                 <th className="w-12 px-1 py-2 text-center">İsk%</th>
                 <th className="w-28 px-1 py-2 text-right pr-3">Tutar (vergi dahil)</th>
                 <th className="w-9 px-0 py-2" />
@@ -2140,17 +2140,18 @@ export function SalesQuoteWorkspace({
           {filledLineCount > 0 ? `${filledLineCount} kalem tanımlı` : 'Henüz kalem yok'}
         </p>
       </div>
+      </div>
 
-      <WorkspaceFooter>
+      <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[#666]">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 text-[#666]">
             <span>
               Net: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.netExAfterHeader, currency)}</strong>
             </span>
-            <span>
+            <span className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 break-words">
               ÖTV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.otvTotal, currency)}</strong>
             </span>
-            <span>
+            <span className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 break-words">
               KDV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.vatTotal, currency)}</strong>
             </span>
             <span className="font-semibold text-[#534AB7]">
@@ -2162,6 +2163,16 @@ export function SalesQuoteWorkspace({
                 ≈ TRY <span className="font-semibold tabular-nums text-[#534AB7]">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
               </span>
             ) : null}
+            <Button
+              type="button"
+              variant={showProfitability ? 'primary' : 'secondary'}
+              size="sm"
+              className="shrink-0"
+              onClick={() => setShowProfitability(true)}
+            >
+              <BarChart3 className="mr-1 h-4 w-4" />
+              Karlılık
+            </Button>
           </div>
         </div>
 
@@ -2186,6 +2197,18 @@ export function SalesQuoteWorkspace({
                   Değiştir
                 </Link>
               ) : null}
+              {canDeleteQuote ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-red-700"
+                  onClick={() => setDeleteConfirmOpen(true)}
+                >
+                  <Trash2 className="mr-1 h-4 w-4" />
+                  Sil
+                </Button>
+              ) : null}
               {showQuoteActions ? (
                 <Button type="button" variant="secondary" size="sm" onClick={duplicateCurrentQuote}>
                   <Copy className="h-4 w-4" />
@@ -2200,16 +2223,19 @@ export function SalesQuoteWorkspace({
                   <Button type="button" variant="secondary" size="sm" onClick={newQuote} disabled={loadingRefs}>
                     Yeni teklif
                   </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-red-700"
-                    onClick={removeSaved}
-                    disabled={!canDeletePersisted || dis}
-                  >
-                    Sil
-                  </Button>
+                  {canDeleteQuote ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-red-700"
+                      onClick={() => setDeleteConfirmOpen(true)}
+                      disabled={dis}
+                    >
+                      <Trash2 className="mr-1 h-4 w-4" />
+                      Sil
+                    </Button>
+                  ) : null}
                   {canConvertToOrder ? (
                     <Button
                       type="button"
@@ -2375,6 +2401,17 @@ export function SalesQuoteWorkspace({
           </Card>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        title="Teklifi sil"
+        description="Bu teklif kalıcı olarak silinecek. Siparişe dönüşmemiş teklifler silinebilir. Devam edilsin mi?"
+        confirmLabel="Sil"
+        cancelLabel="Vazgeç"
+        tone="danger"
+        onConfirm={performDeleteQuote}
+        onClose={() => setDeleteConfirmOpen(false)}
+      />
     </form>
   );
 }

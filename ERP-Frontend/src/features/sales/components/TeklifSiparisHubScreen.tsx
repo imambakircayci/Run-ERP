@@ -12,20 +12,25 @@ import {
   FileSpreadsheet,
   ShoppingCart,
   ReceiptText,
+  Trash2,
 } from 'lucide-react';
 import type { AxiosError } from 'axios';
 
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import {
+  deleteQuote,
   duplicateQuote,
   loadQuoteIndex,
   QUOTE_STATUS_LABELS,
   type QuoteStatus,
   type SavedQuoteRecord,
 } from '@/features/sales/utils/quoteStorage';
+import { formatMoneyTr } from '@/features/sales/utils/salesTotals';
+import { computeQuoteSnapshotTotals, countQuoteLinesWithMaterial } from '@/features/sales/utils/quoteSnapshotTotals';
 import {
   isInvoiceFlowRow,
   listSalesOrdersFlowSummary,
@@ -114,6 +119,7 @@ export function TeklifSiparisHubScreen() {
 
   const [quoteRows, setQuoteRows] = useState<SavedQuoteRecord[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
+  const [quoteDeleteId, setQuoteDeleteId] = useState<string | null>(null);
 
   const [qStatus, setQStatus] = useState<QuoteStatus | 'ALL'>('ALL');
   const [qPartnerId, setQPartnerId] = useState('');
@@ -483,23 +489,29 @@ export function TeklifSiparisHubScreen() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className="w-full min-w-[1280px] border-separate border-spacing-0 text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  <th className="px-4 py-3">Güncellendi</th>
-                  <th className="px-4 py-3">Teklif</th>
-                  <th className="px-4 py-3">No</th>
-                  <th className="px-4 py-3">Sürüm</th>
-                  <th className="px-4 py-3">Cari</th>
-                  <th className="px-4 py-3">Geçerlilik</th>
-                  <th className="px-4 py-3">Durum</th>
-                  <th className="px-4 py-3 w-[200px]">İşlem</th>
+                  <th className="whitespace-nowrap px-3 py-3 pl-4">Güncellendi</th>
+                  <th className="min-w-[140px] px-2 py-3">Teklif</th>
+                  <th className="whitespace-nowrap px-2 py-3">No</th>
+                  <th className="whitespace-nowrap px-2 py-3">Sürüm</th>
+                  <th className="min-w-[180px] px-2 py-3">Cari</th>
+                  <th className="whitespace-nowrap px-2 py-3">PB</th>
+                  <th className="whitespace-nowrap px-2 py-3 text-right">Kalem</th>
+                  <th className="whitespace-nowrap px-2 py-3 text-right">Net (hariç)</th>
+                  <th className="whitespace-nowrap px-2 py-3 text-right">ÖTV</th>
+                  <th className="whitespace-nowrap px-2 py-3 text-right">KDV</th>
+                  <th className="min-w-[100px] whitespace-nowrap px-2 py-3 text-right">Genel toplam</th>
+                  <th className="whitespace-nowrap px-2 py-3">Geçerlilik</th>
+                  <th className="whitespace-nowrap px-2 py-3">Durum</th>
+                  <th className="w-[1%] min-w-[280px] whitespace-nowrap px-3 py-3 pr-4 text-right">İşlem</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredQuotes.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-6 py-14 text-center text-sm text-text-muted">
+                    <td colSpan={14} className="px-6 py-14 text-center text-sm text-text-muted">
                       Kayıt yok.{' '}
                       <Link className="font-semibold text-primary underline" href="/dashboard/sales/teklif">
                         Yeni teklif
@@ -510,7 +522,13 @@ export function TeklifSiparisHubScreen() {
                 ) : (
                   filteredQuotes.map((r) => {
                     const part = r.snapshot.partner_id ? partnerById.get(r.snapshot.partner_id) : undefined;
-                    const cari = part?.code ?? (r.snapshot.partner_id ? r.snapshot.partner_id.slice(0, 8) : '—');
+                    const cariName = part
+                      ? partnerDisplayLabel(part)
+                      : r.snapshot.partner_id
+                        ? 'Bilinmeyen cari'
+                        : '—';
+                    const cariCode = part?.code?.trim() || (r.snapshot.partner_id ? r.snapshot.partner_id.slice(0, 8) : '');
+                    const cariTitle = [cariName, cariCode && `Kod: ${cariCode}`].filter(Boolean).join(' · ');
                     const quoteNo = r.quote_no?.trim() || r.snapshot.document_no?.trim() || '—';
                     const d = new Date(r.updated_at);
                     const validUntil = r.snapshot.quote_valid_until?.trim() || '';
@@ -518,18 +536,23 @@ export function TeklifSiparisHubScreen() {
                     const validityExpired = Boolean(validUntil && validUntil < todayIso);
                     const rootId = r.parent_quote_id ?? r.id;
                     const chainLen = quoteRows.filter((x) => x.id === rootId || x.parent_quote_id === rootId).length;
+                    const cur = (r.snapshot.currency || 'TRY').toUpperCase();
+                    const lineCount = countQuoteLinesWithMaterial(r.snapshot);
+                    const totals = computeQuoteSnapshotTotals(r.snapshot);
+                    const actionBtnClass =
+                      'inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors';
                     return (
-                      <tr key={r.id} className="border-b border-border/80 transition-colors hover:bg-primary-soft/40">
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">
+                      <tr key={r.id} className="border-b border-border/80 align-top transition-colors hover:bg-primary-soft/40">
+                        <td className="whitespace-nowrap px-3 py-3 pl-4 text-xs text-text-muted">
                           {d.toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}
                         </td>
-                        <td className="max-w-[220px] px-4 py-3 font-medium text-text-heading">
+                        <td className="max-w-[200px] px-2 py-3 font-medium text-text-heading">
                           <span className="line-clamp-2" title={r.name}>
                             {r.name}
                           </span>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-text-body">{quoteNo}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs">
+                        <td className="px-2 py-3 font-mono text-xs text-text-body">{quoteNo}</td>
+                        <td className="whitespace-nowrap px-2 py-3 text-xs">
                           <span className="font-mono font-semibold text-primary">v{r.version ?? 1}</span>
                           {chainLen > 1 ? (
                             <span className="ml-1 text-[10px] text-text-muted" title="Aynı köke bağlı sürümler">
@@ -537,10 +560,43 @@ export function TeklifSiparisHubScreen() {
                             </span>
                           ) : null}
                         </td>
-                        <td className="max-w-[140px] truncate px-4 py-3 text-xs text-text-body" title={cari}>
-                          {cari}
+                        <td className="px-2 py-3">
+                          <div className="max-w-[200px]">
+                            <div
+                              className="truncate text-sm font-medium text-text-heading"
+                              title={cariTitle}
+                            >
+                              {cariName}
+                            </div>
+                            {cariCode ? (
+                              <div
+                                className="truncate text-[11px] font-mono text-text-muted"
+                                title={cariCode}
+                              >
+                                {cariCode}
+                              </div>
+                            ) : null}
+                          </div>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs">
+                        <td className="whitespace-nowrap px-2 py-3 text-xs font-semibold text-text-body">
+                          {cur}
+                        </td>
+                        <td className="px-2 py-3 text-right text-xs font-medium tabular-nums text-text-body">
+                          {lineCount}
+                        </td>
+                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
+                          {lineCount > 0 ? formatMoneyTr(totals.netExAfterHeader, cur) : '—'}
+                        </td>
+                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
+                          {lineCount > 0 ? formatMoneyTr(totals.otvTotal, cur) : '—'}
+                        </td>
+                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
+                          {lineCount > 0 ? formatMoneyTr(totals.vatTotal, cur) : '—'}
+                        </td>
+                        <td className="px-2 py-3 text-right text-sm font-semibold tabular-nums text-text-heading">
+                          {lineCount > 0 ? formatMoneyTr(totals.grandIncVat, cur) : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-3 text-xs">
                           {validUntil ? (
                             <span className={validityExpired ? 'font-semibold text-error' : 'text-text-body'}>
                               {validUntil}
@@ -554,14 +610,21 @@ export function TeklifSiparisHubScreen() {
                             <span className="text-text-muted">—</span>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="whitespace-nowrap px-2 py-3">
                           <StatusPill label={QUOTE_STATUS_LABELS[r.status]} tone={quoteStatusTone(r.status)} />
                         </td>
-                        <td className="px-3 py-2">
-                          <div className="flex flex-wrap gap-1">
+                        <td className="px-3 py-2.5 pr-4 text-right">
+                          <div
+                            className="ml-auto flex w-full max-w-[400px] flex-col items-stretch justify-end gap-1.5 sm:ml-0 sm:inline-flex sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end"
+                            role="group"
+                            aria-label="Teklif işlemleri"
+                          >
                             <Link
                               href={`/dashboard/sales/teklif?id=${encodeURIComponent(r.id)}&mode=view`}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-white px-2 py-1.5 text-[11px] font-semibold text-text-body shadow-sm hover:bg-slate-50"
+                              className={cn(
+                                actionBtnClass,
+                                'border border-border bg-white text-text-body shadow-sm hover:bg-slate-50',
+                              )}
                             >
                               <Eye className="h-3.5 w-3.5" />
                               Görüntüle
@@ -569,16 +632,22 @@ export function TeklifSiparisHubScreen() {
                             {r.status !== 'CONVERTED' ? (
                               <Link
                                 href={`/dashboard/sales/teklif?id=${encodeURIComponent(r.id)}`}
-                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-primary/25 bg-primary-soft px-2 py-1.5 text-[11px] font-semibold text-primary hover:bg-primary-soft/80"
+                                className={cn(
+                                  actionBtnClass,
+                                  'border border-primary/25 bg-primary-soft text-primary hover:bg-primary-soft/80',
+                                )}
                               >
                                 <Pencil className="h-3.5 w-3.5" />
-                                Değiştir
+                                Düzenle
                               </Link>
                             ) : null}
                             {QUOTE_ACTIVE_STATUSES.includes(r.status) && !validityExpired ? (
                               <Link
                                 href={`/dashboard/sales/siparis?quoteId=${encodeURIComponent(r.id)}`}
-                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                                className={cn(
+                                  actionBtnClass,
+                                  'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
+                                )}
                               >
                                 <ShoppingCart className="h-3.5 w-3.5" />
                                 Siparişe dön
@@ -593,12 +662,26 @@ export function TeklifSiparisHubScreen() {
                                   router.push(`/dashboard/sales/teklif?id=${encodeURIComponent(copied.id)}`);
                                 }
                               }}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-white px-2 py-1.5 text-[11px] font-semibold text-text-body hover:bg-slate-50"
+                              className={cn(actionBtnClass, 'border border-border bg-white text-text-body hover:bg-slate-50')}
                               title="Teklifi kopyala"
                             >
                               <Copy className="h-3.5 w-3.5" />
                               Kopyala
                             </button>
+                            {r.status !== 'CONVERTED' ? (
+                              <button
+                                type="button"
+                                onClick={() => setQuoteDeleteId(r.id)}
+                                className={cn(
+                                  actionBtnClass,
+                                  'border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100',
+                                )}
+                                title="Teklifi sil"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Sil
+                              </button>
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -807,6 +890,23 @@ export function TeklifSiparisHubScreen() {
           </div>
         </Card>
       )}
+
+      <ConfirmDialog
+        open={quoteDeleteId != null}
+        title="Teklifi sil"
+        description="Bu teklif listeden kaldırılacak. Siparişe dönüşmemiş teklifler silinebilir. Emin misiniz?"
+        confirmLabel="Sil"
+        cancelLabel="Vazgeç"
+        tone="danger"
+        onConfirm={() => {
+          if (quoteDeleteId) {
+            deleteQuote(quoteDeleteId);
+            refreshQuotes();
+          }
+          setQuoteDeleteId(null);
+        }}
+        onClose={() => setQuoteDeleteId(null)}
+      />
     </div>
   );
 }
