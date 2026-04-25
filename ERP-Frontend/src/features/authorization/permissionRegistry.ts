@@ -15,6 +15,10 @@ export const MATERIAL_VIEW = 'dashboard.material.view';
 export const MATERIAL_CREATE = 'dashboard.material.create';
 export const MATERIAL_UPDATE = 'dashboard.material.update';
 
+/** `app/core/navigation_catalog.py` ile aynı anahtarlar (fiş girişi). */
+export const VOUCHER_ENTRY_VIEW = 'dashboard.finance.voucher.view';
+export const VOUCHER_ENTRY_MANAGE = 'dashboard.finance.voucher.manage';
+
 export function normalizePermissionKeys(keys: string[] | null | undefined): string[] {
   if (!keys?.length) return [];
   return [...new Set(keys.map((k) => k.trim()).filter(Boolean))].sort();
