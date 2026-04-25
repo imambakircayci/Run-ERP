@@ -106,7 +106,7 @@ export default function SalesQuotePage() {
 
   return (
     <SalesWorkspaceShell className="bg-white">
-      <SalesWorkspaceBody className="overflow-y-auto pb-28">
+      <SalesWorkspaceBody className="flex h-full min-h-0 flex-col overflow-hidden p-0 sm:px-0">
         <Suspense
           fallback={
             <div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">Yükleniyor…</div>
