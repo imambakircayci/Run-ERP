@@ -1,66 +1,80 @@
+# main'e her push: sunucuya SSH ile baglanir, repoyu gunceller, Docker imajlarini yeniden build eder, stack'i ayaga kaldirir.
+#
+# GitHub repo Secrets (Settings > Secrets and variables > Actions):
+#   Zorunlu: SERVER_IP, SERVER_USER, SSH_PRIVATE_KEY
+#   Istege bagli (Docker Hub TLS/limit sorunlari icin onerilir):
+#     DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (Access Token; sifre degil)
+#
+# Sunucuda: proje /root/Run-ERP altinda, kok dizinde docker-compose.yml olmali.
+
 name: Sunucu Otomatik Guncelleme
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Sunucuya Baglan ve Guncelle
+      - name: Sunucuya Baglan ve Docker Guncelle
         uses: appleboy/ssh-action@master
+        env:
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           host: ${{ secrets.SERVER_IP }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 45m
+          envs: DOCKERHUB_USER,DOCKERHUB_TOKEN
           script: |
-            set -e
+            set -euo pipefail
 
-            echo "=== 1. Proje Klasorune Gidiliyor ==="
-            cd /root/Run-ERP || { echo "Klasor bulunamadi"; exit 1; }
+            echo "=== 1. Proje klasoru ==="
+            cd /root/Run-ERP || { echo "Klasor bulunamadi: /root/Run-ERP"; exit 1; }
 
-            echo "=== 2. Yeni Kodlar Cekiliyor ==="
-            git fetch --all
+            echo "=== 2. Git: son main ==="
+            git fetch --all --prune
             git reset --hard origin/main
-            echo "Güncel Commit: $(git log -1 --pretty=format:'%h - %s')"
+            echo "Commit: $(git log -1 --oneline)"
 
-            echo "=== 3. Mevcut Yapiyi Durdur ==="
-            # Modern sistemlerde tire yerine bosluklu 'docker compose' daha sagliklidir.
-            docker compose down --remove-orphans || true
-            
-            echo "=== 4. KRITIK: Eski Imaj ve Cache Temizligi ==="
-            # Bu komut 'ekran neden degismiyor' sorununun kesin ilacidir. 
-            # Tum eski build katmanlarini siler.
-            docker system prune -a -f
+            echo "=== 3. Docker Hub (istege bagli) ==="
+            if [ -n "${DOCKERHUB_USER:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
+              echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
+            else
+              echo "DOCKERHUB_USERNAME/TOKEN tanimli degil; anonim cekim (limit dusuk olabilir)."
+            fi
 
-            echo "=== 5. Docker Build (Hata Bypass Modu) ==="
-            # DOCKER_BUILDKIT=0 ile sunucundaki Buildx/BuildKit hatalarini asiyoruz.
-            # --no-cache ile her seyi sifirdan build etmeye zorluyoruz.
-            # Docker Hub TLS timeout gecici olabildigi icin 3 deneme (sunucu <-> registry).
+            echo "=== 4. Mevcut stack durduruluyor ==="
+            docker compose down --remove-orphans --rmi local || true
+
+            echo "=== 5. Hafif temizlik (dangling; base cache korunur) ==="
+            docker image prune -f || true
+            docker builder prune -f 2>/dev/null || true
+
+            echo "=== 6. Imajlar: pull + no-cache build (3 deneme) ==="
             for attempt in 1 2 3; do
               echo "Build denemesi $attempt/3..."
-              if DOCKER_BUILDKIT=0 docker compose build --no-cache; then
+              if DOCKER_BUILDKIT=0 docker compose build --pull --no-cache; then
                 break
               fi
               if [ "$attempt" -eq 3 ]; then
-                echo "Build 3 denemede de basarisiz (genelde Docker Hub ag/ TLS)."
+                echo "Build basarisiz."
                 exit 1
               fi
-              echo "30 sn bekleniyor, tekrar deneniyor..."
-              sleep 30
+              echo "45 sn bekleniyor..."
+              sleep 45
             done
 
-            echo "=== 6. Konteynerlar Yeni Imajla Baslatiliyor ==="
-            # --force-recreate taze imajin konteynera bindiginden emin olur.
+            echo "=== 7. Stack baslatiliyor ==="
             docker compose up -d --force-recreate
 
-            echo "=== 7. Durum Kontrolü ==="
-            sleep 5
+            echo "=== 8. Durum ==="
+            sleep 8
             docker compose ps
 
-            echo "=== DEPLOY BASARIYLA TAMAMLANDI ==="
+            echo "=== Tamamlandi ==="
