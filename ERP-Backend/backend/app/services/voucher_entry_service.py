@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, delete, func, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -21,6 +21,7 @@ from app.models.finance.voucher_entry import VoucherEntryHeader, VoucherEntryLin
 from app.schemas.voucher_entry import (
     TotalMoneyIn,
     VoucherEntryCreate,
+    VoucherEntryHeaderPatch,
     VoucherEntryUpdate,
     VoucherLineIn,
 )
@@ -54,7 +55,7 @@ def _partner_cari_fis_gross_line_sum_try_subquery():
         )
         .select_from(l)
         .join(h, l.header_id == h.id)
-        .where(h.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]))
+        .where(h.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT", "PARTNER_VIRMAN"]))
         .group_by(l.header_id)
     ).subquery()
 
@@ -63,6 +64,7 @@ def _validate_voucher_rules(
     voucher_type: str,
     *,
     partner_id: uuid.UUID | None,
+    counterparty_partner_id: uuid.UUID | None = None,
     cash_journal_id: uuid.UUID | None,
     bank_account_id: uuid.UUID | None,
     counter_bank_account_id: uuid.UUID | None,
@@ -87,6 +89,11 @@ def _validate_voucher_rules(
     if voucher_type in ("PARTNER_DEBIT", "PARTNER_CREDIT"):
         if not partner_id:
             raise ValueError("Cari fişi için partner seçimi zorunludur.")
+    elif voucher_type == "PARTNER_VIRMAN":
+        if not partner_id or not counterparty_partner_id:
+            raise ValueError("Cari virman fişi için borç cari ve alacak cari seçimi zorunludur.")
+        if partner_id == counterparty_partner_id:
+            raise ValueError("Borç cari ve alacak cari farklı olmalıdır.")
     elif voucher_type == "CASH_RECEIPT":
         if not cash_journal_id:
             raise ValueError("Kasa fişi için kasa defteri zorunludur.")
@@ -194,6 +201,7 @@ def _synthetic_voucher_lines(
     *,
     voucher_type: str,
     partner_id: uuid.UUID | None,
+    counterparty_partner_id: uuid.UUID | None = None,
     cash_trans_type_num: str | None,
     counter_bank_account_id: uuid.UUID | None,
     expense_settlement_type: str | None,
@@ -219,6 +227,9 @@ def _synthetic_voucher_lines(
 
     if voucher_type in ("PARTNER_DEBIT", "PARTNER_CREDIT"):
         return one("Cari hareketi")
+
+    if voucher_type == "PARTNER_VIRMAN":
+        return two("Borç cari", "Alacak cari")
 
     if voucher_type == "CASH_RECEIPT":
         if partner_id and _kasa_partner_split_num(ctn):
@@ -454,6 +465,7 @@ class VoucherEntryService:
         _validate_voucher_rules(
             body.voucher_type,
             partner_id=body.partner_id,
+            counterparty_partner_id=body.counterparty_partner_id,
             cash_journal_id=body.cash_journal_id,
             bank_account_id=body.bank_account_id,
             counter_bank_account_id=body.counter_bank_account_id,
@@ -472,6 +484,10 @@ class VoucherEntryService:
             partner_id=body.partner_id,
             cash_trans_type_num=body.cash_trans_type_num,
         )
+        if body.voucher_type == "PARTNER_VIRMAN" and body.counterparty_partner_id:
+            cp = await self._session.get(Partner, body.counterparty_partner_id)
+            if not cp:
+                raise ValueError("Alacak cari bulunamadı.")
         _validate_money(body.total_money)
         await self._validate_currency_against_sources(
             currency_code=body.total_money.currency_code,
@@ -505,6 +521,7 @@ class VoucherEntryService:
             fx_rate=body.total_money.fx_rate,
             amount_local=body.total_money.amount_local,
             partner_id=body.partner_id,
+            counterparty_partner_id=body.counterparty_partner_id,
             cash_journal_id=body.cash_journal_id,
             bank_account_id=body.bank_account_id,
             counter_bank_account_id=body.counter_bank_account_id,
@@ -530,6 +547,7 @@ class VoucherEntryService:
             else _synthetic_voucher_lines(
                 voucher_type=body.voucher_type,
                 partner_id=body.partner_id,
+                counterparty_partner_id=body.counterparty_partner_id,
                 cash_trans_type_num=body.cash_trans_type_num,
                 counter_bank_account_id=body.counter_bank_account_id,
                 expense_settlement_type=body.expense_settlement_type,
@@ -607,6 +625,7 @@ class VoucherEntryService:
             _validate_money(tm)
 
         partner_id = body.partner_id if body.partner_id is not None else hdr.partner_id
+        cp_id = body.counterparty_partner_id if body.counterparty_partner_id is not None else hdr.counterparty_partner_id
         cash_id = body.cash_journal_id if body.cash_journal_id is not None else hdr.cash_journal_id
         bank_id = body.bank_account_id if body.bank_account_id is not None else hdr.bank_account_id
         c_bank = body.counter_bank_account_id if body.counter_bank_account_id is not None else hdr.counter_bank_account_id
@@ -622,6 +641,7 @@ class VoucherEntryService:
         _validate_voucher_rules(
             vt,
             partner_id=partner_id,
+            counterparty_partner_id=cp_id,
             cash_journal_id=cash_id,
             bank_account_id=bank_id,
             counter_bank_account_id=c_bank,
@@ -640,6 +660,10 @@ class VoucherEntryService:
             partner_id=partner_id,
             cash_trans_type_num=ctn,
         )
+        if vt == "PARTNER_VIRMAN" and cp_id:
+            cp_row = await self._session.get(Partner, cp_id)
+            if not cp_row:
+                raise ValueError("Alacak cari bulunamadı.")
 
         eff_branch = body.branch_id if body.branch_id is not None else hdr.branch_id
         br2 = await self._get_branch(eff_branch)
@@ -683,6 +707,10 @@ class VoucherEntryService:
             hdr.amount_local = body.total_money.amount_local
         if body.partner_id is not None:
             hdr.partner_id = body.partner_id
+        if body.voucher_type is not None and body.voucher_type != "PARTNER_VIRMAN":
+            hdr.counterparty_partner_id = None
+        elif hdr.voucher_type == "PARTNER_VIRMAN" and body.counterparty_partner_id is not None:
+            hdr.counterparty_partner_id = body.counterparty_partner_id
         if body.cash_journal_id is not None:
             hdr.cash_journal_id = body.cash_journal_id
         if body.bank_account_id is not None:
@@ -720,6 +748,7 @@ class VoucherEntryService:
                 else _synthetic_voucher_lines(
                     voucher_type=hdr.voucher_type,
                     partner_id=hdr.partner_id,
+                    counterparty_partner_id=hdr.counterparty_partner_id,
                     cash_trans_type_num=hdr.cash_trans_type_num,
                     counter_bank_account_id=hdr.counter_bank_account_id,
                     expense_settlement_type=hdr.expense_settlement_type,
@@ -764,6 +793,61 @@ class VoucherEntryService:
         await self._session.flush()
         return await self._reload_header_with_lines(hdr.id)
 
+    async def delete_voucher(self, header_id: uuid.UUID) -> None:
+        """Taslak veya iptal edilmiş fişi veritabanından kalıcı siler (satırlar CASCADE)."""
+        hdr = await self._session.get(
+            VoucherEntryHeader,
+            header_id,
+            options=(selectinload(VoucherEntryHeader.lines),),
+        )
+        if not hdr:
+            raise ValueError("Fiş bulunamadı.")
+        if hdr.status not in ("DRAFT", "CANCELLED"):
+            raise ValueError(
+                "Yalnızca taslak veya iptal edilmiş belgeler silinebilir. Onaylı belgeyi önce iptal edin.",
+            )
+        await self._session.delete(hdr)
+        await self._session.flush()
+
+    async def patch_posted_header(
+        self,
+        header_id: uuid.UUID,
+        body: VoucherEntryHeaderPatch,
+    ) -> VoucherEntryHeader:
+        """Taslak dışı (onaylı / iptal) belgede seri, tarih ve açıklama düzeltmesi."""
+        hdr = await self._session.get(
+            VoucherEntryHeader,
+            header_id,
+            options=(selectinload(VoucherEntryHeader.lines),),
+        )
+        if not hdr:
+            raise ValueError("Fiş bulunamadı.")
+        if hdr.status not in ("APPROVED", "CANCELLED"):
+            raise ValueError(
+                "Başlık alanları bu uçta yalnızca onaylı veya iptal edilmiş belgelerde güncellenir. "
+                "Taslak için taslak kaydını veya belgeyi güncelleyin.",
+            )
+        if (
+            body.series_code is None
+            and body.fiscal_year is None
+            and body.document_date is None
+            and body.document_time is None
+            and body.header_text is None
+        ):
+            raise ValueError("Güncellenecek alan yok.")
+        if body.series_code is not None and str(body.series_code).strip() != "":
+            hdr.series_code = str(body.series_code).strip().upper()[:4]
+        if body.fiscal_year is not None:
+            hdr.fiscal_year = body.fiscal_year
+        if body.document_date is not None:
+            hdr.document_date = body.document_date
+        if body.document_time is not None:
+            hdr.document_time = body.document_time
+        if body.header_text is not None:
+            hdr.header_text = body.header_text
+        await self._session.flush()
+        return await self._reload_header_with_lines(hdr.id)
+
     async def get(self, header_id: uuid.UUID) -> VoucherEntryHeader | None:
         result = await self._session.execute(
             select(VoucherEntryHeader)
@@ -788,7 +872,15 @@ class VoucherEntryService:
         if status:
             q = q.where(VoucherEntryHeader.status == status)
         if partner_id is not None:
-            q = q.where(VoucherEntryHeader.partner_id == partner_id)
+            q = q.where(
+                or_(
+                    VoucherEntryHeader.partner_id == partner_id,
+                    and_(
+                        VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN",
+                        VoucherEntryHeader.counterparty_partner_id == partner_id,
+                    ),
+                ),
+            )
         if only_with_partner:
             q = q.where(VoucherEntryHeader.partner_id.isnot(None))
         if fiscal_year is not None:
@@ -810,15 +902,17 @@ class VoucherEntryService:
         """Onaylı fişlerden cari bazında borç / alacak / bakiye (yerel para).
 
         - Saf cari fişi: PARTNER_DEBIT → borç, PARTNER_CREDIT → alacak.
+        - PARTNER_VIRMAN: borç cari → borç, alacak cari → alacak (aynı tutar, fiş başlığı TRY — iki BSEG satırı çifte toplanmaz).
         - Kasa/banka/gider fişinde cari seçiliyse: dc_indicator B → borç, A → alacak.
         Toplamlar şirket para biriminde (TRY); döviz belgede `amount_local` × `fx_rate` ile çevrilir.
-        CB/CA fişlerinde tutar satır toplamı (net+KDV) ile belirlenir; satır yoksa başlık tutarı kullanılır.
+        CB/CA: tutar satır toplamı (net+KDV) veya başlık. PARTNER_VIRMAN: yalnız başlık TRY (satır toplamı 2× olur).
         """
+        _cari_types = ("PARTNER_DEBIT", "PARTNER_CREDIT", "PARTNER_VIRMAN")
         cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
         amt_hdr_try = _voucher_header_amount_try_expr()
         movement_try = case(
             (
-                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT", "PARTNER_VIRMAN"]),
                 func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
             ),
             else_=amt_hdr_try,
@@ -827,7 +921,7 @@ class VoucherEntryService:
             (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
             (
                 and_(
-                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.voucher_type.notin_(_cari_types),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "B",
                 ),
@@ -839,7 +933,7 @@ class VoucherEntryService:
             (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", movement_try),
             (
                 and_(
-                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.voucher_type.notin_(_cari_types),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "A",
                 ),
@@ -850,6 +944,7 @@ class VoucherEntryService:
         base_where = [
             VoucherEntryHeader.status == "APPROVED",
             VoucherEntryHeader.partner_id.isnot(None),
+            VoucherEntryHeader.voucher_type != "PARTNER_VIRMAN",
         ]
         if partner_id is not None:
             base_where.append(VoucherEntryHeader.partner_id == partner_id)
@@ -865,11 +960,60 @@ class VoucherEntryService:
             .group_by(VoucherEntryHeader.partner_id)
         )
 
+        merged: dict[uuid.UUID, list[Decimal]] = {}
+
+        def _acc(pid: uuid.UUID, b: Decimal, a: Decimal) -> None:
+            if pid not in merged:
+                merged[pid] = [Decimal("0"), Decimal("0")]
+            merged[pid][0] += b
+            merged[pid][1] += a
+
         result = await self._session.execute(stmt)
-        rows_out: list[dict[str, object]] = []
         for pid, borc, alacak in result.all():
             b = borc if isinstance(borc, Decimal) else Decimal(str(borc))
             a = alacak if isinstance(alacak, Decimal) else Decimal(str(alacak))
+            _acc(pid, b, a)
+
+        h = VoucherEntryHeader
+        vir_base = [
+            h.status == "APPROVED",
+            h.voucher_type == "PARTNER_VIRMAN",
+            h.partner_id.isnot(None),
+            h.counterparty_partner_id.isnot(None),
+        ]
+        vir_borc_where = list(vir_base)
+        vir_alac_where = list(vir_base)
+        if partner_id is not None:
+            vir_borc_where.append(h.partner_id == partner_id)
+            vir_alac_where.append(h.counterparty_partner_id == partner_id)
+
+        # Virman: iki BSEG aynı tutar → satır toplamı 2×; kümülatifte tek belge tutarı (başlık TRY) kullan.
+        vir_try = func.coalesce(amt_hdr_try, 0)
+        stmt_vir_borc = (
+            select(h.partner_id, func.coalesce(func.sum(vir_try), 0))
+            .where(*vir_borc_where)
+            .group_by(h.partner_id)
+        )
+        res_b = await self._session.execute(stmt_vir_borc)
+        for pid, m in res_b.all():
+            mv = m if isinstance(m, Decimal) else Decimal(str(m))
+            _acc(pid, mv, Decimal("0"))
+
+        stmt_vir_alac = (
+            select(h.counterparty_partner_id, func.coalesce(func.sum(vir_try), 0))
+            .where(*vir_alac_where)
+            .group_by(h.counterparty_partner_id)
+        )
+        res_a = await self._session.execute(stmt_vir_alac)
+        for pid, m in res_a.all():
+            if pid is None:
+                continue
+            mv = m if isinstance(m, Decimal) else Decimal(str(m))
+            _acc(pid, Decimal("0"), mv)
+
+        rows_out: list[dict[str, object]] = []
+        for pid, pair in sorted(merged.items(), key=lambda x: str(x[0])):
+            b, a = pair[0], pair[1]
             net = b - a
             rows_out.append(
                 {
@@ -890,20 +1034,31 @@ class VoucherEntryService:
 
         Mantık ``partner_voucher_balance_rows`` ile aynı; yalnızca gruplama yok.
         """
+        _cari_types = ("PARTNER_DEBIT", "PARTNER_CREDIT", "PARTNER_VIRMAN")
+        pid = partner_id
         cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
         amt_hdr_try = _voucher_header_amount_try_expr()
         movement_try = case(
             (
-                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT", "PARTNER_VIRMAN"]),
                 func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
             ),
             else_=amt_hdr_try,
         )
+        # Virman fiş: satır toplamı 2 kalemle çifte; fiş başına tek tutar = başlık (TRY)
+        vir_leg_try = func.coalesce(amt_hdr_try, 0)
         borc_expr = case(
             (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
             (
                 and_(
-                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN",
+                    VoucherEntryHeader.partner_id == pid,
+                ),
+                vir_leg_try,
+            ),
+            (
+                and_(
+                    VoucherEntryHeader.voucher_type.notin_(_cari_types),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "B",
                 ),
@@ -915,7 +1070,14 @@ class VoucherEntryService:
             (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", movement_try),
             (
                 and_(
-                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN",
+                    VoucherEntryHeader.counterparty_partner_id == pid,
+                ),
+                vir_leg_try,
+            ),
+            (
+                and_(
+                    VoucherEntryHeader.voucher_type.notin_(_cari_types),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "A",
                 ),
@@ -940,7 +1102,13 @@ class VoucherEntryService:
             .outerjoin(cari_line_sums, cari_line_sums.c.header_id == VoucherEntryHeader.id)
             .where(
                 VoucherEntryHeader.status == "APPROVED",
-                VoucherEntryHeader.partner_id == partner_id,
+                or_(
+                    VoucherEntryHeader.partner_id == pid,
+                    and_(
+                        VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN",
+                        VoucherEntryHeader.counterparty_partner_id == pid,
+                    ),
+                ),
             )
             .order_by(
                 VoucherEntryHeader.document_date.desc(),

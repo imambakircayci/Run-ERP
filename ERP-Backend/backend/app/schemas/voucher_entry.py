@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 VoucherType = Literal[
     "PARTNER_DEBIT",
     "PARTNER_CREDIT",
+    "PARTNER_VIRMAN",
     "CASH_RECEIPT",
     "BANK_PAYMENT",
     "EXPENSE",
@@ -52,6 +53,7 @@ class VoucherEntryCreate(BaseModel):
     document_time: time | None = None
     total_money: TotalMoneyIn
     partner_id: uuid.UUID | None = None
+    counterparty_partner_id: uuid.UUID | None = None
     cash_journal_id: uuid.UUID | None = None
     bank_account_id: uuid.UUID | None = None
     counter_bank_account_id: uuid.UUID | None = None
@@ -83,6 +85,7 @@ class VoucherEntryUpdate(BaseModel):
     document_time: time | None = None
     total_money: TotalMoneyIn | None = None
     partner_id: uuid.UUID | None = None
+    counterparty_partner_id: uuid.UUID | None = None
     cash_journal_id: uuid.UUID | None = None
     bank_account_id: uuid.UUID | None = None
     counter_bank_account_id: uuid.UUID | None = None
@@ -98,6 +101,24 @@ class VoucherEntryUpdate(BaseModel):
     user_bank_acc_num: str | None = Field(None, min_length=1, max_length=34)
     bank_counterparty_label: str | None = Field(None, max_length=255)
     lines: list[VoucherLineIn] | None = None
+
+
+class VoucherEntryHeaderPatch(BaseModel):
+    """Kayıtlı / iptal belgelerde seri, tarih, açıklama (ve isteğe bağlı yıl) düzeltmesi."""
+
+    series_code: str | None = Field(None, max_length=4)
+    fiscal_year: int | None = Field(None, ge=2000, le=2100)
+    document_date: date | None = None
+    document_time: time | None = None
+    header_text: str | None = None
+
+    @field_validator("series_code", mode="before")
+    @classmethod
+    def upper_series_opt(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        s = str(v).strip().upper()[:4]
+        return s or None
 
 
 class VoucherLineOut(BaseModel):
@@ -127,6 +148,7 @@ class VoucherEntryResponse(BaseModel):
     fx_rate: Decimal
     amount_local: Decimal
     partner_id: uuid.UUID | None
+    counterparty_partner_id: uuid.UUID | None
     cash_journal_id: uuid.UUID | None
     bank_account_id: uuid.UUID | None
     counter_bank_account_id: uuid.UUID | None

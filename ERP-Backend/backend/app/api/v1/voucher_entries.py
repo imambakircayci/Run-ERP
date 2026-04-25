@@ -24,7 +24,12 @@ from app.schemas.user_bank_code import (
     UserBankCodeKeyBody,
     UserBankCodePutBody,
 )
-from app.schemas.voucher_entry import VoucherEntryCreate, VoucherEntryResponse, VoucherEntryUpdate
+from app.schemas.voucher_entry import (
+    VoucherEntryCreate,
+    VoucherEntryHeaderPatch,
+    VoucherEntryResponse,
+    VoucherEntryUpdate,
+)
 from app.services.user_bank_code_service import UserBankCodeService
 from app.services.voucher_entry_service import VoucherEntryService
 
@@ -200,6 +205,19 @@ async def list_voucher_entries(
     return APIResponse(data=[_to_response(r) for r in rows])
 
 
+@router.post("/draft", response_model=APIResponse)
+async def create_voucher_draft(
+    body: VoucherEntryCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    try:
+        row = await VoucherEntryService(session).create_draft(body, user_id=current_user.id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(message="Taslak kaydedildi.", data=_to_response(row))
+
+
 @router.get("/{entry_id}", response_model=APIResponse)
 async def get_voucher_entry(
     entry_id: uuid.UUID,
@@ -239,6 +257,34 @@ async def update_voucher_entry(
     return APIResponse(message="Belge kaydedildi.", data=_to_response(row))
 
 
+@router.patch("/{entry_id}/draft", response_model=APIResponse)
+async def update_voucher_draft(
+    entry_id: uuid.UUID,
+    body: VoucherEntryUpdate,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    try:
+        row = await VoucherEntryService(session).update_draft(entry_id, body)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(message="Taslak güncellendi.", data=_to_response(row))
+
+
+@router.patch("/{entry_id}/header", response_model=APIResponse)
+async def patch_voucher_entry_header(
+    entry_id: uuid.UUID,
+    body: VoucherEntryHeaderPatch,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    try:
+        row = await VoucherEntryService(session).patch_posted_header(entry_id, body)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(message="Belge başlığı güncellendi.", data=_to_response(row))
+
+
 @router.post("/{entry_id}/cancel", response_model=APIResponse)
 async def cancel_voucher_entry(
     entry_id: uuid.UUID,
@@ -250,3 +296,16 @@ async def cancel_voucher_entry(
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
     return APIResponse(message="Fiş iptal edildi.", data=_to_response(row))
+
+
+@router.delete("/{entry_id}", response_model=APIResponse)
+async def delete_voucher_entry(
+    entry_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    try:
+        await VoucherEntryService(session).delete_voucher(entry_id)
+    except ValueError as e:
+        raise ERPException(status_code=400, detail=str(e)) from e
+    return APIResponse(message="Fiş silindi.", data=None)

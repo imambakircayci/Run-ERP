@@ -17,6 +17,7 @@ import FisListPeriodFilters, {
 const VOUCHER_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
+  PARTNER_VIRMAN: 'Cari virman',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
@@ -33,7 +34,12 @@ function formatTrAmount(value: string | undefined): string {
 function rowMatchesKasa(r: VoucherEntryResponse): boolean {
   if (r.voucher_type === 'CASH_RECEIPT') return true;
   if (r.voucher_type === 'BANK_PAYMENT') return false;
-  if (r.voucher_type === 'PARTNER_DEBIT' || r.voucher_type === 'PARTNER_CREDIT') return false;
+  if (
+    r.voucher_type === 'PARTNER_DEBIT' ||
+    r.voucher_type === 'PARTNER_CREDIT' ||
+    r.voucher_type === 'PARTNER_VIRMAN'
+  )
+    return false;
   if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'CASH';
   if (r.voucher_type === 'VIRMAN_CASH_BANK') return Boolean(r.cash_journal_id);
   return false;
@@ -42,7 +48,12 @@ function rowMatchesKasa(r: VoucherEntryResponse): boolean {
 function rowMatchesBanka(r: VoucherEntryResponse): boolean {
   if (r.voucher_type === 'BANK_PAYMENT') return true;
   if (r.voucher_type === 'CASH_RECEIPT') return false;
-  if (r.voucher_type === 'PARTNER_DEBIT' || r.voucher_type === 'PARTNER_CREDIT') return false;
+  if (
+    r.voucher_type === 'PARTNER_DEBIT' ||
+    r.voucher_type === 'PARTNER_CREDIT' ||
+    r.voucher_type === 'PARTNER_VIRMAN'
+  )
+    return false;
   if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'BANK';
   if (r.voucher_type === 'VIRMAN_CASH_BANK') return Boolean(r.bank_account_id);
   return false;

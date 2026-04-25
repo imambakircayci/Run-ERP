@@ -47,7 +47,7 @@ const FIS_FIELD =
 
 const PAGE_SIZE = 10;
 
-const CARI_TYPES = new Set(['PARTNER_DEBIT', 'PARTNER_CREDIT']);
+const CARI_TYPES = new Set(['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN']);
 
 function normId(s: string): string {
   return s.trim().toLowerCase();
@@ -108,15 +108,20 @@ function partnerKumulBorcAlacakCells(
 const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
+  PARTNER_VIRMAN: 'Cari virman',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
   VIRMAN_CASH_BANK: 'Virman',
 };
 
-type TipFilter = '' | 'CB' | 'CA';
+type TipFilter = '' | 'CB' | 'CA' | 'CV';
 type DurumFilter = '' | 'Taslak' | 'Onaylandı' | 'İptal';
 type SortKey = 'no' | 'tip' | 'tarih' | 'cari' | 'tutar' | '';
+
+/** Liste satırı: cari virman fişi iki satır (borç / alacak cari) olarak gösterilir. */
+type CariFisListLeg = 'borc' | 'alacak' | null;
+type CariFisListRow = { entry: VoucherEntryResponse; leg: CariFisListLeg };
 
 function formatTrAmount(value: string | undefined, empty = '—'): string {
   if (value == null || value === '') return empty;
@@ -162,7 +167,7 @@ function voucherAmountTryNumber(r: VoucherEntryResponse): number {
  */
 function cariFisMovementTryNumber(r: VoucherEntryResponse): number {
   const vt = r.voucher_type;
-  if (vt !== 'PARTNER_DEBIT' && vt !== 'PARTNER_CREDIT') {
+  if (vt !== 'PARTNER_DEBIT' && vt !== 'PARTNER_CREDIT' && vt !== 'PARTNER_VIRMAN') {
     return voucherAmountTryNumber(r);
   }
   const lines = r.lines ?? [];
@@ -198,7 +203,7 @@ function voucherDocumentCurrencyCode(r: VoucherEntryResponse): string {
  * `amount_local` = belge cinsinden tutar. Örn. 1000 EUR → tr-TR para biçiminde 1.000,00 €.
  * CB/CA için listenin diğer tutar sütunlarıyla aynı işaret.
  */
-function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'CA' | null): string {
+function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'CA' | 'CV' | null): string {
   const ccy = voucherDocumentCurrencyCode(r);
   const doc = Number(String(r.amount_local).trim());
   if (!Number.isFinite(doc) || doc === 0) return '—';
@@ -216,6 +221,7 @@ function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'C
   }
   if (tip === 'CB') return `−${formatted}`;
   if (tip === 'CA') return `+${formatted}`;
+  if (tip === 'CV') return formatted;
   return formatted;
 }
 
@@ -233,10 +239,131 @@ function statusTr(s: VoucherEntryResponse['status']): 'Taslak' | 'Onaylandı' | 
   return 'Onaylandı';
 }
 
-function toTip(vt: string): 'CB' | 'CA' | null {
+function toTip(vt: string): 'CB' | 'CA' | 'CV' | null {
   if (vt === 'PARTNER_DEBIT') return 'CB';
   if (vt === 'PARTNER_CREDIT') return 'CA';
+  if (vt === 'PARTNER_VIRMAN') return 'CV';
   return null;
+}
+
+function expandCariFisListRows(vouchers: VoucherEntryResponse[]): CariFisListRow[] {
+  const out: CariFisListRow[] = [];
+  for (const r of vouchers) {
+    if (
+      r.voucher_type === 'PARTNER_VIRMAN' &&
+      r.partner_id?.trim() &&
+      r.counterparty_partner_id?.trim()
+    ) {
+      out.push({ entry: r, leg: 'borc' });
+      out.push({ entry: r, leg: 'alacak' });
+    } else {
+      out.push({ entry: r, leg: null });
+    }
+  }
+  return out;
+}
+
+function listRowPartnerId(row: CariFisListRow): string | undefined {
+  const r = row.entry;
+  if (row.leg === 'borc') return r.partner_id?.trim() || undefined;
+  if (row.leg === 'alacak') return r.counterparty_partner_id?.trim() || undefined;
+  return r.partner_id?.trim() || undefined;
+}
+
+function listRowCariName(row: CariFisListRow, partnerById: Map<string, PartnerResponse>): string {
+  const pid = listRowPartnerId(row);
+  if (!pid) return '';
+  const p = partnerById.get(pid);
+  return p ? partnerDisplayName(p) : '';
+}
+
+/** Virman: başlık tutarı (× kur) — satır toplamı 2 kalemle çifte sayılmaz. */
+function listRowTryAmountN(row: CariFisListRow): number {
+  if (row.entry.voucher_type === 'PARTNER_VIRMAN' && row.leg) {
+    return voucherAmountTryNumber(row.entry);
+  }
+  return cariFisMovementTryNumber(row.entry);
+}
+
+function listRowVoucherDocumentAmountCell(
+  r: VoucherEntryResponse,
+  leg: CariFisListLeg,
+): string {
+  const tip = toTip(r.voucher_type);
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
+    return formatVoucherDocumentAmountCell(r, 'CB');
+  }
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'alacak') {
+    return formatVoucherDocumentAmountCell(r, 'CA');
+  }
+  return formatVoucherDocumentAmountCell(r, tip);
+}
+
+function listRowTutarTryCell(r: VoucherEntryResponse, leg: CariFisListLeg): string {
+  const tip = toTip(r.voucher_type);
+  const n = listRowTryAmountN({ entry: r, leg });
+  const s = formatAmountComputed(n);
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
+    return `−${formatTrAmount(s, '0,00')}`;
+  }
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'alacak') {
+    return `+${formatTrAmount(s, '0,00')}`;
+  }
+  if (tip === 'CB') return '−' + formatTrAmount(s, '0,00');
+  if (tip === 'CA') return '+' + formatTrAmount(s, '0,00');
+  if (tip === 'CV') return '↔ ' + formatTrAmount(s, '0,00');
+  return formatTrAmount(s, '0,00');
+}
+
+function legOrder(l: CariFisListLeg): number {
+  if (l === 'borc') return 0;
+  if (l === 'alacak') return 1;
+  return 0;
+}
+
+function sortCariFisListRows(
+  rows: CariFisListRow[],
+  sortKey: SortKey,
+  sortDir: number,
+  partnerById: Map<string, PartnerResponse>,
+): CariFisListRow[] {
+  if (!sortKey) return [...rows];
+  const out = [...rows];
+  const mul = sortDir;
+  out.sort((a, b) => {
+    const ra = a.entry;
+    const rb = b.entry;
+    if (sortKey === 'tutar') {
+      const d = listRowTryAmountN(a) - listRowTryAmountN(b);
+      if (d !== 0) return d * mul;
+    }
+    if (sortKey === 'tarih') {
+      const primary = ra.document_date.localeCompare(rb.document_date) * mul;
+      if (primary !== 0) return primary;
+      const sec = compareBelgeNumber10(ra, rb) * mul;
+      if (sec !== 0) return sec;
+    }
+    if (sortKey === 'tip') {
+      const t =
+        String(toTip(ra.voucher_type) ?? '').localeCompare(
+          String(toTip(rb.voucher_type) ?? ''),
+          'tr',
+        ) * mul;
+      if (t !== 0) return t;
+    }
+    if (sortKey === 'cari') {
+      const c = listRowCariName(a, partnerById).localeCompare(listRowCariName(b, partnerById), 'tr') * mul;
+      if (c !== 0) return c;
+    }
+    if (sortKey === 'no') {
+      const n = fisNo(ra).localeCompare(fisNo(rb), 'tr') * mul;
+      if (n !== 0) return n;
+    }
+    const idC = String(ra.id).localeCompare(String(rb.id));
+    if (idC !== 0) return idC;
+    return legOrder(a.leg) - legOrder(b.leg);
+  });
+  return out;
 }
 
 function fisNo(r: VoucherEntryResponse): string {
@@ -318,7 +445,7 @@ function voucherLinesSummaryText(lines: VoucherLineOut[]): string {
 }
 
 async function exportCariFisExcel(
-  rows: VoucherEntryResponse[],
+  rows: CariFisListRow[],
   branchById: Map<string, AccountingBranch>,
   partnerById: Map<string, PartnerResponse>,
   /** Tüm cariler: `getPartnerVoucherBalanceSummary(null)` — fiş oluşturma ekranı ile aynı API. */
@@ -338,7 +465,7 @@ async function exportCariFisExcel(
     'Mali yıl',
     'Fiş serisi',
     'Belge no (10)',
-    'Tip (CB/CA)',
+    'Tip (CB/CA/CV)',
     'Fiş tipi (sistem)',
     'Durum (kod)',
     'Durum',
@@ -379,32 +506,37 @@ async function exportCariFisExcel(
   h1.font = { bold: true };
   h1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
 
-  for (const r of rows) {
+  for (const listRow of rows) {
+    const r = listRow.entry;
+    const leg = listRow.leg;
     const tip = toTip(r.voucher_type);
-    const pr = r.partner_id ? partnerById.get(r.partner_id) : undefined;
+    const kumulPid = listRowPartnerId(listRow);
+    const pr = kumulPid ? partnerById.get(kumulPid) : undefined;
     const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
-    const tryN = cariFisMovementTryNumber(r);
+    const tryN = listRowTryAmountN(listRow);
     const tryAmt = Number(formatAmountComputed(tryN)) || 0;
     const docNum = Number(String(r.amount_local).trim()) || 0;
     const balRow =
-      r.partner_id == null
+      kumulPid == null
         ? null
-        : (findPartnerVoucherBalanceRow(balanceRows, r.partner_id) ?? emptyPartnerVoucherBalance(r.partner_id));
+        : (findPartnerVoucherBalanceRow(balanceRows, kumulPid) ?? emptyPartnerVoucherBalance(kumulPid));
     const kumBorc = balRow == null ? '' : Number(String(balRow.borc_total).replace(/,/g, '')) || 0;
     const kumAlac = balRow == null ? '' : Number(String(balRow.alacak_total).replace(/,/g, '')) || 0;
     const fx = Number(String(r.fx_rate).trim());
     const linesArr = r.lines ?? [];
-    const bakStr = bakiyeForPartnerId(balanceRows, r.partner_id);
+    const bakStr = kumulPid ? bakiyeForPartnerId(balanceRows, kumulPid) : '0';
     const bakNum = Number(formatAmountComputed(Number(String(bakStr).trim()) || 0));
+    const tipCell =
+      tip === 'CV' && (leg === 'borc' || leg === 'alacak') ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}` : (tip ?? '');
     sheet1.addRow([
       r.id,
       r.branch_id,
-      r.partner_id ?? '',
+      kumulPid ?? '',
       fisNo(r),
       r.fiscal_year,
       r.series_code,
       r.document_number_10 ?? '',
-      tip ?? '',
+      tipCell,
       r.voucher_type,
       r.status,
       statusTr(r.status),
@@ -418,8 +550,8 @@ async function exportCariFisExcel(
       Number.isFinite(fx) ? fx : 0,
       docNum,
       tryAmt,
-      r.partner_id && balRow != null ? kumBorc : '',
-      r.partner_id && balRow != null ? kumAlac : '',
+      kumulPid && balRow != null ? kumBorc : '',
+      kumulPid && balRow != null ? kumAlac : '',
       bakNum,
       r.header_text ?? '',
       r.dc_indicator ?? '',
@@ -443,13 +575,13 @@ async function exportCariFisExcel(
     ]);
   }
   const w1: number[] = [
-    26, 14, 14, 16, 9, 10, 12, 10, 20, 12, 10, 12, 10, 10, 18, 10, 28, 8, 10, 14, 12, 12, 12, 12, 36, 8, 14, 14, 14, 14, 20, 10, 14, 12, 14, 10, 18, 18, 24, 20, 22, 10,
+    26, 14, 14, 16, 9, 10, 12, 10, 20, 12, 10, 12, 10, 10, 10, 18, 10, 28, 8, 10, 14, 12, 12, 12, 12, 36, 8, 14, 14, 14, 14, 20, 10, 14, 12, 14, 10, 18, 18, 24, 20, 22,
     48,
   ];
   headers1.forEach((_, i) => {
     sheet1.getColumn(i + 1).width = w1[i] ?? 14;
   });
-  [20, 21, 22, 23, 24].forEach((c) => {
+  [19, 20, 21, 22, 23, 24].forEach((c) => {
     sheet1.getColumn(c).numFmt = '#,##0.00';
   });
 
@@ -473,7 +605,11 @@ async function exportCariFisExcel(
   const h2 = sheet2.addRow(headers2);
   h2.font = { bold: true };
   h2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
-  for (const r of rows) {
+  const uniqueVouchers = new Map<string, VoucherEntryResponse>();
+  for (const lr of rows) {
+    uniqueVouchers.set(lr.entry.id, lr.entry);
+  }
+  for (const r of uniqueVouchers.values()) {
     const ccy = voucherDocumentCurrencyCode(r);
     for (const ln of r.lines ?? []) {
       const lineAmt = Number(String(ln.amount_local).trim());
@@ -707,16 +843,19 @@ function CariFisKayitlariInner() {
   const summary = useMemo(() => {
     let cbCount = 0;
     let caCount = 0;
+    let cvCount = 0;
     let pending = 0;
     for (const r of cariRows) {
       if (r.voucher_type === 'PARTNER_DEBIT') cbCount += 1;
       else if (r.voucher_type === 'PARTNER_CREDIT') caCount += 1;
+      else if (r.voucher_type === 'PARTNER_VIRMAN') cvCount += 1;
       if (r.status === 'DRAFT') pending += 1;
     }
     return {
       count: cariRows.length,
       cbCount,
       caCount,
+      cvCount,
       pending,
     };
   }, [cariRows]);
@@ -761,7 +900,12 @@ function CariFisKayitlariInner() {
       const st = statusTr(r.status);
       if (fDurum && st !== fDurum) return false;
       if (fSube && r.branch_id !== fSube) return false;
-      if (partnerFilterId && r.partner_id !== partnerFilterId) return false;
+      if (partnerFilterId) {
+        const matchesPartner = r.partner_id === partnerFilterId;
+        const matchesCp =
+          r.voucher_type === 'PARTNER_VIRMAN' && r.counterparty_partner_id === partnerFilterId;
+        if (!matchesPartner && !matchesCp) return false;
+      }
       if (!matchesFisMaliYilFilter(r.fiscal_year, adv.maliYil)) return false;
       if (s && !(r.series_code ?? '').toLowerCase().includes(s)) return false;
       if (b10 && !(r.document_number_10 ?? '').toLowerCase().includes(b10)) return false;
@@ -775,45 +919,19 @@ function CariFisKayitlariInner() {
     });
   }, [cariRows, headerDocQuery, fisSearchAdvanced, fTip, fDurum, fSube, partnerFilterId]);
 
-  const filtered = useMemo(() => {
-    const out = [...filteredUnsorted];
-    if (!sortKey) return out;
-    const mul = sortDir;
-    const cariName = (r: VoucherEntryResponse) => {
-      const pr = r.partner_id ? partnerById.get(r.partner_id) : undefined;
-      return pr ? partnerDisplayName(pr) : '';
-    };
-    out.sort((a, b) => {
-      if (sortKey === 'tutar') {
-        return (cariFisMovementTryNumber(a) - cariFisMovementTryNumber(b)) * mul;
-      }
-      if (sortKey === 'tarih') {
-        const primary = a.document_date.localeCompare(b.document_date) * mul;
-        if (primary !== 0) return primary;
-        return compareBelgeNumber10(a, b);
-      }
-      if (sortKey === 'tip') {
-        return String(toTip(a.voucher_type) ?? '').localeCompare(String(toTip(b.voucher_type) ?? ''), 'tr') * mul;
-      }
-      if (sortKey === 'cari') {
-        return cariName(a).localeCompare(cariName(b), 'tr') * mul;
-      }
-      if (sortKey === 'no') {
-        return fisNo(a).localeCompare(fisNo(b), 'tr') * mul;
-      }
-      return 0;
-    });
-    return out;
+  const sortedDisplayRows = useMemo(() => {
+    const expanded = expandCariFisListRows(filteredUnsorted);
+    return sortCariFisListRows(expanded, sortKey, sortDir, partnerById);
   }, [filteredUnsorted, sortKey, sortDir, partnerById]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(sortedDisplayRows.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const pageRows = useMemo(
-    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [filtered, safePage],
+    () => sortedDisplayRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [sortedDisplayRows, safePage],
   );
-  const from = filtered.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
-  const to = Math.min(safePage * PAGE_SIZE, filtered.length);
+  const from = sortedDisplayRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const to = Math.min(safePage * PAGE_SIZE, sortedDisplayRows.length);
 
   const visiblePageNums = useMemo(() => {
     const tp = totalPages;
@@ -891,13 +1009,13 @@ function CariFisKayitlariInner() {
             onClick={() => {
               setExporting(true);
               void exportCariFisExcel(
-                filtered,
+                sortedDisplayRows,
                 branchById,
                 partnerById,
                 balanceSummaryRows,
               ).finally(() => setExporting(false));
             }}
-            disabled={loading || exporting || filtered.length === 0}
+            disabled={loading || exporting || sortedDisplayRows.length === 0}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-3.5 text-[13px] font-medium text-[#1a1a18] hover:bg-slate-100/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Download className={cn('h-3.5 w-3.5', exporting && 'animate-pulse')} aria-hidden />
@@ -946,7 +1064,7 @@ function CariFisKayitlariInner() {
             <div className="text-[11px] text-[#888780]">Toplam fiş</div>
             <div className="text-lg font-medium tabular-nums text-[#1a1a18]">{loading ? '—' : summary.count}</div>
             <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
-              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA
+              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA, {summary.cvCount} CV
             </div>
           </div>
           <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
@@ -1137,6 +1255,7 @@ function CariFisKayitlariInner() {
           <option value="">Tüm tipler</option>
           <option value="CB">Cari borç (CB)</option>
           <option value="CA">Cari alacak (CA)</option>
+          <option value="CV">Cari virman (CV)</option>
         </select>
         <select
           className="h-9 cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
@@ -1162,7 +1281,7 @@ function CariFisKayitlariInner() {
         </select>
         <div className="min-w-0 flex-1" />
         <span className="shrink-0 text-xs text-[#888780]">
-          {loading ? '…' : `${filtered.length} kayıt`}
+          {loading ? '…' : `${sortedDisplayRows.length} kayıt`}
         </span>
       </div>
 
@@ -1206,7 +1325,10 @@ function CariFisKayitlariInner() {
                   className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
                   onClick={() => onSort('cari')}
                 >
-                  <span className="whitespace-nowrap" title="Cari ünvan; alt satırda fiş serisi ve belge no (10)">
+                  <span
+                    className="whitespace-nowrap"
+                    title="Cari ünvan; cari virman fişi iki ayrı satırda. Alt satırda fiş serisi ve belge no (10)"
+                  >
                     Cari {sortKey === 'cari' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
                   </span>
                 </th>
@@ -1264,9 +1386,12 @@ function CariFisKayitlariInner() {
                   </td>
                 </tr>
               ) : (
-                pageRows.map((r, idx) => {
+                pageRows.map((row, idx) => {
+                  const r = row.entry;
+                  const leg = row.leg;
                   const tip = toTip(r.voucher_type);
-                  const pr = r.partner_id ? partnerById.get(r.partner_id) : undefined;
+                  const prPid = listRowPartnerId(row);
+                  const pr = prPid ? partnerById.get(prPid) : undefined;
                   const sube = r.branch_id ? branchById.get(r.branch_id)?.code ?? '—' : '—';
                   const st = statusTr(r.status);
                   const stClass =
@@ -1275,16 +1400,24 @@ function CariFisKayitlariInner() {
                       : st === 'Onaylandı'
                         ? 'bg-[#EAF3DE] text-[#27500A]'
                         : 'bg-[#FCEBEB] text-[#791F1F]';
-                  const entryHref = cariFisGirisEntryHref(r.id, r.partner_id);
+                  const entryHref = cariFisGirisEntryHref(r.id, prPid);
+                  const kumulPartnerId = prPid;
                   const kumBorcAlac = partnerKumulBorcAlacakCells(
-                    r.partner_id,
+                    kumulPartnerId,
                     balanceSummaryRows,
                     balanceSummaryError,
                     loading,
                   );
+                  const docColor =
+                    leg === 'borc' || tip === 'CB'
+                      ? 'text-[#791F1F]'
+                      : leg === 'alacak' || tip === 'CA'
+                        ? 'text-[#27500A]'
+                        : 'text-[#1a1a18]';
+                  const rowKey = leg ? `${r.id}-${leg}` : r.id;
                   return (
                     <tr
-                      key={r.id}
+                      key={rowKey}
                       className={cn(
                         'cursor-pointer transition-colors hover:bg-[#f0f0ed]',
                         idx % 2 === 0 ? 'bg-white' : 'bg-[#fafaf8]',
@@ -1303,8 +1436,19 @@ function CariFisKayitlariInner() {
                           <span className="inline-block rounded-full bg-[#E1F5EE] px-1.5 py-0.5 text-[11px] font-medium text-[#085041]">
                             CA – Alacak
                           </span>
+                        ) : tip === 'CV' ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-block rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-900">
+                              CV – Virman
+                            </span>
+                            {leg === 'borc' ? (
+                              <div className="text-[10px] font-medium text-sky-800/90">Borç cari</div>
+                            ) : leg === 'alacak' ? (
+                              <div className="text-[10px] font-medium text-sky-800/90">Alacak cari</div>
+                            ) : null}
+                          </div>
                         ) : (
-                            '—'
+                          '—'
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-xs text-[#5f5e5a]">
@@ -1341,21 +1485,12 @@ function CariFisKayitlariInner() {
                         {voucherDocumentCurrencyCode(r)}
                       </td>
                       <td
-                        className={cn(
-                          'px-2 py-2.5 text-right text-sm font-medium tabular-nums',
-                          tip === 'CB' ? 'text-[#791F1F]' : tip === 'CA' ? 'text-[#27500A]' : 'text-[#1a1a18]',
-                        )}
+                        className={cn('px-2 py-2.5 text-right text-sm font-medium tabular-nums', docColor)}
                       >
-                        {formatVoucherDocumentAmountCell(r, tip)}
+                        {listRowVoucherDocumentAmountCell(r, leg)}
                       </td>
-                      <td
-                        className={cn(
-                          'px-2 py-2.5 text-right text-sm font-medium tabular-nums',
-                          tip === 'CB' ? 'text-[#791F1F]' : tip === 'CA' ? 'text-[#27500A]' : 'text-[#1a1a18]',
-                        )}
-                      >
-                        {tip === 'CB' ? '−' : tip === 'CA' ? '+' : ''}
-                        {formatTrAmountFromVoucherTry(r)}
+                      <td className={cn('px-2 py-2.5 text-right text-sm font-medium tabular-nums', docColor)}>
+                        {listRowTutarTryCell(r, leg)}
                       </td>
                       <td className="px-2 py-2.5 text-right text-sm tabular-nums text-[#791F1F]">
                         {kumBorcAlac.borc}
@@ -1368,9 +1503,9 @@ function CariFisKayitlariInner() {
                           ? '…'
                           : balanceSummaryError
                             ? '—'
-                            : r.partner_id
+                            : kumulPartnerId
                               ? formatTrAmountTryCurrency(
-                                  bakiyeForPartnerId(balanceSummaryRows, r.partner_id),
+                                  bakiyeForPartnerId(balanceSummaryRows, kumulPartnerId),
                                 )
                               : '—'}
                       </td>
@@ -1402,7 +1537,9 @@ function CariFisKayitlariInner() {
         </div>
         <div className="flex items-center justify-between border-t border-[rgba(0,0,0,0.12)] px-3 py-3 text-xs text-[#5f5e5a]">
           <span>
-            {filtered.length === 0 ? '0 / 0 kayıt' : `${from}–${to} / ${filtered.length} kayıt`}
+            {sortedDisplayRows.length === 0
+              ? '0 / 0 kayıt'
+              : `${from}–${to} / ${sortedDisplayRows.length} kayıt`}
           </span>
           <div className="flex gap-1">
             <button

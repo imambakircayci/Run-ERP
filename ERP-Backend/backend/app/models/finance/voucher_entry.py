@@ -65,6 +65,12 @@ class VoucherEntryHeader(TenantBase):
         nullable=True,
         index=True,
     )
+    counterparty_partner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("partners.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     cash_journal_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("cash_journals.id", ondelete="SET NULL"),

@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Ban,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -16,6 +17,8 @@ import {
   Receipt,
   Save,
   Search,
+  Trash2,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
@@ -65,6 +68,7 @@ export const CARI_PRESET_CURRENCIES: readonly CariPresetCurrency[] = ['TRY', 'US
 const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
+  PARTNER_VIRMAN: 'Cari virman',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
@@ -109,10 +113,17 @@ export type CariFisShellProps = {
   setPartnerQuery: (v: string) => void;
   partnerId: string;
   setPartnerId: (v: string) => void;
+  /** Cari virman — alacak cari */
+  counterpartyPartnerId: string;
+  setCounterpartyPartnerId: (v: string) => void;
+  counterpartyPartnerQuery: string;
+  setCounterpartyPartnerQuery: (v: string) => void;
   /** Gelişmiş arama popup'ı için tam cari listesi (API'den yüklenen havuz). */
   cariPartnerSearchPool: PartnerResponse[];
   selectedPartner: PartnerResponse | null;
+  selectedCounterpartyPartner: PartnerResponse | null;
   partnerRoles: string[];
+  counterpartyPartnerRoles: string[];
   formatTrAmount: (amount: string, currency: string) => string;
   personnelPartners: PartnerResponse[];
   responsiblePersonnelId: string;
@@ -154,6 +165,16 @@ export type CariFisShellProps = {
   handleCopyNew: () => void;
   /** Son «Belge oluştur» ile saklanan kopya kaynağı var mı */
   canCopyLastPostedBelge: boolean;
+  /** Onaylı belge iptali (UI sadece uygun durumda gösterir). */
+  showBelgeIptal?: boolean;
+  onBelgeIptalClick?: () => void;
+  /** Taslak / iptal / onaylı belge sil (onaylıda önce iptal, sonra sil — üst tarafta). */
+  showBelgeSil?: boolean;
+  onBelgeSilClick?: () => void;
+  /** Kayıtlı/iptal belgede seri, tarih, açıklama (ve isteğe bağlı fiş no) düzenlemesi. */
+  editingHeaderFields?: boolean;
+  canSavePostedHeader?: boolean;
+  onSavePostedHeader?: () => void | Promise<void>;
   FIS_FIELD: string;
 };
 
@@ -339,12 +360,20 @@ export function CariFisShell(p: CariFisShellProps) {
   const [voucherBal, setVoucherBal] = useState<PartnerVoucherBalanceRow | null>(null);
   const [voucherBalLoading, setVoucherBalLoading] = useState(false);
   const [voucherBalError, setVoucherBalError] = useState(false);
+  const [voucherBalCp, setVoucherBalCp] = useState<PartnerVoucherBalanceRow | null>(null);
+  const [voucherBalCpLoading, setVoucherBalCpLoading] = useState(false);
+  const [voucherBalCpError, setVoucherBalCpError] = useState(false);
   const [balLinesMode, setBalLinesMode] = useState<'net' | 'borc' | 'alacak' | null>(null);
+  const [balModalPartnerId, setBalModalPartnerId] = useState<string | null>(null);
   const [balLines, setBalLines] = useState<PartnerVoucherBalanceLine[]>([]);
   const [balLinesLoading, setBalLinesLoading] = useState(false);
   const [balLinesError, setBalLinesError] = useState(false);
   const [cariPickOpen, setCariPickOpen] = useState(false);
+  const [cariPickMode, setCariPickMode] = useState<'borc' | 'alacak'>('borc');
   const [personnelPickOpen, setPersonnelPickOpen] = useState(false);
+
+  const headerMetaDisabled =
+    !p.canManage || (p.docLocked && !(p.editingHeaderFields ?? false));
 
   /** F4: odak cari veya personel bölümündeyken ilgili gelişmiş arama modalını açar. */
   useEffect(() => {
@@ -357,8 +386,13 @@ export function CariFisShell(p: CariFisShellProps) {
       if (raw.closest('[data-f4-scope="personnel"]')) {
         e.preventDefault();
         setPersonnelPickOpen(true);
-      } else if (raw.closest('[data-f4-scope="cari"]')) {
+      } else if (raw.closest('[data-f4-scope="cari-borc"]')) {
         e.preventDefault();
+        setCariPickMode('borc');
+        setCariPickOpen(true);
+      } else if (raw.closest('[data-f4-scope="cari-alacak"]')) {
+        e.preventDefault();
+        setCariPickMode('alacak');
         setCariPickOpen(true);
       }
     };
@@ -407,8 +441,46 @@ export function CariFisShell(p: CariFisShellProps) {
   }, [p.selectedPartner?.id]);
 
   useEffect(() => {
+    const id = p.selectedCounterpartyPartner?.id?.trim();
+    if (!id) {
+      setVoucherBalCp(null);
+      setVoucherBalCpError(false);
+      setVoucherBalCpLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setVoucherBalCp(null);
+    setVoucherBalCpLoading(true);
+    setVoucherBalCpError(false);
+    void getPartnerVoucherBalanceSummary(id)
+      .then((rows) => {
+        if (cancelled) return;
+        const hit = findPartnerVoucherBalanceRow(rows, id);
+        setVoucherBalCp(hit ?? emptyPartnerVoucherBalance(id));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVoucherBalCp(null);
+          setVoucherBalCpError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setVoucherBalCpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [p.selectedCounterpartyPartner?.id]);
+
+  useEffect(() => {
     setBalLinesMode(null);
+    setBalModalPartnerId(null);
   }, [p.selectedPartner?.id]);
+
+  useEffect(() => {
+    setBalLinesMode(null);
+    setBalModalPartnerId(null);
+  }, [p.selectedCounterpartyPartner?.id]);
 
   useEffect(() => {
     if (!balLinesMode) return;
@@ -420,7 +492,7 @@ export function CariFisShell(p: CariFisShellProps) {
   }, [balLinesMode]);
 
   useEffect(() => {
-    const id = p.selectedPartner?.id?.trim();
+    const id = balModalPartnerId?.trim();
     if (!balLinesMode || !id) return;
     let cancelled = false;
     setBalLinesLoading(true);
@@ -441,7 +513,7 @@ export function CariFisShell(p: CariFisShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [balLinesMode, p.selectedPartner?.id]);
+  }, [balLinesMode, balModalPartnerId]);
 
   const fmtVoucherAmt = (field: 'borc_total' | 'alacak_total' | 'bakiye') => {
     if (voucherBalLoading) return '…';
@@ -450,7 +522,34 @@ export function CariFisShell(p: CariFisShellProps) {
     return p.formatTrAmount(v, 'TRY');
   };
 
+  const fmtVoucherAmtCp = (field: 'borc_total' | 'alacak_total' | 'bakiye') => {
+    if (voucherBalCpLoading) return '…';
+    if (voucherBalCpError) return '—';
+    const v = voucherBalCp?.[field] ?? '0';
+    return p.formatTrAmount(v, 'TRY');
+  };
+
   const balanceCardDisabled = !p.selectedPartner?.id?.trim();
+  const balanceCardDisabledCp = !p.selectedCounterpartyPartner?.id?.trim();
+
+  const balModalPartner = useMemo(
+    () =>
+      [p.selectedPartner, p.selectedCounterpartyPartner].find((x) => x?.id === balModalPartnerId) ?? null,
+    [p.selectedPartner, p.selectedCounterpartyPartner, balModalPartnerId],
+  );
+
+  const openBalModal = (mode: 'net' | 'borc' | 'alacak', partnerId: string | null | undefined) => {
+    const id = partnerId?.trim();
+    if (!id) return;
+    setBalModalPartnerId(id);
+    setBalLinesMode(mode);
+  };
+
+  const closeBalModal = () => {
+    setBalLinesMode(null);
+    setBalModalPartnerId(null);
+  };
+
   const balLinesDisplayed = useMemo(() => {
     if (balLinesMode === 'borc') return balLines.filter((r) => Number(r.borc_local) !== 0);
     if (balLinesMode === 'alacak') return balLines.filter((r) => Number(r.alacak_local) !== 0);
@@ -470,6 +569,14 @@ export function CariFisShell(p: CariFisShellProps) {
     () => partnerQuickFilterRows(p.cariPartnerSearchPool, p.partnerQuery),
     [p.cariPartnerSearchPool, p.partnerQuery],
   );
+  const cariAlacakSearchPool = useMemo(() => {
+    if (p.voucherType !== 'PARTNER_VIRMAN' || !p.partnerId?.trim()) return p.cariPartnerSearchPool;
+    return p.cariPartnerSearchPool.filter((x) => x.id !== p.partnerId.trim());
+  }, [p.cariPartnerSearchPool, p.voucherType, p.partnerId]);
+  const cariAlacakQuickPickRows = useMemo(
+    () => partnerQuickFilterRows(cariAlacakSearchPool, p.counterpartyPartnerQuery),
+    [cariAlacakSearchPool, p.counterpartyPartnerQuery],
+  );
   const personnelQuickPickRows = useMemo(
     () => partnerQuickFilterRows(p.personnelPartners, p.personnelQuery),
     [p.personnelPartners, p.personnelQuery],
@@ -484,6 +591,15 @@ export function CariFisShell(p: CariFisShellProps) {
           normQuickQuery(p.partnerQuery) === cariPartnerInputLine(p.selectedPartner),
       ),
     [p.selectedPartner, p.partnerId, p.partnerQuery],
+  );
+  const cariAlacakQuickPickSuppressed = useMemo(
+    () =>
+      Boolean(
+        p.selectedCounterpartyPartner &&
+          p.counterpartyPartnerId === p.selectedCounterpartyPartner.id &&
+          normQuickQuery(p.counterpartyPartnerQuery) === cariPartnerInputLine(p.selectedCounterpartyPartner),
+      ),
+    [p.selectedCounterpartyPartner, p.counterpartyPartnerId, p.counterpartyPartnerQuery],
   );
   const personnelQuickPickSuppressed = useMemo(() => {
     const row = p.personnelPartners.find((x) => x.id === p.responsiblePersonnelId);
@@ -544,7 +660,7 @@ export function CariFisShell(p: CariFisShellProps) {
         </div>
       </div>
 
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <button
           type="button"
           disabled={p.docLocked}
@@ -595,6 +711,32 @@ export function CariFisShell(p: CariFisShellProps) {
           <h3 className="font-semibold text-text-heading">Cari Alacak Fişi</h3>
           <p className="mt-1 text-xs leading-relaxed text-text-muted">
             Cari hesaba alacak kaydı. Seri: <strong>CA</strong>
+          </p>
+        </button>
+        <button
+          type="button"
+          disabled={p.docLocked}
+          onClick={() => p.setVoucherType('PARTNER_VIRMAN')}
+          className={cn(
+            'group rounded-2xl border bg-white p-5 text-left shadow-[0_4px_28px_rgba(15,23,42,0.05)] transition hover:-translate-y-0.5',
+            p.voucherType === 'PARTNER_VIRMAN'
+              ? 'border-primary/60 ring-2 ring-primary/20'
+              : 'border-slate-200 hover:border-primary/30',
+          )}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <ArrowLeftRight className="h-5 w-5" />
+            </span>
+            {p.voucherType === 'PARTNER_VIRMAN' ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                Seçili
+              </span>
+            ) : null}
+          </div>
+          <h3 className="font-semibold text-text-heading">Cari virman fişi</h3>
+          <p className="mt-1 text-xs leading-relaxed text-text-muted">
+            İki cari arası virman: borç cari, alacak cari. Seri: <strong>CV</strong>
           </p>
         </button>
       </div>
@@ -680,6 +822,36 @@ export function CariFisShell(p: CariFisShellProps) {
                 <FolderOpen className="h-3.5 w-3.5" />
                 Taslak çağır
               </Button>
+              {p.showBelgeIptal || p.showBelgeSil ? (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  {p.showBelgeIptal ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="!border-amber-300/80 !px-3 !py-1.5 !text-xs !text-amber-900 hover:!bg-amber-50"
+                      disabled={p.submitting || !p.canManage}
+                      onClick={p.onBelgeIptalClick}
+                      title="Onaylı belgeyi iptal eder"
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Belgeyi iptal et
+                    </Button>
+                  ) : null}
+                  {p.showBelgeSil ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="!border-red-200 !px-3 !py-1.5 !text-xs !text-red-700 hover:!bg-red-50"
+                      disabled={p.submitting || !p.canManage}
+                      onClick={p.onBelgeSilClick}
+                      title="Belgeyi veritabanından siler; kayıtlı belgede önce iptal uygulanır"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Belgeyi sil
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               <Button
                 type="button"
                 loading={p.submitting}
@@ -699,6 +871,7 @@ export function CariFisShell(p: CariFisShellProps) {
                 1,
                 'Fiş başlığı',
                 'Önce fiş tipini seçin · alt alanlar buna göre açılır',
+                <div>
                 <div className="grid grid-cols-1 gap-x-4 gap-y-5 md:grid-cols-12 md:gap-y-4">
                   <label className="min-w-0 space-y-1 text-sm md:col-span-6">
                     <span className="text-text-muted">
@@ -742,7 +915,7 @@ export function CariFisShell(p: CariFisShellProps) {
                       type="date"
                       className={cn('w-full', p.FIS_FIELD)}
                       value={p.documentDate}
-                      disabled={p.docLocked}
+                      disabled={headerMetaDisabled}
                       onChange={(e) => p.setDocumentDate(e.target.value)}
                     />
                   </label>
@@ -773,7 +946,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         className={cn('min-w-0 uppercase', p.FIS_FIELD)}
                         value={p.seriesCode}
                         maxLength={4}
-                        disabled={p.docLocked || p.loadedDocumentNo}
+                        disabled={headerMetaDisabled}
                         onChange={(e) => p.setSeriesCode(e.target.value.toUpperCase().slice(0, 4))}
                         aria-label="Fiş serisi"
                       />
@@ -781,7 +954,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         className={cn('min-w-0 tabular-nums', p.FIS_FIELD)}
                         value={p.fisDocumentNoDraft}
                         maxLength={10}
-                        disabled={p.docLocked || p.loadedDocumentNo}
+                        disabled={headerMetaDisabled || p.loadedDocumentNo}
                         onChange={(e) => p.setFisDocumentNoDraft(e.target.value.replace(/\s/g, '').slice(0, 10))}
                         aria-label="Fiş numarası (elle)"
                       />
@@ -790,14 +963,41 @@ export function CariFisShell(p: CariFisShellProps) {
                       Özet &quot;Belge no&quot; yalnızca kayıt sonrası sistem numarasıdır; fiş no alanı ondan bağımsızdır.
                     </p>
                   </label>
+                </div>
+                {p.canSavePostedHeader && p.onSavePostedHeader ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                    <span className="text-[11px] text-text-muted sm:mr-auto">
+                      Kayıtlı / iptal belgede seri, tarih ve açıklama alanlarını değiştirdikten sonra kaydedin.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="!px-3 !py-1.5 !text-xs"
+                      loading={p.submitting}
+                      disabled={p.submitting}
+                      onClick={() => void p.onSavePostedHeader?.()}
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Başlığı kaydet
+                    </Button>
+                  </div>
+                ) : null}
                 </div>,
               )}
 
               {cariSectionShell(2, 'Cari seçimi', 'F4: gelişmiş cari arama', (
-                <div className="space-y-4" data-f4-scope="cari">
-                  <div>
+                <div className="space-y-4">
+                  <div data-f4-scope="cari-borc">
                     <span className="mb-1 block text-sm text-text-muted">
-                      C/H ünvanı <span className="text-red-500">*</span>
+                      {p.voucherType === 'PARTNER_VIRMAN' ? (
+                        <>
+                          Borç cari (C/H) <span className="text-red-500">*</span>
+                        </>
+                      ) : (
+                        <>
+                          C/H ünvanı <span className="text-red-500">*</span>
+                        </>
+                      )}
                     </span>
                     <div className="flex gap-2">
                       <input
@@ -806,12 +1006,15 @@ export function CariFisShell(p: CariFisShellProps) {
                         value={p.partnerQuery}
                         disabled={p.docLocked}
                         onChange={(e) => p.setPartnerQuery(e.target.value)}
-                        aria-label="Cari ara"
+                        aria-label="Borç cari ara"
                       />
                       <button
                         type="button"
                         disabled={p.docLocked}
-                        onClick={() => setCariPickOpen(true)}
+                        onClick={() => {
+                          setCariPickMode('borc');
+                          setCariPickOpen(true);
+                        }}
                         className={cn(
                           'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
                         )}
@@ -882,7 +1085,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         <button
                           type="button"
                           disabled={balanceCardDisabled}
-                          onClick={() => setBalLinesMode('net')}
+                          onClick={() => openBalModal('net', p.selectedPartner?.id)}
                           className={cn(
                             'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
                             'hover:border-primary/40 hover:shadow-sm',
@@ -902,7 +1105,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         <button
                           type="button"
                           disabled={balanceCardDisabled}
-                          onClick={() => setBalLinesMode('borc')}
+                          onClick={() => openBalModal('borc', p.selectedPartner?.id)}
                           className={cn(
                             'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
                             'hover:border-primary/40 hover:shadow-sm',
@@ -922,7 +1125,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         <button
                           type="button"
                           disabled={balanceCardDisabled}
-                          onClick={() => setBalLinesMode('alacak')}
+                          onClick={() => openBalModal('alacak', p.selectedPartner?.id)}
                           className={cn(
                             'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
                             'hover:border-primary/40 hover:shadow-sm',
@@ -962,6 +1165,184 @@ export function CariFisShell(p: CariFisShellProps) {
                           </p>
                         </div>
                       </div>
+                    </div>
+                  ) : null}
+                  {p.voucherType === 'PARTNER_VIRMAN' ? (
+                    <div className="border-t border-slate-100 pt-4" data-f4-scope="cari-alacak">
+                      <span className="mb-1 block text-sm text-text-muted">
+                        Alacak cari (C/H) <span className="text-red-500">*</span>
+                      </span>
+                      <div className="flex gap-2">
+                        <input
+                          className={cn('min-w-0 flex-1 py-2 pl-3 pr-3', p.FIS_FIELD)}
+                          placeholder="Alacak cari ara (kod, arama adı, ünvan, VKN)…"
+                          value={p.counterpartyPartnerQuery}
+                          disabled={p.docLocked}
+                          onChange={(e) => p.setCounterpartyPartnerQuery(e.target.value)}
+                          aria-label="Alacak cari ara"
+                        />
+                        <button
+                          type="button"
+                          disabled={p.docLocked}
+                          onClick={() => {
+                            setCariPickMode('alacak');
+                            setCariPickOpen(true);
+                          }}
+                          className={cn(
+                            'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
+                          )}
+                          aria-label="Gelişmiş alacak cari arama"
+                          title="Gelişmiş arama (F4): VKN, ünvan, arama adı, şube, sıralama"
+                        >
+                          <Search className="h-4 w-4" aria-hidden />
+                        </button>
+                      </div>
+                      {!p.docLocked &&
+                      p.counterpartyPartnerQuery.trim().length > 0 &&
+                      !cariAlacakQuickPickSuppressed ? (
+                        <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200/90 bg-slate-50/50 text-sm shadow-inner">
+                          <PartnerQuickPickTable
+                            rows={cariAlacakQuickPickRows}
+                            branches={p.branches}
+                            activeId={p.counterpartyPartnerId}
+                            emptyMessage="Kriterlere uygun kayıt yok."
+                            showCapHint={cariAlacakQuickPickRows.length >= 60}
+                            onPick={(x) => {
+                              p.setCounterpartyPartnerId(x.id);
+                              p.setCounterpartyPartnerQuery(
+                                `${x.code} ${cariPartnerQuerySuffix(x)}`.trim(),
+                              );
+                            }}
+                          />
+                        </div>
+                      ) : null}
+                      {p.selectedCounterpartyPartner ? (
+                        <div className="mt-3 rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/5 to-white p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="flex min-w-0 items-start gap-3">
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+                                {(p.selectedCounterpartyPartner.search_name ?? p.selectedCounterpartyPartner.code)
+                                  .slice(0, 2)
+                                  .toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-text-heading">
+                                  {p.selectedCounterpartyPartner.search_name ??
+                                    p.selectedCounterpartyPartner.legal_name ??
+                                    '—'}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+                                  <span className="font-mono">{p.selectedCounterpartyPartner.code}</span>
+                                  {p.counterpartyPartnerRoles.map((role) => (
+                                    <span
+                                      key={role}
+                                      className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium"
+                                    >
+                                      {role}
+                                    </span>
+                                  ))}
+                                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px]">
+                                    {p.currencyCode.toUpperCase()}
+                                  </span>
+                                  {p.selectedCounterpartyPartner.tax_id ? (
+                                    <span className="text-text-muted">· VKN {p.selectedCounterpartyPartner.tax_id}</span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                            <Link
+                              href={`/dashboard/cari/goruntule/${p.selectedCounterpartyPartner.id}`}
+                              className="text-xs font-medium text-primary hover:underline"
+                            >
+                              Kartı aç →
+                            </Link>
+                          </div>
+                          <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+                            <button
+                              type="button"
+                              disabled={balanceCardDisabledCp}
+                              onClick={() => openBalModal('net', p.selectedCounterpartyPartner?.id)}
+                              className={cn(
+                                'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                                'hover:border-primary/40 hover:shadow-sm',
+                                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                                'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                              )}
+                              aria-label="Güncel bakiyeyi oluşturan fişleri göster (alacak cari)"
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                                Güncel bakiye
+                              </p>
+                              <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                                {fmtVoucherAmtCp('bakiye')}
+                              </p>
+                              <p className="text-[10px] text-text-muted">Onaylı fişler (net) · Tıkla</p>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={balanceCardDisabledCp}
+                              onClick={() => openBalModal('borc', p.selectedCounterpartyPartner?.id)}
+                              className={cn(
+                                'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                                'hover:border-primary/40 hover:shadow-sm',
+                                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                                'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                              )}
+                              aria-label="Cari borç bakiyesine giren fişleri göster (alacak cari)"
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                                Cari borç bakiye
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                                {fmtVoucherAmtCp('borc_total')}
+                              </p>
+                              <p className="text-[10px] text-text-muted">Borç fişleri · Tıkla</p>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={balanceCardDisabledCp}
+                              onClick={() => openBalModal('alacak', p.selectedCounterpartyPartner?.id)}
+                              className={cn(
+                                'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                                'hover:border-primary/40 hover:shadow-sm',
+                                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                                'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                              )}
+                              aria-label="Cari alacak bakiyesine giren fişleri göster (alacak cari)"
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                                Cari alacak bakiye
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                                {fmtVoucherAmtCp('alacak_total')}
+                              </p>
+                              <p className="text-[10px] text-text-muted">Alacak fişleri · Tıkla</p>
+                            </button>
+                            <div
+                              className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                              title="Onaylı fişlerde net cari: borç toplamı − alacak toplamı (TRY)."
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                                Cari toplam (net)
+                              </p>
+                              <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                                {fmtVoucherAmtCp('bakiye')}
+                              </p>
+                              <p className="text-[10px] text-text-muted">Borç − alacak, onaylı</p>
+                            </div>
+                            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                                Ödeme / vade günü
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold text-text-heading">
+                                {p.selectedCounterpartyPartner.customer?.sales_term_days ??
+                                  p.selectedCounterpartyPartner.supplier?.purchase_term_days ??
+                                  '—'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -1024,7 +1405,7 @@ export function CariFisShell(p: CariFisShellProps) {
                     <textarea
                       className={cn('min-h-[84px] w-full resize-y', p.FIS_FIELD)}
                       value={p.headerText}
-                      disabled={p.docLocked}
+                      disabled={headerMetaDisabled}
                       onChange={(e) => p.setHeaderText(e.target.value)}
                       placeholder="Fiş açıklaması, referans belge no…"
                     />
@@ -1034,7 +1415,7 @@ export function CariFisShell(p: CariFisShellProps) {
                     <input
                       className={cn('w-full', p.FIS_FIELD)}
                       value={p.cariCustomCode}
-                      disabled={p.docLocked}
+                      disabled={headerMetaDisabled}
                       onChange={(e) => p.setCariCustomCode(e.target.value)}
                       placeholder="Örn. PRJ-2026-01"
                     />
@@ -1044,7 +1425,7 @@ export function CariFisShell(p: CariFisShellProps) {
                     <input
                       className={cn('w-full', p.FIS_FIELD)}
                       value={p.cariGroup}
-                      disabled={p.docLocked}
+                      disabled={headerMetaDisabled}
                       onChange={(e) => p.setCariGroup(e.target.value)}
                       placeholder="Proje / grup"
                     />
@@ -1294,6 +1675,35 @@ export function CariFisShell(p: CariFisShellProps) {
               >
                 Taslak çağır
               </Button>
+              {p.showBelgeIptal || p.showBelgeSil ? (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  {p.showBelgeIptal ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="!border-amber-300/80 !text-xs !text-amber-900 hover:!bg-amber-50"
+                      disabled={p.submitting || !p.canManage}
+                      onClick={p.onBelgeIptalClick}
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Belgeyi iptal et
+                    </Button>
+                  ) : null}
+                  {p.showBelgeSil ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="!border-red-200 !text-xs !text-red-700 hover:!bg-red-50"
+                      disabled={p.submitting || !p.canManage}
+                      onClick={p.onBelgeSilClick}
+                      title="Belgeyi veritabanından siler; kayıtlı belgede önce iptal uygulanır"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Belgeyi sil
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               <Button
                 type="button"
                 loading={p.submitting}
@@ -1313,16 +1723,21 @@ export function CariFisShell(p: CariFisShellProps) {
       <PartnerPickModal
         open={cariPickOpen}
         onClose={() => setCariPickOpen(false)}
-        title="Cari ara"
-        partners={p.cariPartnerSearchPool}
+        title={cariPickMode === 'alacak' ? 'Alacak cari ara' : 'Cari ara'}
+        partners={cariPickMode === 'alacak' ? cariAlacakSearchPool : p.cariPartnerSearchPool}
         branches={p.branches}
         currentBranchId={p.branchId}
         fieldClass={p.FIS_FIELD}
         disabled={p.docLocked}
-        initialSearchSeed={p.partnerQuery}
+        initialSearchSeed={cariPickMode === 'alacak' ? p.counterpartyPartnerQuery : p.partnerQuery}
         onSelect={(row) => {
-          p.setPartnerId(row.id);
-          p.setPartnerQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`.trim());
+          if (cariPickMode === 'alacak') {
+            p.setCounterpartyPartnerId(row.id);
+            p.setCounterpartyPartnerQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`.trim());
+          } else {
+            p.setPartnerId(row.id);
+            p.setPartnerQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`.trim());
+          }
         }}
       />
       <PartnerPickModal
@@ -1346,11 +1761,11 @@ export function CariFisShell(p: CariFisShellProps) {
         }}
       />
 
-      {balLinesMode && p.selectedPartner?.id ? (
+      {balLinesMode && balModalPartnerId ? (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
           role="presentation"
-          onClick={() => setBalLinesMode(null)}
+          onClick={closeBalModal}
         >
           <div
             className="flex max-h-[min(90vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[1.25rem] border border-border/80 bg-white shadow-xl"
@@ -1365,19 +1780,20 @@ export function CariFisShell(p: CariFisShellProps) {
                   {balLinesModalTitle}
                 </h2>
                 <p className="mt-1 truncate text-xs text-text-muted">
-                  {p.selectedPartner.code} —{' '}
-                  {p.selectedPartner.search_name ?? p.selectedPartner.legal_name ?? '—'}
+                  {balModalPartner
+                    ? `${balModalPartner.code} — ${balModalPartner.search_name ?? balModalPartner.legal_name ?? '—'}`
+                    : balModalPartnerId}
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Link
-                  href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(p.selectedPartner.id)}`}
+                  href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(balModalPartnerId)}`}
                   className="text-xs font-medium text-primary hover:underline"
-                  onClick={() => setBalLinesMode(null)}
+                  onClick={closeBalModal}
                 >
                   Tüm fiş kayıtları →
                 </Link>
-                <Button type="button" variant="secondary" className="!text-xs" onClick={() => setBalLinesMode(null)}>
+                <Button type="button" variant="secondary" className="!text-xs" onClick={closeBalModal}>
                   Kapat
                 </Button>
               </div>
@@ -1430,7 +1846,7 @@ export function CariFisShell(p: CariFisShellProps) {
                             <Link
                               href={`/dashboard/fis-giris?entry_id=${encodeURIComponent(r.voucher_id)}`}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-primary hover:bg-slate-50"
-                              onClick={() => setBalLinesMode(null)}
+                              onClick={closeBalModal}
                             >
                               <Eye className="h-3 w-3 shrink-0" aria-hidden />
                               Aç

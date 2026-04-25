@@ -569,6 +569,7 @@ class TenantSchemaSyncService:
                 "ADD COLUMN IF NOT EXISTS user_bank_branch VARCHAR(5)",
                 "ADD COLUMN IF NOT EXISTS user_bank_acc_num VARCHAR(34)",
                 "ADD COLUMN IF NOT EXISTS bank_counterparty_label VARCHAR(255)",
+                "ADD COLUMN IF NOT EXISTS counterparty_partner_id UUID REFERENCES partners(id) ON DELETE SET NULL",
             ):
                 await connection.execute(
                     text(f'ALTER TABLE "{schema_name}".voucher_entry_headers {ddl}'),

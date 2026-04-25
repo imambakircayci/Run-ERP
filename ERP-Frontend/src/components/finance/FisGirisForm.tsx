@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
@@ -17,10 +17,13 @@ import {
 import { getPartners } from '@/features/partners/services/partnerApi';
 import type { ExchangeRateDatePayload, PartnerResponse } from '@/types';
 import {
+  cancelVoucherEntry,
   createVoucherDraft,
   createVoucherEntry,
+  deleteVoucherEntry,
   getVoucherEntry,
   listUserBankCodes,
+  patchVoucherEntryHeader,
   updateVoucherDraft,
   updateVoucherEntry,
   type UserBankCodeRow,
@@ -154,6 +157,7 @@ function bankPartnerLegNote(num: string): string | null {
 const VOUCHER_TYPES: { value: VoucherType; label: string }[] = [
   { value: 'PARTNER_DEBIT', label: 'Cari borç' },
   { value: 'PARTNER_CREDIT', label: 'Cari alacak' },
+  { value: 'PARTNER_VIRMAN', label: 'Cari virman' },
   { value: 'CASH_RECEIPT', label: 'Kasa tahsilat' },
   { value: 'BANK_PAYMENT', label: 'Banka ödemesi' },
   { value: 'EXPENSE', label: 'Gider' },
@@ -168,9 +172,39 @@ function normalizeEntryContext(raw: string | null | undefined): EntryContext | n
   return null;
 }
 
+function listPathAfterVoucherDelete(ctx: EntryContext): string {
+  switch (ctx) {
+    case 'cari':
+      return '/dashboard/cari/fis-kayitlari';
+    case 'kasa':
+      return '/dashboard/finance-management/kasa/fis-listesi';
+    case 'banka':
+      return '/dashboard/finance-management/banka/fis-listesi';
+    case 'virman':
+      return '/dashboard/fis-giris?context=virman';
+    default:
+      return '/dashboard/fis-giris';
+  }
+}
+
+/** API `date` / ISO string → `<input type="date">` için YYYY-MM-DD. */
+function normalizeVoucherDateForInput(raw: string | null | undefined): string {
+  if (raw == null || String(raw).trim() === '') {
+    return new Date().toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return new Date().toISOString().slice(0, 10);
+}
+
 function voucherTypesForEntry(ctx: EntryContext | null): { value: VoucherType; label: string }[] {
   if (ctx === 'cari') {
-    return VOUCHER_TYPES.filter((t) => t.value === 'PARTNER_DEBIT' || t.value === 'PARTNER_CREDIT');
+    return VOUCHER_TYPES.filter(
+      (t) =>
+        t.value === 'PARTNER_DEBIT' || t.value === 'PARTNER_CREDIT' || t.value === 'PARTNER_VIRMAN',
+    );
   }
   if (ctx === 'kasa') {
     return VOUCHER_TYPES.filter((t) => t.value === 'CASH_RECEIPT');
@@ -326,6 +360,7 @@ function buildLinesForApi(drafts: LineDraft[]): VoucherLineIn[] {
 function voucherTypeTitle(v: VoucherType): string {
   if (v === 'PARTNER_DEBIT') return 'Cari Borç Fişi';
   if (v === 'PARTNER_CREDIT') return 'Cari Alacak Fişi';
+  if (v === 'PARTNER_VIRMAN') return 'Cari Virman Fişi';
   return VOUCHER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
@@ -410,6 +445,7 @@ function cloneVoucherEntrySnapshot(v: VoucherEntryResponse): VoucherEntryRespons
 
 function cariBelgeTuru(v: VoucherType): string {
   if (v === 'PARTNER_CREDIT') return 'CA';
+  if (v === 'PARTNER_VIRMAN') return 'CV';
   if (v === 'PARTNER_DEBIT') return 'CB';
   return 'CB';
 }
@@ -493,6 +529,7 @@ function buildDraftPatchPayload(p: VoucherEntryCreatePayload): Record<string, un
     document_time: p.document_time ?? null,
     total_money: p.total_money,
     partner_id: p.partner_id ?? null,
+    counterparty_partner_id: p.counterparty_partner_id ?? null,
     cash_journal_id: p.cash_journal_id ?? null,
     bank_account_id: p.bank_account_id ?? null,
     counter_bank_account_id: p.counter_bank_account_id ?? null,
@@ -513,7 +550,7 @@ function buildDraftPatchPayload(p: VoucherEntryCreatePayload): Record<string, un
 
 function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
   const vt = v.voucher_type;
-  if (vt === 'PARTNER_DEBIT' || vt === 'PARTNER_CREDIT') return 'cari';
+  if (vt === 'PARTNER_DEBIT' || vt === 'PARTNER_CREDIT' || vt === 'PARTNER_VIRMAN') return 'cari';
   if (vt === 'CASH_RECEIPT') return 'kasa';
   if (vt === 'BANK_PAYMENT') return 'banka';
   if (vt === 'VIRMAN_CASH_BANK') return 'virman';
@@ -596,6 +633,9 @@ export default function FisGirisForm({
   /** Cari: fiş no (elle); özet belge numarası yalnızca kayıt sonrası API alanından gelir. */
   const [fisDocumentNoDraft, setFisDocumentNoDraft] = useState('');
   const [partnerQuery, setPartnerQuery] = useState('');
+  /** Cari virman: alacak tarafı */
+  const [counterpartyPartnerId, setCounterpartyPartnerId] = useState('');
+  const [counterpartyPartnerQuery, setCounterpartyPartnerQuery] = useState('');
   /** Cari fiş: sorumlu personel satırı (gelişmiş arama öncesi metin). */
   const [personnelQuery, setPersonnelQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -606,6 +646,8 @@ export default function FisGirisForm({
   const [lastPostedBelge, setLastPostedBelge] = useState<VoucherEntryResponse | null>(null);
   /** Cari fiş: Geri / Esc ile çıkıştan önce onay. */
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [cancelBelgeOpen, setCancelBelgeOpen] = useState(false);
+  const [deleteBelgeOpen, setDeleteBelgeOpen] = useState(false);
 
   const hydrateFormFromVoucher = useCallback((v: VoucherEntryResponse) => {
     setEntryId(v.id);
@@ -615,7 +657,7 @@ export default function FisGirisForm({
     const vCtx = deriveEntryContextFromVoucher(v);
     setSeriesCode(v.series_code);
     setFiscalYear(v.fiscal_year);
-    setDocumentDate(v.document_date);
+    setDocumentDate(normalizeVoucherDateForInput(v.document_date as unknown as string));
     const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
     setCurrencyCode(loadedCur);
     if (vCtx === 'cari') {
@@ -634,6 +676,8 @@ export default function FisGirisForm({
     setAmountLocal(am.amountLocalTry);
     setAmountForeign(am.amountForeignDoc);
     setPartnerId(v.partner_id ?? '');
+    setCounterpartyPartnerId(v.counterparty_partner_id ?? '');
+    setCounterpartyPartnerQuery('');
     setCashJournalId(v.cash_journal_id ?? '');
     setBankAccountId(v.bank_account_id ?? '');
     setCounterBankId(v.counter_bank_account_id ?? '');
@@ -671,7 +715,7 @@ export default function FisGirisForm({
       const vCtx = deriveEntryContextFromVoucher(v);
       setSeriesCode(v.series_code);
       setFiscalYear(v.fiscal_year);
-      setDocumentDate(v.document_date);
+      setDocumentDate(normalizeVoucherDateForInput(v.document_date as unknown as string));
       const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
       setCurrencyCode(loadedCur);
       if (vCtx === 'cari') {
@@ -695,6 +739,13 @@ export default function FisGirisForm({
         setPartnerQuery(`${par.code} ${cariPartnerQuerySuffix(par)}`.trim());
       } else {
         setPartnerQuery('');
+      }
+      setCounterpartyPartnerId(v.counterparty_partner_id ?? '');
+      const par2 = partners.find((p) => p.id === (v.counterparty_partner_id ?? '').trim());
+      if (par2) {
+        setCounterpartyPartnerQuery(`${par2.code} ${cariPartnerQuerySuffix(par2)}`.trim());
+      } else {
+        setCounterpartyPartnerQuery('');
       }
       setCashJournalId(v.cash_journal_id ?? '');
       setBankAccountId(v.bank_account_id ?? '');
@@ -766,6 +817,8 @@ export default function FisGirisForm({
     setFisDocumentNoDraft('');
     setPartnerId('');
     setPartnerQuery('');
+    setCounterpartyPartnerId('');
+    setCounterpartyPartnerQuery('');
     setHeaderText('');
     setCariCustomCode('');
     setCariGroup('');
@@ -942,6 +995,42 @@ export default function FisGirisForm({
     }
     return normalizeEntryContext(searchContext ?? null) ?? 'kasa';
   }, [loaded, searchContext]);
+
+  const lastCariVoucherType = useRef<VoucherType | null>(null);
+  useEffect(() => {
+    lastCariVoucherType.current = null;
+  }, [loaded?.id]);
+  useEffect(() => {
+    if (entryCtx !== 'cari' || loaded) return;
+    if (lastCariVoucherType.current === null) {
+      lastCariVoucherType.current = voucherType;
+      return;
+    }
+    if (lastCariVoucherType.current === voucherType) return;
+    lastCariVoucherType.current = voucherType;
+    if (voucherType === 'PARTNER_VIRMAN') setSeriesCode('CV');
+    else if (voucherType === 'PARTNER_DEBIT') setSeriesCode('CB');
+    else if (voucherType === 'PARTNER_CREDIT') setSeriesCode('CA');
+  }, [voucherType, entryCtx, loaded]);
+
+  /** Cari: yükleme / partner havuzu geldikten sonra arama kutusunu seçili cari ile doldur. */
+  useEffect(() => {
+    if (entryCtx !== 'cari') return;
+    if (!loaded || !partnerId?.trim()) return;
+    const par = partners.find((p) => p.id === partnerId.trim());
+    if (par) {
+      setPartnerQuery(`${par.code} ${cariPartnerQuerySuffix(par)}`.trim());
+    }
+  }, [entryCtx, loaded?.id, partnerId, partners, loaded]);
+
+  useEffect(() => {
+    if (entryCtx !== 'cari') return;
+    if (!loaded || !counterpartyPartnerId?.trim()) return;
+    const par = partners.find((p) => p.id === counterpartyPartnerId.trim());
+    if (par) {
+      setCounterpartyPartnerQuery(`${par.code} ${cariPartnerQuerySuffix(par)}`.trim());
+    }
+  }, [entryCtx, loaded?.id, counterpartyPartnerId, partners, loaded]);
 
   const voucherTypeOptions = useMemo(() => voucherTypesForEntry(entryCtx), [entryCtx]);
   const banner = useMemo(() => bannerForEntry(entryCtx), [entryCtx]);
@@ -1211,6 +1300,10 @@ export default function FisGirisForm({
     () => partners.find((p) => p.id === partnerId) ?? null,
     [partners, partnerId],
   );
+  const selectedCounterpartyPartner = useMemo(
+    () => partners.find((p) => p.id === counterpartyPartnerId) ?? null,
+    [partners, counterpartyPartnerId],
+  );
   const lineNetTotal = useMemo(
     () => lineDrafts.reduce((sum, row) => sum + parseDecimalInput(row.amount_local), 0),
     [lineDrafts],
@@ -1247,6 +1340,14 @@ export default function FisGirisForm({
     if (selectedPartner.roles?.is_personnel) roles.push('Personel');
     return roles;
   }, [selectedPartner]);
+  const counterpartyPartnerRoles = useMemo(() => {
+    if (!selectedCounterpartyPartner) return [];
+    const roles: string[] = [];
+    if (selectedCounterpartyPartner.roles?.is_customer) roles.push('Müşteri');
+    if (selectedCounterpartyPartner.roles?.is_supplier) roles.push('Satıcı');
+    if (selectedCounterpartyPartner.roles?.is_personnel) roles.push('Personel');
+    return roles;
+  }, [selectedCounterpartyPartner]);
 
   const personnelPartners = useMemo(
     () => partners.filter((p) => p.roles?.is_personnel),
@@ -1266,9 +1367,21 @@ export default function FisGirisForm({
   const payloadBase = useMemo((): VoucherEntryCreatePayload => {
     const isTry = currencyCode.trim().toUpperCase() === 'TRY';
     const docAmountSrc = isTry ? amountLocal : amountForeign;
+    const foreignNum = parseDecimalInput(amountForeign);
+    const tryNum = parseDecimalInput(amountLocal);
+    /** API: `amount_local` = belge para biriminde; TRY = amount_local×kur. Elle TRY düzenlendiğinde kur, TRY/döviz olmalı. */
+    let fxForApi: string;
+    if (isTry) {
+      fxForApi = '1';
+    } else if (amountTryManual && foreignNum > 0 && tryNum > 0) {
+      const eff = tryNum / foreignNum;
+      fxForApi = Number.isFinite(eff) && eff > 0 ? eff.toFixed(6) : decimalStringForApi(fxRate, '1');
+    } else {
+      fxForApi = decimalStringForApi(fxRate, '1');
+    }
     const total_money = {
       currency_code: currencyCode.trim().toUpperCase(),
-      fx_rate: isTry ? '1' : decimalStringForApi(fxRate, '1'),
+      fx_rate: fxForApi,
       amount_local:
         docAmountSrc.trim() === ''
           ? docAmountSrc
@@ -1285,6 +1398,9 @@ export default function FisGirisForm({
       lines: linesPayload,
     };
     if (partnerId) body.partner_id = partnerId;
+    if (voucherType === 'PARTNER_VIRMAN' && counterpartyPartnerId) {
+      body.counterparty_partner_id = counterpartyPartnerId;
+    }
     if (cashJournalId) body.cash_journal_id = cashJournalId;
     if (bankAccountId) body.bank_account_id = bankAccountId;
     if (counterBankId) body.counter_bank_account_id = counterBankId;
@@ -1316,6 +1432,7 @@ export default function FisGirisForm({
   }, [
     amountForeign,
     amountLocal,
+    amountTryManual,
     bankAccountId,
     bankCounterpartyLabel,
     branchId,
@@ -1329,13 +1446,14 @@ export default function FisGirisForm({
     fiscalYear,
     fxRate,
     headerTextForApi,
+    linesPayload,
     partnerId,
+    counterpartyPartnerId,
     seriesCode,
     entryCtx,
     userBankKey,
     voucherType,
     virmanFromBank,
-    linesPayload,
   ]);
 
   const cashJournalsForBranch = useMemo(
@@ -1420,6 +1538,18 @@ export default function FisGirisForm({
           return;
         }
       }
+      if (entryCtx === 'cari' && voucherType === 'PARTNER_VIRMAN') {
+        if (!partnerId.trim() || !counterpartyPartnerId.trim()) {
+          setErr('Borç ve alacak cari seçimi zorunludur.');
+          setSubmitting(false);
+          return;
+        }
+        if (partnerId.trim() === counterpartyPartnerId.trim()) {
+          setErr('Borç ve alacak cari farklı olmalıdır.');
+          setSubmitting(false);
+          return;
+        }
+      }
       let saved: VoucherEntryResponse;
       if (entryId) {
         saved = await updateVoucherEntry(entryId, payloadBase);
@@ -1482,9 +1612,31 @@ export default function FisGirisForm({
           ? 'Taslak'
           : 'Yeni';
 
+  const showBelgeIptal = Boolean(entryId && loaded?.status === 'APPROVED' && canManage);
+  /** Düzenleme modunda (kayıtlı/taslak/iptal) sil her zaman tıklanabilir; onaylıda arka planda önce iptal. */
+  const showBelgeSil = Boolean(
+    entryId &&
+      canManage &&
+      (loaded?.status === 'APPROVED' ||
+        loaded?.status === 'DRAFT' ||
+        loaded?.status === 'CANCELLED'),
+  );
+  const deleteBelgeDialogDescription =
+    loaded?.status === 'APPROVED'
+      ? 'Kayıtlı belge önce iptal edilip ardından veritabanından silinecektir. Onaylıyor musunuz?'
+      : 'Belge kalıcı olarak silinecektir. Onaylıyor musunuz?';
+
+  const editingHeaderFields = Boolean(entryId && canManage);
+  const headerMetaDisabled = !canManage || (docLocked && !editingHeaderFields);
+  const canSavePostedHeader = Boolean(
+    entryId && canManage && (loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED'),
+  );
+
   const embedPartnerInLines = entryCtx !== 'cari';
   const cariOnayStep =
     Boolean(partnerId.trim()) &&
+    (voucherType !== 'PARTNER_VIRMAN' || Boolean(counterpartyPartnerId.trim())) &&
+    (voucherType !== 'PARTNER_VIRMAN' || partnerId.trim() !== counterpartyPartnerId.trim()) &&
     parseDecimalInput(currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign) > 0;
 
   const handleTaslakKaydet = async () => {
@@ -1515,6 +1667,16 @@ export default function FisGirisForm({
         }
         if (bankIsBankToBank(n) && !counterBankId.trim()) {
           setErr('Karşı banka hesabını seçin.');
+          return;
+        }
+      }
+      if (entryCtx === 'cari' && voucherType === 'PARTNER_VIRMAN') {
+        if (!partnerId.trim() || !counterpartyPartnerId.trim()) {
+          setErr('Borç ve alacak cari seçimi zorunludur.');
+          return;
+        }
+        if (partnerId.trim() === counterpartyPartnerId.trim()) {
+          setErr('Borç ve alacak cari farklı olmalıdır.');
           return;
         }
       }
@@ -1568,6 +1730,8 @@ export default function FisGirisForm({
     setFisDocumentNoDraft('');
     setPartnerId('');
     setPartnerQuery('');
+    setCounterpartyPartnerId('');
+    setCounterpartyPartnerQuery('');
     setHeaderText('');
     setCariCustomCode('');
     setCariGroup('');
@@ -1590,6 +1754,76 @@ export default function FisGirisForm({
     const defBr = branches.find((x) => x.is_default) ?? branches[0];
     if (defBr) setBranchId(defBr.id);
   };
+
+  async function handleConfirmBelgeIptal() {
+    if (!entryId) return;
+    setErr('');
+    setSubmitting(true);
+    try {
+      await cancelVoucherEntry(entryId);
+      const v = await getVoucherEntry(entryId);
+      hydrateFormFromVoucher(v);
+      setCancelBelgeOpen(false);
+      setSuccessDialogTitle('Belge iptal edildi');
+      setSuccessDialogDescription('Belge durumu iptal olarak güncellendi.');
+      setSuccessDialogOpen(true);
+    } catch (e: unknown) {
+      setErr(apiErrMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmBelgeSil() {
+    if (!entryId) return;
+    setErr('');
+    setSubmitting(true);
+    try {
+      if (loaded?.status === 'APPROVED') {
+        await cancelVoucherEntry(entryId);
+      }
+      await deleteVoucherEntry(entryId);
+      setDeleteBelgeOpen(false);
+      if (entryCtx === 'cari') {
+        handleCariYeni();
+      } else {
+        resetFormForNewDocument();
+      }
+      router.push(listPathAfterVoucherDelete(entryCtx));
+    } catch (e: unknown) {
+      setErr(apiErrMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function savePostedHeaderInfo() {
+    if (!entryId || !loaded) return;
+    if (loaded.status !== 'APPROVED' && loaded.status !== 'CANCELLED') return;
+    const seri = seriesCode.trim().toUpperCase().slice(0, 4);
+    if (seri.length < 1) {
+      setErr('Fiş serisi en az 1 karakter olmalıdır.');
+      return;
+    }
+    setErr('');
+    setSubmitting(true);
+    try {
+      const v = await patchVoucherEntryHeader(entryId, {
+        series_code: seri,
+        fiscal_year: fiscalYear,
+        document_date: documentDate,
+        header_text: headerTextForApi,
+      });
+      hydrateFormFromVoucher(v);
+      setSuccessDialogTitle('Başlık kaydedildi');
+      setSuccessDialogDescription('Belge seri, tarih ve açıklama alanları güncellendi.');
+      setSuccessDialogOpen(true);
+    } catch (e: unknown) {
+      setErr(apiErrMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   const tryEquivFormula = (() => {
     const cur = currencyCode.toUpperCase();
@@ -1640,9 +1874,15 @@ export default function FisGirisForm({
         setPartnerQuery={setPartnerQuery}
         partnerId={partnerId}
         setPartnerId={setPartnerId}
+        counterpartyPartnerId={counterpartyPartnerId}
+        setCounterpartyPartnerId={setCounterpartyPartnerId}
+        counterpartyPartnerQuery={counterpartyPartnerQuery}
+        setCounterpartyPartnerQuery={setCounterpartyPartnerQuery}
         cariPartnerSearchPool={partners}
         selectedPartner={selectedPartner}
+        selectedCounterpartyPartner={selectedCounterpartyPartner}
         partnerRoles={partnerRoles}
+        counterpartyPartnerRoles={counterpartyPartnerRoles}
         formatTrAmount={formatTrAmount}
         personnelPartners={personnelPartners}
         responsiblePersonnelId={responsiblePersonnelId}
@@ -1683,6 +1923,13 @@ export default function FisGirisForm({
         handleBelgeOlustur={handleBelgeOlustur}
         handleCopyNew={handleCopyFromLastPosted}
         canCopyLastPostedBelge={Boolean(lastPostedBelge)}
+        editingHeaderFields={editingHeaderFields}
+        canSavePostedHeader={canSavePostedHeader}
+        onSavePostedHeader={savePostedHeaderInfo}
+        showBelgeIptal={showBelgeIptal}
+        onBelgeIptalClick={() => setCancelBelgeOpen(true)}
+        showBelgeSil={showBelgeSil}
+        onBelgeSilClick={() => setDeleteBelgeOpen(true)}
         FIS_FIELD={FIS_FIELD}
       />
       <VoucherDraftPickModal
@@ -1701,6 +1948,25 @@ export default function FisGirisForm({
         cancelLabel="İptal"
         onConfirm={confirmNavigateBack}
         onClose={cancelLeaveConfirm}
+      />
+      <ConfirmDialog
+        open={cancelBelgeOpen}
+        title="Belge iptali"
+        description="Belge iptal edilecektir. Onaylıyor musunuz?"
+        confirmLabel="Evet, iptal et"
+        loading={submitting}
+        onConfirm={() => void handleConfirmBelgeIptal()}
+        onClose={() => setCancelBelgeOpen(false)}
+      />
+      <ConfirmDialog
+        open={deleteBelgeOpen}
+        title="Belge silme"
+        description={deleteBelgeDialogDescription}
+        confirmLabel="Evet, sil"
+        tone="danger"
+        loading={submitting}
+        onConfirm={() => void handleConfirmBelgeSil()}
+        onClose={() => setDeleteBelgeOpen(false)}
       />
       </>
     );
@@ -1844,8 +2110,11 @@ export default function FisGirisForm({
                 <input
                   className={cn('w-full uppercase tabular-nums', FIS_FIELD)}
                   value={seriesCode}
-                  readOnly={belgeTuruReadonly}
-                  disabled={docLocked || Boolean(loaded?.document_number_10)}
+                  readOnly={belgeTuruReadonly && !editingHeaderFields}
+                  disabled={
+                    headerMetaDisabled ||
+                    (Boolean(loaded?.document_number_10) && !editingHeaderFields)
+                  }
                   onChange={(e) => setSeriesCode(e.target.value.toUpperCase().slice(0, 4))}
                 />
               </label>
@@ -1855,7 +2124,7 @@ export default function FisGirisForm({
                   type="date"
                   className={cn('w-full', FIS_FIELD)}
                   value={documentDate}
-                  disabled={docLocked}
+                  disabled={headerMetaDisabled}
                   onChange={(e) => setDocumentDate(e.target.value)}
                 />
               </label>
@@ -1879,6 +2148,24 @@ export default function FisGirisForm({
                 />
               </label>
             </div>
+            {canSavePostedHeader ? (
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/80 pt-3">
+                <span className="text-[11px] text-text-muted sm:mr-auto">
+                  Kayıtlı / iptal belgede seri, tarih ve açıklamayı değiştirdikten sonra kaydedin.
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="!text-xs"
+                  loading={submitting}
+                  disabled={submitting}
+                  onClick={() => void savePostedHeaderInfo()}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Başlığı kaydet
+                </Button>
+              </div>
+            ) : null}
           </Card>
 
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
@@ -2179,7 +2466,7 @@ export default function FisGirisForm({
               <textarea
                 className={cn('w-full min-h-[88px] resize-y', FIS_FIELD)}
                 value={headerText}
-                disabled={docLocked}
+                disabled={headerMetaDisabled}
                 onChange={(e) => setHeaderText(e.target.value)}
               />
             </label>
@@ -2497,6 +2784,35 @@ export default function FisGirisForm({
                 <Copy className="h-4 w-4" />
                 Kopyala
               </Button>
+              {showBelgeIptal || showBelgeSil ? (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  {showBelgeIptal ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="border-amber-300/80 text-amber-900 hover:bg-amber-50"
+                      disabled={submitting || !canManage}
+                      onClick={() => setCancelBelgeOpen(true)}
+                    >
+                      <Ban className="h-4 w-4" />
+                      Belgeyi iptal et
+                    </Button>
+                  ) : null}
+                  {showBelgeSil ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="border-red-200 text-red-700 hover:bg-red-50"
+                      disabled={submitting || !canManage}
+                      title="Belgeyi veritabanından siler; kayıtlı belgede onayda önce iptal uygulanır"
+                      onClick={() => setDeleteBelgeOpen(true)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Belgeyi sil
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"
@@ -2573,6 +2889,25 @@ export default function FisGirisForm({
       voucherTypeTitle={voucherTypeTitle}
       formatTrAmount={formatTrAmount}
       formatDateTr={formatDateTr}
+    />
+    <ConfirmDialog
+      open={cancelBelgeOpen}
+      title="Belge iptali"
+      description="Belge iptal edilecektir. Onaylıyor musunuz?"
+      confirmLabel="Evet, iptal et"
+      loading={submitting}
+      onConfirm={() => void handleConfirmBelgeIptal()}
+      onClose={() => setCancelBelgeOpen(false)}
+    />
+    <ConfirmDialog
+      open={deleteBelgeOpen}
+      title="Belge silme"
+      description={deleteBelgeDialogDescription}
+      confirmLabel="Evet, sil"
+      tone="danger"
+      loading={submitting}
+      onConfirm={() => void handleConfirmBelgeSil()}
+      onClose={() => setDeleteBelgeOpen(false)}
     />
     </>
   );

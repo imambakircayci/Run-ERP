@@ -4,6 +4,7 @@ import type { APIResponse } from '@/types';
 export type VoucherType =
   | 'PARTNER_DEBIT'
   | 'PARTNER_CREDIT'
+  | 'PARTNER_VIRMAN'
   | 'CASH_RECEIPT'
   | 'BANK_PAYMENT'
   | 'EXPENSE'
@@ -34,6 +35,8 @@ export type VoucherEntryCreatePayload = {
   document_time?: string | null;
   total_money: TotalMoneyIn;
   partner_id?: string | null;
+  /** Cari virman: alacak tarafı cari */
+  counterparty_partner_id?: string | null;
   cash_journal_id?: string | null;
   bank_account_id?: string | null;
   counter_bank_account_id?: string | null;
@@ -75,6 +78,7 @@ export type VoucherEntryResponse = {
   fx_rate: string;
   amount_local: string;
   partner_id: string | null;
+  counterparty_partner_id: string | null;
   cash_journal_id: string | null;
   bank_account_id: string | null;
   counter_bank_account_id: string | null;
@@ -174,12 +178,36 @@ export async function updateVoucherEntry(
   return data.data!;
 }
 
+/** Onaylı / iptal belgelerde seri, mali yıl, fiş tarihi, açıklama düzeltmesi. */
+export type VoucherEntryHeaderPatchPayload = {
+  series_code?: string;
+  fiscal_year?: number;
+  document_date?: string;
+  document_time?: string | null;
+  header_text?: string | null;
+};
+
+export async function patchVoucherEntryHeader(
+  id: string,
+  body: VoucherEntryHeaderPatchPayload,
+): Promise<VoucherEntryResponse> {
+  const { data } = await api.patch<APIResponse<VoucherEntryResponse>>(
+    `/api/v1/voucher-entries/${id}/header`,
+    body,
+  );
+  return data.data!;
+}
+
 export async function cancelVoucherEntry(id: string): Promise<VoucherEntryResponse> {
   const { data } = await api.post<APIResponse<VoucherEntryResponse>>(
     `/api/v1/voucher-entries/${id}/cancel`,
     {},
   );
   return data.data!;
+}
+
+export async function deleteVoucherEntry(id: string): Promise<void> {
+  await api.delete<APIResponse<unknown>>(`/api/v1/voucher-entries/${id}`);
 }
 
 export async function listCashTransactionTypes(): Promise<CashTransactionTypeMeta[]> {
