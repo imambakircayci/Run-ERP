@@ -26,21 +26,19 @@ jobs:
             git fetch --all
             git reset --hard origin/main
 
-            echo "=== 2. Temizlik ==="
-            # Sadece 'docker compose' (v2 eklentisi): tireli 'docker-compose' v1, name/build.pull ile uyumsuz.
-            docker compose down --remove-orphans || true
-            docker system prune -a -f
-
-            echo "=== 3. Build ==="
-            # Backend Dockerfile: RUN --mount=type=cache -> BuildKit zorunlu
-            # Compose v5 + build: sunucuda 'docker buildx version' >= 0.17 olmali; degilse: apt install docker-buildx-plugin
-            export DOCKER_BUILDKIT=1
-            export COMPOSE_DOCKER_CLI_BUILD=1
-            docker compose build --pull --no-cache
-
-            echo "=== 4. Baslatma ==="
+            echo "=== 2. Modern Build ve Deploy ==="
+            # Yeni sürümde BuildKit ve name parametresi hatasız çalışır
+            docker compose down --remove-orphans
+            
+            # Ekranın güncellenmesi için imajları temizliyoruz
+            docker system prune -f
+            
+            # Cache kullanmadan tertemiz build
+            docker compose build --no-cache
+            
+            # Yeni imajla yayına al
             docker compose up -d --force-recreate
 
-            echo "=== 5. Kontrol ==="
+            echo "=== 3. Durum Kontrolü ==="
             sleep 5
-            docker ps
+            docker compose ps

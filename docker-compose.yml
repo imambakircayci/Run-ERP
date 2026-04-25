@@ -96,7 +96,7 @@ services:
       retries: 5
       start_period: 45s
     ports:
-      - "${FRONTEND_HOST_PORT:-3001}:3000"
+      - "${FRONTEND_HOST_PORT:-3000}:3000"
     restart: unless-stopped
     depends_on:
       backend:
