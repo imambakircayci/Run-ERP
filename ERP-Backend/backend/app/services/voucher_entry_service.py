@@ -30,6 +30,35 @@ from app.schemas.voucher_entry import (
 _GLOBAL_VOUCHER_DOC_SERIES = "0000"
 
 
+def _voucher_header_amount_try_expr():
+    """Başlıktaki `amount_local` = belge para biriminde; cari/kasa toplamları için TRY: tutar × kur."""
+    return case(
+        (func.upper(VoucherEntryHeader.currency_code) == "TRY", VoucherEntryHeader.amount_local),
+        else_=(VoucherEntryHeader.amount_local * VoucherEntryHeader.fx_rate),
+    )
+
+
+def _partner_cari_fis_gross_line_sum_try_subquery():
+    """CB/CA fişlerinde cari hareketi: tüm satırların brüt (net+KDV) toplamı, TRY. Fiş formu ile uyumlu."""
+    h = VoucherEntryHeader
+    l = VoucherEntryLine
+    gross_doc = l.amount_local * (1 + func.coalesce(l.vat_rate, 0) / 100)
+    line_try = case(
+        (func.upper(h.currency_code) == "TRY", gross_doc),
+        else_=(gross_doc * h.fx_rate),
+    )
+    return (
+        select(
+            l.header_id,
+            func.coalesce(func.sum(line_try), 0).label("lines_try_sum"),
+        )
+        .select_from(l)
+        .join(h, l.header_id == h.id)
+        .where(h.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]))
+        .group_by(l.header_id)
+    ).subquery()
+
+
 def _validate_voucher_rules(
     voucher_type: str,
     *,
@@ -782,28 +811,39 @@ class VoucherEntryService:
 
         - Saf cari fişi: PARTNER_DEBIT → borç, PARTNER_CREDIT → alacak.
         - Kasa/banka/gider fişinde cari seçiliyse: dc_indicator B → borç, A → alacak.
+        Toplamlar şirket para biriminde (TRY); döviz belgede `amount_local` × `fx_rate` ile çevrilir.
+        CB/CA fişlerinde tutar satır toplamı (net+KDV) ile belirlenir; satır yoksa başlık tutarı kullanılır.
         """
+        cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
+        amt_hdr_try = _voucher_header_amount_try_expr()
+        movement_try = case(
+            (
+                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
+            ),
+            else_=amt_hdr_try,
+        )
         borc_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", VoucherEntryHeader.amount_local),
+            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "B",
                 ),
-                VoucherEntryHeader.amount_local,
+                movement_try,
             ),
             else_=0,
         )
         alacak_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", VoucherEntryHeader.amount_local),
+            (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "A",
                 ),
-                VoucherEntryHeader.amount_local,
+                movement_try,
             ),
             else_=0,
         )
@@ -820,6 +860,7 @@ class VoucherEntryService:
                 func.coalesce(func.sum(borc_expr), 0),
                 func.coalesce(func.sum(alacak_expr), 0),
             )
+            .outerjoin(cari_line_sums, cari_line_sums.c.header_id == VoucherEntryHeader.id)
             .where(*base_where)
             .group_by(VoucherEntryHeader.partner_id)
         )
@@ -849,27 +890,36 @@ class VoucherEntryService:
 
         Mantık ``partner_voucher_balance_rows`` ile aynı; yalnızca gruplama yok.
         """
+        cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
+        amt_hdr_try = _voucher_header_amount_try_expr()
+        movement_try = case(
+            (
+                VoucherEntryHeader.voucher_type.in_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
+            ),
+            else_=amt_hdr_try,
+        )
         borc_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", VoucherEntryHeader.amount_local),
+            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "B",
                 ),
-                VoucherEntryHeader.amount_local,
+                movement_try,
             ),
             else_=0,
         )
         alacak_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", VoucherEntryHeader.amount_local),
+            (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
                     VoucherEntryHeader.partner_id.isnot(None),
                     VoucherEntryHeader.dc_indicator == "A",
                 ),
-                VoucherEntryHeader.amount_local,
+                movement_try,
             ),
             else_=0,
         )
@@ -887,6 +937,7 @@ class VoucherEntryService:
                 borc_expr,
                 alacak_expr,
             )
+            .outerjoin(cari_line_sums, cari_line_sums.c.header_id == VoucherEntryHeader.id)
             .where(
                 VoucherEntryHeader.status == "APPROVED",
                 VoucherEntryHeader.partner_id == partner_id,

@@ -82,10 +82,6 @@ function partnerVisibleForBranch(row: PartnerResponse, branchId: string): boolea
   return ids.includes(branchId);
 }
 
-function tagsText(row: PartnerResponse): string {
-  return (row.tags ?? []).join(', ');
-}
-
 export default function PartnerPickModal({
   open,
   onClose,
@@ -102,7 +98,6 @@ export default function PartnerPickModal({
   const [vkn, setVkn] = useState('');
   const [unvan, setUnvan] = useState('');
   const [aramaAdi, setAramaAdi] = useState('');
-  const [etiket, setEtiket] = useState('');
   const [branchScope, setBranchScope] = useState<'any' | 'current'>('any');
   const [sortKey, setSortKey] = useState<PartnerPickSortKey>('code_asc');
 
@@ -113,7 +108,6 @@ export default function PartnerPickModal({
     setUnvan(uv);
     setAramaAdi(aa);
     setVkn('');
-    setEtiket('');
     setBranchScope('any');
     setSortKey('code_asc');
   }, [open, initialSearchSeed]);
@@ -132,7 +126,6 @@ export default function PartnerPickModal({
     const qVkn = vkn.replace(/\D/g, '');
     const qUnvan = normalizeTr(unvan);
     const qArama = normalizeTr(aramaAdi);
-    const qTag = normalizeTr(etiket);
     /** Aynı metin hem hızlı aramada hem dar alanda yazılıysa çift AND uygulanmaz. */
     const unvanSameAsFree = q.length > 0 && qUnvan.length > 0 && q === qUnvan;
     const aramaSameAsFree = q.length > 0 && qArama.length > 0 && q === qArama;
@@ -151,11 +144,6 @@ export default function PartnerPickModal({
       if (qArama && !aramaSameAsFree) {
         const sn = normalizeTr(row.search_name ?? '');
         if (!sn.includes(qArama)) return false;
-      }
-      if (qTag) {
-        const tagStr = normalizeTr(tagsText(row));
-        const hit = (row.tags ?? []).some((t) => normalizeTr(t).includes(qTag));
-        if (!hit && !tagStr.includes(qTag)) return false;
       }
       if (q) {
         const code = row.code.toLowerCase();
@@ -192,7 +180,7 @@ export default function PartnerPickModal({
     });
 
     return sorted;
-  }, [partners, branchScope, currentBranchId, freeText, vkn, unvan, aramaAdi, etiket, sortKey]);
+  }, [partners, branchScope, currentBranchId, freeText, vkn, unvan, aramaAdi, sortKey]);
 
   if (!open) return null;
 
@@ -221,7 +209,7 @@ export default function PartnerPickModal({
               {title}
             </h2>
             <p className="mt-1 text-xs text-text-muted">
-              Kod, ticari ünvan, arama adı, VKN, etiket ve şube ile süzün; satıra tıklayarak seçin.
+              Kod, ticari ünvan, arama adı, VKN ve şube ile süzün; satıra tıklayarak seçin.
             </p>
           </div>
           <button
@@ -279,16 +267,6 @@ export default function PartnerPickModal({
                 onChange={(e) => setAramaAdi(e.target.value)}
               />
             </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-text-muted">Etiket</span>
-              <input
-                className={cn('w-full py-2 text-sm', fieldClass)}
-                value={etiket}
-                disabled={disabled}
-                placeholder="Etiket içinde ara"
-                onChange={(e) => setEtiket(e.target.value)}
-              />
-            </label>
             <label className="space-y-1 text-xs sm:col-span-2 xl:col-span-2">
               <span className="font-medium text-text-muted">Şube</span>
               <select
@@ -330,7 +308,6 @@ export default function PartnerPickModal({
                 setVkn('');
                 setUnvan('');
                 setAramaAdi('');
-                setEtiket('');
                 setBranchScope('any');
                 setSortKey('code_asc');
               }}
@@ -340,27 +317,25 @@ export default function PartnerPickModal({
           </div>
 
           <div className="max-h-[min(52vh,380px)] overflow-auto rounded-xl border border-slate-200/90">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="sticky top-0 z-[1] border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold uppercase tracking-wide text-text-muted backdrop-blur">
                 <tr>
                   <th className="px-3 py-2">Kod</th>
                   <th className="px-3 py-2">Ünvan</th>
                   <th className="px-3 py-2">Arama adı</th>
                   <th className="px-3 py-2">VKN</th>
-                  <th className="px-3 py-2">Etiket</th>
                   <th className="px-3 py-2">Şube</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredSorted.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-3 py-10 text-center text-xs text-text-muted">
+                    <td colSpan={5} className="px-3 py-10 text-center text-xs text-text-muted">
                       Kriterlere uygun kayıt yok.
                     </td>
                   </tr>
                 ) : (
                   filteredSorted.map((row) => {
-                    const tagLine = tagsText(row);
                     const branchHint = row.all_branches
                       ? 'Tüm şubeler'
                       : row.branch_ids?.length
@@ -396,11 +371,6 @@ export default function PartnerPickModal({
                         </td>
                         <td className="px-3 py-2 tabular-nums text-xs text-text-muted">
                           {row.tax_id ?? '—'}
-                        </td>
-                        <td className="max-w-[160px] px-3 py-2 text-xs text-text-muted">
-                          <span className="line-clamp-2" title={tagLine}>
-                            {tagLine || '—'}
-                          </span>
                         </td>
                         <td className="max-w-[140px] px-3 py-2 text-xs text-text-muted">
                           <span className="line-clamp-2" title={branchHint}>

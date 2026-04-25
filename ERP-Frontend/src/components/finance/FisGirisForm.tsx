@@ -1708,7 +1708,7 @@ export default function FisGirisForm({
 
   return (
     <>
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="min-h-[calc(100dvh-4rem)] w-full min-w-0 max-w-none space-y-6 px-4 py-2 sm:min-h-[calc(100dvh-3.5rem)] sm:px-5 lg:px-6">
       <div className="page-banner relative overflow-hidden rounded-[1.4rem] p-5 text-white sm:p-6">
         <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
