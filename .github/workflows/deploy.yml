@@ -41,7 +41,19 @@ jobs:
             echo "=== 5. Docker Build (Hata Bypass Modu) ==="
             # DOCKER_BUILDKIT=0 ile sunucundaki Buildx/BuildKit hatalarini asiyoruz.
             # --no-cache ile her seyi sifirdan build etmeye zorluyoruz.
-            DOCKER_BUILDKIT=0 docker compose build --no-cache
+            # Docker Hub TLS timeout gecici olabildigi icin 3 deneme (sunucu <-> registry).
+            for attempt in 1 2 3; do
+              echo "Build denemesi $attempt/3..."
+              if DOCKER_BUILDKIT=0 docker compose build --no-cache; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "Build 3 denemede de basarisiz (genelde Docker Hub ag/ TLS)."
+                exit 1
+              fi
+              echo "30 sn bekleniyor, tekrar deneniyor..."
+              sleep 30
+            done
 
             echo "=== 6. Konteynerlar Yeni Imajla Baslatiliyor ==="
             # --force-recreate taze imajin konteynera bindiginden emin olur.
