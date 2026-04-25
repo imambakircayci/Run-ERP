@@ -16,11 +16,12 @@ depends_on: str | Sequence[str] | None = None
 
 
 def _target_schemas() -> list[str]:
+    """partners tablosu public şemada yok; yalnızca tenant şemaları."""
     bind = op.get_bind()
     rows = bind.execute(sa.text("SELECT schema_name FROM public.tenants")).fetchall()
-    schemas = {"public"}
+    schemas: set[str] = set()
     for (schema_name,) in rows:
-        if schema_name:
+        if schema_name and schema_name != "public":
             schemas.add(schema_name)
     return sorted(schemas)
 
