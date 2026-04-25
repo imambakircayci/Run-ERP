@@ -21,26 +21,24 @@ jobs:
             set -e
             cd /root/Run-ERP || exit 1
 
-            echo "=== Kodlar Guncelleniyor ==="
+            echo "=== 1. Kodlar Cekiliyor ==="
             git fetch --all
             git reset --hard origin/main
 
-            echo "=== Temizlik ve Build Hazirlik ==="
-            # Hem tireli hem bosluklu komutu deniyoruz
+            echo "=== 2. Temizlik ==="
+            # Eski yapıları temizle, volume'ları koru
             (docker-compose down --remove-orphans || docker compose down --remove-orphans) || true
-            
-            # Ekranin degismesi icin sart: Eski her seyi siliyoruz
             docker system prune -a -f
 
-            echo "=== Build Basliyor ==="
+            echo "=== 3. Build ==="
             # Backend Dockerfile: RUN --mount=type=cache -> BuildKit zorunlu
             export DOCKER_BUILDKIT=1
             export COMPOSE_DOCKER_CLI_BUILD=1
             (docker-compose build --no-cache || docker compose build --no-cache)
 
-            echo "=== Yeni Imajla Baslatiliyor ==="
+            echo "=== 4. Baslatma ==="
             (docker-compose up -d --force-recreate || docker compose up -d --force-recreate)
 
-            echo "=== Kontrol ==="
+            echo "=== 5. Kontrol ==="
             sleep 5
             docker ps

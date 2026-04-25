@@ -1,18 +1,8 @@
-# Tam yığın: PostgreSQL, Redis, backend, frontend, Nginx (:80).
-# Taban imajları yenilemek: docker compose pull && DOCKER_BUILDKIT=1 docker compose build --pull --no-cache
-# Kök dizin: docker compose up -d --build
-# Şema: backend açılışta alembic upgrade head (SKIP_DB_MIGRATE=1 ile kapatılabilir).
-#
-# PostgreSQL ana sürüm yükseltmesinde (ör. 15→18) mevcut postgres_data volume ile uyumsuzluk
-# olabilir; yedek + restore veya pg_upgrade gerekir. Temiz kurulum: docker compose down -v
-#
-# Proje adı runerp: postgres_data → runerp_postgres_data (eski veriler). `run-erp` kullanmayın; boş run-erp_* yaratır.
-
+# Run-ERP — proje adı sunucudaki volume önekleri için (örn. runerp_postgres_data).
 name: runerp
 
 services:
   db:
-    # PG 18+ imajı /var/lib/postgresql/data mount’unu kaldırdı; mevcut volume ile uyum için 15.
     image: postgres:15-alpine
     pull_policy: always
     env_file:
@@ -67,13 +57,7 @@ services:
     volumes:
       - material_uploads:/var/app/uploads
     healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
-        ]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 15s
       timeout: 10s
       retries: 5
