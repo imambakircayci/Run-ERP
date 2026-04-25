@@ -94,7 +94,7 @@ export default function StokSifirlamaPage() {
     e.preventDefault();
     setFormError('');
     setSuccess('');
-    if (!canPost) { setFormError('Stok hareketi oluşturma yetkiniz yok.'); return; }
+    if (!canPost) { setFormError('Stok hareketi oluşturulamadı.'); return; }
     if (!materialId) { setFormError('Malzeme seçin.'); return; }
     if (!balance || Number(balance.on_hand_quantity) <= 0) {
       setFormError('Sıfırlanacak stok yok (bakiye zaten 0).');
@@ -120,7 +120,7 @@ export default function StokSifirlamaPage() {
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

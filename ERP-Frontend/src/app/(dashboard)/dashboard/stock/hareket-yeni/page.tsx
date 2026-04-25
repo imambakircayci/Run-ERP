@@ -153,7 +153,7 @@ export default function StockHareketYeniPage() {
     setFormError('');
     setSuccess('');
     if (!canPost) {
-      setFormError('Stok hareketi oluşturma yetkiniz yok.');
+      setFormError('Stok hareketi oluşturulamadı.');
       return;
     }
     if (!materialId || !movementType || !quantity.trim() || !unitId) {
@@ -198,7 +198,7 @@ export default function StockHareketYeniPage() {
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

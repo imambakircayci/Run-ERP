@@ -227,7 +227,7 @@ export default function ProcurementInvoiceEntryScreen() {
   if (!can) {
     return (
       <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-6 text-sm text-[var(--pr-ink-2)]">
-        Bu modül için tedarikçi faturası girişi yetkisi gerekmektedir.
+        Bu modül için tedarikçi faturası girişi kullanılamıyor.
       </div>
     );
   }

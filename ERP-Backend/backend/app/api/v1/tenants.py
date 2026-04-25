@@ -79,11 +79,7 @@ async def update_tenant_status(
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
     service = TenantService(session)
-    if (
-        body.is_active is None
-        and body.primary_user_is_superuser is None
-        and body.primary_user_permissions is None
-    ):
+    if body.is_active is None and body.primary_user_is_superuser is None:
         raise ERPException(status_code=400, detail="Güncellenecek alan bulunamadı.")
 
     try:
@@ -91,14 +87,13 @@ async def update_tenant_status(
             tenant_id,
             is_active=body.is_active,
             primary_user_is_superuser=body.primary_user_is_superuser,
-            primary_user_permissions=body.primary_user_permissions,
         )
     except ValueError as exc:
         raise ERPException(status_code=400, detail=str(exc)) from exc
     if not tenant:
         raise ERPException(status_code=404, detail="Tenant bulunamadı.")
-    if body.primary_user_is_superuser is not None or body.primary_user_permissions is not None:
-        message = "Şirket kullanıcısının erişimleri güncellendi."
+    if body.primary_user_is_superuser is not None:
+        message = "Şirket yöneticisi bayrağı güncellendi."
     else:
         message = (
             "Şirket ve bağlı kullanıcıları aktife alındı."

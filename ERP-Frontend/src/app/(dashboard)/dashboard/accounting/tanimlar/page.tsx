@@ -10,7 +10,7 @@ export default function AccountingSetupPage() {
   if (!can) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfa için muhasebe tanımları yönetim yetkisi gerekir.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

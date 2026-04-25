@@ -1441,7 +1441,7 @@ export default function FisGirisForm({
   }
 
   if (!canView) {
-    return <p className="text-sm text-text-muted">Bu ekran için yetkiniz yok.</p>;
+    return <p className="text-sm text-text-muted">Bu ekran şu anda kullanılamıyor.</p>;
   }
 
   const docLocked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';

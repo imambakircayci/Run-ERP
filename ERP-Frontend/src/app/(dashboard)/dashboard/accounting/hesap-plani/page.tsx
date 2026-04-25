@@ -10,7 +10,7 @@ export default function AccountingGlPage() {
   if (!can) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfa için muhasebe hesap planı görüntüleme yetkisi gerekir.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

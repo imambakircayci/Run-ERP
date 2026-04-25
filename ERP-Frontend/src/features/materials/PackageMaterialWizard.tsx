@@ -291,7 +291,7 @@ export default function PackageMaterialWizard() {
   if (!canAccess) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Paket oluşturmak için malzeme ve BOM oluşturma yetkileri gerekir.
+        Paket oluşturmak için malzeme ve BOM adımları eksik.
       </div>
     );
   }

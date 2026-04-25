@@ -61,7 +61,7 @@ class TenantSchemaSyncService:
             await TenantSchemaSyncService._migrate_tenant_warehouse_stock(connection, schema_name)
             await connection.execute(text("SET search_path TO public"))
 
-            # Multi-tenant kullanıcı tablosunda permission alanını eski şemalara da ekle.
+            # Eski şemalar: kullanıcı tablosunda boş JSONB sütunu (kolon adı DB uyumu için `permissions`).
             await connection.execute(
                 text(
                     f'ALTER TABLE "{schema_name}".users '

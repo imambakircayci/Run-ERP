@@ -29,7 +29,7 @@ import LandingFaq from '@/components/landing/LandingFaq';
 
 const stats = [
   { label: 'Çok kiracılı mimari', value: 'İzole veri', hint: 'Her şirket kendi alanında' },
-  { label: 'Rol tabanlı erişim', value: 'Net yetkiler', hint: 'Yönetici ve kullanıcı panelleri' },
+  { label: 'Rol tabanlı erişim', value: 'Net erişim', hint: 'Yönetici ve kullanıcı panelleri' },
   { label: 'Web tabanlı', value: '7/24 erişim', hint: 'Tarayıcıdan, ek kurulum yok' },
   { label: 'Entegrasyon', value: 'REST API', hint: 'Harici sistemlere açık yapı' },
 ];
@@ -60,7 +60,7 @@ const moduller = [
   },
   {
     title: 'Kimlik ve roller',
-    desc: 'Kullanıcı ve yetki modeli ile ekip içi sorumlulukları netleştirin.',
+    desc: 'Kullanıcı rolleri ile ekip içi sorumlulukları netleştirin.',
     icon: Users,
   },
   {

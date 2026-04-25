@@ -204,15 +204,6 @@ export default function DepolarPage() {
     }
   };
 
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfa için &quot;Malzeme görüntüle&quot; veya &quot;Stok görüntüle&quot; yetkilerinden biri ve lisans
-        kapsamında ilgili anahtarın tanımlı olması gerekir.
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -284,7 +275,7 @@ export default function DepolarPage() {
               </Button>
             ) : (
               <span className="text-xs font-medium text-text-muted">
-                Durum: {multiWh ? 'Açık' : 'Kapalı'} (değiştirmek için stok tenant ayarı yetkisi gerekir)
+                Durum: {multiWh ? 'Açık' : 'Kapalı'} (değiştirmek için stok tenant ayarı gerekir)
               </span>
             )}
           </div>

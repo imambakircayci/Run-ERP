@@ -1101,11 +1101,11 @@ export default function MaterialForm({
     };
 
     if (mode === 'create' && !canCreate) {
-      setFormError('Oluşturma yetkiniz yok.');
+      setFormError('Oluşturma işlemi yapılamadı.');
       return;
     }
     if (mode === 'edit' && !canUpdate) {
-      setFormError('Güncelleme yetkiniz yok.');
+      setFormError('Güncelleme işlemi yapılamadı.');
       return;
     }
     if (!name.trim()) {
@@ -1391,8 +1391,8 @@ export default function MaterialForm({
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
         {mode === 'create'
-          ? 'Malzeme oluşturmak için gerekli yetkilere sahip değilsiniz.'
-          : 'Malzeme bilgisi yüklenemedi veya görüntüleme yetkiniz yok.'}
+          ? 'Malzeme oluşturulamadı.'
+          : 'Malzeme bilgisi yüklenemedi.'}
       </div>
     );
   }

@@ -8,7 +8,7 @@ export default function YeniMalzemePage() {
   if (!canAccess) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Malzeme oluşturmak için gerekli yetkilere sahip değilsiniz.
+        Malzeme oluşturulamadı.
       </div>
     );
   }

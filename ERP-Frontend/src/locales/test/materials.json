@@ -1,9 +1,9 @@
 {
   "_description": "Malzeme modülü — arayüz metinleri için test/QA İngilizce karşılıkları (kaynak: TR).",
   "common": {
-    "no_permission_page": {
-      "tr": "Bu sayfayı görüntülemek için yetkiniz yok.",
-      "en": "You do not have permission to view this page."
+    "page_unavailable": {
+      "tr": "Bu sayfa şu anda kullanılamıyor.",
+      "en": "This page is currently unavailable."
     },
     "refresh": {
       "tr": "Yenile",
@@ -245,13 +245,13 @@
       "tr": "Malzeme türü",
       "en": "Material type"
     },
-    "err_no_create_perm": {
-      "tr": "Oluşturma yetkiniz yok.",
-      "en": "You do not have permission to create."
+    "err_no_create": {
+      "tr": "Kayıt oluşturulamadı.",
+      "en": "Could not create the record."
     },
-    "err_no_update_perm": {
-      "tr": "Güncelleme yetkiniz yok.",
-      "en": "You do not have permission to update."
+    "err_no_update": {
+      "tr": "Kayıt güncellenemedi.",
+      "en": "Could not update the record."
     },
     "err_required_number_name": {
       "tr": "Malzeme numarası ve ad zorunludur.",
@@ -274,12 +274,12 @@
       "en": "The operation could not be completed."
     },
     "no_access_create": {
-      "tr": "Malzeme oluşturmak için gerekli yetkilere sahip değilsiniz.",
-      "en": "You do not have the required permissions to create a material."
+      "tr": "Malzeme oluşturulamadı.",
+      "en": "Material could not be created."
     },
     "no_access_view": {
-      "tr": "Malzeme bilgisi yüklenemedi veya görüntüleme yetkiniz yok.",
-      "en": "Material could not be loaded or you lack view permission."
+      "tr": "Malzeme bilgisi yüklenemedi.",
+      "en": "Material could not be loaded."
     }
   },
   "groups_units": {

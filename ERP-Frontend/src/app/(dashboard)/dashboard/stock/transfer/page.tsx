@@ -171,7 +171,7 @@ export default function MalzemeTransferiPage() {
     setFormError('');
     setSuccess('');
 
-    if (!canPost) { setFormError('Stok hareketi oluşturma yetkiniz yok.'); return; }
+    if (!canPost) { setFormError('Stok hareketi oluşturulamadı.'); return; }
     if (!sourceMaterialId) { setFormError('Kaynak malzeme seçin.'); return; }
     if (!targetMaterialId) { setFormError('Hedef malzeme seçin.'); return; }
     if (sourceMaterialId === targetMaterialId) { setFormError('Kaynak ve hedef malzeme aynı olamaz.'); return; }
@@ -208,7 +208,7 @@ export default function MalzemeTransferiPage() {
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

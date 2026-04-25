@@ -56,7 +56,7 @@ export default function AdminLoginPage() {
               Güvenli admin oturumu
             </div>
             <p className="mt-4 max-w-sm text-sm font-medium leading-relaxed text-slate-600">
-              Bu alan yalnızca yetkili yöneticiler içindir; erişim kurumunuz tarafından verilen anahtar ile sağlanır.
+              Bu alan yalnızca sistem yöneticileri içindir; erişim kurumunuz tarafından verilen anahtar ile sağlanır.
             </p>
           </div>
         </div>

@@ -134,7 +134,6 @@ export interface TenantUsersOverviewResponse {
 export interface TenantStatusUpdatePayload {
   is_active?: boolean;
   primary_user_is_superuser?: boolean;
-  primary_user_permissions?: string[];
 }
 
 export interface TenantPrimaryUserSummary {
@@ -143,7 +142,6 @@ export interface TenantPrimaryUserSummary {
   full_name: string;
   is_active: boolean;
   is_superuser: boolean;
-  permissions: string[];
   created_at: string;
 }
 
@@ -174,7 +172,6 @@ export interface UserResponse {
   is_active: boolean;
   is_superuser: boolean;
   is_primary_admin?: boolean;
-  permissions: string[];
   must_change_password?: boolean;
   email_verified?: boolean;
   created_at: string;
@@ -211,7 +208,7 @@ export interface ConfirmEmailChangeRequest {
 
 export type NavRouteKind = 'screen' | 'tab';
 
-/** Backend menü kataloğu satırı (`required` / `required_any` yalnızca meta; erişim kontrolü yok). */
+/** Backend menü kataloğu satırı (`required` / `required_any` boş meta). */
 export interface CatalogRouteItem {
   id: string;
   href: string;

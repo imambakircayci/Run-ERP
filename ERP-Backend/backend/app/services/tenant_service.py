@@ -63,7 +63,6 @@ class TenantService:
         must_change_password: bool = False,
         admin_email_verified: bool = False,
         admin_is_superuser: bool = True,
-        admin_permissions: list[str] | None = None,
     ) -> Tenant:
         await GlobalUserEmailService(self._session).assert_email_unique_globally(
             normalize_email(str(data.admin_email)),
@@ -97,7 +96,6 @@ class TenantService:
             email_verified=admin_email_verified,
             is_superuser=admin_is_superuser,
             is_primary_admin=True,
-            permissions=admin_permissions or [],
         )
 
         return tenant
@@ -163,7 +161,6 @@ class TenantService:
         *,
         is_active: bool | None = None,
         primary_user_is_superuser: bool | None = None,
-        primary_user_permissions: list[str] | None = None,
     ) -> Tenant | None:
         tenant = await self._repo.get_by_id(tenant_id)
         if not tenant:
@@ -182,11 +179,10 @@ class TenantService:
                 is_active=is_active,
             )
 
-        if primary_user_is_superuser is not None or primary_user_permissions is not None:
+        if primary_user_is_superuser is not None:
             await self._update_primary_user_access(
                 schema_name=tenant.schema_name,
                 is_superuser=primary_user_is_superuser,
-                permissions=primary_user_permissions,
             )
 
         await self._session.refresh(tenant)
@@ -231,7 +227,6 @@ class TenantService:
             full_name=row["full_name"],
             is_active=row["is_active"],
             is_superuser=row["is_superuser"],
-            permissions=list(row["permissions"] or []),
             created_at=row["created_at"],
         )
 
@@ -276,17 +271,16 @@ class TenantService:
         email_verified: bool = False,
         is_superuser: bool = True,
         is_primary_admin: bool = False,
-        permissions: list[str] | None = None,
     ) -> None:
         """Yeni tenant şemasında ilk admin kullanıcısını oluşturur."""
         hashed = hash_password(password)
         admin_email = normalize_email(email)
-        normalized_permissions: list[str] = []
+        empty_acl = json.dumps([])
         await self._session.execute(
             text(
                 f'INSERT INTO "{schema_name}".users '
                 "(id, email, hashed_password, full_name, is_active, is_superuser, is_primary_admin, permissions, must_change_password, email_verified) "
-                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, :is_primary_admin, CAST(:permissions AS jsonb), :must_change_password, :email_verified)"
+                "VALUES (:id, :email, :hashed_password, :full_name, true, :is_superuser, :is_primary_admin, CAST(:acl_json AS jsonb), :must_change_password, :email_verified)"
             ),
             {
                 "id": str(uuid.uuid4()),
@@ -295,7 +289,7 @@ class TenantService:
                 "full_name": full_name,
                 "is_superuser": is_superuser,
                 "is_primary_admin": is_primary_admin,
-                "permissions": json.dumps(normalized_permissions),
+                "acl_json": empty_acl,
                 "must_change_password": must_change_password,
                 "email_verified": email_verified,
             },
@@ -339,7 +333,7 @@ class TenantService:
 
         result = await self._session.execute(
             text(
-                f'SELECT id, email, full_name, is_active, is_superuser, permissions, created_at '
+                f'SELECT id, email, full_name, is_active, is_superuser, created_at '
                 f'FROM "{schema_name}".users '
                 'ORDER BY created_at ASC LIMIT 1'
             ),
@@ -351,7 +345,6 @@ class TenantService:
         *,
         schema_name: str,
         is_superuser: bool | None,
-        permissions: list[str] | None,
     ) -> None:
         row = await self._get_primary_user_row(schema_name)
         if not row:
@@ -360,35 +353,33 @@ class TenantService:
         effective_is_superuser = (
             is_superuser if is_superuser is not None else bool(row["is_superuser"])
         )
-        effective_permissions: list[str] = []
+        empty_acl = json.dumps([])
 
         await self._session.execute(
             text(
                 f'UPDATE "{schema_name}".users '
                 'SET is_superuser = :is_superuser, '
-                'permissions = CAST(:permissions AS jsonb), '
+                'permissions = CAST(:acl_json AS jsonb), '
                 'updated_at = NOW() '
                 'WHERE id = :user_id'
             ),
             {
                 "user_id": str(row["id"]),
                 "is_superuser": effective_is_superuser,
-                "permissions": json.dumps(effective_permissions),
+                "acl_json": empty_acl,
             },
         )
 
-        await self._sync_non_primary_user_permissions(
+        await self._clear_non_primary_user_acl(
             schema_name=schema_name,
-            _allowed_permissions=effective_permissions,
             primary_is_superuser=effective_is_superuser,
             primary_user_id=str(row["id"]),
         )
 
-    async def _sync_non_primary_user_permissions(
+    async def _clear_non_primary_user_acl(
         self,
         *,
         schema_name: str,
-        _allowed_permissions: list[str],
         primary_is_superuser: bool,
         primary_user_id: str,
     ) -> None:
@@ -397,7 +388,7 @@ class TenantService:
 
         result = await self._session.execute(
             text(
-                f'SELECT id, permissions, is_superuser FROM "{schema_name}".users '
+                f'SELECT id, is_superuser FROM "{schema_name}".users '
                 'WHERE id != :primary_user_id'
             ),
             {"primary_user_id": primary_user_id},
@@ -411,12 +402,12 @@ class TenantService:
             await self._session.execute(
                 text(
                     f'UPDATE "{schema_name}".users '
-                    'SET permissions = CAST(:permissions AS jsonb), updated_at = NOW() '
+                    'SET permissions = CAST(:acl_json AS jsonb), updated_at = NOW() '
                     'WHERE id = :user_id'
                 ),
                 {
                     "user_id": str(row["id"]),
-                    "permissions": json.dumps([]),
+                    "acl_json": json.dumps([]),
                 },
             )
 
@@ -424,7 +415,7 @@ class TenantService:
         self,
         tenant_id: uuid.UUID,
     ) -> TenantUsersOverviewResponse | None:
-        """Admin panel: tenant kullanicilari ve yetki ozetleri."""
+        """Admin panel: tenant kullanıcı özeti."""
         tenant = await self._repo.get_by_id(tenant_id)
         if not tenant:
             return None
@@ -434,8 +425,7 @@ class TenantService:
         result = await self._session.execute(
             text(
                 f'SELECT id, email, full_name, is_active, '
-                f'COALESCE(is_primary_admin, false) AS is_primary_admin, '
-                f'permissions '
+                f'COALESCE(is_primary_admin, false) AS is_primary_admin '
                 f'FROM "{tenant.schema_name}".users ORDER BY created_at ASC'
             ),
         )

@@ -188,7 +188,7 @@ function BomYeniContent() {
   if (!canCreate) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        BOM oluşturmak için yetkiniz yok.
+        BOM oluşturulamadı.
       </div>
     );
   }

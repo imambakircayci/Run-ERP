@@ -136,7 +136,7 @@ export default function FinanceFisListesiPanel({
   const colCount = mode === 'kasa' ? 7 : 6;
 
   if (!canView) {
-    return <p className="text-sm text-text-muted">Bu ekran için gerekli yetkiler tanımlı değil.</p>;
+    return <p className="text-sm text-text-muted">Bu ekran şu anda kullanılamıyor.</p>;
   }
 
   return (

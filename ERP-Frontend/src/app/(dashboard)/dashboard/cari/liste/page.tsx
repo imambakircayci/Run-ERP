@@ -66,7 +66,7 @@ export default function CariListePage() {
       <div>
         <h1 className="text-lg font-semibold text-text-heading">Cari listesi</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Tanımlı cari kartları ve finans yetkisi varsa borç / alacak / bakiye.
+          Tanımlı cari kartları ve borç / alacak / bakiye.
         </p>
       </div>
 

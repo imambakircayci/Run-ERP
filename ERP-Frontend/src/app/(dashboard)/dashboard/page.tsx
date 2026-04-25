@@ -222,7 +222,7 @@ export default function DashboardPage() {
             ? loading
               ? []
               : ['Özet alınamadı; yenilemeyi deneyin']
-            : ['Bu özet için yetki gerekli'],
+            : ['Bu özet şu anda kullanılamıyor'],
         icon: BriefcaseBusiness,
         tone: 'text-amber-800',
         bg: 'bg-amber-50',

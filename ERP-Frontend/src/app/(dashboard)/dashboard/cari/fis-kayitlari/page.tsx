@@ -92,7 +92,7 @@ function CariFisKayitlariInner() {
 
   if (!canView) {
     return (
-      <p className="text-sm text-text-muted">Bu ekran için gerekli yetkiler tanımlı değil.</p>
+      <p className="text-sm text-text-muted">Bu ekran şu anda kullanılamıyor.</p>
     );
   }
 

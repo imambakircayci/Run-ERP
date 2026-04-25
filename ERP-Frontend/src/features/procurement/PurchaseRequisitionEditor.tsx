@@ -289,7 +289,7 @@ function EditorInner() {
         setBundleComponentsByLine({});
         setError('');
       } catch {
-        setError('Kayıt bulunamadı veya bu kaydı görüntüleme yetkiniz bulunmamaktadır.');
+        setError('Kayıt bulunamadı.');
         setDocumentStatus(null);
         setHasOpenPoCapacity(null);
       } finally {

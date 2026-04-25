@@ -28,7 +28,6 @@ class RegistrationService:
             must_change_password=False,
             admin_email_verified=True,
             admin_is_superuser=False,
-            admin_permissions=[],
         )
 
         if not SCHEMA_NAME_PATTERN.match(tenant.schema_name):

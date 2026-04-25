@@ -43,7 +43,6 @@ class TenantPrimaryUserSummary(BaseModel):
     full_name: str
     is_active: bool
     is_superuser: bool
-    permissions: list[str] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -85,7 +84,6 @@ class TenantScreenOverrideUpdate(BaseModel):
 class TenantStatusUpdate(BaseModel):
     is_active: bool | None = None
     primary_user_is_superuser: bool | None = None
-    primary_user_permissions: list[str] | None = None
 
 
 class TenantUserOverviewItem(BaseModel):

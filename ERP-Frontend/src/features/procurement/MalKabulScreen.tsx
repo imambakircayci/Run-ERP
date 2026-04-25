@@ -968,7 +968,7 @@ export default function MalKabulScreen({
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için &quot;Mal kabul belgelerini görüntüle&quot; yetkisi gerekir.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }
@@ -2033,7 +2033,7 @@ export default function MalKabulScreen({
             <div className="pr-footer-actions">
               {!canDirectPost && !postedViewReadOnly ? (
                 <p className="hidden max-w-[12rem] text-[10px] leading-snug text-[var(--pr-ink-3)] lg:block">
-                  Stok kaydı için mal kabul ve stok işlem yetkileri gereklidir.
+                  Stok kaydı için mal kabul ve stok işlemi tamamlanamadı.
                 </p>
               ) : null}
               <Link href={backHref} className="pr-btn pr-btn-ghost pr-btn-sm">
@@ -2089,7 +2089,7 @@ export default function MalKabulScreen({
               <div className="flex shrink-0 items-center gap-2">
                 {!canDirectPost ? (
                   <p className="hidden max-w-[10rem] text-[10px] leading-snug text-text-muted lg:block">
-                    Stoka işlemek için mal kabul post ve stok post yetkileri gerekir.
+                    Stoka işlemek için gerekli adımlar tamamlanamadı.
                   </p>
                 ) : null}
                 <Link

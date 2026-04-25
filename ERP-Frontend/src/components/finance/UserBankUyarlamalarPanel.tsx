@@ -105,7 +105,7 @@ export default function UserBankUyarlamalarPanel() {
   }
 
   if (!canView) {
-    return <p className="text-sm text-text-muted">Bu ekran için yetkiniz yok.</p>;
+    return <p className="text-sm text-text-muted">Bu ekran şu anda kullanılamıyor.</p>;
   }
 
   return (

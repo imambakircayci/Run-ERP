@@ -81,7 +81,7 @@ export default function SalesOrderPage() {
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-white p-6 text-text-body">
-        Bu sayfa için satış siparişi görüntüleme yetkisi gerekir.
+        Bu sayfa şu anda kullanılamıyor.
       </div>
     );
   }

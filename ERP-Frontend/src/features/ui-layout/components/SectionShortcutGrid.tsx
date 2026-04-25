@@ -158,7 +158,7 @@ export default function SectionShortcutGrid({
                 disabled={!canEdit || saving}
                 title={
                   !canEdit && catalogPending
-                    ? 'Önce yetki kataloğu yüklenmeli'
+                    ? 'Önce menü kataloğu yüklenmeli'
                     : !canEdit
                       ? 'Bu bölüm için menüde görünen uygulama yok'
                       : undefined
@@ -187,7 +187,7 @@ export default function SectionShortcutGrid({
               disabled={!canEdit || saving}
               title={
                 !canEdit && catalogPending
-                  ? 'Önce yetki kataloğu yüklenmeli'
+                  ? 'Önce menü kataloğu yüklenmeli'
                   : !canEdit
                     ? 'Bu bölüm için menüde görünen uygulama yok'
                     : undefined
@@ -234,7 +234,7 @@ export default function SectionShortcutGrid({
           </div>
         ) : candidates.length === 0 ? (
           <div className="rounded-[1.3rem] border border-dashed border-border bg-slate-50/80 px-4 py-4 text-sm text-text-body">
-            Bu bölüm için katalogda görüntülenecek uygulama yok (lisans veya kullanıcı yetkileri). Sol menüden
+            Bu bölüm için katalogda görüntülenecek uygulama yok. Sol menüden
             erişebileceğiniz modüller burada listelenir.
           </div>
         ) : isShowcase ? (

@@ -23,6 +23,6 @@ class NavigationRouteResponseItem(BaseModel):
 
 
 class NavigationCatalogResponse(BaseModel):
-    """Menü kataloğu; kullanıcı başına atanabilir izin listesi yok."""
+    """Menü kataloğu."""
     routes: list[NavigationRouteResponseItem] = Field(default_factory=list)
     screen_override_route_ids: list[str] = Field(default_factory=list)

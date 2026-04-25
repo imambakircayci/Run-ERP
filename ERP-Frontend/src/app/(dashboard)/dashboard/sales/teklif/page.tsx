@@ -92,7 +92,7 @@ export default function SalesQuotePage() {
           <h1 className="text-2xl font-bold text-text-heading">Satış teklifi</h1>
         </div>
         <Card className="rounded-2xl border-slate-200/90 p-6 text-sm text-text-body leading-relaxed">
-          Bu sayfa için &quot;Satış teklifi ekranı&quot; yetkisi gerekir. Lisans paketine{' '}
+          Bu sayfa için lisans paketine{' '}
           <code className="rounded bg-slate-100 px-1 text-xs">dashboard.sales.quote.view</code> ekleyin.
         </Card>
       </div>
