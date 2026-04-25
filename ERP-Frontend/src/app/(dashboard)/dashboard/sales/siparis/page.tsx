@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import { SalesOrderWorkspace } from '@/features/sales/components/SalesOrderWorkspace';
+import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
@@ -80,50 +81,56 @@ export default function SalesOrderPage() {
 
   if (!canView) {
     return (
-      <div className="rounded-lg border border-border bg-white p-6 text-text-body">
-        Bu sayfa şu anda kullanılamıyor.
-      </div>
+      <SalesWorkspaceShell className="min-h-0 bg-white">
+        <SalesWorkspaceBody className="min-h-0 overflow-y-auto py-3 sm:py-4">
+          <div className="rounded-lg border border-border bg-white p-6 text-text-body">
+            Bu sayfa şu anda kullanılamıyor.
+          </div>
+        </SalesWorkspaceBody>
+      </SalesWorkspaceShell>
     );
   }
 
   return (
-    <div className="-mx-4 -mb-8 min-h-[calc(100dvh-7rem)] bg-white sm:-mx-6 lg:-mx-8">
-      <header className="border-b border-neutral-200/90 bg-white px-4 py-4 sm:px-6 lg:px-10">
-        <h1 className="text-xl font-semibold tracking-tight text-neutral-900 sm:text-2xl">Satış siparişi</h1>
-        <p className="mt-1 max-w-3xl text-sm text-neutral-500">
-          Teklif seçerek veya manuel olarak yeni sipariş oluşturun. Kayıtlı siparişler <code className="text-xs">?id=</code> ile
-          açılır.
-        </p>
-      </header>
+    <SalesWorkspaceShell className="min-h-0 bg-white">
+      <SalesWorkspaceBody className="min-h-0 overflow-y-auto">
+        <header className="border-b border-neutral-200/90 bg-white py-4">
+          <h1 className="text-xl font-semibold tracking-tight text-neutral-900 sm:text-2xl">Satış siparişi</h1>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-500">
+            Teklif seçerek veya manuel olarak yeni sipariş oluşturun. Kayıtlı siparişler <code className="text-xs">?id=</code> ile
+            açılır.
+          </p>
+        </header>
 
-      <div className="space-y-6 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-        <div className="flex flex-wrap gap-2">
-          <Link
-            href="/dashboard/sales"
-            className="inline-flex h-9 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body transition-colors hover:bg-slate-50"
-          >
-            Satış modülü
-          </Link>
-        </div>
+        <div className="space-y-6 py-6">
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/dashboard/sales"
+              className="inline-flex h-9 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body transition-colors hover:bg-slate-50"
+            >
+              Satış modülü
+            </Link>
+          </div>
 
-        <div className="bg-white pb-28">
-          <Suspense
-            fallback={
-              <div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">
-                Yükleniyor…
-              </div>
-            }
-          >
-            <SiparisEditorShell
-              loadingRefs={loadingRefs}
-              partners={partners}
-              materials={materials}
-              units={units}
-              warehouses={warehouses}
-            />
-          </Suspense>
+          <div className="bg-white pb-28">
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">
+                  Yükleniyor…
+                </div>
+              }
+            >
+              <SiparisEditorShell
+                loadingRefs={loadingRefs}
+                partners={partners}
+                materials={materials}
+                units={units}
+                warehouses={warehouses}
+              />
+            </Suspense>
+          </div>
         </div>
-      </div>
-    </div>
+      </SalesWorkspaceBody>
+    </SalesWorkspaceShell>
   );
 }

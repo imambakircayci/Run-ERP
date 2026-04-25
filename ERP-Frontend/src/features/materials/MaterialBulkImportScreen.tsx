@@ -6,6 +6,7 @@ import { ArrowLeft, Download, FileSpreadsheet, Loader2, Plus, Trash2, Upload } f
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { cn } from '@/utils/cn';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listBranches } from '@/features/finance/services/accountingSetupApi';
 import {
@@ -30,7 +31,6 @@ import type {
 import { buildMaterialImportTemplateBlob, type BuildTemplateRefs } from '@/features/materials/bulkImport/buildTemplate';
 import { parseMaterialImportFile } from '@/features/materials/bulkImport/parseTemplate';
 
-const CONTENT_MAX = 'max-w-[1200px]';
 const cardMockClass =
   'overflow-hidden rounded-[10px] border border-border bg-card shadow-[0_1px_4px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.04]';
 const cardHeaderRow = 'flex items-center gap-3 border-b border-border px-4 py-3';
@@ -438,9 +438,11 @@ export default function MaterialBulkImportScreen() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <MaterialsWorkspaceShell className="bg-background">
+      <MaterialsWorkspaceBody className="overflow-y-auto px-0 py-0">
+        <div className="flex min-h-0 flex-1 flex-col">
       <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur">
-        <div className={cn('mx-auto flex w-full items-center gap-3 px-5 py-3', CONTENT_MAX)}>
+        <div className="flex w-full min-w-0 items-center gap-3 px-0 py-3 sm:px-1">
           <Link
             href="/dashboard/materials"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-slate-50"
@@ -458,7 +460,7 @@ export default function MaterialBulkImportScreen() {
         </div>
       </header>
 
-      <div className={cn('mx-auto w-full flex-1 px-5 py-6', CONTENT_MAX)}>
+      <div className="w-full min-w-0 flex-1 px-0 py-6 sm:px-1">
         {(formError || successMsg) && (
           <div
             className={cn(
@@ -756,6 +758,8 @@ export default function MaterialBulkImportScreen() {
           )}
         </div>
       </div>
-    </div>
+        </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

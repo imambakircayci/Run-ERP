@@ -69,7 +69,10 @@ class StockMovementResponse(BaseModel):
     warehouse_id: uuid.UUID
     movement_type: str
     movement_type_label_tr: str | None = None
-    quantity: Decimal
+    quantity: Decimal = Field(
+        ...,
+        description="Stok yönüne göre imzalı miktar: giriş/artış pozitif, çıkış/azalış negatif.",
+    )
     unit_of_measure_id: uuid.UUID
     reference_type: str | None
     reference_id: uuid.UUID | None

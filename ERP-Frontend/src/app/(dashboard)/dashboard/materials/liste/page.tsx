@@ -22,6 +22,7 @@ import {
   Search,
 } from 'lucide-react';
 import { materialActiveLabel, materialTypeLabel } from '@/features/materials/materialLabels';
+import { MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import { listMaterials, patchMaterial } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listBalances } from '@/features/stock/services/stockApi';
@@ -408,10 +409,11 @@ export default function MaterialsListePage() {
   const to = Math.min(safePage * PAGE_SIZE, sorted.length);
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#f4f6f9] pb-24">
+    <MaterialsWorkspaceShell className="overflow-hidden">
+      <div className="min-h-0 flex-1 bg-[#f4f6f9] pb-24">
       {/* Topbar */}
       <header className="sticky top-0 z-50 border-b border-[#dde3ed] bg-white">
-        <div className="mx-auto flex h-[52px] max-w-[1600px] items-center gap-3 px-4 sm:px-6">
+        <div className="flex h-[52px] w-full min-w-0 items-center gap-3 px-0 sm:px-1">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[15px] font-bold text-text-heading">Malzeme listesi</h1>
           </div>
@@ -441,7 +443,7 @@ export default function MaterialsListePage() {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1600px] flex-col gap-3.5 px-4 py-5 sm:px-6">
+      <main className="flex w-full min-w-0 max-w-none flex-col gap-3.5 px-0 py-5 sm:px-1">
         {error ? (
           <div className="rounded-lg border border-error/30 bg-error/10 px-4 py-2 text-sm text-error">{error}</div>
         ) : null}
@@ -872,6 +874,7 @@ export default function MaterialsListePage() {
           ) : null}
         </div>
       </div>
-    </div>
+      </div>
+    </MaterialsWorkspaceShell>
   );
 }

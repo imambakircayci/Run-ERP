@@ -13,6 +13,7 @@ import {
   listBranches,
   type AccountingBranch,
 } from '@/features/finance/services/accountingSetupApi';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import { createWarehouse, listWarehouses, updateWarehouse } from '@/features/stock/services/warehouseApi';
 import type { WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -205,7 +206,15 @@ export default function DepolarPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+        {!canView ? (
+          <div className="rounded-lg border border-border bg-card p-6 text-text-body">
+            Bu sayfa için &quot;Malzeme görüntüle&quot; veya &quot;Stok görüntüle&quot; yetkilerinden biri ve lisans
+            kapsamında ilgili anahtarın tanımlı olması gerekir.
+          </div>
+        ) : (
+          <div className="space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <Link
@@ -520,6 +529,9 @@ export default function DepolarPage() {
         onConfirm={() => void runDeactivate()}
         loading={deactivateBusy}
       />
-    </div>
+          </div>
+        )}
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Eye, Pencil, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { materialActiveLabel, materialTypeLabel } from '@/features/materials/materialLabels';
@@ -37,16 +38,10 @@ export default function MaterialsListeYedekPage() {
     if (canView) void fetchList();
   }, [canView, fetchList]);
 
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfa şu anda kullanılamıyor.
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+          <div className="space-y-4">
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
         <strong className="font-semibold">Eski liste (yedek):</strong> donmuş sürüm. Güncel malzeme listesi:{' '}
         <Link href="/dashboard/materials/liste" className="font-semibold text-primary underline">
@@ -160,6 +155,8 @@ export default function MaterialsListeYedekPage() {
           </div>
         </Card>
       </div>
-    </div>
+          </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

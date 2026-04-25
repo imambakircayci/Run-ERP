@@ -246,7 +246,7 @@ export default function MalzemeTransferiPage() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <Card className="rounded-2xl border-violet-200/80 bg-violet-50/30 p-5">
-          <div className="space-y-2 max-w-2xl">
+          <div className="w-full min-w-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-sm font-semibold text-slate-800">Depo (warehouse_id)</label>
               <Link

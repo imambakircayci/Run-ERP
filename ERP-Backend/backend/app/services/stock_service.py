@@ -206,13 +206,15 @@ class StockService:
         created_by_display: str | None = None,
     ) -> StockMovementResponse:
         md = get_movement_def(m.movement_type)
+        # DB alanı daima pozitif; yanıtta stok yönü: giriş +, çıkış -
+        signed_qty = m.quantity * Decimal(md.stock_effect) if md else m.quantity
         return StockMovementResponse(
             id=m.id,
             material_id=m.material_id,
             warehouse_id=m.warehouse_id,
             movement_type=m.movement_type,
             movement_type_label_tr=md.label_tr if md else None,
-            quantity=m.quantity,
+            quantity=signed_qty,
             unit_of_measure_id=m.unit_of_measure_id,
             reference_type=m.reference_type,
             reference_id=m.reference_id,

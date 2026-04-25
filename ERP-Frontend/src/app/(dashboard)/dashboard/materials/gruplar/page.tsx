@@ -5,6 +5,7 @@ import { Pencil, Plus, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 
 import {
   createMaterialGroup,
@@ -196,16 +197,10 @@ export default function GruplarVeBirimlerPage() {
     setEditUActive(u.is_active);
   }
 
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfa şu anda kullanılamıyor.
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-6">
+    <MaterialsWorkspaceShell>
+      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+          <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-text-heading">Grup ve birimler</h1>
@@ -497,6 +492,8 @@ export default function GruplarVeBirimlerPage() {
           </div>
         </Card>
       </div>
-    </div>
+          </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }
