@@ -1,0 +1,1428 @@
+'use client';
+
+import Link from 'next/link';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  Eye,
+  FileText,
+  FolderOpen,
+  Plus,
+  Receipt,
+  Save,
+  Search,
+} from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+
+import PartnerPickModal from '@/components/finance/PartnerPickModal';
+import Button from '@/components/ui/Button';
+import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
+import MessageDialog from '@/components/ui/MessageDialog';
+import { cn } from '@/utils/cn';
+import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
+import type { ExchangeRateDatePayload, PartnerResponse, UserResponse } from '@/types';
+import type { VoucherType } from '@/features/finance/services/voucherEntryApi';
+import {
+  getPartnerVoucherBalanceLines,
+  getPartnerVoucherBalanceSummary,
+  type PartnerVoucherBalanceLine,
+  type PartnerVoucherBalanceRow,
+} from '@/features/partners/services/partnerApi';
+
+export type CariPresetCurrency = 'TRY' | 'USD' | 'EUR' | 'GBP';
+
+export const CARI_PRESET_CURRENCIES: readonly CariPresetCurrency[] = ['TRY', 'USD', 'EUR', 'GBP'];
+
+const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
+  PARTNER_DEBIT: 'Cari borç',
+  PARTNER_CREDIT: 'Cari alacak',
+  CASH_RECEIPT: 'Kasa',
+  BANK_PAYMENT: 'Banka',
+  EXPENSE: 'Gider',
+  VIRMAN_CASH_BANK: 'Virman',
+};
+
+/** Fiş başlığı 2. satır (md+): etiket bandı sabit yükseklikte; input kutuları hizalı. Mobilde yüksek boşluk olmaması için yalnız md+. */
+const FIS_HEADER_ROW2_LABEL =
+  'flex items-end text-sm font-normal leading-snug text-text-muted md:min-h-[3.25rem]';
+
+export type CariFisShellProps = {
+  router: { back: () => void };
+  authUser: UserResponse | null;
+  loading: boolean;
+  docLocked: boolean;
+  submitting: boolean;
+  canManage: boolean;
+  err: string;
+  successDialogOpen: boolean;
+  successDialogTitle: string;
+  successDialogDescription: string;
+  onCloseSuccess: () => void;
+  voucherType: VoucherType;
+  setVoucherType: (v: VoucherType) => void;
+  voucherTypeOptions: { value: VoucherType; label: string }[];
+  voucherTypeTitle: (v: VoucherType) => string;
+  branchId: string;
+  setBranchId: (v: string) => void;
+  branches: AccountingBranch[];
+  fiscalYear: number;
+  seriesCode: string;
+  setSeriesCode: (v: string) => void;
+  /** Fiş tipine göre varsayılan seri (CB/CA); fiş seri alanından bağımsız gösterim. */
+  suggestedSeriesCode: string;
+  fisDocumentNoDraft: string;
+  setFisDocumentNoDraft: (v: string) => void;
+  belgeNoTop: string;
+  documentDate: string;
+  setDocumentDate: (v: string) => void;
+  loadedDocumentNo: boolean;
+  partnerQuery: string;
+  setPartnerQuery: (v: string) => void;
+  partnerId: string;
+  setPartnerId: (v: string) => void;
+  /** Gelişmiş arama popup'ı için tam cari listesi (API'den yüklenen havuz). */
+  cariPartnerSearchPool: PartnerResponse[];
+  selectedPartner: PartnerResponse | null;
+  partnerRoles: string[];
+  formatTrAmount: (amount: string, currency: string) => string;
+  personnelPartners: PartnerResponse[];
+  responsiblePersonnelId: string;
+  setResponsiblePersonnelId: (v: string) => void;
+  personnelQuery: string;
+  setPersonnelQuery: (v: string) => void;
+  headerText: string;
+  setHeaderText: (v: string) => void;
+  cariCustomCode: string;
+  setCariCustomCode: (v: string) => void;
+  cariGroup: string;
+  setCariGroup: (v: string) => void;
+  cariCurrencyPreset: CariPresetCurrency | 'OTHER';
+  setCariCurrencyPreset: (v: CariPresetCurrency | 'OTHER') => void;
+  cariCurrencyOther: string;
+  setCariCurrencyOther: (v: string) => void;
+  currencyCode: string;
+  setCurrencyCode: (v: string) => void;
+  fxRate: string;
+  setFxRate: (v: string) => void;
+  setFxRateUserTouched: (v: boolean) => void;
+  amountLocal: string;
+  setAmountLocal: (v: string) => void;
+  amountForeign: string;
+  setAmountForeign: (v: string) => void;
+  amountTryManual: boolean;
+  setAmountTryManual: (v: boolean) => void;
+  generalRatesData: ExchangeRateDatePayload | null;
+  generalRatesLoading: boolean;
+  generalRatesError: string;
+  tryEquivFormula: string;
+  refPill: string;
+  statusLabel: string;
+  cariOnayStep: boolean;
+  handleTaslakKaydet: () => void | Promise<void>;
+  onTaslakCagir: () => void;
+  handleCariYeni: () => void;
+  handleBelgeOlustur: () => Promise<void> | void;
+  handleCopyNew: () => void;
+  /** Son «Belge oluştur» ile saklanan kopya kaynağı var mı */
+  canCopyLastPostedBelge: boolean;
+  FIS_FIELD: string;
+};
+
+function normQuickQuery(s: string): string {
+  return s.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** KOD · ÜNVAN (legal) · ARAMA ADI (search_name) · VKN · ETİKET · ŞUBE */
+const PARTNER_QUICK_PICK_COLS =
+  'grid w-full min-w-[38rem] grid-cols-[4rem_minmax(0,5.5rem)_minmax(0,5.5rem)_4.25rem_minmax(0,4.75rem)_minmax(0,5rem)] gap-x-1.5 sm:min-w-[46rem] sm:grid-cols-[4.75rem_minmax(0,7.5rem)_minmax(0,7.5rem)_5.25rem_minmax(0,6.5rem)_minmax(0,6.5rem)]';
+
+function partnerQuickPickLegalCell(row: PartnerResponse): string {
+  return row.legal_name?.trim() || '—';
+}
+
+function partnerQuickPickSearchNameCell(row: PartnerResponse): string {
+  return row.search_name?.trim() || '—';
+}
+
+function partnerQuickPickBranchCell(row: PartnerResponse, branches: AccountingBranch[]): string {
+  if (row.all_branches) return 'Tüm şubeler';
+  const ids = row.branch_ids;
+  if (!ids?.length) return 'Tüm şubeler';
+  const labels = ids
+    .map((id) => branches.find((b) => b.id === id))
+    .filter((b): b is AccountingBranch => Boolean(b))
+    .map((b) => b.name || b.code);
+  return labels.length ? labels.join(', ') : '—';
+}
+
+function partnerQuickPickTagsCell(row: PartnerResponse): string {
+  const t = (row.tags ?? []).filter(Boolean);
+  return t.length ? t.join(', ') : '—';
+}
+
+function PartnerQuickPickTable({
+  rows,
+  branches,
+  activeId,
+  emptyMessage,
+  showCapHint,
+  onPick,
+}: {
+  rows: PartnerResponse[];
+  branches: AccountingBranch[];
+  activeId: string;
+  emptyMessage: string;
+  showCapHint: boolean;
+  onPick: (row: PartnerResponse) => void;
+}) {
+  return (
+    <>
+      <div
+        className={cn(
+          PARTNER_QUICK_PICK_COLS,
+          'sticky top-0 z-[1] border-b border-slate-200 bg-slate-100/95 px-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-text-muted backdrop-blur-sm sm:px-3',
+        )}
+      >
+        <span>Kod</span>
+        <span>Ünvan</span>
+        <span>Arama adı</span>
+        <span>VKN</span>
+        <span>Etiket</span>
+        <span>Şube</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="px-3 py-6 text-center text-xs text-text-muted">{emptyMessage}</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {rows.map((x) => {
+            const legal = partnerQuickPickLegalCell(x);
+            const arama = partnerQuickPickSearchNameCell(x);
+            const tags = partnerQuickPickTagsCell(x);
+            const sube = partnerQuickPickBranchCell(x, branches);
+            const active = x.id === activeId;
+            return (
+              <li key={x.id}>
+                <button
+                  type="button"
+                  className={cn(
+                    PARTNER_QUICK_PICK_COLS,
+                    'w-full items-center gap-x-1.5 px-2 py-2 text-left text-xs transition hover:bg-white sm:px-3',
+                    active && 'bg-primary/10',
+                  )}
+                  onClick={() => onPick(x)}
+                >
+                  <span className="min-w-0 truncate font-mono font-semibold text-text-heading">{x.code}</span>
+                  <span className="min-w-0 truncate text-text-body" title={legal}>
+                    {legal}
+                  </span>
+                  <span className="min-w-0 truncate text-text-body" title={arama}>
+                    {arama}
+                  </span>
+                  <span className="min-w-0 truncate tabular-nums text-text-body">{x.tax_id?.trim() || '—'}</span>
+                  <span className="min-w-0 truncate text-text-body" title={tags}>
+                    {tags}
+                  </span>
+                  <span className="min-w-0 truncate text-[11px] text-text-muted" title={sube}>
+                    {sube}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {showCapHint ? (
+        <p className="border-t border-slate-100 px-3 py-2 text-[10px] text-text-muted">
+          İlk 60 kayıt. Daha fazlası için gelişmiş aramayı kullanın.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** C/H alanında kodun yanına yazılacak metin: önce ticari ünvan (legal_name). */
+export function cariPartnerQuerySuffix(row: PartnerResponse): string {
+  const legal = row.legal_name?.trim();
+  if (legal) return legal;
+  const search = row.search_name?.trim();
+  if (search) return search;
+  if (row.partner_type === 'PERSON') {
+    const n = [row.first_name, row.last_name].filter(Boolean).join(' ').trim();
+    if (n) return n;
+  }
+  return '—';
+}
+
+/** Fiş satırında gösterilen cari metni (liste tıklanınca yazılanla aynı). */
+function cariPartnerInputLine(row: PartnerResponse): string {
+  return normQuickQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`);
+}
+
+function personnelPartnerInputLine(row: PartnerResponse): string {
+  const u =
+    row.search_name?.trim() ||
+    row.legal_name?.trim() ||
+    [row.first_name, row.last_name].filter(Boolean).join(' ').trim() ||
+    '';
+  return normQuickQuery(`${row.code} ${u}`);
+}
+
+/** Kod + ünvan birlikte yazıldığında da süz: her boşlukla ayrılmış parça kod/ünvan/VKN'de eşleşmeli. */
+function partnerQuickFilterRows(rows: PartnerResponse[], query: string, limit = 60): PartnerResponse[] {
+  const raw = query.trim();
+  if (!raw) return [];
+  const tokens = raw.split(/\s+/).filter(Boolean).map((t) => t.toLowerCase());
+  const fullDigits = raw.replace(/\D/g, '');
+
+  const filtered = rows.filter((row) => {
+    const code = row.code.toLowerCase();
+    const searchN = (row.search_name ?? '').toLowerCase();
+    const legal = (row.legal_name ?? '').toLowerCase();
+    const personName = [row.first_name, row.last_name].filter(Boolean).join(' ').toLowerCase();
+    const tid = (row.tax_id ?? '').replace(/\D/g, '');
+
+    const matchesToken = (t: string): boolean => {
+      if (!t) return true;
+      if (/^\d+$/.test(t) && t.length >= 3) {
+        if (tid.includes(t)) return true;
+        return (
+          code.includes(t) || searchN.includes(t) || legal.includes(t) || personName.includes(t)
+        );
+      }
+      return code.includes(t) || searchN.includes(t) || legal.includes(t) || personName.includes(t);
+    };
+
+    if (tokens.every(matchesToken)) return true;
+    if (fullDigits.length >= 3 && tid.includes(fullDigits)) return true;
+    return false;
+  });
+  return filtered.slice(0, limit);
+}
+
+function cariSectionShell(n: number, title: string, hint: string | undefined, children: ReactNode) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary">
+            {n}
+          </span>
+          <h3 className="text-sm font-semibold text-text-heading">{title}</h3>
+        </div>
+        {hint ? <span className="text-[11px] text-text-muted">{hint}</span> : null}
+      </div>
+      <div className="p-4">{children}</div>
+    </div>
+  );
+}
+
+export function CariFisShell(p: CariFisShellProps) {
+  const [voucherBal, setVoucherBal] = useState<PartnerVoucherBalanceRow | null>(null);
+  const [voucherBalLoading, setVoucherBalLoading] = useState(false);
+  const [voucherBalError, setVoucherBalError] = useState(false);
+  const [balLinesMode, setBalLinesMode] = useState<'net' | 'borc' | 'alacak' | null>(null);
+  const [balLines, setBalLines] = useState<PartnerVoucherBalanceLine[]>([]);
+  const [balLinesLoading, setBalLinesLoading] = useState(false);
+  const [balLinesError, setBalLinesError] = useState(false);
+  const [cariPickOpen, setCariPickOpen] = useState(false);
+  const [personnelPickOpen, setPersonnelPickOpen] = useState(false);
+
+  /** F4: odak cari veya personel bölümündeyken ilgili gelişmiş arama modalını açar. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F4') return;
+      if (p.docLocked || p.loading || p.submitting || p.successDialogOpen) return;
+      if (cariPickOpen || personnelPickOpen || balLinesMode) return;
+      const raw = document.activeElement;
+      if (!raw || !(raw instanceof Element)) return;
+      if (raw.closest('[data-f4-scope="personnel"]')) {
+        e.preventDefault();
+        setPersonnelPickOpen(true);
+      } else if (raw.closest('[data-f4-scope="cari"]')) {
+        e.preventDefault();
+        setCariPickOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    p.docLocked,
+    p.loading,
+    p.submitting,
+    p.successDialogOpen,
+    cariPickOpen,
+    personnelPickOpen,
+    balLinesMode,
+  ]);
+
+  useEffect(() => {
+    const id = p.selectedPartner?.id?.trim();
+    if (!id) {
+      setVoucherBal(null);
+      setVoucherBalError(false);
+      return;
+    }
+    let cancelled = false;
+    setVoucherBalLoading(true);
+    setVoucherBalError(false);
+    void getPartnerVoucherBalanceSummary(id)
+      .then((rows) => {
+        if (cancelled) return;
+        const hit =
+          rows.find((r) => r.partner_id === id) ?? (rows.length === 1 ? rows[0] : null);
+        setVoucherBal(hit ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVoucherBal(null);
+          setVoucherBalError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setVoucherBalLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [p.selectedPartner?.id]);
+
+  useEffect(() => {
+    setBalLinesMode(null);
+  }, [p.selectedPartner?.id]);
+
+  useEffect(() => {
+    if (!balLinesMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBalLinesMode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [balLinesMode]);
+
+  useEffect(() => {
+    const id = p.selectedPartner?.id?.trim();
+    if (!balLinesMode || !id) return;
+    let cancelled = false;
+    setBalLinesLoading(true);
+    setBalLinesError(false);
+    void getPartnerVoucherBalanceLines(id)
+      .then((rows) => {
+        if (!cancelled) setBalLines(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBalLines([]);
+          setBalLinesError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBalLinesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [balLinesMode, p.selectedPartner?.id]);
+
+  const fmtVoucherAmt = (field: 'borc_total' | 'alacak_total' | 'bakiye') => {
+    if (voucherBalLoading) return '…';
+    if (voucherBalError) return '—';
+    const v = voucherBal?.[field] ?? '0';
+    return p.formatTrAmount(v, 'TRY');
+  };
+
+  const balanceCardDisabled = !p.selectedPartner?.id?.trim();
+  const balLinesDisplayed = useMemo(() => {
+    if (balLinesMode === 'borc') return balLines.filter((r) => Number(r.borc_local) !== 0);
+    if (balLinesMode === 'alacak') return balLines.filter((r) => Number(r.alacak_local) !== 0);
+    return balLines;
+  }, [balLines, balLinesMode]);
+
+  const balLinesModalTitle =
+    balLinesMode === 'net'
+      ? 'Güncel bakiye — onaylı fiş dökümü'
+      : balLinesMode === 'borc'
+        ? 'Cari borç — ilgili fişler'
+        : balLinesMode === 'alacak'
+          ? 'Cari alacak — ilgili fişler'
+          : '';
+
+  const cariQuickPickRows = useMemo(
+    () => partnerQuickFilterRows(p.cariPartnerSearchPool, p.partnerQuery),
+    [p.cariPartnerSearchPool, p.partnerQuery],
+  );
+  const personnelQuickPickRows = useMemo(
+    () => partnerQuickFilterRows(p.personnelPartners, p.personnelQuery),
+    [p.personnelPartners, p.personnelQuery],
+  );
+
+  /** Seçili cari satırla birebir aynıysa alttaki öneri kutusunu gösterme (yanlış «eşleşen yok» / çift liste). */
+  const cariQuickPickSuppressed = useMemo(
+    () =>
+      Boolean(
+        p.selectedPartner &&
+          p.partnerId === p.selectedPartner.id &&
+          normQuickQuery(p.partnerQuery) === cariPartnerInputLine(p.selectedPartner),
+      ),
+    [p.selectedPartner, p.partnerId, p.partnerQuery],
+  );
+  const personnelQuickPickSuppressed = useMemo(() => {
+    const row = p.personnelPartners.find((x) => x.id === p.responsiblePersonnelId);
+    if (!row) return false;
+    return normQuickQuery(p.personnelQuery) === personnelPartnerInputLine(row);
+  }, [p.personnelPartners, p.responsiblePersonnelId, p.personnelQuery]);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      <nav className="mb-4 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+        <Link href="/dashboard" className="hover:text-text-heading">
+          Pano
+        </Link>
+        <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden />
+        <Link href="/dashboard/cari/liste" className="hover:text-text-heading">
+          Cari
+        </Link>
+        <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden />
+        <span className="font-medium text-text-heading">Fiş Oluştur</span>
+      </nav>
+
+      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-text-heading">Fiş Oluştur</h1>
+          <p className="mt-1 text-sm text-text-muted">
+            Belge türünü seçin; alanlar otomatik açılır. Kurlar belge tarihine göre TCMB tablosundan gelir.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+          <div className={cn('flex items-center gap-2', p.voucherType ? 'font-medium text-emerald-600' : '')}>
+            <span className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 text-[11px]">
+              <Check className="h-3 w-3" />
+            </span>
+            Tür seçimi
+          </div>
+          <span className="text-slate-200">—</span>
+          <div className="flex items-center gap-2 font-medium text-primary">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] text-white">
+              2
+            </span>
+            Bilgiler
+          </div>
+          <span className="text-slate-200">—</span>
+          <div className={cn('flex items-center gap-2', p.cariOnayStep ? 'font-medium text-primary' : '')}>
+            <span
+              className={cn(
+                'flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 text-[11px]',
+                p.cariOnayStep && 'bg-primary text-white',
+              )}
+            >
+              3
+            </span>
+            Onay
+          </div>
+        </div>
+      </div>
+
+      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <button
+          type="button"
+          disabled={p.docLocked}
+          onClick={() => p.setVoucherType('PARTNER_DEBIT')}
+          className={cn(
+            'group rounded-2xl border bg-white p-5 text-left shadow-[0_4px_28px_rgba(15,23,42,0.05)] transition hover:-translate-y-0.5',
+            p.voucherType === 'PARTNER_DEBIT'
+              ? 'border-primary/60 ring-2 ring-primary/20'
+              : 'border-slate-200 hover:border-primary/30',
+          )}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ArrowDown className="h-5 w-5" aria-hidden />
+            </span>
+            {p.voucherType === 'PARTNER_DEBIT' ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                Seçili
+              </span>
+            ) : null}
+          </div>
+          <h3 className="font-semibold text-text-heading">Cari Borç Fişi</h3>
+          <p className="mt-1 text-xs leading-relaxed text-text-muted">
+            Cari hesaba borç kaydı. Seri: <strong>CB</strong>
+          </p>
+        </button>
+        <button
+          type="button"
+          disabled={p.docLocked}
+          onClick={() => p.setVoucherType('PARTNER_CREDIT')}
+          className={cn(
+            'group rounded-2xl border bg-white p-5 text-left shadow-[0_4px_28px_rgba(15,23,42,0.05)] transition hover:-translate-y-0.5',
+            p.voucherType === 'PARTNER_CREDIT'
+              ? 'border-primary/60 ring-2 ring-primary/20'
+              : 'border-slate-200 hover:border-primary/30',
+          )}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <ArrowUp className="h-5 w-5" aria-hidden />
+            </span>
+            {p.voucherType === 'PARTNER_CREDIT' ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                Seçili
+              </span>
+            ) : null}
+          </div>
+          <h3 className="font-semibold text-text-heading">Cari Alacak Fişi</h3>
+          <p className="mt-1 text-xs leading-relaxed text-text-muted">
+            Cari hesaba alacak kaydı. Seri: <strong>CA</strong>
+          </p>
+        </button>
+      </div>
+
+      {p.loading ? (
+        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-5 py-12 text-center text-sm text-text-muted">
+          Yükleniyor…
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-primary to-blue-600 px-5 py-3 text-white">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/15 ring-1 ring-white/25">
+                <FileText className="h-4 w-4" aria-hidden />
+              </span>
+              <h2 className="text-sm font-semibold tracking-wide">{p.voucherTypeTitle(p.voucherType)}</h2>
+              <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-white/20">
+                {p.seriesCode} · {p.fiscalYear}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-full bg-white/15 px-2 py-0.5 font-medium ring-1 ring-white/20">
+                {p.statusLabel}
+              </span>
+              <span className="font-mono text-[11px] opacity-95">{p.refPill}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/60 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => p.router.back()}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-text-heading hover:bg-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Geri
+              </button>
+              <span className="mx-1 h-4 w-px bg-slate-200" />
+              <button
+                type="button"
+                onClick={p.handleCariYeni}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-text-heading hover:bg-white"
+                title="Formu sıfırlar; yeni kayıt girişi için alanları temizler."
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Yeni
+              </button>
+              <button
+                type="button"
+                disabled={p.submitting || !p.canCopyLastPostedBelge}
+                onClick={p.handleCopyNew}
+                title={
+                  p.canCopyLastPostedBelge
+                    ? 'Son oluşturduğunuz belgenin bilgilerini forma yükler'
+                    : 'Önce en az bir belge oluşturun'
+                }
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-text-heading hover:bg-white disabled:opacity-50"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Kopyala
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="!px-3 !py-1.5 !text-xs"
+                disabled={p.submitting || p.docLocked}
+                onClick={() => void p.handleTaslakKaydet()}
+              >
+                <Save className="h-3.5 w-3.5" />
+                Taslağa kaydet
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="!px-3 !py-1.5 !text-xs"
+                disabled={p.submitting}
+                onClick={p.onTaslakCagir}
+                title="Kayıtlı taslak listesinden seçin"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                Taslak çağır
+              </Button>
+              <Button
+                type="button"
+                loading={p.submitting}
+                disabled={!p.canManage || p.docLocked || p.submitting}
+                className="!px-3.5 !py-1.5 !text-xs"
+                onClick={() => void p.handleBelgeOlustur()}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Belge oluştur
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-12 gap-5 p-5 md:p-6">
+            <div className="col-span-12 space-y-5 lg:col-span-8">
+              {cariSectionShell(
+                1,
+                'Fiş başlığı',
+                'Önce fiş tipini seçin · alt alanlar buna göre açılır',
+                <div className="grid grid-cols-1 gap-x-4 gap-y-5 md:grid-cols-12 md:gap-y-4">
+                  <label className="min-w-0 space-y-1 text-sm md:col-span-6">
+                    <span className="text-text-muted">
+                      Fiş tipi <span className="text-red-500">*</span>
+                    </span>
+                    <select
+                      className={cn('w-full', p.FIS_FIELD)}
+                      value={p.voucherType}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setVoucherType(e.target.value as VoucherType)}
+                    >
+                      {p.voucherTypeOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {p.voucherTypeTitle(o.value)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="min-w-0 space-y-1 text-sm md:col-span-6">
+                    <span className="text-text-muted">
+                      Şube <span className="text-red-500">*</span>
+                    </span>
+                    <select
+                      className={cn('w-full', p.FIS_FIELD)}
+                      value={p.branchId}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setBranchId(e.target.value)}
+                    >
+                      {p.branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} — {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-sm md:col-span-3">
+                    <span className={FIS_HEADER_ROW2_LABEL}>
+                      Fiş tarihi <span className="text-red-500">*</span>
+                    </span>
+                    <input
+                      type="date"
+                      className={cn('w-full', p.FIS_FIELD)}
+                      value={p.documentDate}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setDocumentDate(e.target.value)}
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-sm md:col-span-2">
+                    <span className={FIS_HEADER_ROW2_LABEL}>Mali yıl</span>
+                    <input
+                      type="number"
+                      className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                      value={p.fiscalYear}
+                      readOnly
+                      disabled
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-sm md:col-span-3">
+                    <span className={FIS_HEADER_ROW2_LABEL}>Fiş tipine göre önerilen seri</span>
+                    <input
+                      className={cn('w-full font-semibold uppercase tabular-nums', p.FIS_FIELD)}
+                      value={p.suggestedSeriesCode}
+                      readOnly
+                      disabled
+                      title="Fiş serisini aşağıda elle girebilirsiniz; bu alan yalnızca seçilen fiş tipinin varsayılanıdır."
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-sm md:col-span-4">
+                    <span className={FIS_HEADER_ROW2_LABEL}>Fiş seri / no</span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        className={cn('min-w-0 uppercase', p.FIS_FIELD)}
+                        value={p.seriesCode}
+                        maxLength={4}
+                        disabled={p.docLocked || p.loadedDocumentNo}
+                        onChange={(e) => p.setSeriesCode(e.target.value.toUpperCase().slice(0, 4))}
+                        aria-label="Fiş serisi"
+                      />
+                      <input
+                        className={cn('min-w-0 tabular-nums', p.FIS_FIELD)}
+                        value={p.fisDocumentNoDraft}
+                        maxLength={10}
+                        disabled={p.docLocked || p.loadedDocumentNo}
+                        onChange={(e) => p.setFisDocumentNoDraft(e.target.value.replace(/\s/g, '').slice(0, 10))}
+                        aria-label="Fiş numarası (elle)"
+                      />
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-text-muted">
+                      Özet &quot;Belge no&quot; yalnızca kayıt sonrası sistem numarasıdır; fiş no alanı ondan bağımsızdır.
+                    </p>
+                  </label>
+                </div>,
+              )}
+
+              {cariSectionShell(2, 'Cari seçimi', 'F4: gelişmiş cari arama', (
+                <div className="space-y-4" data-f4-scope="cari">
+                  <div>
+                    <span className="mb-1 block text-sm text-text-muted">
+                      C/H ünvanı <span className="text-red-500">*</span>
+                    </span>
+                    <div className="flex gap-2">
+                      <input
+                        className={cn('min-w-0 flex-1 py-2 pl-3 pr-3', p.FIS_FIELD)}
+                        placeholder="Cari ara (kod, arama adı, ünvan, VKN)…"
+                        value={p.partnerQuery}
+                        disabled={p.docLocked}
+                        onChange={(e) => p.setPartnerQuery(e.target.value)}
+                        aria-label="Cari ara"
+                      />
+                      <button
+                        type="button"
+                        disabled={p.docLocked}
+                        onClick={() => setCariPickOpen(true)}
+                        className={cn(
+                          'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
+                        )}
+                        aria-label="Gelişmiş cari arama"
+                        title="Gelişmiş arama (F4): VKN, ünvan, etiket, şube, sıralama"
+                      >
+                        <Search className="h-4 w-4" aria-hidden />
+                      </button>
+                    </div>
+                    {!p.docLocked &&
+                    p.partnerQuery.trim().length > 0 &&
+                    !cariQuickPickSuppressed ? (
+                      <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200/90 bg-slate-50/50 text-sm shadow-inner">
+                        <PartnerQuickPickTable
+                          rows={cariQuickPickRows}
+                          branches={p.branches}
+                          activeId={p.partnerId}
+                          emptyMessage="Kriterlere uygun kayıt yok."
+                          showCapHint={cariQuickPickRows.length >= 60}
+                          onPick={(x) => {
+                            p.setPartnerId(x.id);
+                            p.setPartnerQuery(`${x.code} ${cariPartnerQuerySuffix(x)}`.trim());
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                  {p.selectedPartner ? (
+                    <div className="rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/5 to-white p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+                            {(p.selectedPartner.search_name ?? p.selectedPartner.code)
+                              .slice(0, 2)
+                              .toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-text-heading">
+                              {p.selectedPartner.search_name ?? p.selectedPartner.legal_name ?? '—'}
+                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+                              <span className="font-mono">{p.selectedPartner.code}</span>
+                              {p.partnerRoles.map((role) => (
+                                <span
+                                  key={role}
+                                  className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium"
+                                >
+                                  {role}
+                                </span>
+                              ))}
+                              <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px]">
+                                {p.currencyCode.toUpperCase()}
+                              </span>
+                              {p.selectedPartner.tax_id ? (
+                                <span className="text-text-muted">· VKN {p.selectedPartner.tax_id}</span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                        <Link
+                          href={`/dashboard/cari/goruntule/${p.selectedPartner.id}`}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Kartı aç →
+                        </Link>
+                      </div>
+                      <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+                        <button
+                          type="button"
+                          disabled={balanceCardDisabled}
+                          onClick={() => setBalLinesMode('net')}
+                          className={cn(
+                            'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                            'hover:border-primary/40 hover:shadow-sm',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                            'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                          )}
+                          aria-label="Güncel bakiyeyi oluşturan fişleri göster"
+                        >
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                            Güncel bakiye
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                            {fmtVoucherAmt('bakiye')}
+                          </p>
+                          <p className="text-[10px] text-text-muted">Onaylı fişler (net) · Tıkla</p>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={balanceCardDisabled}
+                          onClick={() => setBalLinesMode('borc')}
+                          className={cn(
+                            'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                            'hover:border-primary/40 hover:shadow-sm',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                            'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                          )}
+                          aria-label="Cari borç bakiyesine giren fişleri göster"
+                        >
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                            Cari borç bakiye
+                          </p>
+                          <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                            {fmtVoucherAmt('borc_total')}
+                          </p>
+                          <p className="text-[10px] text-text-muted">Borç fişleri · Tıkla</p>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={balanceCardDisabled}
+                          onClick={() => setBalLinesMode('alacak')}
+                          className={cn(
+                            'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                            'hover:border-primary/40 hover:shadow-sm',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                            'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                          )}
+                          aria-label="Cari alacak bakiyesine giren fişleri göster"
+                        >
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                            Cari alacak bakiye
+                          </p>
+                          <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                            {fmtVoucherAmt('alacak_total')}
+                          </p>
+                          <p className="text-[10px] text-text-muted">Alacak fişleri · Tıkla</p>
+                        </button>
+                        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                            Ödeme / vade günü
+                          </p>
+                          <p className="mt-0.5 text-sm font-semibold text-text-heading">
+                            {p.selectedPartner.customer?.sales_term_days ??
+                              p.selectedPartner.supplier?.purchase_term_days ??
+                              '—'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+
+              {cariSectionShell(3, 'Sorumlu personel', 'F4: gelişmiş personel arama', (
+                <div data-f4-scope="personnel">
+                  <span className="mb-1 block text-sm text-text-muted">Personel</span>
+                  <div className="flex gap-2">
+                    <input
+                      className={cn('min-w-0 flex-1 py-2 pl-3 pr-3', p.FIS_FIELD)}
+                      placeholder="Personel ara (kod, arama adı, ünvan, VKN)…"
+                      value={p.personnelQuery}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setPersonnelQuery(e.target.value)}
+                      aria-label="Personel ara"
+                    />
+                    <button
+                      type="button"
+                      disabled={p.docLocked}
+                      onClick={() => setPersonnelPickOpen(true)}
+                      className={cn(
+                        'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
+                      )}
+                      aria-label="Gelişmiş personel arama"
+                      title="Gelişmiş arama (F4): VKN, ünvan, etiket, şube, sıralama"
+                    >
+                      <Search className="h-4 w-4" aria-hidden />
+                    </button>
+                  </div>
+                  {!p.docLocked &&
+                  p.personnelQuery.trim().length > 0 &&
+                  !personnelQuickPickSuppressed ? (
+                    <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200/90 bg-slate-50/50 text-sm shadow-inner">
+                      <PartnerQuickPickTable
+                        rows={personnelQuickPickRows}
+                        branches={p.branches}
+                        activeId={p.responsiblePersonnelId}
+                        emptyMessage="Kriterlere uygun kayıt yok."
+                        showCapHint={personnelQuickPickRows.length >= 60}
+                        onPick={(x) => {
+                          p.setResponsiblePersonnelId(x.id);
+                          const u =
+                            x.search_name?.trim() ||
+                            x.legal_name?.trim() ||
+                            [x.first_name, x.last_name].filter(Boolean).join(' ').trim() ||
+                            '';
+                          p.setPersonnelQuery(`${x.code} ${u}`.trim());
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+
+              {cariSectionShell(4, 'Açıklama', undefined, (
+                <div className="grid grid-cols-12 gap-4">
+                  <label className="col-span-12 space-y-1 text-sm">
+                    <span className="text-text-muted">Açıklama</span>
+                    <textarea
+                      className={cn('min-h-[84px] w-full resize-y', p.FIS_FIELD)}
+                      value={p.headerText}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setHeaderText(e.target.value)}
+                      placeholder="Fiş açıklaması, referans belge no…"
+                    />
+                  </label>
+                  <label className="col-span-12 space-y-1 text-sm md:col-span-6">
+                    <span className="text-text-muted">Özel kod</span>
+                    <input
+                      className={cn('w-full', p.FIS_FIELD)}
+                      value={p.cariCustomCode}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setCariCustomCode(e.target.value)}
+                      placeholder="Örn. PRJ-2026-01"
+                    />
+                  </label>
+                  <label className="col-span-12 space-y-1 text-sm md:col-span-6">
+                    <span className="text-text-muted">Genel grup</span>
+                    <input
+                      className={cn('w-full', p.FIS_FIELD)}
+                      value={p.cariGroup}
+                      disabled={p.docLocked}
+                      onChange={(e) => p.setCariGroup(e.target.value)}
+                      placeholder="Proje / grup"
+                    />
+                  </label>
+                </div>
+              ))}
+
+              {cariSectionShell(
+                5,
+                'Tutar',
+                p.generalRatesData
+                  ? `Kur tarihi: ${p.generalRatesData.resolved_date}${p.generalRatesData.used_fallback ? ' (fallback)' : ''}`
+                  : p.generalRatesLoading
+                    ? 'Kurlar yükleniyor…'
+                    : undefined,
+                <div className="space-y-4">
+                  {p.generalRatesError ? (
+                    <p className="text-xs text-amber-700">{p.generalRatesError}</p>
+                  ) : null}
+                  <div className="grid grid-cols-12 gap-3">
+                    <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                      <span className="text-text-muted">Döviz türü</span>
+                      <select
+                        className={cn('w-full uppercase', p.FIS_FIELD)}
+                        value={p.cariCurrencyPreset}
+                        disabled={p.docLocked}
+                        onChange={(e) => {
+                          const v = e.target.value as CariPresetCurrency | 'OTHER';
+                          p.setCariCurrencyPreset(v);
+                          p.setFxRateUserTouched(false);
+                          if (v === 'OTHER') {
+                            const o = p.cariCurrencyOther.trim().toUpperCase().slice(0, 3) || 'USD';
+                            p.setCariCurrencyOther(o);
+                            p.setCurrencyCode(o);
+                          } else {
+                            p.setCurrencyCode(v);
+                            p.setCariCurrencyOther('');
+                          }
+                        }}
+                      >
+                        {CARI_PRESET_CURRENCIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value="OTHER">Diğer (ISO)</option>
+                      </select>
+                    </label>
+                    {p.cariCurrencyPreset === 'OTHER' ? (
+                      <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                        <span className="text-text-muted">ISO kod</span>
+                        <input
+                          className={cn('w-full uppercase', p.FIS_FIELD)}
+                          value={p.cariCurrencyOther}
+                          disabled={p.docLocked}
+                          maxLength={3}
+                          onChange={(e) => {
+                            const t = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+                            p.setCariCurrencyOther(t);
+                            if (t.length === 3) {
+                              p.setCurrencyCode(t);
+                              p.setFxRateUserTouched(false);
+                            }
+                          }}
+                        />
+                      </label>
+                    ) : null}
+                    <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                      <span className="text-text-muted">Kur (→ TRY)</span>
+                      <input
+                        className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                        value={p.fxRate}
+                        disabled={p.docLocked || p.currencyCode.toUpperCase() === 'TRY'}
+                        onChange={(e) => {
+                          p.setFxRateUserTouched(true);
+                          p.setFxRate(e.target.value);
+                        }}
+                      />
+                    </label>
+                    <label className="col-span-12 space-y-1 text-sm md:col-span-6">
+                      <span className="text-text-muted">
+                        Tutar ({p.currencyCode.toUpperCase()}) <span className="text-red-500">*</span>
+                      </span>
+                      <FormattedAmountInput
+                        className="w-full"
+                        size="large"
+                        currencyCode={p.currencyCode}
+                        value={
+                          p.currencyCode.toUpperCase() === 'TRY' ? p.amountLocal : p.amountForeign
+                        }
+                        disabled={p.docLocked}
+                        onChange={(v) => {
+                          if (p.currencyCode.toUpperCase() === 'TRY') {
+                            p.setAmountLocal(v);
+                          } else {
+                            p.setAmountForeign(v);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {p.currencyCode.toUpperCase() !== 'TRY' ? (
+                    <div className="space-y-3 rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                            TRY karşılığı
+                          </p>
+                          <p className="mt-1 text-[11px] text-text-muted">
+                            Döviz × kur; &quot;Elle düzenle&quot; ile TRY tutarını doğrudan yazabilirsiniz.
+                          </p>
+                        </div>
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-text-heading">
+                          <input
+                            type="checkbox"
+                            className="rounded border-slate-300"
+                            checked={p.amountTryManual}
+                            disabled={p.docLocked}
+                            onChange={(e) => p.setAmountTryManual(e.target.checked)}
+                          />
+                          Elle düzenle (TRY)
+                        </label>
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-sm text-text-muted">Tutar (TRY)</span>
+                        <FormattedAmountInput
+                          className="w-full"
+                          size="large"
+                          currencyCode="TRY"
+                          value={p.amountLocal}
+                          readOnly={!p.amountTryManual || p.docLocked}
+                          disabled={p.docLocked && !p.amountTryManual}
+                          onChange={(v) => p.setAmountLocal(v)}
+                        />
+                        <p className="mt-1 text-[11px] text-text-muted">{p.tryEquivFormula}</p>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>,
+              )}
+            </div>
+
+            <aside className="col-span-12 space-y-5 lg:col-span-4">
+              <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_4px_28px_rgba(15,23,42,0.05)]">
+                <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+                  <span className="text-primary">
+                    <Receipt className="h-4 w-4" aria-hidden />
+                  </span>
+                  <h3 className="text-sm font-semibold text-text-heading">Özet</h3>
+                </div>
+                <dl className="divide-y divide-slate-100 text-sm">
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <dt className="text-text-muted">Belge no</dt>
+                    <dd className="font-mono text-text-heading">{p.belgeNoTop}</dd>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <dt className="text-text-muted">Durum</dt>
+                    <dd>
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        {p.statusLabel}
+                      </span>
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <dt className="text-text-muted">Cari</dt>
+                    <dd className="max-w-[10rem] truncate text-right text-text-heading">
+                      {p.selectedPartner?.search_name ?? p.selectedPartner?.legal_name ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <dt className="text-text-muted">Ekleyen</dt>
+                    <dd className="truncate text-right text-text-heading">
+                      {p.authUser?.full_name?.trim() || '—'}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <dt className="text-text-muted">Döviz</dt>
+                    <dd className="font-mono text-text-heading">{p.currencyCode.toUpperCase()}</dd>
+                  </div>
+                  <div className="flex items-center justify-between bg-slate-50/60 px-4 py-3">
+                    <dt className="font-medium text-text-heading">Toplam (TRY)</dt>
+                    <dd className="text-base font-bold tabular-nums text-text-heading">
+                      {p.formatTrAmount(p.amountLocal, 'TRY')}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-3">
+                <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                  Kısayollar
+                </p>
+                <div className="flex flex-col gap-2 text-[11px] text-text-muted">
+                  <span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl
+                    </kbd>{' '}
+                    +{' '}
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      S
+                    </kbd>{' '}
+                    Taslağa kaydet
+                  </span>
+                  <span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl
+                    </kbd>{' '}
+                    +{' '}
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      Enter
+                    </kbd>{' '}
+                    Belge oluştur
+                  </span>
+                  <span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px]">
+                      Esc
+                    </kbd>{' '}
+                    Vazgeç (giriş alanı dışındayken)
+                  </span>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/50 px-5 py-3">
+            <p className="text-[11px] text-text-muted">
+              Son değişiklik: <strong>—</strong> · Otomatik kayıt kapalı
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="ghost" className="!text-xs" onClick={() => p.router.back()}>
+                Vazgeç
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="!text-xs"
+                disabled={p.submitting || p.docLocked}
+                onClick={() => void p.handleTaslakKaydet()}
+              >
+                Taslağa kaydet
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="!text-xs"
+                disabled={p.submitting}
+                onClick={p.onTaslakCagir}
+              >
+                Taslak çağır
+              </Button>
+              <Button
+                type="button"
+                loading={p.submitting}
+                className="!text-xs"
+                disabled={!p.canManage || p.docLocked || p.submitting}
+                onClick={() => void p.handleBelgeOlustur()}
+              >
+                Belge oluştur
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {p.err ? <p className="text-sm text-error">{p.err}</p> : null}
+
+      <PartnerPickModal
+        open={cariPickOpen}
+        onClose={() => setCariPickOpen(false)}
+        title="Cari ara"
+        partners={p.cariPartnerSearchPool}
+        branches={p.branches}
+        currentBranchId={p.branchId}
+        fieldClass={p.FIS_FIELD}
+        disabled={p.docLocked}
+        initialSearchSeed={p.partnerQuery}
+        onSelect={(row) => {
+          p.setPartnerId(row.id);
+          p.setPartnerQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`.trim());
+        }}
+      />
+      <PartnerPickModal
+        open={personnelPickOpen}
+        onClose={() => setPersonnelPickOpen(false)}
+        title="Personel ara"
+        partners={p.personnelPartners}
+        branches={p.branches}
+        currentBranchId={p.branchId}
+        fieldClass={p.FIS_FIELD}
+        disabled={p.docLocked}
+        initialSearchSeed={p.personnelQuery}
+        onSelect={(row) => {
+          p.setResponsiblePersonnelId(row.id);
+          const unvan =
+            row.search_name?.trim() ||
+            row.legal_name?.trim() ||
+            [row.first_name, row.last_name].filter(Boolean).join(' ').trim() ||
+            '';
+          p.setPersonnelQuery(`${row.code} ${unvan}`.trim());
+        }}
+      />
+
+      {balLinesMode && p.selectedPartner?.id ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setBalLinesMode(null)}
+        >
+          <div
+            className="flex max-h-[min(90vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[1.25rem] border border-border/80 bg-white shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cari-bal-lines-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="min-w-0">
+                <h2 id="cari-bal-lines-title" className="text-base font-semibold text-text-heading">
+                  {balLinesModalTitle}
+                </h2>
+                <p className="mt-1 truncate text-xs text-text-muted">
+                  {p.selectedPartner.code} —{' '}
+                  {p.selectedPartner.search_name ?? p.selectedPartner.legal_name ?? '—'}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Link
+                  href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(p.selectedPartner.id)}`}
+                  className="text-xs font-medium text-primary hover:underline"
+                  onClick={() => setBalLinesMode(null)}
+                >
+                  Tüm fiş kayıtları →
+                </Link>
+                <Button type="button" variant="secondary" className="!text-xs" onClick={() => setBalLinesMode(null)}>
+                  Kapat
+                </Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto px-3 py-3 sm:px-5">
+              {balLinesLoading ? (
+                <p className="py-12 text-center text-sm text-text-muted">Yükleniyor…</p>
+              ) : balLinesError ? (
+                <p className="py-12 text-center text-sm text-error">Liste yüklenemedi.</p>
+              ) : balLinesDisplayed.length === 0 ? (
+                <p className="py-12 text-center text-sm text-text-muted">Bu görünüm için kayıt yok.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[880px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                      <tr>
+                        <th className="px-2 py-2.5">Tarih</th>
+                        <th className="px-2 py-2.5">Belge no</th>
+                        <th className="px-2 py-2.5">Tür</th>
+                        <th className="px-2 py-2.5 text-right">Fiş tutarı</th>
+                        <th className="px-2 py-2.5 text-right">Borç (cari)</th>
+                        <th className="px-2 py-2.5 text-right">Alacak (cari)</th>
+                        <th className="px-2 py-2.5 text-right">Net</th>
+                        <th className="px-2 py-2.5 whitespace-nowrap">İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {balLinesDisplayed.map((r) => (
+                        <tr key={r.voucher_id} className="border-b border-slate-100/90">
+                          <td className="px-2 py-2 tabular-nums text-text-body">{r.document_date}</td>
+                          <td className="px-2 py-2 font-mono text-xs">
+                            {r.fiscal_year} / {r.document_number_10 ?? '—'}
+                          </td>
+                          <td className="px-2 py-2">
+                            {BALANCE_LINE_VTYPE_LABEL[r.voucher_type] ?? r.voucher_type}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                            {p.formatTrAmount(r.amount_local, r.currency_code)}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                            {Number(r.borc_local) === 0 ? '—' : p.formatTrAmount(r.borc_local, r.currency_code)}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                            {Number(r.alacak_local) === 0 ? '—' : p.formatTrAmount(r.alacak_local, r.currency_code)}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums font-medium text-text-heading">
+                            {p.formatTrAmount(r.net_local, r.currency_code)}
+                          </td>
+                          <td className="px-2 py-2">
+                            <Link
+                              href={`/dashboard/fis-giris?entry_id=${encodeURIComponent(r.voucher_id)}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-primary hover:bg-slate-50"
+                              onClick={() => setBalLinesMode(null)}
+                            >
+                              <Eye className="h-3 w-3 shrink-0" aria-hidden />
+                              Aç
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <MessageDialog
+        open={p.successDialogOpen}
+        title={p.successDialogTitle}
+        description={p.successDialogDescription}
+        onClose={p.onCloseSuccess}
+      />
+    </div>
+  );
+}

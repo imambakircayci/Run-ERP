@@ -75,6 +75,34 @@ async def partner_voucher_balance_summary(
     return APIResponse(data=data)
 
 
+@router.get("/{partner_id}/voucher-balance-lines", response_model=APIResponse)
+async def partner_voucher_balance_lines(
+    partner_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Onaylı fişlerde seçili carinin borç/alacak/net dağılımı (fiş listesi)."""
+    raw = await VoucherEntryService(session).partner_voucher_balance_lines(partner_id=partner_id)
+    data = [
+        {
+            "voucher_id": str(r["voucher_id"]),
+            "document_date": r["document_date"].isoformat(),
+            "fiscal_year": r["fiscal_year"],
+            "series_code": r["series_code"],
+            "document_number_10": r["document_number_10"],
+            "voucher_type": r["voucher_type"],
+            "header_text": r["header_text"],
+            "currency_code": r["currency_code"],
+            "amount_local": str(r["amount_local"]),
+            "borc_local": str(r["borc_local"]),
+            "alacak_local": str(r["alacak_local"]),
+            "net_local": str(r["net_local"]),
+        }
+        for r in raw
+    ]
+    return APIResponse(data=data)
+
+
 @router.get("/{partner_id}", response_model=APIResponse)
 async def get_partner(
     partner_id: uuid.UUID,

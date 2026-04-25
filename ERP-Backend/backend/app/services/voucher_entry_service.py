@@ -840,6 +840,101 @@ class VoucherEntryService:
             )
         return rows_out
 
+    async def partner_voucher_balance_lines(
+        self,
+        *,
+        partner_id: uuid.UUID,
+    ) -> list[dict[str, object]]:
+        """Onaylı fişlerde cariye düşen borç/alacak tutarı fiş bazında (özet kartı detayı).
+
+        Mantık ``partner_voucher_balance_rows`` ile aynı; yalnızca gruplama yok.
+        """
+        borc_expr = case(
+            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", VoucherEntryHeader.amount_local),
+            (
+                and_(
+                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.partner_id.isnot(None),
+                    VoucherEntryHeader.dc_indicator == "B",
+                ),
+                VoucherEntryHeader.amount_local,
+            ),
+            else_=0,
+        )
+        alacak_expr = case(
+            (VoucherEntryHeader.voucher_type == "PARTNER_CREDIT", VoucherEntryHeader.amount_local),
+            (
+                and_(
+                    VoucherEntryHeader.voucher_type.notin_(["PARTNER_DEBIT", "PARTNER_CREDIT"]),
+                    VoucherEntryHeader.partner_id.isnot(None),
+                    VoucherEntryHeader.dc_indicator == "A",
+                ),
+                VoucherEntryHeader.amount_local,
+            ),
+            else_=0,
+        )
+        stmt = (
+            select(
+                VoucherEntryHeader.id,
+                VoucherEntryHeader.document_date,
+                VoucherEntryHeader.fiscal_year,
+                VoucherEntryHeader.series_code,
+                VoucherEntryHeader.document_number_10,
+                VoucherEntryHeader.voucher_type,
+                VoucherEntryHeader.header_text,
+                VoucherEntryHeader.currency_code,
+                VoucherEntryHeader.amount_local,
+                borc_expr,
+                alacak_expr,
+            )
+            .where(
+                VoucherEntryHeader.status == "APPROVED",
+                VoucherEntryHeader.partner_id == partner_id,
+            )
+            .order_by(
+                VoucherEntryHeader.document_date.desc(),
+                VoucherEntryHeader.created_at.desc(),
+            )
+        )
+        result = await self._session.execute(stmt)
+        rows_out: list[dict[str, object]] = []
+        for row in result.all():
+            (
+                vid,
+                doc_date,
+                fy,
+                series,
+                doc_no,
+                vtype,
+                hdr_text,
+                ccy,
+                amt,
+                borc,
+                alacak,
+            ) = row
+            b = borc if isinstance(borc, Decimal) else Decimal(str(borc))
+            a = alacak if isinstance(alacak, Decimal) else Decimal(str(alacak))
+            if b == 0 and a == 0:
+                continue
+            net = b - a
+            rows_out.append(
+                {
+                    "voucher_id": vid,
+                    "document_date": doc_date,
+                    "fiscal_year": fy,
+                    "series_code": series,
+                    "document_number_10": doc_no,
+                    "voucher_type": vtype,
+                    "header_text": hdr_text,
+                    "currency_code": ccy,
+                    "amount_local": amt,
+                    "borc_local": b,
+                    "alacak_local": a,
+                    "net_local": net,
+                },
+            )
+        return rows_out
+
     async def cash_journal_voucher_balance_rows(self) -> list[dict[str, object]]:
         """Onaylı fişlerden kasa defteri bazında borç / alacak / bakiye (yerel para).
 

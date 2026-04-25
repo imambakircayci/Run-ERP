@@ -15,6 +15,21 @@ export type PartnerVoucherBalanceRow = {
   bakiye: string;
 };
 
+export type PartnerVoucherBalanceLine = {
+  voucher_id: string;
+  document_date: string;
+  fiscal_year: number;
+  series_code: string;
+  document_number_10: string | null;
+  voucher_type: string;
+  header_text: string | null;
+  currency_code: string;
+  amount_local: string;
+  borc_local: string;
+  alacak_local: string;
+  net_local: string;
+};
+
 export async function getPartners(status?: string): Promise<PartnerResponse[]> {
   const { data } = await api.get<APIResponse<PartnerResponse[]>>('/api/v1/partners', {
     ...(status ? { params: { status } } : {}),
@@ -31,6 +46,14 @@ export async function getPartnerVoucherBalanceSummary(
     {
       params: partnerId ? { partner_id: partnerId } : {},
     },
+  );
+  return data.data ?? [];
+}
+
+/** Onaylı fişlerde cari bakiyesine giren fişler (borç/alacak/net satırları). */
+export async function getPartnerVoucherBalanceLines(partnerId: string): Promise<PartnerVoucherBalanceLine[]> {
+  const { data } = await api.get<APIResponse<PartnerVoucherBalanceLine[]>>(
+    `/api/v1/partners/${encodeURIComponent(partnerId)}/voucher-balance-lines`,
   );
   return data.data ?? [];
 }
