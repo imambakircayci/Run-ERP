@@ -57,9 +57,12 @@ jobs:
             docker builder prune -f 2>/dev/null || true
 
             echo "=== 6. Imajlar: pull + no-cache build (3 deneme) ==="
+            # Dockerfile'da RUN --mount=type=cache var; BuildKit ZORUNLU (DOCKER_BUILDKIT=0 bu yuzden kirilir).
+            export DOCKER_BUILDKIT=1
+            export COMPOSE_DOCKER_CLI_BUILD=1
             for attempt in 1 2 3; do
               echo "Build denemesi $attempt/3..."
-              if DOCKER_BUILDKIT=0 docker compose build --pull --no-cache; then
+              if docker compose build --pull --no-cache; then
                 break
               fi
               if [ "$attempt" -eq 3 ]; then
