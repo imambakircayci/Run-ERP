@@ -19,6 +19,30 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
+function normPartnerId(s: string): string {
+  return s.trim().toLowerCase();
+}
+
+function findPartnerVoucherBalanceRow(
+  rows: PartnerVoucherBalanceRow[],
+  partnerId: string,
+): PartnerVoucherBalanceRow | null {
+  const want = normPartnerId(partnerId);
+  const hit = rows.find((r) => normPartnerId(r.partner_id) === want);
+  if (hit) return hit;
+  if (rows.length === 1) return rows[0] ?? null;
+  return null;
+}
+
+function emptyPartnerVoucherBalance(partnerId: string): PartnerVoucherBalanceRow {
+  return {
+    partner_id: partnerId.trim(),
+    borc_total: '0',
+    alacak_total: '0',
+    bakiye: '0',
+  };
+}
+
 import PartnerPickModal from '@/components/finance/PartnerPickModal';
 import Button from '@/components/ui/Button';
 import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
@@ -133,13 +157,13 @@ export type CariFisShellProps = {
   FIS_FIELD: string;
 };
 
-function normQuickQuery(s: string): string {
+export function normQuickQuery(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** KOD · ÜNVAN (legal) · ARAMA ADI (search_name) · VKN · ETİKET · ŞUBE */
+/** KOD · ÜNVAN (legal) · ARAMA ADI (search_name) · VKN · ŞUBE */
 const PARTNER_QUICK_PICK_COLS =
-  'grid w-full min-w-[38rem] grid-cols-[4rem_minmax(0,5.5rem)_minmax(0,5.5rem)_4.25rem_minmax(0,4.75rem)_minmax(0,5rem)] gap-x-1.5 sm:min-w-[46rem] sm:grid-cols-[4.75rem_minmax(0,7.5rem)_minmax(0,7.5rem)_5.25rem_minmax(0,6.5rem)_minmax(0,6.5rem)]';
+  'grid w-full min-w-[34rem] grid-cols-[4rem_minmax(0,6.25rem)_minmax(0,6.25rem)_4.25rem_minmax(0,6.25rem)] gap-x-1.5 sm:min-w-[42rem] sm:grid-cols-[4.75rem_minmax(0,8.5rem)_minmax(0,8.5rem)_5.25rem_minmax(0,7.5rem)]';
 
 function partnerQuickPickLegalCell(row: PartnerResponse): string {
   return row.legal_name?.trim() || '—';
@@ -160,12 +184,7 @@ function partnerQuickPickBranchCell(row: PartnerResponse, branches: AccountingBr
   return labels.length ? labels.join(', ') : '—';
 }
 
-function partnerQuickPickTagsCell(row: PartnerResponse): string {
-  const t = (row.tags ?? []).filter(Boolean);
-  return t.length ? t.join(', ') : '—';
-}
-
-function PartnerQuickPickTable({
+export function PartnerQuickPickTable({
   rows,
   branches,
   activeId,
@@ -192,7 +211,6 @@ function PartnerQuickPickTable({
         <span>Ünvan</span>
         <span>Arama adı</span>
         <span>VKN</span>
-        <span>Etiket</span>
         <span>Şube</span>
       </div>
       {rows.length === 0 ? (
@@ -202,7 +220,6 @@ function PartnerQuickPickTable({
           {rows.map((x) => {
             const legal = partnerQuickPickLegalCell(x);
             const arama = partnerQuickPickSearchNameCell(x);
-            const tags = partnerQuickPickTagsCell(x);
             const sube = partnerQuickPickBranchCell(x, branches);
             const active = x.id === activeId;
             return (
@@ -224,9 +241,6 @@ function PartnerQuickPickTable({
                     {arama}
                   </span>
                   <span className="min-w-0 truncate tabular-nums text-text-body">{x.tax_id?.trim() || '—'}</span>
-                  <span className="min-w-0 truncate text-text-body" title={tags}>
-                    {tags}
-                  </span>
                   <span className="min-w-0 truncate text-[11px] text-text-muted" title={sube}>
                     {sube}
                   </span>
@@ -259,7 +273,7 @@ export function cariPartnerQuerySuffix(row: PartnerResponse): string {
 }
 
 /** Fiş satırında gösterilen cari metni (liste tıklanınca yazılanla aynı). */
-function cariPartnerInputLine(row: PartnerResponse): string {
+export function cariPartnerInputLine(row: PartnerResponse): string {
   return normQuickQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`);
 }
 
@@ -273,7 +287,7 @@ function personnelPartnerInputLine(row: PartnerResponse): string {
 }
 
 /** Kod + ünvan birlikte yazıldığında da süz: her boşlukla ayrılmış parça kod/ünvan/VKN'de eşleşmeli. */
-function partnerQuickFilterRows(rows: PartnerResponse[], query: string, limit = 60): PartnerResponse[] {
+export function partnerQuickFilterRows(rows: PartnerResponse[], query: string, limit = 60): PartnerResponse[] {
   const raw = query.trim();
   if (!raw) return [];
   const tokens = raw.split(/\s+/).filter(Boolean).map((t) => t.toLowerCase());
@@ -365,17 +379,18 @@ export function CariFisShell(p: CariFisShellProps) {
     if (!id) {
       setVoucherBal(null);
       setVoucherBalError(false);
+      setVoucherBalLoading(false);
       return;
     }
     let cancelled = false;
+    setVoucherBal(null);
     setVoucherBalLoading(true);
     setVoucherBalError(false);
     void getPartnerVoucherBalanceSummary(id)
       .then((rows) => {
         if (cancelled) return;
-        const hit =
-          rows.find((r) => r.partner_id === id) ?? (rows.length === 1 ? rows[0] : null);
-        setVoucherBal(hit ?? null);
+        const hit = findPartnerVoucherBalanceRow(rows, id);
+        setVoucherBal(hit ?? emptyPartnerVoucherBalance(id));
       })
       .catch(() => {
         if (!cancelled) {
@@ -477,8 +492,11 @@ export function CariFisShell(p: CariFisShellProps) {
   }, [p.personnelPartners, p.responsiblePersonnelId, p.personnelQuery]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 pb-10">
-      <nav className="mb-4 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+    <div className="w-full min-w-0 max-w-none space-y-6 px-4 pb-10 sm:px-5 lg:px-6">
+      <nav
+        className="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs text-text-muted"
+        aria-label="İçerik yolu"
+      >
         <Link href="/dashboard" className="hover:text-text-heading">
           Pano
         </Link>
@@ -490,14 +508,14 @@ export function CariFisShell(p: CariFisShellProps) {
         <span className="font-medium text-text-heading">Fiş Oluştur</span>
       </nav>
 
-      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-text-heading">Fiş Oluştur</h1>
-          <p className="mt-1 text-sm text-text-muted">
+      <div className="flex w-full min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+        <div className="min-w-0 max-w-3xl flex-1">
+          <h1 className="text-2xl font-bold leading-tight tracking-tight text-text-heading">Fiş Oluştur</h1>
+          <p className="mt-1.5 text-sm text-text-muted">
             Belge türünü seçin; alanlar otomatik açılır. Kurlar belge tarihine göre TCMB tablosundan gelir.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+        <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end text-xs text-text-muted">
           <div className={cn('flex items-center gap-2', p.voucherType ? 'font-medium text-emerald-600' : '')}>
             <span className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 text-[11px]">
               <Check className="h-3 w-3" />
@@ -798,7 +816,7 @@ export function CariFisShell(p: CariFisShellProps) {
                           'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
                         )}
                         aria-label="Gelişmiş cari arama"
-                        title="Gelişmiş arama (F4): VKN, ünvan, etiket, şube, sıralama"
+                        title="Gelişmiş arama (F4): VKN, ünvan, arama adı, şube, sıralama"
                       >
                         <Search className="h-4 w-4" aria-hidden />
                       </button>
@@ -921,6 +939,18 @@ export function CariFisShell(p: CariFisShellProps) {
                           </p>
                           <p className="text-[10px] text-text-muted">Alacak fişleri · Tıkla</p>
                         </button>
+                        <div
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                          title="Onaylı fişlerde net cari: borç toplamı − alacak toplamı (TRY)."
+                        >
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                            Cari toplam (net)
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                            {fmtVoucherAmt('bakiye')}
+                          </p>
+                          <p className="text-[10px] text-text-muted">Borç − alacak, onaylı</p>
+                        </div>
                         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
                             Ödeme / vade günü
@@ -957,7 +987,7 @@ export function CariFisShell(p: CariFisShellProps) {
                         'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
                       )}
                       aria-label="Gelişmiş personel arama"
-                      title="Gelişmiş arama (F4): VKN, ünvan, etiket, şube, sıralama"
+                      title="Gelişmiş arama (F4): VKN, ünvan, arama adı, şube, sıralama"
                     >
                       <Search className="h-4 w-4" aria-hidden />
                     </button>
@@ -1388,13 +1418,13 @@ export function CariFisShell(p: CariFisShellProps) {
                             {p.formatTrAmount(r.amount_local, r.currency_code)}
                           </td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
-                            {Number(r.borc_local) === 0 ? '—' : p.formatTrAmount(r.borc_local, r.currency_code)}
+                            {Number(r.borc_local) === 0 ? '—' : p.formatTrAmount(r.borc_local, 'TRY')}
                           </td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
-                            {Number(r.alacak_local) === 0 ? '—' : p.formatTrAmount(r.alacak_local, r.currency_code)}
+                            {Number(r.alacak_local) === 0 ? '—' : p.formatTrAmount(r.alacak_local, 'TRY')}
                           </td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums font-medium text-text-heading">
-                            {p.formatTrAmount(r.net_local, r.currency_code)}
+                            {p.formatTrAmount(r.net_local, 'TRY')}
                           </td>
                           <td className="px-2 py-2">
                             <Link

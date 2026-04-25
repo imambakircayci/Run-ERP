@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1.12
-# linux/amd64: Windows Docker / karışık mimaride "Exec format error" önlemi
-# Yenile: `docker compose build --pull nginx` (resmi kararlı sürüm etiketi)
-FROM --platform=linux/amd64 nginx:stable-alpine
+# Resmi nginx:stable-alpine çoklu mimari; host mimarisine uygun katman çekilir.
+FROM nginx:stable-alpine
 
 LABEL org.opencontainers.image.title="run-erp-nginx"
 

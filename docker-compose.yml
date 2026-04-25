@@ -1,7 +1,7 @@
-# Run-ERP — tam yığın: PostgreSQL, Redis, backend, frontend, Nginx (:80).
+# Run-ERP — tam yığın: PostgreSQL, Redis, backend, frontend, Nginx (dış: NGINX_HOST_PORT, varsayılan 8080).
 # Proje adı runerp: volume önekleri (örn. runerp_postgres_data). `run-erp` kullanmayın; boş run-erp_* yaratır.
 # Yerel port çakışmaları için varsayılan dış portlar (iç servisler değişmez):
-#   POSTGRES_HOST_PORT=5433, REDIS_HOST_PORT=6380, FRONTEND_HOST_PORT=3001, NGINX_HOST_PORT=8080
+#   POSTGRES_HOST_PORT=5433, REDIS_HOST_PORT=6380, FRONTEND_HOST_PORT=3000, NGINX_HOST_PORT=8080
 # Taban imajları yenilemek: docker compose pull && DOCKER_BUILDKIT=1 docker compose build --pull --no-cache
 # Kök dizin: docker compose up -d --build
 # Şema: backend açılışta alembic upgrade head (SKIP_DB_MIGRATE=1 ile kapatılabilir).

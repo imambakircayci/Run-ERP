@@ -133,7 +133,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   /** Satış süreçleri: malzeme ile aynı full-width / p-0 ana alan. */
   const salesWorkspace =
     pathNorm === '/dashboard/sales' || pathNorm.startsWith('/dashboard/sales/');
-  const fullWidthWorkspace = materialsWorkspace || salesWorkspace;
+  const cariFisListWorkspace =
+    pathNorm === '/dashboard/cari/fis-kayitlari' || pathNorm.startsWith('/dashboard/cari/fis-kayitlari/');
+  const fisGirisWorkspace =
+    pathNorm === '/dashboard/fis-giris' || pathNorm.startsWith('/dashboard/fis-giris/');
+  const fullWidthWorkspace =
+    materialsWorkspace || salesWorkspace || cariFisListWorkspace || fisGirisWorkspace;
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
