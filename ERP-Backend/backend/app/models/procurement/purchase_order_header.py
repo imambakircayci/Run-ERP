@@ -29,6 +29,24 @@ class PurchaseOrderHeader(TenantBase):
     order_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    purchase_requisition_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_requisition_headers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("branches.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
 

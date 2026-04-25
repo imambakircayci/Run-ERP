@@ -321,7 +321,7 @@ export default function DashboardPage() {
       title: 'Açık satınalma siparişi',
       value: snap.openPurchaseOrders,
       hint: null,
-      href: '/dashboard/procurement/satin-alma-siparis',
+      href: '/dashboard/procurement/siparis',
       icon: ShoppingCart,
       show: canPo,
     },

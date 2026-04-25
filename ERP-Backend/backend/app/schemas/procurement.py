@@ -18,12 +18,12 @@ class PurchaseReceiptLineCreate(BaseModel):
 
 
 class PurchaseReceiptCreate(BaseModel):
-    partner_id: uuid.UUID | None = None
+    partner_id: uuid.UUID
     receipt_date: date
     document_no: str | None = Field(None, max_length=64)
     reference_no: str | None = Field(None, max_length=128)
     currency_code: str = Field(default="TRY", max_length=3)
-    warehouse_id: uuid.UUID | None = Field(None, description="Giriş deposu; boşsa merkez depo.")
+    warehouse_id: uuid.UUID = Field(description="Giriş deposu (stok 101 hedefi).")
     lines: list[PurchaseReceiptLineCreate] = Field(min_length=1)
 
 
@@ -66,7 +66,8 @@ class PurchaseOrderLineCreate(BaseModel):
     material_id: uuid.UUID
     unit_of_measure_id: uuid.UUID
     ordered_quantity: Annotated[Decimal, Field(gt=0)]
-    unit_price: Annotated[Decimal | None, Field(None, ge=0)] = None
+    unit_price: Annotated[Decimal, Field(ge=0)]
+    purchase_requisition_line_id: uuid.UUID | None = None
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -74,7 +75,13 @@ class PurchaseOrderCreate(BaseModel):
     order_date: date
     document_no: str | None = Field(None, max_length=64)
     reference_no: str | None = Field(None, max_length=128)
-    currency_code: str = Field(default="TRY", max_length=3)
+    currency_code: str = Field(default="TRY", min_length=3, max_length=3)
+    purchase_requisition_id: uuid.UUID | None = Field(
+        None,
+        description="Onaylı satın alma talebi (SAT) ile ilişkilendirme.",
+    )
+    branch_id: uuid.UUID = Field(description="Muhasebe şubesi (branches).")
+    warehouse_id: uuid.UUID = Field(description="Teslimat / stok şubesi deposu (warehouses).")
     lines: list[PurchaseOrderLineCreate] = Field(min_length=1)
 
 
@@ -87,6 +94,7 @@ class PurchaseOrderLineResponse(BaseModel):
     ordered_quantity: Decimal
     unit_price: Decimal | None
     received_quantity: Decimal
+    purchase_requisition_line_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -97,11 +105,72 @@ class PurchaseOrderHeaderResponse(BaseModel):
     order_date: date
     document_no: str | None
     reference_no: str | None
+    purchase_requisition_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
     status: str
     currency_code: str
     created_by: uuid.UUID | None
     created_at: object
     updated_at: object
     lines: list[PurchaseOrderLineResponse] = Field(default_factory=list)
+    has_purchase_receipt: bool = Field(
+        default=False,
+        description="Herhangi bir mal kabul satırı bu sipariş satırına bağlıysa doğru.",
+    )
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseRequisitionLineCreate(BaseModel):
+    material_id: uuid.UUID
+    unit_of_measure_id: uuid.UUID
+    quantity: Annotated[Decimal, Field(gt=0)]
+    unit_price: Annotated[Decimal, Field(ge=0)]
+
+
+class PurchaseRequisitionCreate(BaseModel):
+    request_date: date
+    notes: str | None = Field(None, max_length=4000)
+    branch_id: uuid.UUID = Field(description="Muhasebe şube kaydı (branches).")
+    warehouse_id: uuid.UUID
+    partner_id: uuid.UUID | None = Field(
+        None,
+        description="Cari servisinde personel rolü olan iş ortağı (partners.is_personnel).",
+    )
+    contact_person: str | None = Field(None, max_length=255)
+    lines: list[PurchaseRequisitionLineCreate] = Field(min_length=1)
+
+
+class PurchaseRequisitionLineResponse(BaseModel):
+    id: uuid.UUID
+    header_id: uuid.UUID
+    line_no: int
+    material_id: uuid.UUID
+    unit_of_measure_id: uuid.UUID
+    quantity: Decimal
+    unit_price: Decimal | None
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseRequisitionHeaderResponse(BaseModel):
+    id: uuid.UUID
+    request_date: date
+    status: str
+    notes: str | None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+    partner_id: uuid.UUID | None = None
+    contact_person: str | None = None
+    created_by: uuid.UUID | None
+    created_by_name: str | None = Field(None, description="Oluşturan kullanıcı tam adı (veya e-posta öneki).")
+    created_at: object
+    updated_at: object
+    lines: list[PurchaseRequisitionLineResponse] = Field(default_factory=list)
+    has_open_po_capacity: bool | None = Field(
+        None,
+        description="Onaylı taleplerde: en az bir satırda siparişlenecek kalan miktar var mı (detay/liste dışı genelde null).",
+    )
 
     model_config = {"from_attributes": True}

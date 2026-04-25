@@ -1,0 +1,707 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
+import { Calendar, Download, Eye, Info, Loader2, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  PROCUREMENT_TALEP_LISTE_HREF,
+  PROCUREMENT_TALEP_YENI_HREF,
+  purchaseRequisitionStatusLabel,
+} from '@/features/procurement/procurementUi';
+import { headerTotalFromApi } from '@/features/procurement/purchaseRequisitionFormUtils';
+import {
+  approvePurchaseRequisition,
+  getProcurementWorkspaceSummary,
+  listPurchaseRequisitions,
+  deletePurchaseRequisition,
+  type PurchaseRequisitionHeaderResponse,
+  type ProcurementWorkspaceSummary,
+} from '@/features/procurement/services/procurementApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
+import { getPartners } from '@/features/partners/services/partnerApi';
+import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
+import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import type { PartnerResponse, WarehouseResponse } from '@/types';
+import { getAxiosErrorMessage } from '@/utils/apiError';
+import type { AxiosError } from 'axios';
+import { cn } from '@/utils/cn';
+import {
+  procurementDefaultDateRange,
+  procurementNormalizeDateRange,
+} from '@/features/procurement/procurementListDateRange';
+
+type StatusFilter = 'all' | 'draft' | 'submitted' | 'approved';
+
+type SortKey = 'date-desc' | 'date-asc' | 'updated-desc' | 'updated-asc';
+
+/** Tablo hücresi için tek satır, kısa tarih+saat (sığdırma). */
+function formatDtTable(iso: string) {
+  try {
+    const d = new Date(iso);
+    const date = d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const time = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return `${date} ${time}`;
+  } catch {
+    return iso;
+  }
+}
+
+function creatorDisplayLine(r: PurchaseRequisitionHeaderResponse): string | null {
+  const name = r.created_by_name?.trim();
+  if (name) return `Kaydı oluşturan: ${name}`;
+  if (r.created_by) return `Kaydı oluşturan: ${r.created_by.slice(0, 8)}…`;
+  return null;
+}
+
+function formatDateShort(iso: string) {
+  try {
+    return new Date(iso).toLocaleDateString('tr-TR', { dateStyle: 'short' });
+  } catch {
+    return iso;
+  }
+}
+
+function refNo(id: string) {
+  return `Talep ${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+}
+
+function csvEscapeCell(value: string): string {
+  if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function downloadTextFile(filename: string, text: string, mime: string) {
+  const blob = new Blob([`\uFEFF${text}`], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function statusPillClass(status: string) {
+  const s = (status || '').toLowerCase();
+  if (s === 'draft') return 'pr-p-draft';
+  if (s === 'submitted') return 'pr-p-pend';
+  if (s === 'approved') return 'pr-p-ok';
+  return 'pr-p-neu';
+}
+
+function personnelOptionSubtitle(s: PartnerResponse): string | undefined {
+  const legal = s.legal_name?.trim();
+  const search = s.search_name?.trim();
+  if (search && legal && search !== legal) return search;
+  return undefined;
+}
+
+const SEARCH_DEBOUNCE_MS = 320;
+
+type PurchaseRequisitionListViewProps = {
+  initialStatusFilter?: StatusFilter;
+};
+
+export default function PurchaseRequisitionListView({
+  initialStatusFilter = 'all',
+}: PurchaseRequisitionListViewProps) {
+  const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
+  const [items, setItems] = useState<PurchaseRequisitionHeaderResponse[]>([]);
+  const [listTotal, setListTotal] = useState(0);
+  const [listPage, setListPage] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatusFilter);
+  const defDr = useMemo(() => procurementDefaultDateRange(), []);
+  const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
+  const [dateTo, setDateTo] = useState(defDr.dateTo);
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('date-desc');
+  const pageSize = 10;
+  const [loading, setLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [partners, setPartners] = useState<PartnerResponse[]>([]);
+  const [partnerFilter, setPartnerFilter] = useState('');
+
+  const listTotalPages = Math.max(1, Math.ceil(listTotal / pageSize));
+
+  const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+
+  const { dateFrom: requestDateFrom, dateTo: requestDateTo } = useMemo(
+    () => procurementNormalizeDateRange(dateFrom, dateTo),
+    [dateFrom, dateTo],
+  );
+
+  const personnelSelectOptions = useMemo(
+    () =>
+      partners
+        .filter((p) => p.roles?.is_personnel)
+        .map((s) => ({
+          value: s.id,
+          prefix: s.code,
+          title: (s.legal_name || s.search_name || s.code).trim() || s.id,
+          subtitle: personnelOptionSubtitle(s),
+        })),
+    [partners],
+  );
+
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    void Promise.all([
+      listWarehouses(true).catch(() => [] as WarehouseResponse[]),
+      listBranches().catch(() => [] as AccountingBranch[]),
+      getPartners().catch(() => [] as PartnerResponse[]),
+    ]).then(([wh, br, pr]) => {
+      setWarehouses(wh);
+      setBranches(br.filter((b) => b.is_active));
+      setPartners(pr);
+    });
+  }, []);
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    setNotice(null);
+    try {
+      const skip = listPage * pageSize;
+      const res = await listPurchaseRequisitions({
+        skip,
+        limit: pageSize,
+        request_date_from: requestDateFrom,
+        request_date_to: requestDateTo,
+        ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+        ...(debouncedQ ? { q: debouncedQ } : {}),
+        ...(partnerFilter ? { partner_id: partnerFilter } : {}),
+      });
+      setItems(res.items);
+      setListTotal(res.total);
+    } catch {
+      setItems([]);
+      setListTotal(0);
+    } finally {
+      setLoading(false);
+    }
+  }, [listPage, pageSize, statusFilter, debouncedQ, requestDateFrom, requestDateTo, partnerFilter]);
+
+  useEffect(() => {
+    void getProcurementWorkspaceSummary()
+      .then(setWorkspace)
+      .catch(() => setWorkspace(null))
+      .finally(() => setWorkspaceLoading(false));
+  }, []);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  useEffect(() => {
+    setListPage(0);
+  }, [statusFilter, debouncedQ, requestDateFrom, requestDateTo, partnerFilter]);
+
+  useEffect(() => {
+    const maxIdx = Math.max(0, listTotalPages - 1);
+    if (listPage > maxIdx) setListPage(maxIdx);
+  }, [listTotalPages, listPage]);
+
+  const sortedItems = useMemo(() => {
+    const rows = [...items];
+    rows.sort((a, b) => {
+      if (sortKey === 'updated-desc' || sortKey === 'updated-asc') {
+        const ua = new Date(a.updated_at).getTime();
+        const ub = new Date(b.updated_at).getTime();
+        return sortKey === 'updated-desc' ? ub - ua : ua - ub;
+      }
+      const da = new Date(a.request_date).getTime();
+      const db = new Date(b.request_date).getTime();
+      return sortKey === 'date-desc' ? db - da : da - db;
+    });
+    return rows;
+  }, [items, sortKey]);
+
+  const totalReqCount = workspace != null ? workspace.purchase_requisitions_total : null;
+
+  const tabCounts = {
+    all: totalReqCount,
+    draft: workspace?.purchase_requisitions_draft ?? null,
+    submitted: workspace?.purchase_requisitions_submitted ?? null,
+    approved: workspace?.purchase_requisitions_approved ?? null,
+  };
+
+  const onApprove = async (id: string) => {
+    if (!confirm('Seçilen satın alma talebi onaylanacaktır. İşleme devam etmek istiyor musunuz?')) return;
+    setApprovingId(id);
+    setNotice(null);
+    try {
+      await approvePurchaseRequisition(id);
+      setNotice({ ok: true, text: 'Satın alma talebi başarıyla onaylanmıştır.' });
+      await loadList();
+      void getProcurementWorkspaceSummary().then(setWorkspace).catch(() => {});
+    } catch (e) {
+      setNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  const onDelete = async (id: string) => {
+    if (
+      !confirm(
+        'Bu satın alma talebi kalıcı olarak silinecektir. Bu işlem geri alınamaz. Onaylıyor musunuz?',
+      )
+    )
+      return;
+    setDeletingId(id);
+    setNotice(null);
+    try {
+      await deletePurchaseRequisition(id);
+      setNotice({ ok: true, text: 'Kayıt başarıyla silinmiştir.' });
+      await loadList();
+      void getProcurementWorkspaceSummary().then(setWorkspace).catch(() => {});
+    } catch (e) {
+      setNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const onExportCsv = async () => {
+    setExporting(true);
+    setNotice(null);
+    try {
+      const batch = 400;
+      let skip = 0;
+      let total = 0;
+      const rows: PurchaseRequisitionHeaderResponse[] = [];
+      for (;;) {
+        const res = await listPurchaseRequisitions({
+          skip,
+          limit: batch,
+          request_date_from: requestDateFrom,
+          request_date_to: requestDateTo,
+          ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+          ...(debouncedQ ? { q: debouncedQ } : {}),
+          ...(partnerFilter ? { partner_id: partnerFilter } : {}),
+        });
+        total = res.total;
+        rows.push(...res.items);
+        if (res.items.length === 0 || rows.length >= total) break;
+        skip += batch;
+      }
+      const header = [
+        'Talep referansı',
+        'Açıklama',
+        'Durum',
+        'Şube kodu',
+        'Depo kodu',
+        'Kalem sayısı',
+        'Tutar (KDV hariç TRY)',
+        'Talep tarihi',
+        'Son güncelleme',
+        'Oluşturan',
+      ];
+      const lines = rows.map((r) => {
+        const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
+        const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
+        const amt = headerTotalFromApi(r);
+        return [
+          refNo(r.id),
+          r.notes?.trim() || '',
+          purchaseRequisitionStatusLabel(r.status),
+          br?.code ?? '',
+          wh?.code ?? '',
+          String(r.lines?.length ?? 0),
+          amt.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          r.request_date,
+          r.updated_at,
+          r.created_by_name?.trim() || r.created_by || '',
+        ]
+          .map((c) => csvEscapeCell(String(c)))
+          .join(';');
+      });
+      const body = [header.join(';'), ...lines].join('\r\n');
+      const fname = `satinalma-talepleri-${requestDateFrom}_${requestDateTo}-${new Date().toISOString().slice(0, 10)}.csv`;
+      downloadTextFile(fname, body, 'text/csv;charset=utf-8');
+      setNotice({ ok: true, text: `${rows.length} kayıt dışa aktarıldı.` });
+    } catch (e) {
+      setNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const stab = (key: StatusFilter, label: string, count: number | null) => {
+    const active = statusFilter === key;
+    return (
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        onClick={() => setStatusFilter(key)}
+        className={cn('pr-stab', active && 'pr-stab-active')}
+      >
+        <span className="pr-stab-label">{label}</span>
+        <span className="pr-stab-count">{workspaceLoading ? '…' : count != null ? count : '—'}</span>
+      </button>
+    );
+  };
+
+  const renderPagination = () => {
+    if (listTotalPages <= 1) return null;
+    const start = listPage * pageSize + 1;
+    const end = Math.min((listPage + 1) * pageSize, listTotal);
+    const windowSize = 5;
+    let from = Math.max(0, listPage - Math.floor(windowSize / 2));
+    let to = Math.min(listTotalPages - 1, from + windowSize - 1);
+    from = Math.max(0, to - windowSize + 1);
+    const pageIndices: number[] = [];
+    for (let i = from; i <= to; i++) pageIndices.push(i);
+
+    return (
+      <div className="pr-pagination">
+        <span className="pr-pg-info">
+          {start}–{end} / {listTotal} kayıt · sayfa {listPage + 1}/{listTotalPages}
+        </span>
+        <div className="pr-pg-btns">
+          <button
+            type="button"
+            className="pr-pg-btn"
+            disabled={listPage <= 0}
+            onClick={() => setListPage((p) => Math.max(0, p - 1))}
+            aria-label="Önceki sayfa"
+          >
+            ‹
+          </button>
+          {pageIndices.map((p) => (
+            <button
+              key={`pg-${p}`}
+              type="button"
+              className={cn('pr-pg-btn', p === listPage && 'pr-pg-btn-active')}
+              onClick={() => setListPage(p)}
+            >
+              {p + 1}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="pr-pg-btn"
+            disabled={listPage >= listTotalPages - 1}
+            onClick={() => setListPage((p) => p + 1)}
+            aria-label="Sonraki sayfa"
+          >
+            ›
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="pr-page max-w-full">
+      <div className="pr-page-hd">
+        <div>
+          <div className="pr-page-eyebrow">Satın alma</div>
+          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
+            Satın alma talepleri
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
+            Taleplerinizi talep tarihi aralığı, durum, talep eden personel ve metin araması ile süzebilirsiniz.
+            Hazırlanmakta olan, onay bekleyen ve onaylanmış kayıtlar bu listeden yönetilir.
+          </p>
+        </div>
+        <div className="pr-hd-actions">
+          <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary">
+            <Plus strokeWidth={2.2} />
+            Yeni talep oluştur
+          </Link>
+        </div>
+      </div>
+
+      <div className="pr-status-tabs" role="tablist" aria-label="Talep durumuna göre filtreleme">
+        {stab('all', 'Tüm kayıtlar', tabCounts.all)}
+        {stab('draft', 'Hazırlanıyor', tabCounts.draft)}
+        {stab('submitted', 'Onay bekliyor', tabCounts.submitted)}
+        {stab('approved', 'Onaylandı', tabCounts.approved)}
+      </div>
+
+      {notice ? (
+        <div className={cn('pr-notice', !notice.ok && 'pr-notice-err')} role="status">
+          {notice.text}
+        </div>
+      ) : null}
+
+      <div className="pr-talep-filters-shell">
+        <div className="pr-talep-filters-main">
+          <div className="pr-talep-filter-field pr-talep-filter-field--dates">
+            <div className="pr-talep-filter-label-row">
+              <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>Talep tarihi</span>
+            </div>
+            <div className="pr-talep-date-range-wrap">
+              <label htmlFor="pr-talep-date-from" className="sr-only">
+                Başlangıç tarihi
+              </label>
+              <input
+                id="pr-talep-date-from"
+                type="date"
+                className="pr-talep-date-input"
+                value={dateFrom.slice(0, 10)}
+                onChange={(e) => setDateFrom(e.target.value)}
+                disabled={loading}
+                aria-label="Talep tarihi başlangıç"
+              />
+              <span className="pr-talep-date-sep" aria-hidden>
+                —
+              </span>
+              <label htmlFor="pr-talep-date-to" className="sr-only">
+                Bitiş tarihi
+              </label>
+              <input
+                id="pr-talep-date-to"
+                type="date"
+                className="pr-talep-date-input"
+                value={dateTo.slice(0, 10)}
+                onChange={(e) => setDateTo(e.target.value)}
+                disabled={loading}
+                aria-label="Talep tarihi bitiş"
+              />
+            </div>
+          </div>
+
+          <div className="pr-talep-filter-field pr-talep-filter-field--personnel">
+            <div className="pr-talep-filter-label-row">
+              <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-blue)] opacity-70" aria-hidden />
+              <span>Talep eden</span>
+            </div>
+            <ProcurementSearchableSelect
+              value={partnerFilter}
+              onChange={setPartnerFilter}
+              options={personnelSelectOptions}
+              placeholder="Personel (tümü)"
+              searchPlaceholder="Personel cari kodu veya adı…"
+              disabled={loading}
+              allowEmpty
+              emptyLabel="Tümü"
+              emptyDescription="Personel filtresi uygulanmaz."
+              debounceMs={120}
+              searchHelp="Cari kod veya ad / ünvan ile daraltınız."
+              aria-label="Talep eden personel filtresi"
+              className="w-full"
+            />
+          </div>
+
+          <div className="pr-talep-filter-field pr-talep-filter-field--search">
+            <div className="pr-talep-filter-label-row">
+              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+              <span>Arama</span>
+            </div>
+            <div className="pr-talep-search-wrap">
+              <Search className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Açıklama, referans veya tarih…"
+                autoComplete="off"
+                aria-label="Satın alma taleplerinde metin arama"
+                aria-describedby="pr-list-search-hint-talep"
+              />
+            </div>
+          </div>
+
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort">
+            <div className="pr-talep-filter-label-row">
+              <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-ink-4)]" aria-hidden />
+              <span>Sıralama</span>
+            </div>
+            <select
+              className="pr-talep-sort-select"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as SortKey)}
+              disabled={loading}
+              aria-label="Listeleme sırası"
+            >
+              <option value="date-desc">Talep tarihi — önce yeniler</option>
+              <option value="date-asc">Talep tarihi — önce eskiler</option>
+              <option value="updated-desc">Güncellenme — önce yeniler</option>
+              <option value="updated-asc">Güncellenme — önce eskiler</option>
+            </select>
+          </div>
+
+          <div className="pr-talep-toolbar-meta">
+            <button
+              type="button"
+              className="pr-talep-export-btn"
+              disabled={exporting || listTotal === 0}
+              onClick={() => void onExportCsv()}
+            >
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+              {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+            </button>
+            <span className="pr-talep-count-pill" aria-live="polite">
+              {listTotal} kayıt
+            </span>
+          </div>
+        </div>
+
+        <div id="pr-list-search-hint-talep" className="pr-talep-filters-hint">
+          <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <p>
+            Talep tarihi aralığı, üstteki durum sekmeleri, talep eden personel ve arama kutusu listeyi süzülür. CSV,
+            bu filtrelerle eşleşen <strong className="font-semibold text-[var(--pr-ink-2)]">tüm</strong> kayıtları
+            indirir (sayfa dışındakiler dahil).
+          </p>
+        </div>
+      </div>
+
+      <div className="pr-tbl-wrap">
+        <div className="pr-tbl-scroll">
+        <table className="pr-tbl">
+          <thead>
+            <tr>
+              <th className="pr-c-no">Referans</th>
+              <th className="pr-c-title pr-th-wrap">Açıklama / bağlam</th>
+              <th className="pr-c-branch">Şube</th>
+              <th className="pr-c-depot">Depo</th>
+              <th className="pr-c-lines">#</th>
+              <th className="pr-c-amt">Tutar</th>
+              <th className="pr-c-updated">Güncelleme</th>
+              <th className="pr-c-date">Tarih</th>
+              <th className="pr-c-stat">Durum</th>
+              <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
+                İşlem
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr>
+                <td colSpan={10}>
+                  <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
+                    <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
+                    Veriler yüklenmektedir…
+                  </div>
+                </td>
+              </tr>
+            ) : sortedItems.length === 0 ? (
+              <tr>
+                <td colSpan={10}>
+                  <div className="pr-empty">
+                    <p className="mb-1 font-semibold text-[var(--pr-ink)]">Kayıt bulunmuyor</p>
+                    <p className="text-sm">
+                      Seçili filtre ve arama kriterlerine uyan satın alma talebi bulunmamaktadır.
+                    </p>
+                    <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary mt-4 inline-flex">
+                      <Plus />
+                      Yeni talep oluştur
+                    </Link>
+                  </div>
+                </td>
+              </tr>
+            ) : (
+              sortedItems.map((r) => {
+                const note = r.notes?.trim() || '';
+                const title = note ? (note.length > 80 ? `${note.slice(0, 80)}…` : note) : 'Açıklama tanımlanmamış';
+                const sub =
+                  [r.contact_person?.trim(), creatorDisplayLine(r)].filter(Boolean).join(' · ') || '—';
+                const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
+                const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
+                return (
+                  <tr key={r.id}>
+                    <td className="pr-c-no">
+                      <span className="pr-ref pr-mono">{refNo(r.id)}</span>
+                    </td>
+                    <td className="pr-c-title pr-cell-title">
+                      <div className="pr-title-main">{title}</div>
+                      <div className="pr-title-sub">{sub}</div>
+                    </td>
+                    <td className="pr-c-branch text-[var(--pr-ink-2)]" style={{ fontSize: '12.5px' }}>
+                      {br ? br.code : '—'}
+                    </td>
+                    <td className="pr-c-depot text-[var(--pr-ink-2)]" style={{ fontSize: '12.5px' }}>
+                      {wh ? `${wh.code}` : '—'}
+                    </td>
+                    <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
+                    <td className="pr-amt pr-c-amt text-[var(--pr-ink)]">
+                      ₺{headerTotalFromApi(r).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatDtTable(r.updated_at)}</td>
+                    <td className="pr-c-date text-[var(--pr-ink-3)]" style={{ fontSize: '12px' }}>
+                      {formatDateShort(r.request_date)}
+                    </td>
+                    <td className="pr-c-stat">
+                      <span className={cn('pr-pill', statusPillClass(r.status))}>
+                        <span className="pr-pill-dot" />
+                        {purchaseRequisitionStatusLabel(r.status)}
+                      </span>
+                    </td>
+                    <td className="pr-c-act">
+                      <div className="pr-act-cell">
+                        <Link
+                          href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(r.id)}`}
+                          className="pr-act-btn pr-act-btn-view"
+                          title={
+                            r.status === 'approved'
+                              ? 'Talep ekranını aç (onaylı — salt okunur)'
+                              : 'Talep ekranını aç (yeni talep ile aynı düzen)'
+                          }
+                          aria-label="Satın alma talebi ekranını aç"
+                        >
+                          <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
+                        </Link>
+                        {r.status === 'draft' || r.status === 'submitted' ? (
+                          <button
+                            type="button"
+                            className="pr-act-btn text-[var(--pr-red)] hover:bg-[var(--pr-red-bg)]"
+                            title="Satın alma talebini sil"
+                            aria-label="Satın alma talebini sil"
+                            disabled={deletingId === r.id}
+                            onClick={() => void onDelete(r.id)}
+                          >
+                            {deletingId === r.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                            ) : (
+                              <Trash2 className="h-4 w-4" strokeWidth={2} aria-hidden />
+                            )}
+                            <span className="sr-only">Sil</span>
+                          </button>
+                        ) : null}
+                        {r.status === 'submitted' ? (
+                          <button
+                            type="button"
+                            className="pr-row-approve"
+                            disabled={approvingId === r.id}
+                            onClick={() => void onApprove(r.id)}
+                          >
+                            {approvingId === r.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                            ) : null}
+                            {approvingId === r.id ? 'Bekleyin…' : 'Onayla'}
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+        </div>
+        {!loading && listTotal > 0 ? renderPagination() : null}
+      </div>
+
+    </div>
+  );
+}

@@ -10,15 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
 from app.core.procurement_constants import PURCHASE_RECEIPT_LINE_REF
+from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
 from app.repositories.material_repository import MaterialRepository
+from app.repositories.partner_repository import PartnerRepository
 from app.repositories.purchase_order_repository import PurchaseOrderLineRepository
 from app.repositories.purchase_receipt_repository import PurchaseReceiptRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
 from app.schemas.procurement import PurchaseReceiptCreate
 from app.services.material_price_history_writer import record_purchase_receipt_line
+from app.services.purchase_order_service import PurchaseOrderService
 from app.services.stock_service import StockService
 
 
@@ -30,6 +33,7 @@ class PurchaseReceiptService:
         self._mat_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
         self._wh_repo = WarehouseRepository(session)
+        self._partner_repo = PartnerRepository(session)
         self._stock = StockService(session, tenant_id=tenant_id)
 
     async def create_draft(
@@ -41,13 +45,21 @@ class PurchaseReceiptService:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir satır girilmelidir.")
 
-        wh_id: uuid.UUID | None = None
-        if data.warehouse_id is not None:
-            wh = await self._wh_repo.get_by_id(data.warehouse_id)
-            if not wh or not wh.is_active:
-                raise ERPException(status_code=400, detail="Geçersiz veya pasif depo.")
+        partner = await self._partner_repo.get_by_id(data.partner_id)
+        if not partner:
+            raise ERPException(status_code=400, detail="Tedarikçi (iş ortağı) bulunamadı.")
+        if not partner.is_supplier:
+            raise ERPException(
+                status_code=400,
+                detail="Mal kabul için yalnızca cari kartında tedarikçi rolü tanımlı iş ortakları seçilebilir.",
+            )
 
-            wh_id = wh.id
+        wh = await self._wh_repo.get_by_id(data.warehouse_id)
+        if not wh:
+            raise ERPException(status_code=400, detail="Geçersiz depo.")
+        if not wh.is_active:
+            raise ERPException(status_code=400, detail="Pasif depoya mal kabul yapılamaz.")
+        wh_id = wh.id
 
         header = PurchaseReceiptHeader(
             partner_id=data.partner_id,
@@ -101,8 +113,18 @@ class PurchaseReceiptService:
     async def get(self, header_id: uuid.UUID) -> PurchaseReceiptHeader | None:
         return await self._header_repo.get_with_lines(header_id)
 
-    async def list_recent(self, *, skip: int = 0, limit: int = 100) -> list[PurchaseReceiptHeader]:
-        return await self._header_repo.list_recent(skip=skip, limit=limit)
+    async def list_recent(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        partner_id: uuid.UUID | None = None,
+    ) -> list[PurchaseReceiptHeader]:
+        return await self._header_repo.list_recent(
+            skip=skip,
+            limit=limit,
+            partner_id=partner_id,
+        )
 
     async def create_and_post(
         self,
@@ -131,6 +153,7 @@ class PurchaseReceiptService:
             raise ERPException(status_code=400, detail="Post edilecek satır yok.")
 
         posted_at = datetime.now(timezone.utc)
+        affected_po_headers: set[uuid.UUID] = set()
 
         for line in lines:
             if line.stock_movement_id is not None:
@@ -172,6 +195,7 @@ class PurchaseReceiptService:
             unit_price_dec = Decimal(line.unit_price)
             qty_dec = Decimal(line.quantity)
 
+            po_line: PurchaseOrderLine | None = None
             if line.purchase_order_line_id is not None:
                 po_line = await self._po_line_repo.get_by_id(line.purchase_order_line_id)
                 if not po_line:
@@ -218,10 +242,9 @@ class PurchaseReceiptService:
             mat.last_purchase_at = posted_at
             mat.average_purchase_unit_price = float(new_avg)
 
-            if line.purchase_order_line_id is not None:
-                po_line = await self._po_line_repo.get_by_id(line.purchase_order_line_id)
-                if po_line:
-                    po_line.received_quantity = Decimal(po_line.received_quantity) + qty_dec
+            if po_line is not None:
+                po_line.received_quantity = Decimal(po_line.received_quantity) + qty_dec
+                affected_po_headers.add(po_line.header_id)
 
             doc_note = (
                 f"Mal kabul {header.document_no.strip()}"
@@ -245,5 +268,11 @@ class PurchaseReceiptService:
         header.status = "posted"
         header.posted_at = posted_at
         await self._session.flush()
+
+        if affected_po_headers:
+            po_sync = PurchaseOrderService(self._session)
+            for hid in affected_po_headers:
+                await po_sync.sync_header_status_from_lines(hid)
+
         out = await self._header_repo.get_with_lines(header.id)
         return out or header

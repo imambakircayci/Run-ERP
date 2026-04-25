@@ -1,11 +1,13 @@
 import uuid
+from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
+from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
 from app.repositories.base import BaseRepository
 
 
@@ -27,16 +29,54 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
         *,
         skip: int = 0,
         limit: int = 100,
+        purchase_requisition_id: uuid.UUID | None = None,
     ) -> list[PurchaseOrderHeader]:
+        stmt = select(PurchaseOrderHeader).options(selectinload(PurchaseOrderHeader.lines))
+        if purchase_requisition_id is not None:
+            stmt = stmt.where(PurchaseOrderHeader.purchase_requisition_id == purchase_requisition_id)
+        stmt = stmt.order_by(PurchaseOrderHeader.created_at.desc()).offset(skip).limit(limit)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().unique().all())
+
+    async def sum_ordered_for_requisition_line(self, pr_line_id: uuid.UUID) -> Decimal:
+        stmt = select(func.coalesce(func.sum(PurchaseOrderLine.ordered_quantity), 0)).where(
+            PurchaseOrderLine.purchase_requisition_line_id == pr_line_id,
+        )
+        result = await self._session.execute(stmt)
+        raw = result.scalar_one()
+        return Decimal(str(raw or 0))
+
+    async def count_open_pipeline(self) -> int:
+        """Açık veya kısmi teslim (Kapalı ve İptal dışı) SAS sayısı."""
+        stmt = select(func.count()).select_from(PurchaseOrderHeader).where(
+            PurchaseOrderHeader.status.in_(("open", "partial")),
+        )
+        result = await self._session.execute(stmt)
+        return int(result.scalar_one() or 0)
+
+    async def get_header_by_line_id(self, line_id: uuid.UUID) -> PurchaseOrderHeader | None:
+        """Sipariş satırı UUID ile başlığı (tüm satırlarla) getirir — mal kabul derin bağlantısı için."""
         stmt = (
             select(PurchaseOrderHeader)
             .options(selectinload(PurchaseOrderHeader.lines))
-            .order_by(PurchaseOrderHeader.created_at.desc())
-            .offset(skip)
-            .limit(limit)
+            .join(PurchaseOrderLine, PurchaseOrderLine.header_id == PurchaseOrderHeader.id)
+            .where(PurchaseOrderLine.id == line_id)
         )
         result = await self._session.execute(stmt)
-        return list(result.scalars().unique().all())
+        return result.scalar_one_or_none()
+
+    async def header_ids_with_purchase_receipt_links(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Mal kabul satırında purchase_order_line_id ile bağlı sipariş başlıklarının id kümesi."""
+        if not header_ids:
+            return set()
+        stmt = (
+            select(PurchaseOrderLine.header_id)
+            .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
+            .where(PurchaseOrderLine.header_id.in_(header_ids))
+            .distinct()
+        )
+        result = await self._session.execute(stmt)
+        return {row[0] for row in result.all()}
 
 
 class PurchaseOrderLineRepository(BaseRepository[PurchaseOrderLine]):

@@ -14,13 +14,12 @@ export type PurchaseReceiptLineInput = {
 };
 
 export type PurchaseReceiptCreatePayload = {
-  partner_id?: string | null;
+  partner_id: string;
   receipt_date: string;
   document_no?: string | null;
   reference_no?: string | null;
   currency_code?: string;
-  /** Çoklu depo modunda giriş deposu; boşsa merkez depo */
-  warehouse_id?: string | null;
+  warehouse_id: string;
   lines: PurchaseReceiptLineInput[];
 };
 
@@ -59,7 +58,9 @@ export type PurchaseOrderLineInput = {
   material_id: string;
   unit_of_measure_id: string;
   ordered_quantity: number;
-  unit_price?: number | null;
+  unit_price: number;
+  /** Onaylı SAT seçildiyse ilgili talep satırı */
+  purchase_requisition_line_id?: string | null;
 };
 
 export type PurchaseOrderCreatePayload = {
@@ -68,6 +69,10 @@ export type PurchaseOrderCreatePayload = {
   document_no?: string | null;
   reference_no?: string | null;
   currency_code?: string;
+  /** Onaylı satın alma talebi ile ilişki */
+  purchase_requisition_id?: string | null;
+  branch_id: string;
+  warehouse_id: string;
   lines: PurchaseOrderLineInput[];
 };
 
@@ -80,6 +85,7 @@ export type PurchaseOrderLineResponse = {
   ordered_quantity: string;
   unit_price: string | null;
   received_quantity: string;
+  purchase_requisition_line_id: string | null;
 };
 
 export type PurchaseOrderHeaderResponse = {
@@ -88,8 +94,13 @@ export type PurchaseOrderHeaderResponse = {
   order_date: string;
   document_no: string | null;
   reference_no: string | null;
+  purchase_requisition_id: string | null;
+  branch_id?: string | null;
+  warehouse_id?: string | null;
   status: string;
   currency_code: string;
+  /** Mal kabul satırı bu siparişe bağlıysa true; silme UI'da gizlenir. */
+  has_purchase_receipt?: boolean;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -99,6 +110,7 @@ export type PurchaseOrderHeaderResponse = {
 export async function listPurchaseReceipts(params?: {
   skip?: number;
   limit?: number;
+  partner_id?: string;
 }): Promise<PurchaseReceiptHeaderResponse[]> {
   const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse[]>>('/api/v1/purchase-receipts', {
     params,
@@ -106,12 +118,9 @@ export async function listPurchaseReceipts(params?: {
   return data.data ?? [];
 }
 
-export async function createPurchaseReceipt(
-  payload: PurchaseReceiptCreatePayload,
-): Promise<PurchaseReceiptHeaderResponse> {
-  const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
-    '/api/v1/purchase-receipts',
-    payload,
+export async function getPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
+  const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse>>(
+    `/api/v1/purchase-receipts/${receiptId}`,
   );
   return data.data!;
 }
@@ -137,11 +146,25 @@ export async function postPurchaseReceipt(receiptId: string): Promise<PurchaseRe
 export async function listPurchaseOrders(params?: {
   skip?: number;
   limit?: number;
+  purchase_requisition_id?: string;
 }): Promise<PurchaseOrderHeaderResponse[]> {
   const { data } = await api.get<APIResponse<PurchaseOrderHeaderResponse[]>>('/api/v1/purchase-orders', {
     params,
   });
   return data.data ?? [];
+}
+
+export async function getPurchaseOrder(orderId: string): Promise<PurchaseOrderHeaderResponse> {
+  const { data } = await api.get<APIResponse<PurchaseOrderHeaderResponse>>(`/api/v1/purchase-orders/${orderId}`);
+  return data.data!;
+}
+
+/** Sipariş satırı id ile başlık getirir (liste limitinin dışındaki belgeler). */
+export async function getPurchaseOrderByLine(lineId: string): Promise<PurchaseOrderHeaderResponse> {
+  const { data } = await api.get<APIResponse<PurchaseOrderHeaderResponse>>(
+    `/api/v1/purchase-orders/lookup/by-line/${encodeURIComponent(lineId)}`,
+  );
+  return data.data!;
 }
 
 export async function createPurchaseOrder(
@@ -150,6 +173,194 @@ export async function createPurchaseOrder(
   const { data } = await api.post<APIResponse<PurchaseOrderHeaderResponse>>(
     '/api/v1/purchase-orders',
     payload,
+  );
+  return data.data!;
+}
+
+export async function deletePurchaseOrder(orderId: string): Promise<void> {
+  await api.delete(`/api/v1/purchase-orders/${encodeURIComponent(orderId)}`);
+}
+
+export type PurchaseRequisitionLineInput = {
+  material_id: string;
+  unit_of_measure_id: string;
+  quantity: number;
+  unit_price: number;
+};
+
+export type PurchaseRequisitionCreatePayload = {
+  request_date: string;
+  notes?: string | null;
+  branch_id: string;
+  warehouse_id: string;
+  partner_id?: string | null;
+  contact_person?: string | null;
+  lines: PurchaseRequisitionLineInput[];
+};
+
+export type PurchaseRequisitionLineResponse = {
+  id: string;
+  header_id: string;
+  line_no: number;
+  material_id: string;
+  unit_of_measure_id: string;
+  quantity: string;
+  unit_price: string | null;
+};
+
+export type PurchaseRequisitionHeaderResponse = {
+  id: string;
+  request_date: string;
+  status: string;
+  notes: string | null;
+  branch_id?: string | null;
+  warehouse_id?: string | null;
+  partner_id?: string | null;
+  contact_person?: string | null;
+  created_by: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+  updated_at: string;
+  lines: PurchaseRequisitionLineResponse[];
+  /** Onaylı talepte: siparişe kalan miktar var mı (detay GET). */
+  has_open_po_capacity?: boolean | null;
+};
+
+export type PurchaseRequisitionListResult = {
+  items: PurchaseRequisitionHeaderResponse[];
+  total: number;
+  skip: number;
+  limit: number;
+};
+
+export async function listPurchaseRequisitions(params?: {
+  skip?: number;
+  limit?: number;
+  status?: 'draft' | 'submitted' | 'approved';
+  /** Açıklama, UUID parçası veya talep tarihi (YYYY-AA-GG / GG.AA.YYYY) */
+  q?: string;
+  /** Talep tarihi alt sınırı (YYYY-AA-GG, dahil) */
+  request_date_from?: string;
+  /** Talep tarihi üst sınırı (YYYY-AA-GG, dahil) */
+  request_date_to?: string;
+  /** Yalnızca siparişe konu kalan miktarı olan onaylı talepler (status=approved ile) */
+  eligible_for_po?: boolean;
+  /** Başlıktaki talep personeli (iş ortağı id) */
+  partner_id?: string;
+}): Promise<PurchaseRequisitionListResult> {
+  const { data } = await api.get<APIResponse<PurchaseRequisitionListResult>>('/api/v1/purchase-requisitions', {
+    params,
+  });
+  return data.data ?? { items: [], total: 0, skip: 0, limit: 50 };
+}
+
+export async function createPurchaseRequisition(
+  payload: PurchaseRequisitionCreatePayload,
+): Promise<PurchaseRequisitionHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseRequisitionHeaderResponse>>(
+    '/api/v1/purchase-requisitions',
+    payload,
+  );
+  return data.data!;
+}
+
+export async function getPurchaseRequisition(reqId: string): Promise<PurchaseRequisitionHeaderResponse> {
+  const { data } = await api.get<APIResponse<PurchaseRequisitionHeaderResponse>>(
+    `/api/v1/purchase-requisitions/${reqId}`,
+  );
+  return data.data!;
+}
+
+export async function updatePurchaseRequisition(
+  reqId: string,
+  payload: PurchaseRequisitionCreatePayload,
+): Promise<PurchaseRequisitionHeaderResponse> {
+  const { data } = await api.put<APIResponse<PurchaseRequisitionHeaderResponse>>(
+    `/api/v1/purchase-requisitions/${reqId}`,
+    payload,
+  );
+  return data.data!;
+}
+
+export async function deletePurchaseRequisition(reqId: string): Promise<void> {
+  await api.delete(`/api/v1/purchase-requisitions/${reqId}`);
+}
+
+export async function submitPurchaseRequisition(reqId: string): Promise<PurchaseRequisitionHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseRequisitionHeaderResponse>>(
+    `/api/v1/purchase-requisitions/${reqId}/submit`,
+  );
+  return data.data!;
+}
+
+export async function approvePurchaseRequisition(reqId: string): Promise<PurchaseRequisitionHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseRequisitionHeaderResponse>>(
+    `/api/v1/purchase-requisitions/${reqId}/approve`,
+  );
+  return data.data!;
+}
+
+export type ProcurementWorkspaceSummary = {
+  purchase_requisitions_total: number;
+  purchase_requisitions_draft: number;
+  purchase_requisitions_submitted: number;
+  purchase_requisitions_approved: number;
+  purchase_orders_open_pipeline: number;
+  purchase_receipts_posted: number;
+};
+
+export async function getProcurementWorkspaceSummary(): Promise<ProcurementWorkspaceSummary> {
+  const { data } = await api.get<APIResponse<ProcurementWorkspaceSummary>>('/api/v1/procurement/summary');
+  return data.data!;
+}
+
+export type RequirementsPlanningKpi = {
+  materials_tracked: number;
+  below_critical: number;
+  below_minimum: number;
+  with_purchase_suggestion: number;
+  suggested_quantity_total: string;
+  estimated_value_try: string;
+};
+
+export type RequirementsPlanningRow = {
+  material_id: string;
+  material_number: string;
+  material_name: string;
+  unit_code: string;
+  min_stock_level: string;
+  max_stock_level: string;
+  critical_stock_level: string;
+  reorder_quantity: string | null;
+  lead_time_days: number | null;
+  available_quantity: string;
+  on_order_quantity: string;
+  pipeline_requisition_quantity: string;
+  projected_quantity: string;
+  shortage_to_target: string;
+  suggested_purchase_quantity: string;
+  severity: string;
+  reference_unit_price: string;
+  estimated_line_value_try: string;
+};
+
+export type RequirementsPlanningResponse = {
+  kpi: RequirementsPlanningKpi;
+  items: RequirementsPlanningRow[];
+  total_count: number;
+  warehouse_id: string | null;
+};
+
+export async function getRequirementsPlanning(params?: {
+  warehouse_id?: string;
+  only_shortage?: boolean;
+  q?: string;
+  skip?: number;
+  limit?: number;
+}): Promise<RequirementsPlanningResponse> {
+  const { data } = await api.get<APIResponse<RequirementsPlanningResponse>>(
+    '/api/v1/procurement/requirements-planning',
+    { params },
   );
   return data.data!;
 }

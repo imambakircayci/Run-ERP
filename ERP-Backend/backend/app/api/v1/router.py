@@ -15,8 +15,10 @@ from app.api.v1 import (
     material_suppliers,
     materials,
     partners,
+    procurement_workspace,
     purchase_orders,
     purchase_receipts,
+    purchase_requisitions,
     registrations,
     sales_deliveries,
     sales_invoices,
@@ -63,6 +65,12 @@ api_v1_router.include_router(
 )
 api_v1_router.include_router(
     purchase_orders.router, prefix="/purchase-orders", tags=["Purchase orders"],
+)
+api_v1_router.include_router(
+    purchase_requisitions.router, prefix="/purchase-requisitions", tags=["Purchase requisitions"],
+)
+api_v1_router.include_router(
+    procurement_workspace.router, prefix="/procurement", tags=["Procurement workspace"],
 )
 api_v1_router.include_router(sales_settings.router, prefix="/sales/settings", tags=["Sales settings"])
 api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])

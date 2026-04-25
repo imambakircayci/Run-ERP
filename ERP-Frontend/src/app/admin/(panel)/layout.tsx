@@ -62,7 +62,6 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
   const pathname = usePathname();
   const { token, logout, hydrate } = useAdminStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   const activeSectionHref = navItems.reduce<string | null>((best, item) => {
@@ -146,23 +145,10 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
           {navItems.map((item) => {
             const childItems = item.children ?? [];
             const itemActive = activeSectionHref === item.href;
-            const sectionExpanded = hoveredSection === item.href || itemActive;
+            const sectionExpanded = itemActive;
 
             return (
-              <div
-                key={item.href}
-                className="space-y-1.5"
-                onMouseEnter={() => {
-                  if (childItems.length > 0) {
-                    setHoveredSection(item.href);
-                  }
-                }}
-                onMouseLeave={() => {
-                  if (hoveredSection === item.href) {
-                    setHoveredSection(null);
-                  }
-                }}
-              >
+              <div key={item.href} className="space-y-1.5">
                 <Link
                   href={item.href}
                   className={cn(

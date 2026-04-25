@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Satın Alma Talebi Oluştur</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --ink:     #0C0F1A;
+  --ink-2:   #3B4155;
+  --ink-3:   #7C839A;
+  --ink-4:   #B0B6C8;
+  --paper:   #F7F8FC;
+  --white:   #FFFFFF;
+  --line:    #E4E7F0;
+  --line-2:  #CDD1E0;
+
+  --blue:    #2A5BDA;
+  --blue-bg: #EDF2FF;
+  --blue-dk: #1A3E9E;
+
+  --green:   #12A05C;
+  --green-bg:#E8F8EF;
+
+  --amber:   #C97B0C;
+  --amber-bg:#FEF4E2;
+
+  --red:     #D0302A;
+  --red-bg:  #FDEDEC;
+
+  --teal:    #0B87A3;
+  --teal-bg: #E5F6FB;
+
+  --purple:  #6C3DC9;
+  --purple-bg:#F0EBFF;
+
+  --r: 10px;
+  --r-sm: 7px;
+  --r-xs: 5px;
+  --shadow-sm: 0 1px 2px rgba(12,15,26,.05), 0 0 0 1px rgba(12,15,26,.04);
+  --shadow:    0 2px 8px rgba(12,15,26,.07), 0 0 0 1px rgba(12,15,26,.04);
+}
+
+body {
+  font-family: 'Instrument Sans', sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+/* ═══ SIDEBAR (same as list) ═══ */
+.sidebar {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 224px;
+  background: var(--ink); display: flex; flex-direction: column; z-index: 200;
+}
+.sb-logo { padding: 22px 20px 18px; display: flex; align-items: center; gap: 11px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.sb-logo-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sb-logo-icon svg { width: 17px; height: 17px; }
+.sb-brand { font-size: 14px; font-weight: 700; color: #fff; letter-spacing: -.2px; }
+.sb-brand-sub { font-size: 10.5px; color: rgba(255,255,255,.38); margin-top: 1px; }
+.sb-nav { flex: 1; padding: 14px 10px; overflow-y: auto; }
+.sb-section { font-size: 9.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: rgba(255,255,255,.28); padding: 10px 10px 5px; }
+.sb-item { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500; color: rgba(255,255,255,.52); cursor: pointer; transition: all .15s; margin-bottom: 1px; text-decoration: none; }
+.sb-item svg { width: 15px; height: 15px; flex-shrink: 0; opacity: .7; }
+.sb-item:hover { background: rgba(255,255,255,.07); color: rgba(255,255,255,.85); }
+.sb-item.active { background: var(--blue); color: #fff; }
+.sb-item.active svg { opacity: 1; }
+.sb-badge { margin-left: auto; background: var(--amber); color: var(--ink); font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 20px; }
+.sb-footer { padding: 12px 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.sb-user { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r-sm); cursor: pointer; transition: background .15s; }
+.sb-user:hover { background: rgba(255,255,255,.06); }
+.sb-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sb-uname { font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.85); }
+.sb-urole { font-size: 10.5px; color: rgba(255,255,255,.35); }
+
+/* ═══ TOPBAR ═══ */
+.topbar {
+  position: fixed; top: 0; left: 224px; right: 0; height: 58px;
+  background: var(--white); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 28px; z-index: 100;
+}
+.breadcrumb { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.breadcrumb a { color: var(--ink-3); text-decoration: none; transition: color .15s; }
+.breadcrumb a:hover { color: var(--blue); }
+.breadcrumb span { color: var(--ink); font-weight: 600; }
+.breadcrumb .sep { font-size: 10px; color: var(--ink-4); }
+.tb-right { display: flex; align-items: center; gap: 8px; }
+.tb-icon { width: 34px; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--white); display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--ink-3); transition: all .15s; }
+.tb-icon:hover { background: var(--paper); color: var(--ink); }
+.tb-icon svg { width: 16px; height: 16px; }
+
+/* ═══ LAYOUT ═══ */
+.main { margin-left: 224px; padding-top: 58px; min-height: 100vh; }
+.page { padding: 28px 28px 120px; }
+
+/* ═══ PAGE HEADER ═══ */
+.page-hd { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 28px; }
+.page-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--blue); margin-bottom: 4px; }
+.page-title { font-family: 'Instrument Serif', serif; font-size: 28px; font-weight: 400; color: var(--ink); line-height: 1.15; letter-spacing: -.3px; }
+.page-title em { font-style: italic; color: var(--ink-2); }
+.page-sub { font-size: 13px; color: var(--ink-3); margin-top: 4px; }
+.doc-no-badge {
+  font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 500;
+  color: var(--ink-3); background: var(--paper); border: 1px solid var(--line-2);
+  padding: 6px 14px; border-radius: 20px; letter-spacing: .02em;
+}
+
+/* ═══ STEPPER ═══ */
+.stepper {
+  display: flex; align-items: center;
+  background: var(--white); border: 1px solid var(--line);
+  border-radius: var(--r); padding: 0 24px;
+  margin-bottom: 28px; height: 64px;
+}
+.step-item {
+  flex: 1; display: flex; align-items: center; gap: 11px;
+  position: relative; cursor: pointer;
+}
+.step-item:not(:last-child)::after {
+  content: '';
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+  width: 1px; height: 28px; background: var(--line);
+}
+.step-num {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; flex-shrink: 0;
+  border: 1.5px solid var(--line-2); color: var(--ink-4);
+  background: var(--white); transition: all .2s;
+}
+.step-item.done .step-num {
+  background: var(--green); border-color: var(--green); color: #fff;
+}
+.step-item.active .step-num {
+  background: var(--blue); border-color: var(--blue); color: #fff;
+  box-shadow: 0 0 0 4px var(--blue-bg);
+}
+.step-label { font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.step-item.active .step-label { color: var(--ink); }
+.step-item.done .step-label { color: var(--ink-2); }
+.step-desc { font-size: 11px; color: var(--ink-4); margin-top: 1px; }
+.step-item.active .step-desc { color: var(--ink-3); }
+
+/* ═══ TWO-COLUMN LAYOUT ═══ */
+.form-layout { display: grid; grid-template-columns: 1fr 300px; gap: 20px; align-items: start; }
+
+/* ═══ CARDS ═══ */
+.card {
+  background: var(--white); border: 1px solid var(--line);
+  border-radius: var(--r); overflow: hidden; margin-bottom: 16px;
+}
+.card:last-child { margin-bottom: 0; }
+.card-hd {
+  padding: 14px 20px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.card-title {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 13.5px; font-weight: 700; color: var(--ink);
+}
+.card-num {
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--blue); color: #fff;
+  font-size: 11px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.card-hint { font-size: 11.5px; color: var(--ink-3); }
+.card-body { padding: 20px; }
+
+/* ═══ FORM ELEMENTS ═══ */
+.field-group { display: flex; flex-direction: column; gap: 5px; }
+.field-label {
+  font-size: 12px; font-weight: 600; color: var(--ink-2);
+  display: flex; align-items: center; gap: 4px;
+}
+.req { color: var(--red); margin-left: 1px; }
+.field-hint { font-size: 11px; color: var(--ink-4); }
+.field-error { font-size: 11px; color: var(--red); display: none; }
+.field-group.has-error .field-error { display: block; }
+.field-group.has-error .inp { border-color: var(--red); }
+
+.inp, .sel, .tarea {
+  padding: 9px 12px;
+  border: 1px solid var(--line-2); border-radius: var(--r-sm);
+  font-size: 13px; font-family: 'Instrument Sans', sans-serif;
+  background: var(--white); color: var(--ink); outline: none; width: 100%;
+  transition: border-color .15s, box-shadow .15s;
+}
+.inp::placeholder { color: var(--ink-4); }
+.inp:hover, .sel:hover, .tarea:hover { border-color: var(--ink-4); }
+.inp:focus, .sel:focus, .tarea:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(42,91,218,.1);
+}
+.inp.mono { font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: .01em; }
+.sel {
+  appearance: none; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath fill='%23B0B6C8' d='M5 6L0 0h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; padding-right: 30px;
+}
+.tarea { resize: vertical; min-height: 84px; line-height: 1.6; }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.grid-4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 14px; }
+.grid-gap { margin-bottom: 14px; }
+.grid-gap:last-child { margin-bottom: 0; }
+
+/* ═══ PRIORITY ═══ */
+.prio-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.prio-opt input { display: none; }
+.prio-lbl {
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  padding: 13px 10px; border: 1.5px solid var(--line-2);
+  border-radius: var(--r-sm); cursor: pointer;
+  font-size: 12.5px; font-weight: 600; color: var(--ink-3);
+  transition: all .15s; background: var(--paper); user-select: none;
+}
+.prio-lbl:hover { border-color: var(--ink-4); color: var(--ink-2); background: var(--white); }
+.prio-dot { width: 10px; height: 10px; border-radius: 50%; }
+.p-low .prio-dot  { background: var(--green); }
+.p-mid .prio-dot  { background: var(--amber); }
+.p-high .prio-dot { background: var(--red); }
+.prio-sub { font-size: 10.5px; font-weight: 400; color: var(--ink-4); }
+
+.prio-opt input:checked + .prio-lbl { background: var(--white); }
+.p-low  input:checked + .prio-lbl { border-color: var(--green);  color: var(--green);  background: var(--green-bg); }
+.p-mid  input:checked + .prio-lbl { border-color: var(--amber);  color: var(--amber);  background: var(--amber-bg); }
+.p-high input:checked + .prio-lbl { border-color: var(--red);    color: var(--red);    background: var(--red-bg); }
+.prio-sub { color: inherit; opacity: .7; }
+
+/* ═══ ITEMS TABLE ═══ */
+.items-grid-head {
+  display: grid; grid-template-columns: 24px 1fr 100px 90px 110px 32px;
+  gap: 0; padding: 9px 14px;
+  background: var(--paper); border-bottom: 1px solid var(--line);
+  font-size: 10.5px; font-weight: 600; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--ink-3);
+}
+.items-grid-head .r { text-align: right; }
+
+.item-row {
+  display: grid; grid-template-columns: 24px 1fr 100px 90px 110px 32px;
+  gap: 0; padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+  align-items: center; transition: background .1s;
+}
+.item-row:hover { background: #FAFBFF; }
+.row-idx { font-size: 11px; color: var(--ink-4); font-family: 'JetBrains Mono', monospace; text-align: center; }
+.item-inp {
+  padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-xs);
+  font-size: 12.5px; font-family: 'Instrument Sans', sans-serif;
+  background: transparent; color: var(--ink); width: 100%; outline: none;
+  transition: all .15s;
+}
+.item-inp:hover { background: var(--white); border-color: var(--line-2); }
+.item-inp:focus { background: var(--white); border-color: var(--blue); box-shadow: 0 0 0 2px rgba(42,91,218,.08); }
+.item-inp.r { text-align: right; }
+.item-inp.mono { font-family: 'JetBrains Mono', monospace; font-size: 12px; }
+.item-sel {
+  padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-xs);
+  font-size: 12px; font-family: 'Instrument Sans', sans-serif;
+  background: transparent; color: var(--ink-2); width: 100%; outline: none;
+  cursor: pointer; transition: all .15s; appearance: none;
+}
+.item-sel:hover { background: var(--white); border-color: var(--line-2); }
+.item-sel:focus { background: var(--white); border-color: var(--blue); }
+.item-total { font-size: 12.5px; font-weight: 600; font-family: 'JetBrains Mono', monospace; color: var(--ink); text-align: right; padding-right: 4px; }
+.del-btn {
+  width: 24px; height: 24px; border-radius: var(--r-xs);
+  background: none; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--ink-4); transition: all .15s; justify-self: center;
+}
+.del-btn:hover { background: var(--red-bg); color: var(--red); }
+.del-btn svg { width: 13px; height: 13px; }
+
+.items-foot {
+  padding: 10px 14px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.add-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--blue);
+  background: var(--blue-bg); border: 1px solid rgba(42,91,218,.18);
+  border-radius: var(--r-xs); padding: 6px 13px; cursor: pointer; transition: all .15s;
+  font-family: 'Instrument Sans', sans-serif;
+}
+.add-btn:hover { background: #D9E7FF; }
+.add-btn svg { width: 12px; height: 12px; }
+
+.totals-panel { display: flex; flex-direction: column; gap: 7px; }
+.total-row { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+.total-row .lbl { color: var(--ink-3); }
+.total-row .val { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 500; color: var(--ink); }
+.total-row.grand { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
+.total-row.grand .lbl { font-size: 13px; font-weight: 700; color: var(--ink); }
+.total-row.grand .val { font-size: 15px; font-weight: 700; color: var(--blue); }
+.vat-sel {
+  font-size: 11.5px; padding: 2px 7px; border: 1px solid var(--line-2);
+  border-radius: 4px; background: var(--white); color: var(--ink-2);
+  cursor: pointer; outline: none; font-family: 'Instrument Sans', sans-serif;
+  margin-left: 6px;
+}
+.vat-sel:focus { border-color: var(--blue); }
+
+/* ═══ FILE DROP ═══ */
+.file-drop {
+  border: 2px dashed var(--line-2); border-radius: var(--r-sm);
+  padding: 22px 16px; text-align: center; cursor: pointer; transition: all .15s;
+}
+.file-drop:hover { border-color: var(--blue); background: var(--blue-bg); }
+.file-drop svg { width: 32px; height: 32px; color: var(--ink-4); margin-bottom: 8px; transition: color .15s; }
+.file-drop:hover svg { color: var(--blue); }
+.fd-text { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.fd-hint { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
+.fd-link { color: var(--blue); }
+
+/* ═══ SIDEBAR PANEL (right) ═══ */
+.side-panel { display: flex; flex-direction: column; gap: 14px; }
+
+.mini-card {
+  background: var(--white); border: 1px solid var(--line);
+  border-radius: var(--r); padding: 16px 18px;
+}
+.mini-card-title {
+  font-size: 12px; font-weight: 700; color: var(--ink); margin-bottom: 12px;
+  display: flex; align-items: center; gap: 7px;
+}
+.mini-card-title svg { width: 14px; height: 14px; color: var(--blue); }
+
+/* Summary totals mini card */
+.summary-total-val {
+  font-size: 26px; font-weight: 700; font-family: 'JetBrains Mono', monospace;
+  color: var(--blue); letter-spacing: -.5px; margin-bottom: 2px;
+}
+.summary-label { font-size: 11.5px; color: var(--ink-3); }
+
+/* Approval chain */
+.chain-step {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 10px; border-radius: var(--r-sm);
+  background: var(--paper); margin-bottom: 6px;
+  transition: background .15s;
+}
+.chain-step:last-child { margin-bottom: 0; }
+.chain-avatar {
+  width: 28px; height: 28px; border-radius: 50%;
+  font-size: 9.5px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.ca-blue { background: var(--blue-bg); color: var(--blue); }
+.ca-teal { background: var(--teal-bg); color: var(--teal); }
+.ca-purple { background: var(--purple-bg); color: var(--purple); }
+.ca-gray { background: var(--paper); color: var(--ink-3); border: 1px solid var(--line); }
+.chain-info { flex: 1; }
+.chain-name { font-size: 12px; font-weight: 600; color: var(--ink); }
+.chain-role { font-size: 10.5px; color: var(--ink-3); }
+.chain-pill {
+  font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 20px;
+  background: var(--amber-bg); color: var(--amber);
+}
+.chain-pill.wait { background: var(--paper); color: var(--ink-4); }
+
+/* Checklist */
+.check-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: 12px; color: var(--ink-2); margin-bottom: 8px;
+}
+.check-item:last-child { margin-bottom: 0; }
+.check-icon { width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; margin-top: 1px; display: flex; align-items: center; justify-content: center; }
+.ci-ok { background: var(--green-bg); color: var(--green); }
+.ci-no { background: var(--paper); border: 1px solid var(--line-2); color: var(--ink-4); }
+.check-icon svg { width: 9px; height: 9px; }
+
+/* ═══ STICKY FOOTER ═══ */
+.sticky-footer {
+  position: fixed; bottom: 0; left: 224px; right: 0;
+  background: var(--white); border-top: 1px solid var(--line);
+  padding: 14px 28px; z-index: 100;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.footer-total-group { display: flex; align-items: center; gap: 10px; }
+.footer-total-lbl { font-size: 12.5px; color: var(--ink-3); }
+.footer-total-amt { font-size: 20px; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--ink); letter-spacing: -.3px; }
+.autosave-tag {
+  font-size: 11.5px; color: var(--ink-3); display: flex; align-items: center; gap: 5px;
+}
+.as-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+.footer-actions { display: flex; align-items: center; gap: 10px; }
+
+/* BUTTONS */
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 9px 18px; border-radius: var(--r-sm);
+  font-size: 13px; font-weight: 600; font-family: 'Instrument Sans', sans-serif;
+  cursor: pointer; transition: all .15s; border: none; white-space: nowrap;
+  text-decoration: none;
+}
+.btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.btn-primary { background: var(--blue); color: #fff; box-shadow: 0 1px 3px rgba(42,91,218,.3); }
+.btn-primary:hover { background: var(--blue-dk); }
+.btn-primary:active { transform: scale(.98); }
+.btn-outline { background: var(--white); color: var(--ink-2); border: 1px solid var(--line-2); }
+.btn-outline:hover { background: var(--paper); border-color: var(--ink-4); color: var(--ink); }
+.btn-ghost { background: transparent; color: var(--ink-3); border: 1px solid transparent; }
+.btn-ghost:hover { background: var(--paper); color: var(--ink); }
+.btn-sm { padding: 7px 14px; font-size: 12.5px; }
+.btn-green { background: var(--green); color: #fff; }
+.btn-green:hover { background: #0D8A4F; }
+
+/* TOAST */
+.toast-wrap { position: fixed; bottom: 76px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+.toast {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 18px; border-radius: var(--r-sm);
+  font-size: 13px; font-weight: 500; color: #fff;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  animation: slideIn .25s ease; min-width: 260px;
+}
+.toast.success { background: var(--green); }
+.toast.warn { background: var(--amber); }
+.toast.info { background: var(--blue); }
+.toast svg { width: 15px; height: 15px; flex-shrink: 0; }
+@keyframes slideIn { from{transform:translateX(16px);opacity:0} to{transform:none;opacity:1} }
+
+::-webkit-scrollbar { width: 5px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
+
+@keyframes fadeUp { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+.card { animation: fadeUp .3s ease backwards; }
+.card:nth-child(1){animation-delay:.04s}
+.card:nth-child(2){animation-delay:.08s}
+.card:nth-child(3){animation-delay:.12s}
+.card:nth-child(4){animation-delay:.16s}
+.card:nth-child(5){animation-delay:.20s}
+.side-panel .mini-card { animation: fadeUp .3s .1s ease backwards; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ SIDEBAR ═══════════════ -->
+<aside class="sidebar">
+  <div class="sb-logo">
+    <div class="sb-logo-icon">
+      <svg fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 20 20">
+        <rect x="2" y="2" width="7" height="7" rx="1.5"/><rect x="11" y="2" width="7" height="7" rx="1.5"/>
+        <rect x="2" y="11" width="7" height="7" rx="1.5"/><path d="M14 11v6M11 14h6"/>
+      </svg>
+    </div>
+    <div><div class="sb-brand">Tedarik Pro</div><div class="sb-brand-sub">ERP Satın Alma</div></div>
+  </div>
+  <nav class="sb-nav">
+    <div class="sb-section">Genel</div>
+    <a class="sb-item" href="#">
+      <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="10" y="2" width="6" height="6" rx="1"/><rect x="2" y="10" width="6" height="6" rx="1"/><rect x="10" y="10" width="6" height="6" rx="1"/></svg>
+      Kontrol Paneli
+    </a>
+    <div class="sb-section" style="margin-top:6px">Satın Alma</div>
+    <a class="sb-item active" href="screen1_list.html">
+      <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><path d="M3 5h12M3 9h12M3 13h7"/></svg>
+      Talepler
+      <span class="sb-badge">7</span>
+    </a>
+    <a class="sb-item" href="#">
+      <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7"/><path d="M9 6v3l2 2"/></svg>
+      Onay Bekleyenler
+      <span class="sb-badge">3</span>
+    </a>
+    <a class="sb-item" href="#"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><path d="M2 9h14M9 2l7 7-7 7"/></svg>Siparişler</a>
+    <a class="sb-item" href="#"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><rect x="3" y="2" width="12" height="14" rx="2"/><path d="M6 7h6M6 10h4"/></svg>Sözleşmeler</a>
+    <div class="sb-section" style="margin-top:6px">Yönetim</div>
+    <a class="sb-item" href="#"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><path d="M9 3a4 4 0 1 0 0 8A4 4 0 0 0 9 3zM3 16c0-2.8 2.7-5 6-5s6 2.2 6 5"/></svg>Tedarikçiler</a>
+    <a class="sb-item" href="#"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><path d="M2 12l4-4 4 4 6-8"/></svg>Raporlar</a>
+  </nav>
+  <div class="sb-footer">
+    <div class="sb-user"><div class="sb-avatar">MK</div><div><div class="sb-uname">Mehmet Kara</div><div class="sb-urole">Satın Alma Uzmanı</div></div></div>
+  </div>
+</aside>
+
+<!-- ═══════════════ TOPBAR ═══════════════ -->
+<header class="topbar">
+  <div class="breadcrumb">
+    Ana Sayfa <span class="sep">›</span>
+    <a href="screen1_list.html">Satın Alma Talepleri</a> <span class="sep">›</span>
+    <span>Yeni Talep Oluştur</span>
+  </div>
+  <div class="tb-right">
+    <div class="tb-icon">
+      <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 18 18"><path d="M9 2a5 5 0 0 0-5 5v3L2.5 13h13L14 10V7a5 5 0 0 0-5-5z"/><path d="M7.5 15.5a1.5 1.5 0 0 0 3 0"/></svg>
+    </div>
+    <div class="sb-avatar" style="width:32px;height:32px;font-size:11px;cursor:pointer">MK</div>
+  </div>
+</header>
+
+<!-- ═══════════════ MAIN ═══════════════ -->
+<main class="main">
+<div class="page">
+
+  <!-- PAGE HEADER -->
+  <div class="page-hd">
+    <div>
+      <div class="page-eyebrow">Satın Alma Modülü</div>
+      <div class="page-title">Yeni <em>Talep</em> Oluştur</div>
+      <div class="page-sub">Tüm alanları doldurun ve onay zincirine gönderin</div>
+    </div>
+    <div class="doc-no-badge" id="docNo">PR-2026-053</div>
+  </div>
+
+  <!-- STEPPER -->
+  <div class="stepper">
+    <div class="step-item active" id="step1">
+      <div class="step-num">1</div>
+      <div><div class="step-label">Talep Bilgileri</div><div class="step-desc">Departman & konu</div></div>
+    </div>
+    <div class="step-item" id="step2">
+      <div class="step-num">2</div>
+      <div><div class="step-label">Kalem Listesi</div><div class="step-desc">Ürün & fiyatlar</div></div>
+    </div>
+    <div class="step-item" id="step3">
+      <div class="step-num">3</div>
+      <div><div class="step-label">Tedarikçi</div><div class="step-desc">Tercih & teklif</div></div>
+    </div>
+    <div class="step-item" id="step4">
+      <div class="step-num">4</div>
+      <div><div class="step-label">Ekler & Gönder</div><div class="step-desc">Dosya & onay</div></div>
+    </div>
+  </div>
+
+  <!-- TWO-COLUMN LAYOUT -->
+  <div class="form-layout">
+
+    <!-- LEFT: MAIN FORM -->
+    <div id="formLeft">
+
+      <!-- CARD 1: Talep Bilgileri -->
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title"><span class="card-num">1</span>Talep Bilgileri</div>
+          <span class="card-hint">* Zorunlu alanlar</span>
+        </div>
+        <div class="card-body">
+          <div class="grid-gap grid-3">
+            <div class="field-group">
+              <label class="field-label">Talep Eden <span class="req">*</span></label>
+              <input class="inp" type="text" value="Mehmet Kara" id="f-talep-eden">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Sicil No</label>
+              <input class="inp mono" type="text" value="MK-2024-088">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Departman <span class="req">*</span></label>
+              <select class="sel" id="f-dept">
+                <option>— Seçiniz —</option>
+                <option selected>Bilgi Teknolojileri</option>
+                <option>İnsan Kaynakları</option>
+                <option>Muhasebe & Finans</option>
+                <option>Operasyon</option>
+                <option>Pazarlama</option>
+                <option>Ar-Ge</option>
+                <option>Üretim</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-gap grid-2">
+            <div class="field-group">
+              <label class="field-label">Talep Başlığı <span class="req">*</span></label>
+              <input class="inp" type="text" id="f-title" placeholder="Kısa açıklayıcı başlık..." oninput="updateChecklist()">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Kategori <span class="req">*</span></label>
+              <select class="sel" id="f-cat" onchange="updateChecklist()">
+                <option value="">— Seçiniz —</option>
+                <option>Yazılım & Lisans</option>
+                <option>Donanım & Ekipman</option>
+                <option>Ofis Malzemeleri</option>
+                <option>Hizmet & Danışmanlık</option>
+                <option>Bakım & Onarım</option>
+                <option>Hammadde & Malzeme</option>
+                <option>Diğer</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-gap grid-4">
+            <div class="field-group">
+              <label class="field-label">Talep Tarihi</label>
+              <input class="inp" type="date" id="f-req-date">
+            </div>
+            <div class="field-group">
+              <label class="field-label">İhtiyaç Tarihi <span class="req">*</span></label>
+              <input class="inp" type="date">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Bütçe Kodu</label>
+              <input class="inp mono" type="text" placeholder="BDG-2026-IT">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Maliyet Merkezi</label>
+              <select class="sel">
+                <option value="">—</option>
+                <option>CC-001 Yönetim</option>
+                <option selected>CC-004 IT Altyapı</option>
+                <option>CC-002 Satış</option>
+                <option>CC-003 Üretim</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-gap">
+            <div class="field-group">
+              <label class="field-label">Açıklama / İş Gerekçesi <span class="req">*</span></label>
+              <textarea class="tarea" id="f-desc" placeholder="Bu satın almanın amacını, iş gerekçesini ve beklenen faydalarını açıklayınız..." oninput="updateChecklist()"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CARD 2: Öncelik -->
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title"><span class="card-num">2</span>Öncelik Seviyesi</div>
+        </div>
+        <div class="card-body">
+          <div class="prio-grid">
+            <div class="prio-opt p-low">
+              <input type="radio" name="prio" id="p-low" value="low">
+              <label class="prio-lbl" for="p-low">
+                <span class="prio-dot"></span>
+                Düşük
+                <span class="prio-sub">7+ gün</span>
+              </label>
+            </div>
+            <div class="prio-opt p-mid">
+              <input type="radio" name="prio" id="p-mid" value="medium" checked>
+              <label class="prio-lbl" for="p-mid">
+                <span class="prio-dot"></span>
+                Orta
+                <span class="prio-sub">3–7 gün</span>
+              </label>
+            </div>
+            <div class="prio-opt p-high">
+              <input type="radio" name="prio" id="p-high" value="high">
+              <label class="prio-lbl" for="p-high">
+                <span class="prio-dot"></span>
+                Yüksek
+                <span class="prio-sub">&lt; 3 gün</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CARD 3: Kalem Listesi -->
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title"><span class="card-num">3</span>Kalem Listesi</div>
+          <span class="card-hint" id="itemCount">0 kalem</span>
+        </div>
+        <div class="items-grid-head">
+          <span></span>
+          <span>Ürün / Hizmet Adı</span>
+          <span>Birim</span>
+          <span class="r">Miktar</span>
+          <span class="r">Birim Fiyat (₺)</span>
+          <span></span>
+        </div>
+        <div id="itemsContainer"></div>
+        <div class="items-foot">
+          <button class="add-btn" onclick="addItem()">
+            <svg fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" viewBox="0 0 12 12"><line x1="6" y1="1" x2="6" y2="11"/><line x1="1" y1="6" x2="11" y2="6"/></svg>
+            Kalem Ekle
+          </button>
+          <div class="totals-panel">
+            <div class="total-row"><span class="lbl">Ara Toplam</span><span class="val" id="subTotal">₺0,00</span></div>
+            <div class="total-row">
+              <span class="lbl" style="display:flex;align-items:center">
+                KDV
+                <select class="vat-sel" id="vatSel" onchange="calcTotals()">
+                  <option value="0">%0</option><option value="1">%1</option>
+                  <option value="8">%8</option><option value="10" selected>%10</option>
+                  <option value="20">%20</option>
+                </select>
+              </span>
+              <span class="val" id="vatTotal">₺0,00</span>
+            </div>
+            <div class="total-row grand">
+              <span class="lbl">Genel Toplam</span>
+              <span class="val" id="grandTotal">₺0,00</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CARD 4: Tedarikçi -->
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title"><span class="card-num" style="background:var(--ink-3)">4</span>Tercih Edilen Tedarikçi <span style="font-size:11.5px;font-weight:400;color:var(--ink-3)">&nbsp;(opsiyonel)</span></div>
+        </div>
+        <div class="card-body">
+          <div class="grid-gap grid-3">
+            <div class="field-group">
+              <label class="field-label">Tedarikçi Adı</label>
+              <input class="inp" type="text" placeholder="Firma adı">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Web / E-posta</label>
+              <input class="inp" type="text" placeholder="www.firma.com">
+            </div>
+            <div class="field-group">
+              <label class="field-label">Teklif Referansı</label>
+              <input class="inp mono" type="text" placeholder="TEK-2026-001">
+            </div>
+          </div>
+          <div class="grid-gap">
+            <div class="field-group">
+              <label class="field-label">Tercih Gerekçesi</label>
+              <input class="inp" type="text" placeholder="Bu tedarikçiyi neden öneriyorsunuz?">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CARD 5: Ekler -->
+      <div class="card">
+        <div class="card-hd">
+          <div class="card-title"><span class="card-num" style="background:var(--ink-3)">5</span>Ekler</div>
+          <span class="card-hint">Teklif, şartname, katalog</span>
+        </div>
+        <div class="card-body">
+          <div class="file-drop" onclick="showToast('Dosya seçici açılıyor...','info')">
+            <svg fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 32 32"><rect x="5" y="3" width="18" height="24" rx="3"/><path d="M17 3v7h6M11 17l4-4 4 4M15 13v8"/></svg>
+            <div class="fd-text">Dosya yüklemek için tıklayın veya sürükleyin</div>
+            <div class="fd-hint">PDF, DOCX, XLSX, JPG — maks. 15 MB per dosya</div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /form-left -->
+
+    <!-- RIGHT: SIDE PANEL -->
+    <div class="side-panel">
+
+      <!-- Summary -->
+      <div class="mini-card">
+        <div class="mini-card-title">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M8 2v12M4 6l4-4 4 4M4 10l4 4 4-4"/></svg>
+          Talep Özeti
+        </div>
+        <div class="summary-total-val" id="sideTotal">₺0,00</div>
+        <div class="summary-label">KDV dahil tahmini toplam</div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between;font-size:12px">
+            <span style="color:var(--ink-3)">Departman</span>
+            <span style="font-weight:600;color:var(--ink-2)" id="sideDepat">Bilgi Teknolojileri</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px">
+            <span style="color:var(--ink-3)">Kalem sayısı</span>
+            <span style="font-weight:600" id="sideItems">0</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px">
+            <span style="color:var(--ink-3)">Durum</span>
+            <span style="font-weight:600;color:var(--ink-3)">Taslak</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Checklist -->
+      <div class="mini-card">
+        <div class="mini-card-title">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7"/></svg>
+          Kontrol Listesi
+        </div>
+        <div id="checklist">
+          <div class="check-item"><div class="check-icon ci-ok"><svg fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5 3.5-3.5"/></svg></div><span>Talep eden bilgisi</span></div>
+          <div class="check-item" id="chk-title"><div class="check-icon ci-no"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 10 10"><line x1="5" y1="3" x2="5" y2="7"/><circle cx="5" cy="8.5" r=".4" fill="currentColor"/></svg></div><span>Talep başlığı</span></div>
+          <div class="check-item" id="chk-cat"><div class="check-icon ci-no"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 10 10"><line x1="5" y1="3" x2="5" y2="7"/><circle cx="5" cy="8.5" r=".4" fill="currentColor"/></svg></div><span>Kategori seçimi</span></div>
+          <div class="check-item" id="chk-desc"><div class="check-icon ci-no"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 10 10"><line x1="5" y1="3" x2="5" y2="7"/><circle cx="5" cy="8.5" r=".4" fill="currentColor"/></svg></div><span>Açıklama / gerekçe</span></div>
+          <div class="check-item" id="chk-items"><div class="check-icon ci-no"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 10 10"><line x1="5" y1="3" x2="5" y2="7"/><circle cx="5" cy="8.5" r=".4" fill="currentColor"/></svg></div><span>En az 1 kalem</span></div>
+        </div>
+      </div>
+
+      <!-- Approval chain -->
+      <div class="mini-card">
+        <div class="mini-card-title">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M8 2a3 3 0 1 0 0 6A3 3 0 0 0 8 2zM3 14c0-2.2 2.2-4 5-4s5 1.8 5 4"/></svg>
+          Onay Zinciri
+        </div>
+        <div class="chain-step">
+          <div class="chain-avatar ca-blue">DM</div>
+          <div class="chain-info"><div class="chain-name">Departman Müdürü</div><div class="chain-role">1. aşama — 2 iş günü</div></div>
+          <span class="chain-pill">Bekliyor</span>
+        </div>
+        <div class="chain-step">
+          <div class="chain-avatar ca-teal">FM</div>
+          <div class="chain-info"><div class="chain-name">Finans Müdürü</div><div class="chain-role">2. aşama — 2 iş günü</div></div>
+          <span class="chain-pill wait">Sırada</span>
+        </div>
+        <div class="chain-step">
+          <div class="chain-avatar ca-purple">GY</div>
+          <div class="chain-info"><div class="chain-name">Genel Yetkili</div><div class="chain-role">50K₺ üzeri — 3 iş günü</div></div>
+          <span class="chain-pill wait">Sırada</span>
+        </div>
+        <div class="chain-step">
+          <div class="chain-avatar ca-gray">SA</div>
+          <div class="chain-info"><div class="chain-name">Satın Alma</div><div class="chain-role">İşleme — sipariş</div></div>
+          <span class="chain-pill wait">Sırada</span>
+        </div>
+      </div>
+
+    </div><!-- /side-panel -->
+
+  </div><!-- /form-layout -->
+
+</div>
+</main>
+
+<!-- STICKY FOOTER -->
+<div class="sticky-footer">
+  <div class="footer-total-group">
+    <div>
+      <div class="footer-total-lbl">Tahmini Toplam</div>
+      <div class="footer-total-amt" id="footerTotal">₺0,00</div>
+    </div>
+    <div style="width:1px;height:32px;background:var(--line);margin:0 8px"></div>
+    <div class="autosave-tag"><span class="as-dot"></span>Otomatik kaydediliyor</div>
+  </div>
+  <div class="footer-actions">
+    <a href="screen1_list.html" class="btn btn-ghost">
+      <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M10 4L6 8l4 4"/></svg>
+      Listeye Dön
+    </a>
+    <button class="btn btn-outline btn-sm" onclick="showToast('Taslak kaydedildi','info')">
+      <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M13 3v8l-5 2-5-2V3l5-2z"/><path d="M8 3v10"/></svg>
+      Taslak Kaydet
+    </button>
+    <button class="btn btn-outline btn-sm" onclick="showToast('Önizleme hazırlanıyor...','info')">Önizle</button>
+    <button class="btn btn-green btn-sm" onclick="submitForm()">
+      <svg fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16"><path d="M3 9l4 4 6-8"/></svg>
+      Onaya Gönder
+    </button>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+// Set today
+const today = new Date().toISOString().split('T')[0];
+document.getElementById('f-req-date').value = today;
+
+// ── ITEMS ──
+let items = [];
+let counter = 0;
+
+function addItem() {
+  counter++;
+  items.push({ id: 'i' + counter, name: '', unit: 'Adet', qty: 1, price: '' });
+  renderItems();
+}
+
+function removeItem(id) {
+  items = items.filter(i => i.id !== id);
+  renderItems();
+}
+
+function renderItems() {
+  const c = document.getElementById('itemsContainer');
+  document.getElementById('itemCount').textContent = items.length + ' kalem';
+  document.getElementById('sideItems').textContent = items.length;
+
+  if (!items.length) {
+    c.innerHTML = `<div style="text-align:center;padding:24px;color:var(--ink-3);font-size:12.5px">Henüz kalem eklenmedi</div>`;
+    calcTotals(); return;
+  }
+
+  c.innerHTML = items.map((it, idx) => {
+    const tot = (parseFloat(it.qty)||0) * (parseFloat(it.price)||0);
+    return `<div class="item-row">
+      <span class="row-idx">${idx+1}</span>
+      <input class="item-inp" placeholder="Ürün veya hizmet adı" value="${it.name}"
+        oninput="updateField('${it.id}','name',this.value)">
+      <select class="item-sel" onchange="updateField('${it.id}','unit',this.value)">
+        ${['Adet','Kg','Lt','Mt','Paket','Kutu','Set','Saat','Gün','Ay'].map(u=>
+          `<option${it.unit===u?' selected':''}>${u}</option>`).join('')}
+      </select>
+      <input class="item-inp r" type="number" min="0" step="1" value="${it.qty}"
+        oninput="updateField('${it.id}','qty',this.value)">
+      <input class="item-inp r mono" type="number" min="0" step="0.01" value="${it.price}" placeholder="0,00"
+        oninput="updateField('${it.id}','price',this.value)">
+      <button class="del-btn" onclick="removeItem('${it.id}')">
+        <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 14 14"><path d="M2.5 3.5h9M5 3.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5M4.5 3.5v7a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-7"/></svg>
+      </button>
+    </div>`;
+  }).join('');
+  calcTotals();
+  updateChecklist();
+}
+
+function updateField(id, field, val) {
+  const it = items.find(i => i.id === id);
+  if (it) { it[field] = val; calcTotals(); updateChecklist(); }
+}
+
+function calcTotals() {
+  const sub = items.reduce((s, i) => s + (parseFloat(i.qty)||0)*(parseFloat(i.price)||0), 0);
+  const vat = parseInt(document.getElementById('vatSel').value)||0;
+  const vatAmt = sub * vat / 100;
+  const grand = sub + vatAmt;
+  const fmt = v => '₺' + v.toLocaleString('tr-TR', {minimumFractionDigits:2, maximumFractionDigits:2});
+  document.getElementById('subTotal').textContent = fmt(sub);
+  document.getElementById('vatTotal').textContent = fmt(vatAmt);
+  document.getElementById('grandTotal').textContent = fmt(grand);
+  document.getElementById('footerTotal').textContent = fmt(grand);
+  document.getElementById('sideTotal').textContent = fmt(grand);
+}
+
+function updateChecklist() {
+  const setChk = (id, ok) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const icon = el.querySelector('.check-icon');
+    if (ok) {
+      icon.className = 'check-icon ci-ok';
+      icon.innerHTML = `<svg fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5 3.5-3.5"/></svg>`;
+    } else {
+      icon.className = 'check-icon ci-no';
+      icon.innerHTML = `<svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 10 10"><line x1="5" y1="3" x2="5" y2="7"/><circle cx="5" cy="8.5" r=".4" fill="currentColor"/></svg>`;
+    }
+  };
+  setChk('chk-title', document.getElementById('f-title').value.trim().length > 2);
+  setChk('chk-cat', document.getElementById('f-cat').value !== '');
+  setChk('chk-desc', document.getElementById('f-desc').value.trim().length > 10);
+  setChk('chk-items', items.length > 0);
+}
+
+function showToast(msg, type='info') {
+  const wrap = document.getElementById('toastWrap');
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  const icons = {
+    success: `<svg fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" viewBox="0 0 16 16"><path d="M3 8l4 4 6-6"/></svg>`,
+    warn: `<svg fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" viewBox="0 0 16 16"><path d="M8 5v4M8 11.5v.5"/><path d="M2 13L8 3l6 10H2z"/></svg>`,
+    info: `<svg fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 6v4"/></svg>`,
+  };
+  t.innerHTML = (icons[type]||icons.info) + msg;
+  wrap.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+
+function submitForm() {
+  const title = document.getElementById('f-title').value.trim();
+  const cat = document.getElementById('f-cat').value;
+  const desc = document.getElementById('f-desc').value.trim();
+  if (!title) { showToast('Talep başlığı zorunludur', 'warn'); return; }
+  if (!cat) { showToast('Kategori seçimi zorunludur', 'warn'); return; }
+  if (!items.length) { showToast('En az bir kalem ekleyin', 'warn'); return; }
+  showToast('Talep onay zincirine gönderildi!', 'success');
+  setTimeout(() => { window.location.href = 'screen1_list.html'; }, 1800);
+}
+
+// Init
+addItem();
+</script>
+</body>
+</html>

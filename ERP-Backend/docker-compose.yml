@@ -100,7 +100,7 @@ services:
 
   # Not: PostgreSQL ana sürüm yükseltmesinde (17→18 vb.) mevcut volume ile uyumsuzluk olabilir; pg_upgrade veya yedekten restore.
   db:
-    image: postgres:18-alpine
+    image: postgres:15-alpine
     pull_policy: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER}

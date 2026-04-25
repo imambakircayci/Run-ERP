@@ -18,7 +18,7 @@ from app.services.purchase_order_service import PurchaseOrderService
 router = APIRouter()
 
 
-def _header_to_response(h: PurchaseOrderHeader) -> dict:
+def _header_to_response(h: PurchaseOrderHeader, *, has_purchase_receipt: bool = False) -> dict:
     lines = sorted(h.lines, key=lambda x: x.line_no)
     payload = PurchaseOrderHeaderResponse(
         id=h.id,
@@ -26,12 +26,16 @@ def _header_to_response(h: PurchaseOrderHeader) -> dict:
         order_date=h.order_date,
         document_no=h.document_no,
         reference_no=h.reference_no,
+        purchase_requisition_id=h.purchase_requisition_id,
+        branch_id=h.branch_id,
+        warehouse_id=h.warehouse_id,
         status=h.status,
         currency_code=h.currency_code,
         created_by=h.created_by,
         created_at=h.created_at,
         updated_at=h.updated_at,
         lines=[PurchaseOrderLineResponse.model_validate(x) for x in lines],
+        has_purchase_receipt=has_purchase_receipt,
     )
     return payload.model_dump(mode="json")
 
@@ -40,12 +44,36 @@ def _header_to_response(h: PurchaseOrderHeader) -> dict:
 async def list_purchase_orders(
     skip: int = 0,
     limit: int = 100,
+    purchase_requisition_id: uuid.UUID | None = None,
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     service = PurchaseOrderService(session)
-    rows = await service.list_recent(skip=skip, limit=limit)
-    return APIResponse(data=[_header_to_response(r) for r in rows])
+    rows = await service.list_recent(
+        skip=skip,
+        limit=limit,
+        purchase_requisition_id=purchase_requisition_id,
+    )
+    header_ids = [r.id for r in rows]
+    linked = await service.header_ids_with_purchase_receipt_links(header_ids)
+    return APIResponse(
+        data=[_header_to_response(r, has_purchase_receipt=(r.id in linked)) for r in rows],
+    )
+
+
+@router.get("/lookup/by-line/{line_id}", response_model=APIResponse)
+async def get_purchase_order_by_line(
+    line_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Sipariş satırı UUID → başlık ve satırlar (mal kabul `pol=` doğrulaması)."""
+    service = PurchaseOrderService(session)
+    row = await service.get_by_line_id(line_id)
+    if not row:
+        raise ERPException(status_code=404, detail="Bu sipariş satırı bulunamadı.")
+    linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    return APIResponse(data=_header_to_response(row, has_purchase_receipt=(row.id in linked)))
 
 
 @router.get("/{order_id}", response_model=APIResponse)
@@ -58,7 +86,8 @@ async def get_purchase_order(
     row = await service.get(order_id)
     if not row:
         raise ERPException(status_code=404, detail="Satınalma siparişi bulunamadı.")
-    return APIResponse(data=_header_to_response(row))
+    linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    return APIResponse(data=_header_to_response(row, has_purchase_receipt=(row.id in linked)))
 
 
 @router.post("", response_model=APIResponse)
@@ -73,3 +102,13 @@ async def create_purchase_order(
         message="Satınalma siparişi oluşturuldu.",
         data=_header_to_response(row),
     )
+
+
+@router.delete("/{order_id}", response_model=APIResponse)
+async def delete_purchase_order(
+    order_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    await PurchaseOrderService(session).delete_open(order_id)
+    return APIResponse(message="Satınalma siparişi silindi.")

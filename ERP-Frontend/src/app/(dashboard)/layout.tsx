@@ -123,6 +123,9 @@ function settingsHubActive(pathname: string): boolean {
 function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const pathNorm = (pathname.replace(/\/$/, '') || '/').toLowerCase();
+  /** Satınalma hub’unda üst geri şeridi kalsın; alt süreç sayfalarında (talep, SAS, MAK…) kaldırılır. */
+  const hideProcurementChildTopBar = pathNorm.startsWith('/dashboard/procurement/');
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
@@ -137,7 +140,6 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     clearCatalog,
   } = useAuthorizationStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
   /** BOM / Stok alt hub’ları: rota değişince ilgili dal otomatik açılır; chevron ile elle değiştirilebilir. */
   const [nestedNavExpanded, setNestedNavExpanded] = useState<Partial<Record<string, boolean>>>({});
   /** Ayarlar alt menüsü: ilk yüklemede kapalı; chevron veya satıra tıklanınca açılır. */
@@ -506,23 +508,10 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                 navItemActive(pathname, b.route.href, fisContext) ||
                 b.children.some((c) => navItemActive(pathname, c.href, fisContext)),
             );
-            const sectionExpanded = hoveredSection === item.href || itemActive || childActive;
+            const sectionExpanded = itemActive || childActive;
 
             return (
-              <div
-                key={item.href}
-                className="space-y-1.5"
-                onMouseEnter={() => {
-                  if (branches.length > 0) {
-                    setHoveredSection(item.href);
-                  }
-                }}
-                onMouseLeave={() => {
-                  if (hoveredSection === item.href) {
-                    setHoveredSection(null);
-                  }
-                }}
-              >
+              <div key={item.href} className="space-y-1.5">
                 <Link
                   href={item.href}
                   className={cn(
@@ -757,9 +746,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="mb-4">
-            <DashboardBackButton />
-          </div>
+          {!hideProcurementChildTopBar ? (
+            <div className="mb-4">
+              <DashboardBackButton />
+            </div>
+          ) : null}
           {children}
         </main>
       </div>

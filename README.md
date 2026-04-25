@@ -4,21 +4,41 @@ Monorepo: **ERP-Backend** (FastAPI + PostgreSQL + Redis + Nginx) ve **ERP-Fronte
 
 ## Hızlı başlangıç (Docker)
 
-**Backend** (API: `http://localhost`, doğrudan backend: `8000` iç ağd:
+### Tüm yığın (önerilen — kök dizin)
+
+PostgreSQL 15, Redis 8, backend, Next.js ve Nginx (`http://localhost` → API + arayüz); `ERP-Backend/docker-compose.yml` ile aynı DB/Redis hatları (mevcut Docker volume uyumu):
 
 ```bash
-cd ERP-Backend
+cd "/path/to/Run ERP"
 docker compose up -d --build
 ```
 
-**Frontend** (`http://localhost:3000`):
+- **Arayüz:** `http://localhost` (Nginx) veya `http://localhost:3000`
+- **API / Socket.IO:** `http://localhost/api/...`, `http://localhost/socket.io/` veya doğrudan `http://localhost:8000`
+
+`ERP-Backend/.env` dosyasını doldurun. Backend konteyneri açılışta önce gerekirse şema oluşturur, ardından **`alembic upgrade head`** çalıştırır. Geçici olarak migration atlamak için `SKIP_DB_MIGRATE=1`, `create_all` adımını atlamak için `SKIP_DB_BOOTSTRAP=1` kullanılabilir.
+
+### Güncelleme (PostgreSQL / Redis verisi silinmez)
+
+Kod veya imaj güncellemesi için kök dizinde:
 
 ```bash
-cd ERP-Frontend
 docker compose up -d --build
 ```
 
-Backend için `ERP-Backend/.env` dosyasını örnek değişkenlere göre doldurun. Frontend build argümanı: `NEXT_PUBLIC_API_URL` (varsayılan `http://localhost`).
+`postgres_data` ve `redis_data` volume’ları aynı kalır; yalnızca konteynerler yenilenir, migration’lar entrypoint ile uygulanır.
+
+**Dikkat:** `docker compose down -v` veya volume’ları elle silmek **tüm kalıcı veriyi** (DB + Redis) yok eder. Bunu yalnızca kasıtlı “sıfırdan kurulum” istediğinizde kullanın; normal güncellemede **`-v` kullanmayın**.
+
+### Sadece backend veya frontend
+
+```bash
+cd ERP-Backend && docker compose up -d --build
+# veya
+cd ERP-Frontend && docker compose up -d --build
+```
+
+Frontend build argümanı: `NEXT_PUBLIC_API_URL` (Nginx arkasında genelde boş / göreli).
 
 ## Geliştirme
 

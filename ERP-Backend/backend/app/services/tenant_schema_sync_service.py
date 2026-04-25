@@ -758,6 +758,103 @@ class TenantSchemaSyncService:
             ),
         )
 
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
+        )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
+        )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS partner_id UUID'),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_requisition_headers '
+                f'ADD COLUMN IF NOT EXISTS contact_person VARCHAR(255)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
+                f'fk_purchase_requisition_headers_branch_id '
+                f'FOREIGN KEY (branch_id) REFERENCES "{sn}".branches(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
+                f'fk_purchase_requisition_headers_warehouse_id '
+                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
+                f'fk_purchase_requisition_headers_partner_id '
+                f'FOREIGN KEY (partner_id) REFERENCES "{sn}".partners(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_order_headers ADD COLUMN IF NOT EXISTS purchase_requisition_id UUID'),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_order_headers ADD CONSTRAINT '
+                f'fk_purchase_order_headers_purchase_requisition_id '
+                f'FOREIGN KEY (purchase_requisition_id) REFERENCES "{sn}".purchase_requisition_headers(id) '
+                f'ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_order_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
+        )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_order_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_order_headers ADD CONSTRAINT '
+                f'fk_purchase_order_headers_branch_id '
+                f'FOREIGN KEY (branch_id) REFERENCES "{sn}".branches(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_order_headers ADD CONSTRAINT '
+                f'fk_purchase_order_headers_warehouse_id '
+                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_order_lines ADD COLUMN IF NOT EXISTS '
+                f'purchase_requisition_line_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_order_lines ADD CONSTRAINT '
+                f'fk_purchase_order_lines_purchase_requisition_line_id '
+                f'FOREIGN KEY (purchase_requisition_line_id) REFERENCES "{sn}".purchase_requisition_lines(id) '
+                f'ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+
 
 async def _seed_cash_transaction_types(connection: AsyncConnection, schema_name: str) -> None:
     """Kasa işlem türleri (0001–0006)."""

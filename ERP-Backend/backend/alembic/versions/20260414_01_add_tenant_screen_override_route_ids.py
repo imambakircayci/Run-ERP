@@ -7,7 +7,6 @@ Create Date: 2026-04-14 14:00:00.000000
 
 from collections.abc import Sequence
 
-import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -18,16 +17,14 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # create_all ile tablo zaten güncel olabilir; Docker entrypoint önce create_all sonra alembic çalıştırır.
     op.execute(
-        sa.text(
-            """
-            ALTER TABLE public.tenants
-            ADD COLUMN IF NOT EXISTS screen_override_route_ids JSONB
-            NOT NULL DEFAULT '[]'::jsonb
-            """
-        )
+        """
+        ALTER TABLE public.tenants
+        ADD COLUMN IF NOT EXISTS screen_override_route_ids JSONB NOT NULL DEFAULT '[]'::jsonb
+        """,
     )
 
 
 def downgrade() -> None:
-    op.execute(sa.text("ALTER TABLE public.tenants DROP COLUMN IF EXISTS screen_override_route_ids"))
+    op.execute("ALTER TABLE public.tenants DROP COLUMN IF EXISTS screen_override_route_ids")

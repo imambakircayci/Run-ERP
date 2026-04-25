@@ -1,7 +1,7 @@
 'use client';
 
-import MalKabulScreen from '@/features/procurement/MalKabulScreen';
+import MalKabulHubView from '@/features/procurement/MalKabulHubView';
 
 export default function ProcurementMalKabulPage() {
-  return <MalKabulScreen entryContext="procurement" />;
+  return <MalKabulHubView />;
 }

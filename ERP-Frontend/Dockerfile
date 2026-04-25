@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.12
 # Güncelleme: `docker compose build --pull frontend` (BuildKit: DOCKER_BUILDKIT=1)
-# Node 22 — Next.js 16 / React 19
-FROM node:22-alpine AS base
+# Node 24 LTS (Alpine) — Next.js / React
+FROM node:24-alpine AS base
 
 LABEL org.opencontainers.image.title="run-erp-frontend" \
       org.opencontainers.image.description="Run ERP Next.js"

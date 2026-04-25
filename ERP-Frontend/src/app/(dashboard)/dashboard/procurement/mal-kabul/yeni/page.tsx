@@ -1,0 +1,36 @@
+'use client';
+
+import { Suspense } from 'react';
+import { Loader2 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import MalKabulScreen from '@/features/procurement/MalKabulScreen';
+
+function MalKabulYeniInner() {
+  const searchParams = useSearchParams();
+  const mak = searchParams.get('mak')?.trim() || null;
+  const pol = mak ? null : searchParams.get('pol')?.trim() || null;
+  return (
+    <MalKabulScreen
+      entryContext="procurement"
+      initialPurchaseReceiptId={mak}
+      initialPurchaseOrderLineId={pol}
+    />
+  );
+}
+
+function MalKabulYeniFallback() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center gap-2 text-sm text-[var(--pr-ink-3)]">
+      <Loader2 className="h-5 w-5 animate-spin text-[var(--pr-blue)]" />
+      Form yükleniyor…
+    </div>
+  );
+}
+
+export default function ProcurementMalKabulYeniPage() {
+  return (
+    <Suspense fallback={<MalKabulYeniFallback />}>
+      <MalKabulYeniInner />
+    </Suspense>
+  );
+}

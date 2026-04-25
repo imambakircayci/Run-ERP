@@ -40,7 +40,21 @@ async def test_mal_kabul_taslak_dinamik_paket_satir_reddedilir() -> None:
 
     svc._mat_repo.get_by_id = get_mat
 
+    pid = uuid.uuid4()
+    wid = uuid.uuid4()
+
+    async def get_partner(_: uuid.UUID):
+        return SimpleNamespace(is_supplier=True)
+
+    async def get_wh(_: uuid.UUID):
+        return SimpleNamespace(id=wid, is_active=True)
+
+    svc._partner_repo.get_by_id = get_partner  # type: ignore[method-assign]
+    svc._wh_repo.get_by_id = get_wh  # type: ignore[method-assign]
+
     data = PurchaseReceiptCreate(
+        partner_id=pid,
+        warehouse_id=wid,
         receipt_date=date.today(),
         currency_code="TRY",
         lines=[
@@ -84,7 +98,11 @@ async def test_create_and_post_calls_create_draft_then_post() -> None:
 
     mid = uuid.uuid4()
     uid = uuid.uuid4()
+    pid = uuid.uuid4()
+    wid = uuid.uuid4()
     data = PurchaseReceiptCreate(
+        partner_id=pid,
+        warehouse_id=wid,
         receipt_date=date.today(),
         currency_code="TRY",
         lines=[

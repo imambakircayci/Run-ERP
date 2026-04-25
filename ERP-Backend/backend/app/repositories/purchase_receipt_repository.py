@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,16 +27,25 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         *,
         skip: int = 0,
         limit: int = 100,
+        partner_id: uuid.UUID | None = None,
     ) -> list[PurchaseReceiptHeader]:
         stmt = (
             select(PurchaseReceiptHeader)
             .options(selectinload(PurchaseReceiptHeader.lines))
             .order_by(PurchaseReceiptHeader.created_at.desc())
-            .offset(skip)
-            .limit(limit)
         )
+        if partner_id is not None:
+            stmt = stmt.where(PurchaseReceiptHeader.partner_id == partner_id)
+        stmt = stmt.offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().unique().all())
+
+    async def count_by_status(self, status: str) -> int:
+        stmt = select(func.count()).select_from(PurchaseReceiptHeader).where(
+            PurchaseReceiptHeader.status == status,
+        )
+        result = await self._session.execute(stmt)
+        return int(result.scalar_one() or 0)
 
 
 class PurchaseReceiptLineRepository(BaseRepository[PurchaseReceiptLine]):

@@ -46,10 +46,11 @@ def _header_to_response(h: PurchaseReceiptHeader) -> dict:
 async def list_purchase_receipts(
     skip: int = 0,
     limit: int = 100,
+    partner_id: uuid.UUID | None = None,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
-    rows = await service.list_recent(skip=skip, limit=limit)
+    rows = await service.list_recent(skip=skip, limit=limit, partner_id=partner_id)
     return APIResponse(data=[_header_to_response(r) for r in rows])
 
 
