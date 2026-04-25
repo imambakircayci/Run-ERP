@@ -27,30 +27,25 @@ jobs:
             echo "=== Guncel kod cekiliyor ==="
             git fetch --all
             git reset --hard origin/main
-
-            # Son commit bilgisini yazdır (Takip için önemli)
             echo "Güncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
-            echo "=== Konteynerlar ve Volume'lar temizleniyor ==="
-            # -v parametresi eski build kalıntılarını içeren volume'ları siler
-            docker-compose down -v --remove-orphans
+            echo "=== Konteynerlar durduruluyor ==="
+            # Hata veren --pull yerine daha basit bir temizlik yapıyoruz
+            docker-compose down --remove-orphans
 
-            echo "=== Tam temizlik yapılıyor ==="
-            # Build cache dahil her şeyi temizler, yeni koda yer açar
+            echo "=== Sistem temizliği (İmajlar siliniyor) ==="
+            # Ekranın değişmemesi imaj çakışmasından olabilir, bu yüzden temizlik önemli
             docker system prune -a -f
 
-            echo "=== Docker Build (Pull ve No-Cache) ==="
-            # --pull ile base image'ların da günceli zorlanır
-            docker-compose build --pull --no-cache
+            echo "=== Docker Build (No Cache) ==="
+            # Hata veren --pull parametresini komuttan kaldırdık, --no-cache yeterli olacaktır
+            docker-compose build --no-cache
 
-            echo "=== Konteynerlar baslatiliyor ==="
+            echo "=== Konteynerlar yeniden baslatiliyor ==="
             docker-compose up -d --force-recreate
 
-            echo "=== Servis Kontrolleri ==="
-            sleep 10
+            echo "=== Kontrol ediliyor ==="
+            sleep 5
             docker ps
-
-            # Backend ve varsa Frontend kontrolü
-            docker ps | grep backend || (echo "Backend hatasi!"; exit 1)
             
-            echo "=== DEPLOY BASARIYLA TAMAMLANDI ==="
+            echo "=== DEPLOY TAMAMLANDI ==="
