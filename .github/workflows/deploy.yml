@@ -26,19 +26,24 @@ jobs:
             git fetch --all
             git reset --hard origin/main
 
-            echo "=== 2. Modern Build ve Deploy ==="
-            # Yeni sürümde BuildKit ve name parametresi hatasız çalışır
+            echo "=== 2. Portlari Serbest Birak ve Temizle ==="
+            # Eğer bir süreç 80 veya 3000'i tutuyorsa zorla kapat (Garanti yöntem)
+            sudo fuser -k 80/tcp || true
+            sudo fuser -k 3000/tcp || true
+            
+            # Eski konteynerları durdur
             docker compose down --remove-orphans
             
-            # Ekranın güncellenmesi için imajları temizliyoruz
+            # Sadece kullanılmayan imaj ve ağları sil (Hızlı temizlik)
             docker system prune -f
             
-            # Cache kullanmadan tertemiz build
+            echo "=== 3. Modern Build ve Deploy ==="
+            # Cache kullanmadan build al (Hataları önlemek için)
             docker compose build --no-cache
             
             # Yeni imajla yayına al
             docker compose up -d --force-recreate
 
-            echo "=== 3. Durum Kontrolü ==="
-            sleep 5
+            echo "=== 4. Durum Kontrolü ==="
+            sleep 10
             docker compose ps

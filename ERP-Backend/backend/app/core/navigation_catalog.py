@@ -445,7 +445,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     ),
     CatalogRouteItem(
         id="dashboard-procurement-request-list",
-        href="/dashboard/procurement/talep/liste",
+        href="/dashboard/procurement/listeler?tur=sat",
         label="Talep listesi",
         kind="tab",
         required=(),
@@ -478,7 +478,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     ),
     CatalogRouteItem(
         id="dashboard-procurement-orders-list",
-        href="/dashboard/procurement/siparis/liste",
+        href="/dashboard/procurement/listeler?tur=siparis",
         label="Sipariş listesi",
         kind="tab",
         required=(),
@@ -511,7 +511,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     ),
     CatalogRouteItem(
         id="dashboard-procurement-receipts-list",
-        href="/dashboard/procurement/mal-kabul/liste",
+        href="/dashboard/procurement/listeler?tur=mak",
         label="Belge listesi",
         kind="tab",
         required=(),
@@ -544,7 +544,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     ),
     CatalogRouteItem(
         id="dashboard-procurement-invoice-list",
-        href="/dashboard/procurement/fatura/liste",
+        href="/dashboard/procurement/listeler?tur=fatura",
         label="Belge listesi",
         kind="tab",
         required=(),

@@ -56,7 +56,11 @@ function partnerOptionSubtitle(s: PartnerResponse): string | undefined {
   return undefined;
 }
 
-export default function ProcurementFaturaBelgeListView() {
+type ProcurementFaturaBelgeListViewProps = {
+  embedded?: boolean;
+};
+
+export default function ProcurementFaturaBelgeListView({ embedded = false }: ProcurementFaturaBelgeListViewProps) {
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -130,22 +134,40 @@ export default function ProcurementFaturaBelgeListView() {
 
   return (
     <div className="pr-page max-w-full">
-      <div className="pr-page-hd">
-        <div>
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            Fatura girişi · belge listesi
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Stok ve muhasebe işlemleri tamamlanmış kayıtları belge tarihi, tedarikçi ve arama ile süzebilirsiniz; fatura
-            girişinde satır seçerek referans bağlarsınız. Mal kabul akışı için{' '}
-            <Link href={PROCUREMENT_MAK_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              mal kabul belge listesi
-            </Link>{' '}
-            kullanılabilir.
-          </p>
+      {!embedded ? (
+        <div className="pr-page-hd">
+          <div>
+            <div className="pr-page-eyebrow">Satın alma</div>
+            <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
+              Fatura girişi · belge listesi
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
+              Stok ve muhasebe işlemleri tamamlanmış kayıtları belge tarihi, tedarikçi ve arama ile süzebilirsiniz; fatura
+              girişinde satır seçerek referans bağlarsınız. Mal kabul akışı için{' '}
+              <Link href={PROCUREMENT_MAK_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                mal kabul belge listesi
+              </Link>{' '}
+              kullanılabilir.
+            </p>
+          </div>
+          <div className="pr-hd-actions">
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <Link href={PROCUREMENT_FATURA_YENI_HREF} className="pr-btn pr-btn-primary">
+              <Plus strokeWidth={2.2} />
+              Yeni fatura
+            </Link>
+          </div>
         </div>
-        <div className="pr-hd-actions">
+      ) : (
+        <div className="mb-3 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className="pr-btn pr-btn-outline pr-btn-sm"
@@ -155,12 +177,8 @@ export default function ProcurementFaturaBelgeListView() {
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Verileri yenile
           </button>
-          <Link href={PROCUREMENT_FATURA_YENI_HREF} className="pr-btn pr-btn-primary">
-            <Plus strokeWidth={2.2} />
-            Yeni fatura
-          </Link>
         </div>
-      </div>
+      )}
 
       <div className="pr-talep-filters-shell">
         <div className="pr-talep-filters-main">

@@ -62,7 +62,11 @@ function purchaseOrderDeletable(o: PurchaseOrderHeaderResponse): boolean {
   });
 }
 
-export default function PurchaseOrderListView() {
+type PurchaseOrderListViewProps = {
+  embedded?: boolean;
+};
+
+export default function PurchaseOrderListView({ embedded = false }: PurchaseOrderListViewProps) {
   const defRange = useMemo(() => procurementDefaultDateRange(), []);
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -208,21 +212,39 @@ export default function PurchaseOrderListView() {
 
   return (
     <div className="pr-page max-w-full">
-      <div className="pr-page-hd">
-        <div>
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            Sipariş listesi
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Tedarikçi siparişlerinizi tarih aralığı ve cariye göre izleyin. Yeni kayıt için{' '}
-            <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              sipariş oluştur
-            </Link>{' '}
-            ekranına geçin. Listede göz simgesi mevcut siparişi aynı formda salt okunur açar.
-          </p>
+      {!embedded ? (
+        <div className="pr-page-hd">
+          <div>
+            <div className="pr-page-eyebrow">Satın alma</div>
+            <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
+              Sipariş listesi
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
+              Tedarikçi siparişlerinizi tarih aralığı ve cariye göre izleyin. Yeni kayıt için{' '}
+              <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                sipariş oluştur
+              </Link>{' '}
+              ekranına geçin. Listede göz simgesi mevcut siparişi aynı formda salt okunur açar.
+            </p>
+          </div>
+          <div className="pr-hd-actions">
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20">
+              <Plus className="h-3.5 w-3.5" />
+              Yeni sipariş
+            </Link>
+          </div>
         </div>
-        <div className="pr-hd-actions">
+      ) : (
+        <div className="mb-3 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className="pr-btn pr-btn-outline pr-btn-sm"
@@ -232,12 +254,8 @@ export default function PurchaseOrderListView() {
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Verileri yenile
           </button>
-          <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20">
-            <Plus className="h-3.5 w-3.5" />
-            Yeni sipariş
-          </Link>
         </div>
-      </div>
+      )}
 
       {error ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800" role="alert">

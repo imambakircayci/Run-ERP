@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { Calendar, Download, Eye, Info, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import {
   PROCUREMENT_TALEP_LISTE_HREF,
@@ -99,11 +100,16 @@ const SEARCH_DEBOUNCE_MS = 320;
 
 type PurchaseRequisitionListViewProps = {
   initialStatusFilter?: StatusFilter;
+  /** Birleşik liste ekranı: üst sayfa başlığı gizlenir; durum URL ile senkronlanabilir. */
+  embedded?: boolean;
 };
 
 export default function PurchaseRequisitionListView({
   initialStatusFilter = 'all',
+  embedded = false,
 }: PurchaseRequisitionListViewProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
@@ -341,21 +347,18 @@ export default function PurchaseRequisitionListView({
     }
   };
 
-  const stab = (key: StatusFilter, label: string, count: number | null) => {
-    const active = statusFilter === key;
-    return (
-      <button
-        type="button"
-        role="tab"
-        aria-selected={active}
-        onClick={() => setStatusFilter(key)}
-        className={cn('pr-stab', active && 'pr-stab-active')}
-      >
-        <span className="pr-stab-label">{label}</span>
-        <span className="pr-stab-count">{workspaceLoading ? '…' : count != null ? count : '—'}</span>
-      </button>
-    );
-  };
+  const setStatusFilterAndUrl = useCallback(
+    (next: StatusFilter) => {
+      setStatusFilter(next);
+      if (embedded && pathname) {
+        const p = new URLSearchParams();
+        p.set('tur', 'sat');
+        if (next !== 'all') p.set('durum', next);
+        router.replace(`${pathname}?${p.toString()}`, { scroll: false });
+      }
+    },
+    [embedded, pathname, router],
+  );
 
   const renderPagination = () => {
     if (listTotalPages <= 1) return null;
@@ -409,31 +412,26 @@ export default function PurchaseRequisitionListView({
 
   return (
     <div className="pr-page max-w-full">
-      <div className="pr-page-hd">
-        <div>
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            Satın alma talepleri
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Taleplerinizi talep tarihi aralığı, durum, talep eden personel ve metin araması ile süzebilirsiniz.
-            Hazırlanmakta olan, onay bekleyen ve onaylanmış kayıtlar bu listeden yönetilir.
-          </p>
+      {!embedded ? (
+        <div className="pr-page-hd">
+          <div>
+            <div className="pr-page-eyebrow">Satın alma</div>
+            <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
+              Satın alma talepleri
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
+              Taleplerinizi talep tarihi aralığı, durum, talep eden personel ve metin araması ile süzebilirsiniz.
+              Hazırlanmakta olan, onay bekleyen ve onaylanmış kayıtlar bu listeden yönetilir.
+            </p>
+          </div>
+          <div className="pr-hd-actions">
+            <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary">
+              <Plus strokeWidth={2.2} />
+              Yeni talep oluştur
+            </Link>
+          </div>
         </div>
-        <div className="pr-hd-actions">
-          <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary">
-            <Plus strokeWidth={2.2} />
-            Yeni talep oluştur
-          </Link>
-        </div>
-      </div>
-
-      <div className="pr-status-tabs" role="tablist" aria-label="Talep durumuna göre filtreleme">
-        {stab('all', 'Tüm kayıtlar', tabCounts.all)}
-        {stab('draft', 'Hazırlanıyor', tabCounts.draft)}
-        {stab('submitted', 'Onay bekliyor', tabCounts.submitted)}
-        {stab('approved', 'Onaylandı', tabCounts.approved)}
-      </div>
+      ) : null}
 
       {notice ? (
         <div className={cn('pr-notice', !notice.ok && 'pr-notice-err')} role="status">
@@ -477,6 +475,33 @@ export default function PurchaseRequisitionListView({
                 aria-label="Talep tarihi bitiş"
               />
             </div>
+          </div>
+
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort">
+            <div className="pr-talep-filter-label-row">
+              <span className="inline-block h-1 w-1 rounded-full bg-indigo-500/80" aria-hidden />
+              <span>Durum</span>
+            </div>
+            <select
+              className="pr-talep-sort-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilterAndUrl(e.target.value as StatusFilter)}
+              disabled={loading}
+              aria-label="Talep durumu"
+            >
+              <option value="all">
+                Tüm kayıtlar ({workspaceLoading ? '…' : tabCounts.all != null ? tabCounts.all : '—'})
+              </option>
+              <option value="draft">
+                Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
+              </option>
+              <option value="submitted">
+                Onay bekliyor ({workspaceLoading ? '…' : tabCounts.submitted != null ? tabCounts.submitted : '—'})
+              </option>
+              <option value="approved">
+                Onaylandı ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
+              </option>
+            </select>
           </div>
 
           <div className="pr-talep-filter-field pr-talep-filter-field--personnel">
@@ -558,9 +583,10 @@ export default function PurchaseRequisitionListView({
         <div id="pr-list-search-hint-talep" className="pr-talep-filters-hint">
           <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <p>
-            Talep tarihi aralığı, üstteki durum sekmeleri, talep eden personel ve arama kutusu listeyi süzülür. CSV,
-            bu filtrelerle eşleşen <strong className="font-semibold text-[var(--pr-ink-2)]">tüm</strong> kayıtları
-            indirir (sayfa dışındakiler dahil).
+            Talep tarihi aralığı, <strong className="font-semibold text-[var(--pr-ink-2)]">durum</strong> seçimi, talep
+            eden personel ve arama kutusu listeyi süzülür. CSV, bu filtrelerle eşleşen{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">tüm</strong> kayıtları indirir (sayfa dışındakiler
+            dahil).
           </p>
         </div>
       </div>

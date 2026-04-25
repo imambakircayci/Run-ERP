@@ -1,7 +1,6 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { PROCUREMENT_FATURA_LISTE_HREF } from '@/features/procurement/procurementUi';
 
-import ProcurementFaturaBelgeListView from '@/features/procurement/ProcurementFaturaBelgeListView';
-
-export default function ProcurementFaturaListePage() {
-  return <ProcurementFaturaBelgeListView />;
+export default function FaturaListeRedirectPage() {
+  redirect(PROCUREMENT_FATURA_LISTE_HREF);
 }

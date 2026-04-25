@@ -1,7 +1,6 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { PROCUREMENT_MAK_LISTE_HREF } from '@/features/procurement/procurementUi';
 
-import MalKabulReceiptListView from '@/features/procurement/MalKabulReceiptListView';
-
-export default function ProcurementMalKabulListePage() {
-  return <MalKabulReceiptListView />;
+export default function MalKabulListeRedirectPage() {
+  redirect(PROCUREMENT_MAK_LISTE_HREF);
 }

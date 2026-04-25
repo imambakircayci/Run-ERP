@@ -88,7 +88,11 @@ function faturaOlusturHref(r: PurchaseReceiptHeaderResponse): string {
   return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
 }
 
-export default function MalKabulReceiptListView() {
+type MalKabulReceiptListViewProps = {
+  embedded?: boolean;
+};
+
+export default function MalKabulReceiptListView({ embedded = false }: MalKabulReceiptListViewProps) {
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -183,29 +187,47 @@ export default function MalKabulReceiptListView() {
 
   return (
     <div className="pr-page max-w-full">
-      <div className="pr-page-hd">
-        <div>
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            Mal kabul belge listesi
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Kesinleşmiş kayıtları belge tarihi aralığı, tedarikçi ve metin araması ile süzebilirsiniz. Yeni giriş için{' '}
-            <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              yeni mal kabul
-            </Link>{' '}
-            ekranına geçin; özet için{' '}
-            <Link href={PROCUREMENT_MAK_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              MAK özet
+      {!embedded ? (
+        <div className="pr-page-hd">
+          <div>
+            <div className="pr-page-eyebrow">Satın alma</div>
+            <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
+              Mal kabul belge listesi
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
+              Kesinleşmiş kayıtları belge tarihi aralığı, tedarikçi ve metin araması ile süzebilirsiniz. Yeni giriş için{' '}
+              <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                yeni mal kabul
+              </Link>{' '}
+              ekranına geçin; özet için{' '}
+              <Link href={PROCUREMENT_MAK_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                MAK özet
+              </Link>
+              . Siparişleri{' '}
+              <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                sipariş listesinden
+              </Link>{' '}
+              takip edin.
+            </p>
+          </div>
+          <div className="pr-hd-actions">
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary">
+              <Plus strokeWidth={2.2} />
+              Yeni mal kabul
             </Link>
-            . Siparişleri{' '}
-            <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              sipariş listesinden
-            </Link>{' '}
-            takip edin.
-          </p>
+          </div>
         </div>
-        <div className="pr-hd-actions">
+      ) : (
+        <div className="mb-3 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             className="pr-btn pr-btn-outline pr-btn-sm"
@@ -215,12 +237,8 @@ export default function MalKabulReceiptListView() {
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Verileri yenile
           </button>
-          <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary">
-            <Plus strokeWidth={2.2} />
-            Yeni mal kabul
-          </Link>
         </div>
-      </div>
+      )}
 
       <div className="pr-talep-filters-shell">
         <div className="pr-talep-filters-main">
