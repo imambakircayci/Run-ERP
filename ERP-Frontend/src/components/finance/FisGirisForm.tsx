@@ -1,7 +1,13 @@
 'use client';
 
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 
+import { useAuthStore } from '@/features/auth/store/authStore';
+import { VOUCHER_ENTRY_MANAGE, VOUCHER_ENTRY_VIEW } from '@/features/authorization/permissionRegistry';
+import { usePermissions } from '@/features/authorization/usePermissions';
+import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
 import {
   listBankAccounts,
   listBranches,
@@ -11,11 +17,13 @@ import {
   type CashJournalRow,
 } from '@/features/finance/services/accountingSetupApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
-import type { PartnerResponse } from '@/types';
+import type { ExchangeRateDatePayload, PartnerResponse } from '@/types';
 import {
+  createVoucherDraft,
   createVoucherEntry,
   getVoucherEntry,
   listUserBankCodes,
+  updateVoucherDraft,
   updateVoucherEntry,
   type UserBankCodeRow,
   type VoucherEntryCreatePayload,
@@ -25,19 +33,41 @@ import {
 } from '@/features/finance/services/voucherEntryApi';
 import { isAxiosError } from 'axios';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Ban,
+  Check,
+  CheckCircle2,
   ChevronRight,
   CircleDollarSign,
+  Copy,
   FileText,
+  FolderOpen,
+  Info,
   ListOrdered,
   Plus,
+  Printer,
   Receipt,
+  Save,
   Search,
   Trash2,
+  User,
   type LucideIcon,
 } from 'lucide-react';
+import {
+  CariFisShell,
+  CARI_PRESET_CURRENCIES,
+  cariPartnerQuerySuffix,
+  type CariPresetCurrency,
+} from '@/components/finance/CariFisShell';
+import VoucherDraftPickModal from '@/components/finance/VoucherDraftPickModal';
 import Button from '@/components/ui/Button';
+import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
 import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import MessageDialog from '@/components/ui/MessageDialog';
+import { decimalStringForApi, formatAmountComputed } from '@/utils/amountInput';
 import { cn } from '@/utils/cn';
 
 /** Kasa hareket türleri; belge türü seçime bağlıdır. */
@@ -269,6 +299,20 @@ function parseDecimalInput(raw: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function buildRatesMapFromPayload(data: ExchangeRateDatePayload | null): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const row of data?.rates ?? []) {
+    const unit = Number(row.unit) > 0 ? Number(row.unit) : 1;
+    const rawValue = parseDecimalInput(String(row.value));
+    if (!Number.isFinite(rawValue) || rawValue <= 0) continue;
+    const ratePerOne = rawValue / unit;
+    if (Number.isFinite(ratePerOne) && ratePerOne > 0) {
+      map.set(row.currency_code.toUpperCase(), ratePerOne);
+    }
+  }
+  return map;
+}
+
 function buildLinesForApi(drafts: LineDraft[]): VoucherLineIn[] {
   return drafts
     .filter((d) => parseDecimalInput(d.amount_local) > 0)
@@ -276,7 +320,7 @@ function buildLinesForApi(drafts: LineDraft[]): VoucherLineIn[] {
       line_no: i + 1,
       description: d.description.trim() || null,
       vat_rate: d.vat_rate.trim() ? d.vat_rate.replace(',', '.') : null,
-      amount_local: String(parseDecimalInput(d.amount_local)),
+      amount_local: formatAmountComputed(parseDecimalInput(d.amount_local)),
       maturity_date: d.maturity_date.trim() || null,
     }));
 }
@@ -299,6 +343,37 @@ function formatTrAmount(amount: string, currency: string): string {
   } catch {
     return `${n.toFixed(2)} ${currency}`;
   }
+}
+
+/** API `amount_local` = belge para birimindeki tutar; formda TRY karşılığı ayrı tutulur. */
+function voucherApiToFormAmounts(v: VoucherEntryResponse): {
+  fxRate: string;
+  amountLocalTry: string;
+  amountForeignDoc: string;
+} {
+  const cur = (v.currency_code ?? 'TRY').trim().toUpperCase();
+  const fxRateStr = String(v.fx_rate);
+  if (cur === 'TRY') {
+    return {
+      fxRate: fxRateStr,
+      amountLocalTry: formatAmountComputed(parseDecimalInput(String(v.amount_local))),
+      amountForeignDoc: '',
+    };
+  }
+  const docAmt = parseDecimalInput(String(v.amount_local));
+  const fx = parseDecimalInput(String(v.fx_rate));
+  return {
+    fxRate: fxRateStr,
+    amountForeignDoc: formatAmountComputed(docAmt),
+    amountLocalTry: fx > 0 ? formatAmountComputed(docAmt * fx) : '',
+  };
+}
+
+function formatDateTr(value: string | null | undefined): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return new Intl.DateTimeFormat('tr-TR').format(d);
 }
 
 function contextToDefaultType(ctx: string | null): VoucherType {
@@ -331,10 +406,66 @@ function initialSeriesForContext(ctx: string | null | undefined): string {
   }
 }
 
+function cloneVoucherEntrySnapshot(v: VoucherEntryResponse): VoucherEntryResponse {
+  return JSON.parse(JSON.stringify(v)) as VoucherEntryResponse;
+}
+
 function cariBelgeTuru(v: VoucherType): string {
   if (v === 'PARTNER_CREDIT') return 'CA';
   if (v === 'PARTNER_DEBIT') return 'CB';
   return 'CB';
+}
+
+const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
+
+const SORUMLU_PREFIX = 'Sorumlu: ';
+const OZEL_PREFIX = 'Özel kod: ';
+const GRUP_PREFIX = 'Grup: ';
+
+function parseCariHeaderMeta(raw: string | null | undefined): {
+  sorumlu: string;
+  ozel: string;
+  grup: string;
+  body: string;
+} {
+  if (!raw?.trim()) return { sorumlu: '', ozel: '', grup: '', body: '' };
+  const lines = raw.split('\n');
+  let sorumlu = '';
+  let ozel = '';
+  let grup = '';
+  const bodyLines: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith(SORUMLU_PREFIX)) sorumlu = line.slice(SORUMLU_PREFIX.length).trim();
+    else if (line.startsWith(OZEL_PREFIX)) ozel = line.slice(OZEL_PREFIX.length).trim();
+    else if (line.startsWith(GRUP_PREFIX)) grup = line.slice(GRUP_PREFIX.length).trim();
+    else bodyLines.push(line);
+  }
+  return { sorumlu, ozel, grup, body: bodyLines.join('\n').trim() };
+}
+
+function composeCariHeaderText(
+  responsible: PartnerResponse | null,
+  customCode: string,
+  group: string,
+  body: string,
+): string | null {
+  const lines: string[] = [];
+  if (responsible) {
+    const name = responsible.search_name ?? responsible.legal_name ?? responsible.code;
+    lines.push(`${SORUMLU_PREFIX}${responsible.code} — ${name}`);
+  }
+  if (customCode.trim()) lines.push(`${OZEL_PREFIX}${customCode.trim()}`);
+  if (group.trim()) lines.push(`${GRUP_PREFIX}${group.trim()}`);
+  const bodyTrim = body.trim();
+  if (bodyTrim) lines.push(bodyTrim);
+  return lines.length ? lines.join('\n') : null;
+}
+
+function matchPartnerIdFromSorumluLine(line: string, partnerList: PartnerResponse[]): string {
+  if (!line.trim()) return '';
+  const code = line.split('—')[0]?.trim() ?? '';
+  const hit = partnerList.find((p) => p.code === code);
+  return hit?.id ?? '';
 }
 
 function userBankKeyFromRow(r: UserBankCodeRow): string {
@@ -352,6 +483,34 @@ function applyBankGlCurrencyFromId(
   const b = bankAccounts.find((x) => x.id === id);
   const r = b?.gl_currency_restriction?.trim();
   if (r) setCurrency(r.toUpperCase());
+}
+
+function buildDraftPatchPayload(p: VoucherEntryCreatePayload): Record<string, unknown> {
+  return {
+    branch_id: p.branch_id,
+    voucher_type: p.voucher_type,
+    series_code: p.series_code,
+    fiscal_year: p.fiscal_year,
+    document_date: p.document_date,
+    document_time: p.document_time ?? null,
+    total_money: p.total_money,
+    partner_id: p.partner_id ?? null,
+    cash_journal_id: p.cash_journal_id ?? null,
+    bank_account_id: p.bank_account_id ?? null,
+    counter_bank_account_id: p.counter_bank_account_id ?? null,
+    expense_settlement_type: p.expense_settlement_type ?? null,
+    virman_from_bank: p.virman_from_bank ?? null,
+    header_text: p.header_text ?? null,
+    cash_trans_type_num: p.cash_trans_type_num ?? null,
+    dc_indicator: p.dc_indicator ?? null,
+    user_bank_company_code: p.user_bank_company_code ?? null,
+    user_bank_bankcode: p.user_bank_bankcode ?? null,
+    user_bank_bank: p.user_bank_bank ?? null,
+    user_bank_branch: p.user_bank_branch ?? null,
+    user_bank_acc_num: p.user_bank_acc_num ?? null,
+    bank_counterparty_label: p.bank_counterparty_label ?? null,
+    lines: p.lines ?? [],
+  };
 }
 
 function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
@@ -385,8 +544,11 @@ export default function FisGirisForm({
   /** URL `bank_account_id` — banka hesap listesinden */
   initialBankAccountId?: string | null;
 }) {
-  const canView = true;
-  const canManage = true;
+  const { hasAllPermissions } = usePermissions();
+  const canView = hasAllPermissions([VOUCHER_ENTRY_VIEW]);
+  const canManage = hasAllPermissions([VOUCHER_ENTRY_MANAGE]);
+  const router = useRouter();
+  const authUser = useAuthStore((s) => s.user);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [cashJournals, setCashJournals] = useState<CashJournalRow[]>([]);
@@ -397,6 +559,7 @@ export default function FisGirisForm({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [successDialogTitle, setSuccessDialogTitle] = useState('Belge oluşturuldu');
   const [successDialogDescription, setSuccessDialogDescription] = useState('');
 
   const [entryId, setEntryId] = useState<string | null>(null);
@@ -409,10 +572,10 @@ export default function FisGirisForm({
   const [seriesCode, setSeriesCode] = useState(() => initialSeriesForContext(searchContext ?? null));
   const [fiscalYear, setFiscalYear] = useState(new Date().getFullYear());
   const [documentDate, setDocumentDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [documentTime, setDocumentTime] = useState('');
   const [currencyCode, setCurrencyCode] = useState('TRY');
   const [fxRate, setFxRate] = useState('1');
-  const [amountLocal, setAmountLocal] = useState('0.01');
+  const [amountLocal, setAmountLocal] = useState('');
+  const [amountForeign, setAmountForeign] = useState('');
   const [partnerId, setPartnerId] = useState('');
   const [cashJournalId, setCashJournalId] = useState('');
   const [bankAccountId, setBankAccountId] = useState('');
@@ -420,12 +583,289 @@ export default function FisGirisForm({
   const [expenseSettlement, setExpenseSettlement] = useState<'CASH' | 'BANK' | 'PARTNER' | ''>('');
   const [virmanFromBank, setVirmanFromBank] = useState<boolean | null>(null);
   const [headerText, setHeaderText] = useState('');
+  /** Cari: `header_text` içinden ayrıştırılan sorumlu satırı (partner eşlemesi için) */
+  const [cariParsedSorumluLine, setCariParsedSorumluLine] = useState('');
+  const [responsiblePersonnelId, setResponsiblePersonnelId] = useState('');
+  const [cariCustomCode, setCariCustomCode] = useState('');
+  const [cariGroup, setCariGroup] = useState('');
+  const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
+  const [generalRatesLoading, setGeneralRatesLoading] = useState(false);
+  const [generalRatesError, setGeneralRatesError] = useState('');
+  const [fxRateUserTouched, setFxRateUserTouched] = useState(false);
+  const [amountTryManual, setAmountTryManual] = useState(false);
+  const [cariCurrencyPreset, setCariCurrencyPreset] = useState<CariPresetCurrency | 'OTHER'>('TRY');
+  const [cariCurrencyOther, setCariCurrencyOther] = useState('');
   const [lineDrafts, setLineDrafts] = useState<LineDraft[]>([]);
+  /** Cari: fiş no (elle); özet belge numarası yalnızca kayıt sonrası API alanından gelir. */
+  const [fisDocumentNoDraft, setFisDocumentNoDraft] = useState('');
   const [partnerQuery, setPartnerQuery] = useState('');
-  const [ekAlanlarOpen, setEkAlanlarOpen] = useState(false);
+  /** Cari fiş: sorumlu personel satırı (gelişmiş arama öncesi metin). */
+  const [personnelQuery, setPersonnelQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [cashTransTypeNum, setCashTransTypeNum] = useState('');
   const [dcIndicator, setDcIndicator] = useState<'B' | 'A'>('B');
+  const [draftPickerOpen, setDraftPickerOpen] = useState(false);
+  /** Başarılı «Belge oluştur» sonrası kopya kaynağı (form sıfırlansa da tutulur). */
+  const [lastPostedBelge, setLastPostedBelge] = useState<VoucherEntryResponse | null>(null);
+  /** Cari fiş: Geri / Esc ile çıkıştan önce onay. */
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+
+  const hydrateFormFromVoucher = useCallback((v: VoucherEntryResponse) => {
+    setEntryId(v.id);
+    setLoaded(v);
+    setBranchId(v.branch_id);
+    setVoucherType(v.voucher_type as VoucherType);
+    const vCtx = deriveEntryContextFromVoucher(v);
+    setSeriesCode(v.series_code);
+    setFiscalYear(v.fiscal_year);
+    setDocumentDate(v.document_date);
+    const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
+    setCurrencyCode(loadedCur);
+    if (vCtx === 'cari') {
+      if (CARI_PRESET_CURRENCIES.includes(loadedCur as CariPresetCurrency)) {
+        setCariCurrencyPreset(loadedCur as CariPresetCurrency);
+        setCariCurrencyOther('');
+      } else {
+        setCariCurrencyPreset('OTHER');
+        setCariCurrencyOther(loadedCur);
+      }
+      setAmountTryManual(false);
+      setFxRateUserTouched(true);
+    }
+    const am = voucherApiToFormAmounts(v);
+    setFxRate(am.fxRate);
+    setAmountLocal(am.amountLocalTry);
+    setAmountForeign(am.amountForeignDoc);
+    setPartnerId(v.partner_id ?? '');
+    setCashJournalId(v.cash_journal_id ?? '');
+    setBankAccountId(v.bank_account_id ?? '');
+    setCounterBankId(v.counter_bank_account_id ?? '');
+    const est = v.expense_settlement_type;
+    setExpenseSettlement(est === 'CASH' || est === 'BANK' || est === 'PARTNER' ? est : '');
+    setVirmanFromBank(v.virman_from_bank);
+    if (vCtx === 'cari') {
+      setPersonnelQuery('');
+      const meta = parseCariHeaderMeta(v.header_text);
+      setHeaderText(meta.body);
+      setCariCustomCode(meta.ozel);
+      setCariGroup(meta.grup);
+      setCariParsedSorumluLine(meta.sorumlu);
+      setResponsiblePersonnelId('');
+    } else {
+      setHeaderText(v.header_text ?? '');
+      setCariParsedSorumluLine('');
+      setResponsiblePersonnelId('');
+      setCariCustomCode('');
+      setCariGroup('');
+    }
+    setCashTransTypeNum(v.cash_trans_type_num?.trim() ?? '');
+    if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
+      setDcIndicator(v.dc_indicator);
+    }
+    setErr('');
+  }, []);
+
+  /** Sunucudaki kesinleşmiş kayıttan yeni giriş: id/yüklenen belge yok, fiş no boş, satır anahtarları yeni. */
+  const applyVoucherAsNewCopy = useCallback(
+    (v: VoucherEntryResponse) => {
+      setErr('');
+      setBranchId(v.branch_id);
+      setVoucherType(v.voucher_type as VoucherType);
+      const vCtx = deriveEntryContextFromVoucher(v);
+      setSeriesCode(v.series_code);
+      setFiscalYear(v.fiscal_year);
+      setDocumentDate(v.document_date);
+      const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
+      setCurrencyCode(loadedCur);
+      if (vCtx === 'cari') {
+        if (CARI_PRESET_CURRENCIES.includes(loadedCur as CariPresetCurrency)) {
+          setCariCurrencyPreset(loadedCur as CariPresetCurrency);
+          setCariCurrencyOther('');
+        } else {
+          setCariCurrencyPreset('OTHER');
+          setCariCurrencyOther(loadedCur);
+        }
+        setAmountTryManual(false);
+        setFxRateUserTouched(true);
+      }
+      const am = voucherApiToFormAmounts(v);
+      setFxRate(am.fxRate);
+      setAmountLocal(am.amountLocalTry);
+      setAmountForeign(am.amountForeignDoc);
+      setPartnerId(v.partner_id ?? '');
+      const par = partners.find((p) => p.id === (v.partner_id ?? '').trim());
+      if (par) {
+        setPartnerQuery(`${par.code} ${cariPartnerQuerySuffix(par)}`.trim());
+      } else {
+        setPartnerQuery('');
+      }
+      setCashJournalId(v.cash_journal_id ?? '');
+      setBankAccountId(v.bank_account_id ?? '');
+      setCounterBankId(v.counter_bank_account_id ?? '');
+      const est = v.expense_settlement_type;
+      setExpenseSettlement(est === 'CASH' || est === 'BANK' || est === 'PARTNER' ? est : '');
+      setVirmanFromBank(v.virman_from_bank);
+      if (vCtx === 'cari') {
+        setPersonnelQuery('');
+        const meta = parseCariHeaderMeta(v.header_text);
+        setHeaderText(meta.body);
+        setCariCustomCode(meta.ozel);
+        setCariGroup(meta.grup);
+        setCariParsedSorumluLine(meta.sorumlu);
+        setResponsiblePersonnelId('');
+      } else {
+        setHeaderText(v.header_text ?? '');
+        setCariParsedSorumluLine('');
+        setResponsiblePersonnelId('');
+        setCariCustomCode('');
+        setCariGroup('');
+      }
+      setCashTransTypeNum(v.cash_trans_type_num?.trim() ?? '');
+      if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
+        setDcIndicator(v.dc_indicator);
+      }
+      const ubc = v.user_bank_company_code;
+      if (
+        ubc &&
+        v.user_bank_bankcode &&
+        v.user_bank_bank &&
+        v.user_bank_branch &&
+        v.user_bank_acc_num
+      ) {
+        setUserBankKey(
+          [ubc, v.user_bank_bankcode, v.user_bank_bank, v.user_bank_branch, v.user_bank_acc_num].join('|'),
+        );
+      } else {
+        setUserBankKey('');
+      }
+      if (v.bank_counterparty_label) setBankCounterpartyLabel(v.bank_counterparty_label);
+      else setBankCounterpartyLabel('');
+      if (v.lines?.length) {
+        setLineDrafts(
+          v.lines.map((l) => ({
+            key: typeof crypto !== 'undefined' ? crypto.randomUUID() : `ln-${l.line_no}-${Math.random()}`,
+            description: l.description ?? '',
+            vat_rate: l.vat_rate != null ? String(l.vat_rate) : '',
+            amount_local: formatAmountComputed(parseDecimalInput(String(l.amount_local))),
+            maturity_date: l.maturity_date ?? '',
+          })),
+        );
+      } else {
+        setLineDrafts([]);
+      }
+      setFisDocumentNoDraft('');
+      setEntryId(null);
+      setLoaded(null);
+    },
+    [partners],
+  );
+
+  const resetFormForNewDocument = useCallback(() => {
+    const ctx = normalizeEntryContext(searchContext ?? null) ?? 'kasa';
+    setEntryId(null);
+    setLoaded(null);
+    setErr('');
+    setLineDrafts([]);
+    setFisDocumentNoDraft('');
+    setPartnerId('');
+    setPartnerQuery('');
+    setHeaderText('');
+    setCariCustomCode('');
+    setCariGroup('');
+    setResponsiblePersonnelId('');
+    setPersonnelQuery('');
+    setCariParsedSorumluLine('');
+    setAmountLocal('');
+    setAmountForeign('');
+    setDocumentDate(new Date().toISOString().slice(0, 10));
+    setFxRate('1');
+    setFxRateUserTouched(false);
+    setAmountTryManual(false);
+    setGeneralRatesError('');
+    setCounterBankId('');
+    setExpenseSettlement('');
+    setVirmanFromBank(null);
+    setUserBankKey('');
+    setBankCounterpartyLabel('');
+    const defBr = branches.find((x) => x.is_default) ?? branches[0];
+    if (defBr) setBranchId(defBr.id);
+
+    if (ctx === 'cari') {
+      setVoucherType('PARTNER_DEBIT');
+      setSeriesCode('CB');
+      setFiscalYear(new Date().getFullYear());
+      setCurrencyCode('TRY');
+      setCariCurrencyPreset('TRY');
+      setCariCurrencyOther('');
+      setCashJournalId('');
+      setBankAccountId('');
+      setCashTransTypeNum('');
+      setDcIndicator('B');
+      return;
+    }
+    if (ctx === 'kasa') {
+      setVoucherType('CASH_RECEIPT');
+      setSeriesCode(initialSeriesForContext(searchContext ?? null));
+      setCashTransTypeNum('');
+      setDcIndicator('B');
+      setCashJournalId(initialCashJournalId?.trim() ?? '');
+      setBankAccountId('');
+      setFiscalYear(new Date().getFullYear());
+      setCurrencyCode('TRY');
+      return;
+    }
+    if (ctx === 'banka') {
+      setVoucherType('BANK_PAYMENT');
+      setSeriesCode(initialSeriesForContext(searchContext ?? null));
+      setCashTransTypeNum('');
+      setDcIndicator('B');
+      setBankAccountId(initialBankAccountId?.trim() ?? '');
+      setCashJournalId('');
+      setFiscalYear(new Date().getFullYear());
+      setCurrencyCode('TRY');
+      return;
+    }
+    setVoucherType('VIRMAN_CASH_BANK');
+    setSeriesCode('VR');
+    setCashTransTypeNum('');
+    setDcIndicator('B');
+    setCashJournalId(initialCashJournalId?.trim() ?? '');
+    setBankAccountId(initialBankAccountId?.trim() ?? '');
+    setFiscalYear(new Date().getFullYear());
+    setCurrencyCode('TRY');
+  }, [searchContext, branches, initialCashJournalId, initialBankAccountId]);
+
+  const handleCopyFromLastPosted = useCallback(() => {
+    setErr('');
+    if (!lastPostedBelge) {
+      setErr('Kopyalanacak son belge yok. Önce bir belge oluşturun.');
+      return;
+    }
+    const ctx = normalizeEntryContext(searchContext ?? null) ?? 'kasa';
+    if (deriveEntryContextFromVoucher(lastPostedBelge) !== ctx) {
+      setErr('Son kaydedilen belge bu giriş ekranı türüyle uyumlu değil.');
+      return;
+    }
+    applyVoucherAsNewCopy(lastPostedBelge);
+    setSuccessDialogTitle('Kopyalandı');
+    setSuccessDialogDescription(
+      'Önceki belge bilgileri forma yüklendi. İsterseniz düzenleyip yeni kayıt olarak kaydedebilirsiniz.',
+    );
+    setSuccessDialogOpen(true);
+  }, [lastPostedBelge, searchContext, applyVoucherAsNewCopy]);
+
+  const requestNavigateBack = useCallback(() => {
+    setLeaveConfirmOpen(true);
+  }, []);
+
+  const confirmNavigateBack = useCallback(() => {
+    setLeaveConfirmOpen(false);
+    router.back();
+  }, [router]);
+
+  const cancelLeaveConfirm = useCallback(() => {
+    setLeaveConfirmOpen(false);
+  }, []);
 
   const loadMasters = useCallback(async () => {
     if (!canView) return;
@@ -465,31 +905,7 @@ export default function FisGirisForm({
     void getVoucherEntry(id)
       .then((v) => {
         if (cancelled) return;
-        setEntryId(v.id);
-        setLoaded(v);
-        setBranchId(v.branch_id);
-        setVoucherType(v.voucher_type as VoucherType);
-        setSeriesCode(v.series_code);
-        setFiscalYear(v.fiscal_year);
-        setDocumentDate(v.document_date);
-        const dt = v.document_time;
-        setDocumentTime(dt ? (dt.length >= 5 ? dt.slice(0, 5) : dt) : '');
-        setCurrencyCode(v.currency_code);
-        setFxRate(String(v.fx_rate));
-        setAmountLocal(String(v.amount_local));
-        setPartnerId(v.partner_id ?? '');
-        setCashJournalId(v.cash_journal_id ?? '');
-        setBankAccountId(v.bank_account_id ?? '');
-        setCounterBankId(v.counter_bank_account_id ?? '');
-        const est = v.expense_settlement_type;
-        setExpenseSettlement(est === 'CASH' || est === 'BANK' || est === 'PARTNER' ? est : '');
-        setVirmanFromBank(v.virman_from_bank);
-        setHeaderText(v.header_text ?? '');
-        setCashTransTypeNum(v.cash_trans_type_num?.trim() ?? '');
-        if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
-          setDcIndicator(v.dc_indicator);
-        }
-        setErr('');
+        hydrateFormFromVoucher(v);
       })
       .catch((e: unknown) => {
         if (!cancelled) setErr(apiErrMessage(e));
@@ -497,7 +913,7 @@ export default function FisGirisForm({
     return () => {
       cancelled = true;
     };
-  }, [initialEntryId, canView, loading]);
+  }, [initialEntryId, canView, loading, hydrateFormFromVoucher]);
 
   useEffect(() => {
     if (loaded) return;
@@ -558,8 +974,144 @@ export default function FisGirisForm({
   useEffect(() => {
     if (currencyCode.toUpperCase() === 'TRY') {
       setFxRate('1');
+      setAmountForeign('');
+      setAmountTryManual(false);
     }
   }, [currencyCode]);
+
+  useEffect(() => {
+    const next = new Date(documentDate);
+    if (!Number.isNaN(next.getTime())) {
+      setFiscalYear(next.getFullYear());
+    }
+  }, [documentDate]);
+
+  useEffect(() => {
+    if (currencyCode.toUpperCase() === 'TRY') return;
+    if (amountTryManual) return;
+    const fx = parseDecimalInput(fxRate);
+    const foreign = parseDecimalInput(amountForeign);
+    if (fx > 0) {
+      setAmountLocal(formatAmountComputed(foreign * fx));
+    }
+  }, [amountForeign, fxRate, currencyCode, amountTryManual]);
+
+  /** Cari: belge tarihine göre TCMB tablosu */
+  useEffect(() => {
+    if (entryCtx !== 'cari' || !documentDate?.trim()) return;
+    const locked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
+    if (locked) return;
+    let cancelled = false;
+    setGeneralRatesLoading(true);
+    setGeneralRatesError('');
+    void getGeneralExchangeRatesByDate({
+      date: documentDate,
+      max_fallback_days: MAX_EXCHANGE_RATE_FALLBACK_DAYS,
+    })
+      .then((payload) => {
+        if (!cancelled) setGeneralRatesData(payload);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGeneralRatesData(null);
+          setGeneralRatesError('Kur tablosu yüklenemedi (TCMB / genel kurlar).');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setGeneralRatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entryCtx, documentDate, loaded?.status]);
+
+  const generalRatesByCurrency = useMemo(
+    () => buildRatesMapFromPayload(generalRatesData),
+    [generalRatesData],
+  );
+
+  useEffect(() => {
+    if (entryCtx !== 'cari') return;
+    setFxRateUserTouched(false);
+  }, [entryCtx, documentDate]);
+
+  useEffect(() => {
+    if (entryCtx !== 'cari') return;
+    if (currencyCode.toUpperCase() === 'TRY') return;
+    if (fxRateUserTouched) return;
+    const r = generalRatesByCurrency.get(currencyCode.toUpperCase());
+    if (r == null || !(r > 0)) return;
+    const formatted = r.toLocaleString('tr-TR', {
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 6,
+    });
+    setFxRate(formatted);
+  }, [entryCtx, currencyCode, generalRatesByCurrency, fxRateUserTouched]);
+
+  useEffect(() => {
+    if (!cariParsedSorumluLine.trim() || partners.length === 0) return;
+    const id = matchPartnerIdFromSorumluLine(cariParsedSorumluLine, partners);
+    if (id) {
+      setResponsiblePersonnelId(id);
+      const row = partners.find((p) => p.id === id);
+      if (row) {
+        const unvan =
+          row.search_name?.trim() || row.legal_name?.trim() || [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || '';
+        setPersonnelQuery(`${row.code} ${unvan}`.trim());
+      }
+    }
+  }, [cariParsedSorumluLine, partners]);
+
+  useEffect(() => {
+    if (entryCtx !== 'cari') return;
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const inTextField = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        const locked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
+        if (!submitting && !locked) {
+          void handleTaslakKaydet();
+        }
+        return;
+      }
+      if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        const locked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
+        if (!submitting && !locked && canManage) {
+          void handleBelgeOlustur();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (leaveConfirmOpen) {
+          e.preventDefault();
+          setLeaveConfirmOpen(false);
+          return;
+        }
+        if (successDialogOpen) {
+          e.preventDefault();
+          setSuccessDialogOpen(false);
+          setSuccessDialogTitle('Belge oluşturuldu');
+          return;
+        }
+        if (inTextField) return;
+        e.preventDefault();
+        requestNavigateBack();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    entryCtx,
+    submitting,
+    loaded?.status,
+    successDialogOpen,
+    leaveConfirmOpen,
+    canManage,
+    requestNavigateBack,
+  ]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -569,7 +1121,7 @@ export default function FisGirisForm({
           key: l.id,
           description: l.description ?? '',
           vat_rate: l.vat_rate != null ? String(l.vat_rate) : '',
-          amount_local: String(l.amount_local),
+          amount_local: formatAmountComputed(parseDecimalInput(String(l.amount_local))),
           maturity_date: l.maturity_date ?? '',
         })),
       );
@@ -602,15 +1154,14 @@ export default function FisGirisForm({
   }, [loaded?.id]);
 
   useEffect(() => {
-    if (loaded) return;
-    setSeriesCode(initialSeriesForContext(searchContext ?? null));
-  }, [searchContext, loaded]);
+    if (!loaded) return;
+    setFisDocumentNoDraft(loaded.document_number_10?.trim() ?? '');
+  }, [loaded?.id, loaded?.document_number_10]);
 
   useEffect(() => {
     if (loaded) return;
-    if (entryCtx !== 'cari') return;
-    setSeriesCode(cariBelgeTuru(voucherType));
-  }, [entryCtx, voucherType, loaded]);
+    setSeriesCode(initialSeriesForContext(searchContext ?? null));
+  }, [searchContext, loaded]);
 
   useEffect(() => {
     if (loaded) return;
@@ -659,12 +1210,72 @@ export default function FisGirisForm({
   }, [entryCtx, cashTransTypeNum, loaded]);
 
   const linesPayload = useMemo(() => buildLinesForApi(lineDrafts), [lineDrafts]);
+  const selectedPartner = useMemo(
+    () => partners.find((p) => p.id === partnerId) ?? null,
+    [partners, partnerId],
+  );
+  const lineNetTotal = useMemo(
+    () => lineDrafts.reduce((sum, row) => sum + parseDecimalInput(row.amount_local), 0),
+    [lineDrafts],
+  );
+  const lineVatTotal = useMemo(
+    () =>
+      lineDrafts.reduce((sum, row) => {
+        const rate = parseDecimalInput(row.vat_rate);
+        const net = parseDecimalInput(row.amount_local);
+        return sum + (rate > 0 ? (net * rate) / 100 : 0);
+      }, 0),
+    [lineDrafts],
+  );
+  const lineGrossTotal = useMemo(() => lineNetTotal + lineVatTotal, [lineNetTotal, lineVatTotal]);
+  const headerAmountDoc = useMemo(() => {
+    if (currencyCode.trim().toUpperCase() === 'TRY') return parseDecimalInput(amountLocal);
+    return parseDecimalInput(amountForeign);
+  }, [amountLocal, amountForeign, currencyCode]);
+  const headerAmountTry = useMemo(() => parseDecimalInput(amountLocal), [amountLocal]);
+  const hasLineTotals = lineDrafts.some((row) => parseDecimalInput(row.amount_local) > 0);
+  const hasAmountMismatch = hasLineTotals && Math.abs(headerAmountDoc - lineGrossTotal) > 0.009;
+  const nearestMaturityDate = useMemo(() => {
+    const validDates = lineDrafts
+      .map((row) => row.maturity_date?.trim())
+      .filter(Boolean)
+      .sort() as string[];
+    return validDates[0] ?? null;
+  }, [lineDrafts]);
+  const partnerRoles = useMemo(() => {
+    if (!selectedPartner) return [];
+    const roles: string[] = [];
+    if (selectedPartner.roles?.is_customer) roles.push('Müşteri');
+    if (selectedPartner.roles?.is_supplier) roles.push('Satıcı');
+    if (selectedPartner.roles?.is_personnel) roles.push('Personel');
+    return roles;
+  }, [selectedPartner]);
+
+  const personnelPartners = useMemo(
+    () => partners.filter((p) => p.roles?.is_personnel),
+    [partners],
+  );
+
+  const responsiblePartnerForPayload = useMemo(
+    () => partners.find((p) => p.id === responsiblePersonnelId) ?? null,
+    [partners, responsiblePersonnelId],
+  );
+
+  const headerTextForApi = useMemo((): string | null => {
+    if (entryCtx !== 'cari') return headerText.trim() || null;
+    return composeCariHeaderText(responsiblePartnerForPayload, cariCustomCode, cariGroup, headerText);
+  }, [entryCtx, responsiblePartnerForPayload, cariCustomCode, cariGroup, headerText]);
 
   const payloadBase = useMemo((): VoucherEntryCreatePayload => {
+    const isTry = currencyCode.trim().toUpperCase() === 'TRY';
+    const docAmountSrc = isTry ? amountLocal : amountForeign;
     const total_money = {
       currency_code: currencyCode.trim().toUpperCase(),
-      fx_rate: fxRate,
-      amount_local: amountLocal,
+      fx_rate: isTry ? '1' : decimalStringForApi(fxRate, '1'),
+      amount_local:
+        docAmountSrc.trim() === ''
+          ? docAmountSrc
+          : formatAmountComputed(parseDecimalInput(docAmountSrc)),
     };
     const body: VoucherEntryCreatePayload = {
       branch_id: branchId,
@@ -673,12 +1284,9 @@ export default function FisGirisForm({
       fiscal_year: fiscalYear,
       document_date: documentDate,
       total_money,
-      header_text: headerText || null,
+      header_text: headerTextForApi,
       lines: linesPayload,
     };
-    if (documentTime) {
-      body.document_time = documentTime.length === 5 ? `${documentTime}:00` : documentTime;
-    }
     if (partnerId) body.partner_id = partnerId;
     if (cashJournalId) body.cash_journal_id = cashJournalId;
     if (bankAccountId) body.bank_account_id = bankAccountId;
@@ -709,6 +1317,7 @@ export default function FisGirisForm({
     }
     return body;
   }, [
+    amountForeign,
     amountLocal,
     bankAccountId,
     bankCounterpartyLabel,
@@ -719,11 +1328,10 @@ export default function FisGirisForm({
     currencyCode,
     dcIndicator,
     documentDate,
-    documentTime,
     expenseSettlement,
     fiscalYear,
     fxRate,
-    headerText,
+    headerTextForApi,
     partnerId,
     seriesCode,
     entryCtx,
@@ -815,16 +1423,15 @@ export default function FisGirisForm({
           return;
         }
       }
-      let id = entryId;
       let saved: VoucherEntryResponse;
-      if (id) {
-        saved = await updateVoucherEntry(id, payloadBase);
+      if (entryId) {
+        saved = await updateVoucherEntry(entryId, payloadBase);
       } else {
         saved = await createVoucherEntry(payloadBase);
-        id = saved.id;
-        setEntryId(id);
       }
-      setLoaded(saved);
+      setLastPostedBelge(cloneVoucherEntrySnapshot(saved));
+      resetFormForNewDocument();
+      setSuccessDialogTitle('Belge oluşturuldu');
       setSuccessDialogDescription(
         `Mali yıl / belge no: ${saved.fiscal_year} / ${saved.document_number_10 ?? '—'}`,
       );
@@ -878,8 +1485,233 @@ export default function FisGirisForm({
           ? 'Taslak'
           : 'Yeni';
 
+  const embedPartnerInLines = entryCtx !== 'cari';
+  const cariOnayStep =
+    Boolean(partnerId.trim()) &&
+    parseDecimalInput(currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign) > 0;
+
+  const handleTaslakKaydet = async () => {
+    if (!canManage || docLocked) return;
+    setErr('');
+    setSuccessDialogOpen(false);
+    setSubmitting(true);
+    try {
+      if (entryCtx === 'kasa') {
+        if (!cashJournalId.trim()) {
+          setErr('Kasa defteri seçin.');
+          return;
+        }
+        if (kasaRequiresPartner(cashTransTypeNum) && !partnerId.trim()) {
+          setErr(`${kasaPartnerLabel(cashTransTypeNum)} seçimi zorunludur.`);
+          return;
+        }
+      }
+      if (entryCtx === 'banka') {
+        const n = cashTransTypeNum.trim();
+        if (!userBankKey.trim() && !bankAccountId.trim()) {
+          setErr('Banka satırı veya GL banka hesabı seçin.');
+          return;
+        }
+        if (bankRequiresPartner(n) && !partnerId.trim()) {
+          setErr(`${bankPartnerLabel(n)} seçimi zorunludur.`);
+          return;
+        }
+        if (bankIsBankToBank(n) && !counterBankId.trim()) {
+          setErr('Karşı banka hesabını seçin.');
+          return;
+        }
+      }
+      if (entryId && loaded?.status === 'DRAFT') {
+        const saved = await updateVoucherDraft(entryId, buildDraftPatchPayload(payloadBase));
+        setLoaded(saved);
+        setSuccessDialogTitle('Taslak kaydedildi');
+        setSuccessDialogDescription('Taslak sunucuda güncellendi.');
+      } else {
+        const saved = await createVoucherDraft(payloadBase);
+        hydrateFormFromVoucher(saved);
+        setSuccessDialogTitle('Taslak kaydedildi');
+        setSuccessDialogDescription(
+          'Taslak kaydedildi. "Taslak çağır" ile bu ve diğer taslakları açabilirsiniz.',
+        );
+      }
+      setSuccessDialogOpen(true);
+    } catch (e: unknown) {
+      setErr(apiErrMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDraftPicked = async (id: string) => {
+    setErr('');
+    try {
+      const v = await getVoucherEntry(id);
+      if (v.status !== 'DRAFT') {
+        setErr('Seçilen kayıt taslak değil.');
+        return;
+      }
+      hydrateFormFromVoucher(v);
+      setSuccessDialogTitle('Taslak çağrıldı');
+      setSuccessDialogDescription(
+        `Taslak yüklendi: ${voucherTypeTitle(v.voucher_type as VoucherType)} · ${v.document_date}`,
+      );
+      setSuccessDialogOpen(true);
+    } catch (e: unknown) {
+      setErr(apiErrMessage(e));
+    }
+  };
+
+  const handleCariYeni = () => {
+    setEntryId(null);
+    setLoaded(null);
+    setErr('');
+    setSuccessDialogOpen(false);
+    setSuccessDialogTitle('Belge oluşturuldu');
+    setLineDrafts([]);
+    setFisDocumentNoDraft('');
+    setPartnerId('');
+    setPartnerQuery('');
+    setHeaderText('');
+    setCariCustomCode('');
+    setCariGroup('');
+    setResponsiblePersonnelId('');
+    setPersonnelQuery('');
+    setCariParsedSorumluLine('');
+    setAmountLocal('');
+    setAmountForeign('');
+    setDocumentDate(new Date().toISOString().slice(0, 10));
+    setVoucherType('PARTNER_DEBIT');
+    setSeriesCode('CB');
+    setFiscalYear(new Date().getFullYear());
+    setCurrencyCode('TRY');
+    setCariCurrencyPreset('TRY');
+    setCariCurrencyOther('');
+    setFxRate('1');
+    setFxRateUserTouched(false);
+    setAmountTryManual(false);
+    setGeneralRatesError('');
+    const defBr = branches.find((x) => x.is_default) ?? branches[0];
+    if (defBr) setBranchId(defBr.id);
+  };
+
+  const tryEquivFormula = (() => {
+    const cur = currencyCode.toUpperCase();
+    if (cur === 'TRY') return '';
+    const amt = parseDecimalInput(amountForeign);
+    const fx = parseDecimalInput(fxRate);
+    const tryN = parseDecimalInput(amountLocal);
+    const fxFmt = fx.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 6 });
+    return `${formatTrAmount(String(amt), cur)} × ${fxFmt} = ${formatTrAmount(String(tryN), 'TRY')}`;
+  })();
+
+  if (entryCtx === 'cari') {
+    return (
+      <>
+      <CariFisShell
+        router={{ back: requestNavigateBack }}
+        authUser={authUser}
+        loading={loading}
+        docLocked={docLocked}
+        submitting={submitting}
+        canManage={canManage}
+        err={err}
+        successDialogOpen={successDialogOpen}
+        successDialogTitle={successDialogTitle}
+        successDialogDescription={successDialogDescription}
+        onCloseSuccess={() => {
+          setSuccessDialogOpen(false);
+          setSuccessDialogTitle('Belge oluşturuldu');
+        }}
+        voucherType={voucherType}
+        setVoucherType={setVoucherType}
+        voucherTypeOptions={voucherTypeOptions}
+        voucherTypeTitle={voucherTypeTitle}
+        branchId={branchId}
+        setBranchId={setBranchId}
+        branches={branches}
+        fiscalYear={fiscalYear}
+        seriesCode={seriesCode}
+        setSeriesCode={setSeriesCode}
+        suggestedSeriesCode={cariBelgeTuru(voucherType)}
+        fisDocumentNoDraft={fisDocumentNoDraft}
+        setFisDocumentNoDraft={setFisDocumentNoDraft}
+        belgeNoTop={belgeNoTop}
+        documentDate={documentDate}
+        setDocumentDate={setDocumentDate}
+        loadedDocumentNo={Boolean(loaded?.document_number_10)}
+        partnerQuery={partnerQuery}
+        setPartnerQuery={setPartnerQuery}
+        partnerId={partnerId}
+        setPartnerId={setPartnerId}
+        cariPartnerSearchPool={partners}
+        selectedPartner={selectedPartner}
+        partnerRoles={partnerRoles}
+        formatTrAmount={formatTrAmount}
+        personnelPartners={personnelPartners}
+        responsiblePersonnelId={responsiblePersonnelId}
+        setResponsiblePersonnelId={setResponsiblePersonnelId}
+        personnelQuery={personnelQuery}
+        setPersonnelQuery={setPersonnelQuery}
+        headerText={headerText}
+        setHeaderText={setHeaderText}
+        cariCustomCode={cariCustomCode}
+        setCariCustomCode={setCariCustomCode}
+        cariGroup={cariGroup}
+        setCariGroup={setCariGroup}
+        cariCurrencyPreset={cariCurrencyPreset}
+        setCariCurrencyPreset={setCariCurrencyPreset}
+        cariCurrencyOther={cariCurrencyOther}
+        setCariCurrencyOther={setCariCurrencyOther}
+        currencyCode={currencyCode}
+        setCurrencyCode={setCurrencyCode}
+        fxRate={fxRate}
+        setFxRate={setFxRate}
+        setFxRateUserTouched={setFxRateUserTouched}
+        amountLocal={amountLocal}
+        setAmountLocal={setAmountLocal}
+        amountForeign={amountForeign}
+        setAmountForeign={setAmountForeign}
+        amountTryManual={amountTryManual}
+        setAmountTryManual={setAmountTryManual}
+        generalRatesData={generalRatesData}
+        generalRatesLoading={generalRatesLoading}
+        generalRatesError={generalRatesError}
+        tryEquivFormula={tryEquivFormula}
+        refPill={refPill}
+        statusLabel={statusLabel}
+        cariOnayStep={cariOnayStep}
+        handleTaslakKaydet={handleTaslakKaydet}
+        onTaslakCagir={() => setDraftPickerOpen(true)}
+        handleCariYeni={handleCariYeni}
+        handleBelgeOlustur={handleBelgeOlustur}
+        handleCopyNew={handleCopyFromLastPosted}
+        canCopyLastPostedBelge={Boolean(lastPostedBelge)}
+        FIS_FIELD={FIS_FIELD}
+      />
+      <VoucherDraftPickModal
+        open={draftPickerOpen}
+        onClose={() => setDraftPickerOpen(false)}
+        onPick={(id) => void handleDraftPicked(id)}
+        voucherTypeTitle={voucherTypeTitle}
+        formatTrAmount={formatTrAmount}
+        formatDateTr={formatDateTr}
+      />
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title="Ekrandan çıkılsın mı?"
+        description="Kaydedilmemiş bilgiler kaybolabilir. Çıkmak istediğinize emin misiniz?"
+        confirmLabel="Evet, çık"
+        cancelLabel="İptal"
+        onConfirm={confirmNavigateBack}
+        onClose={cancelLeaveConfirm}
+      />
+      </>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <>
+    <div className="mx-auto max-w-6xl space-y-6">
       <div className="page-banner relative overflow-hidden rounded-[1.4rem] p-5 text-white sm:p-6">
         <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
@@ -912,31 +1744,10 @@ export default function FisGirisForm({
           Yükleniyor…
         </div>
       ) : (
-        <>
-          <Card className={cn(FIS_CARD_CLASS, 'p-4 sm:p-5')}>
-            <div className="flex flex-wrap items-end gap-5 sm:gap-8">
-              <label className="space-y-1.5 text-sm">
-                <span className="text-xs font-medium text-text-muted">Mali yıl</span>
-                <input
-                  type="number"
-                  className={cn('w-[7rem] tabular-nums', FIS_FIELD)}
-                  value={fiscalYear}
-                  disabled={docLocked}
-                  onChange={(e) => setFiscalYear(Number(e.target.value))}
-                />
-              </label>
-              <div className="min-w-[12rem] space-y-1.5 text-sm">
-                <span className="text-xs font-medium text-text-muted">Belge no</span>
-                <p className="rounded-xl border border-slate-200/90 bg-gradient-to-br from-slate-50 to-white px-3 py-2.5 text-sm font-semibold tabular-nums text-text-heading shadow-inner">
-                  {belgeNoTop}
-                </p>
-              </div>
-            </div>
-          </Card>
-
+        <div className="space-y-6">
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
             <FisSectionTitle icon={Receipt} title="Fiş başlığı" subtitle="Şube, belge türü ve tarih bilgileri" />
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {entryCtx === 'kasa' ? (
                 <label className="space-y-1 text-sm">
                   <span className="text-text-muted">Fiş tipi</span>
@@ -1011,11 +1822,8 @@ export default function FisGirisForm({
                       </option>
                     ))}
                   </select>
-                  {entryCtx ? (
-                    <span className="block text-xs text-text-muted">
-                      {entryCtx === 'cari' && 'Yalnızca cari borç / alacak fişleri.'}
-                      {entryCtx === 'virman' && 'Yalnızca kasa–banka virman.'}
-                    </span>
+                  {entryCtx === 'virman' ? (
+                    <span className="block text-xs text-text-muted">Yalnızca kasa–banka virman.</span>
                   ) : null}
                 </label>
               )}
@@ -1055,21 +1863,30 @@ export default function FisGirisForm({
                 />
               </label>
               <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Saat (opsiyonel)</span>
+                <span className="text-text-muted">Mali yıl</span>
                 <input
-                  type="time"
-                  className={cn('w-full', FIS_FIELD)}
-                  value={documentTime}
-                  disabled={docLocked}
-                  onChange={(e) => setDocumentTime(e.target.value)}
+                  type="number"
+                  className={cn('w-full tabular-nums', FIS_FIELD)}
+                  value={fiscalYear}
+                  readOnly
+                  disabled
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span className="text-text-muted">Belge no</span>
+                <input
+                  className={cn('w-full tabular-nums', FIS_FIELD)}
+                  value={belgeNoTop}
+                  readOnly
+                  disabled
                 />
               </label>
             </div>
           </Card>
 
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
-            <FisSectionTitle icon={CircleDollarSign} title="Tutar ve para birimi" subtitle="Kur ve yerel tutar" />
-            <div className="grid gap-4 sm:grid-cols-3">
+            <FisSectionTitle icon={CircleDollarSign} title="Tutar ve para birimi" subtitle="İşlem para birimi ve ulusal para (TRY) tutarı" />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <label className="space-y-1 text-sm">
                 <span className="text-text-muted">Para birimi</span>
                 <input
@@ -1093,13 +1910,29 @@ export default function FisGirisForm({
                 />
               </label>
               <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Tutar (yerel)</span>
-                <input
-                  className={cn('w-full tabular-nums', FIS_FIELD)}
-                  value={amountLocal}
+                <span className="text-text-muted">Tutar ({currencyCode.toUpperCase() === 'TRY' ? 'TRY' : currencyCode.toUpperCase()})</span>
+                <FormattedAmountInput
+                  className="w-full"
+                  currencyCode={currencyCode}
+                  value={currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign}
                   disabled={docLocked}
-                  onChange={(e) => setAmountLocal(e.target.value)}
+                  onChange={(v) => {
+                    if (currencyCode.toUpperCase() === 'TRY') {
+                      setAmountLocal(v);
+                    } else {
+                      setAmountForeign(v);
+                    }
+                  }}
                 />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span className="text-text-muted">Ulusal para tutarı (TRY)</span>
+                <FormattedAmountInput
+                  className="w-full"
+                  currencyCode="TRY"
+                  value={amountLocal}
+                  readOnly
+                  disabled />
               </label>
             </div>
             {entryCtx === 'kasa' ? (
@@ -1159,15 +1992,6 @@ export default function FisGirisForm({
                 <span className="text-xs text-text-muted">Tutar bu yönde banka hesabına yansır.</span>
               </div>
             ) : null}
-            <p className="text-xs text-text-muted">
-              {entryCtx === 'cari'
-                ? 'Cari fişi için partner seçin. Müşteri / satıcı ek alanları ileride genişletilebilir.'
-                : entryCtx === 'kasa'
-                  ? 'Bazı hareket türlerinde yalnızca kasa; bazılarında kasa ile birlikte cari seçimi gerekir.'
-                  : entryCtx === 'banka'
-                    ? 'Bankadan bankaya işlemde cari yok; müşteri veya satıcı işlemlerinde ilgili roldeki cariler listelenir.'
-                    : 'Müşteri / satıcı / personel ek alanları ileride kullanıma açılacaktır.'}
-            </p>
             {voucherType === 'EXPENSE' && (
               <label className="space-y-1 text-sm block max-w-md">
                 <span className="text-text-muted">Ödeme kaynağı</span>
@@ -1183,117 +2007,6 @@ export default function FisGirisForm({
                   <option value="CASH">Kasa</option>
                   <option value="BANK">Banka</option>
                   <option value="PARTNER">Cari</option>
-                </select>
-              </label>
-            )}
-            {showPartner && entryCtx === 'cari' && (
-              <div className="space-y-3 max-w-xl">
-                <div className="space-y-1">
-                  <span className="text-sm text-text-muted">Partner</span>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                    <input
-                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
-                      placeholder="Cari ara…"
-                      value={partnerQuery}
-                      disabled={docLocked}
-                      onChange={(e) => setPartnerQuery(e.target.value)}
-                      aria-label="Cari ara"
-                    />
-                  </div>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={partnerId}
-                    disabled={docLocked}
-                    onChange={(e) => setPartnerId(e.target.value)}
-                  >
-                    <option value="">— Seçin —</option>
-                    {partnersForPartnerSelect.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} — {p.search_name ?? p.legal_name ?? '—'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-            {showPartner && entryCtx === 'kasa' && (
-              <div className="space-y-3 max-w-xl">
-                <div className="space-y-1">
-                  <span className="text-sm text-text-muted">{kasaPartnerLabel(cashTransTypeNum)}</span>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                    <input
-                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
-                      placeholder="Cari ara…"
-                      value={partnerQuery}
-                      disabled={docLocked}
-                      onChange={(e) => setPartnerQuery(e.target.value)}
-                      aria-label="Cari ara"
-                    />
-                  </div>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={partnerId}
-                    disabled={docLocked}
-                    onChange={(e) => setPartnerId(e.target.value)}
-                  >
-                    <option value="">— Seçin —</option>
-                    {partnersForPartnerSelect.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} — {p.search_name ?? p.legal_name ?? '—'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-            {showPartner && entryCtx === 'banka' && (
-              <div className="space-y-3 max-w-xl">
-                <div className="space-y-1">
-                  <span className="text-sm text-text-muted">{bankPartnerLabel(cashTransTypeNum)}</span>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                    <input
-                      className={cn('w-full py-2 pl-10 pr-3', FIS_FIELD)}
-                      placeholder="Cari ara…"
-                      value={partnerQuery}
-                      disabled={docLocked}
-                      onChange={(e) => setPartnerQuery(e.target.value)}
-                      aria-label="Cari ara"
-                    />
-                  </div>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={partnerId}
-                    disabled={docLocked}
-                    onChange={(e) => setPartnerId(e.target.value)}
-                  >
-                    <option value="">— Seçin —</option>
-                    {partnersForPartnerSelect.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} — {p.search_name ?? p.legal_name ?? '—'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-            {showPartner && entryCtx !== 'cari' && entryCtx !== 'kasa' && entryCtx !== 'banka' && (
-              <label className="space-y-1 text-sm block max-w-xl">
-                <span className="text-text-muted">Partner</span>
-                <select
-                  className={cn('w-full', FIS_FIELD)}
-                  value={partnerId}
-                  disabled={docLocked}
-                  onChange={(e) => setPartnerId(e.target.value)}
-                >
-                  <option value="">—</option>
-                  {partners.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} — {p.search_name ?? p.legal_name ?? '—'}
-                    </option>
-                  ))}
                 </select>
               </label>
             )}
@@ -1499,14 +2212,99 @@ export default function FisGirisForm({
                 Satır ekle
               </button>
             </div>
+            {showPartner && embedPartnerInLines ? (
+              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                <div className="space-y-1">
+                  <span className="text-sm text-text-muted">
+                    {entryCtx === 'kasa'
+                      ? kasaPartnerLabel(cashTransTypeNum)
+                      : entryCtx === 'banka'
+                        ? bankPartnerLabel(cashTransTypeNum)
+                        : 'Cari hesap'}
+                  </span>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      className={cn('w-full py-2 pl-3 pr-10', FIS_FIELD)}
+                      placeholder="Cari ara…"
+                      value={partnerQuery}
+                      disabled={docLocked}
+                      onChange={(e) => setPartnerQuery(e.target.value)}
+                      aria-label="Cari ara"
+                    />
+                  </div>
+                  <select
+                    className={cn('w-full', FIS_FIELD)}
+                    value={partnerId}
+                    disabled={docLocked}
+                    onChange={(e) => setPartnerId(e.target.value)}
+                  >
+                    <option value="">— Seçin —</option>
+                    {partnersForPartnerSelect.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.code} — {p.search_name ?? p.legal_name ?? '—'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {selectedPartner ? (
+                  <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white to-slate-50 p-4 ring-1 ring-slate-200/50">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Partner kartı</p>
+                        <p className="mt-1 text-sm font-semibold text-text-heading">
+                          {selectedPartner.code} — {selectedPartner.search_name ?? selectedPartner.legal_name ?? '—'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {partnerRoles.length > 0 ? (
+                          partnerRoles.map((role) => (
+                            <span
+                              key={role}
+                              className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700"
+                            >
+                              {role}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700">
+                            Rol belirtilmedi
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+                        <p className="text-[11px] uppercase tracking-wide text-text-muted">Son bakiye</p>
+                        <p className="mt-1 text-sm font-semibold text-text-heading">Henüz yok</p>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+                        <p className="text-[11px] uppercase tracking-wide text-text-muted">En yakın vade</p>
+                        <p className="mt-1 text-sm font-semibold text-text-heading">{formatDateTr(nearestMaturityDate)}</p>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+                        <p className="text-[11px] uppercase tracking-wide text-text-muted">Ödeme terimi</p>
+                        <p className="mt-1 text-sm font-semibold text-text-heading">
+                          {selectedPartner.customer?.sales_term_days ??
+                            selectedPartner.supplier?.purchase_term_days ??
+                            'Tanımsız'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/40 shadow-inner">
-              <table className="w-full min-w-[520px] text-left text-sm">
+              <table className="w-full min-w-[860px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200/90 bg-slate-50/90 text-xs text-text-muted">
                     <th className="px-3 py-2 font-medium">#</th>
                     <th className="px-3 py-2 font-medium">Açıklama</th>
                     <th className="px-3 py-2 font-medium">KDV %</th>
-                    <th className="px-3 py-2 font-medium">Tutar</th>
+                    <th className="px-3 py-2 font-medium">Net</th>
+                    <th className="px-3 py-2 font-medium">KDV</th>
+                    <th className="px-3 py-2 font-medium">Toplam</th>
                     <th className="px-3 py-2 font-medium">Vade</th>
                     <th className="w-10 px-1 py-2" />
                   </tr>
@@ -1514,7 +2312,7 @@ export default function FisGirisForm({
                 <tbody>
                   {lineDrafts.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-3 py-6 text-center text-xs text-text-muted">
+                      <td colSpan={8} className="px-3 py-6 text-center text-xs text-text-muted">
                         Satır yok.
                       </td>
                     </tr>
@@ -1552,18 +2350,41 @@ export default function FisGirisForm({
                           />
                         </td>
                         <td className="px-3 py-2">
-                          <input
-                            className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs tabular-nums"
+                          <FormattedAmountInput
+                            className="w-full min-w-[7rem] rounded-lg px-2 shadow-none"
+                            size="compact"
+                            currencyCode={currencyCode}
                             value={row.amount_local}
                             disabled={docLocked}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               setLineDrafts((prev) =>
-                                prev.map((r) =>
-                                  r.key === row.key ? { ...r, amount_local: e.target.value } : r,
-                                ),
+                                prev.map((r) => (r.key === row.key ? { ...r, amount_local: v } : r)),
                               )
                             }
                           />
+                        </td>
+                        <td className="px-3 py-2 text-xs font-medium tabular-nums text-text-heading">
+                          {formatTrAmount(
+                            String(
+                              Math.max(
+                                0,
+                                parseDecimalInput(row.amount_local) * (parseDecimalInput(row.vat_rate) / 100),
+                              ),
+                            ),
+                            currencyCode,
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-xs font-semibold tabular-nums text-text-heading">
+                          {formatTrAmount(
+                            String(
+                              parseDecimalInput(row.amount_local) +
+                                Math.max(
+                                  0,
+                                  parseDecimalInput(row.amount_local) * (parseDecimalInput(row.vat_rate) / 100),
+                                ),
+                            ),
+                            currencyCode,
+                          )}
                         </td>
                         <td className="px-3 py-2">
                           <input
@@ -1599,27 +2420,34 @@ export default function FisGirisForm({
                 </tbody>
               </table>
             </div>
-          </Card>
-
-          <div className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_4px_24px_rgba(15,23,42,0.05)] ring-1 ring-slate-200/50">
-            <button
-              type="button"
-              onClick={() => setEkAlanlarOpen((o) => !o)}
-              className="flex w-full items-center justify-between gap-2 rounded-t-2xl px-5 py-3.5 text-left text-sm font-medium text-text-heading transition hover:bg-slate-50/90"
-            >
-              <span className="inline-flex items-center gap-1">
-                <ChevronRight
-                  className={`h-4 w-4 transition-transform ${ekAlanlarOpen ? 'rotate-90' : ''}`}
-                />
-                Ek alanlar (Sorumlu, özel kod, grup)
-              </span>
-            </button>
-            {ekAlanlarOpen ? (
-              <div className="border-t border-slate-100 px-5 pb-4 pt-3 text-xs leading-relaxed text-text-muted">
-                Bu alanlar ileride kullanıma açılacaktır.
+            <div className="grid gap-3 rounded-xl border border-slate-200/90 bg-white p-3 text-xs text-text-muted sm:grid-cols-3">
+              <div>
+                <p className="uppercase tracking-wide">Net toplam</p>
+                <p className="mt-1 text-sm font-semibold text-text-heading">
+                  {formatTrAmount(String(lineNetTotal), currencyCode)}
+                </p>
+              </div>
+              <div>
+                <p className="uppercase tracking-wide">KDV toplam</p>
+                <p className="mt-1 text-sm font-semibold text-text-heading">
+                  {formatTrAmount(String(lineVatTotal), currencyCode)}
+                </p>
+              </div>
+              <div>
+                <p className="uppercase tracking-wide">Kalem genel toplam</p>
+                <p className="mt-1 text-sm font-semibold text-text-heading">
+                  {formatTrAmount(String(lineGrossTotal), currencyCode)}
+                </p>
+              </div>
+            </div>
+            {hasAmountMismatch ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Başlık tutarı ile kalem toplamı farklı. Başlık:{' '}
+                {formatTrAmount(String(headerAmountDoc), currencyCode)} ·
+                Kalemler: {formatTrAmount(String(lineGrossTotal), currencyCode)}
               </div>
             ) : null}
-          </div>
+          </Card>
 
           {loaded?.status && (
             <p className="text-xs uppercase tracking-wide text-text-muted">Durum: {loaded.status}</p>
@@ -1629,12 +2457,62 @@ export default function FisGirisForm({
 
           <div className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-gradient-to-r from-slate-50/80 to-white p-4 ring-1 ring-slate-200/50 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Önizleme tutarı</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Önizleme tutarı (TRY)</p>
               <p className="mt-1 text-lg font-semibold tabular-nums text-text-heading">
-                {formatTrAmount(amountLocal, currencyCode)}
+                {formatTrAmount(amountLocal, 'TRY')}
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting || docLocked}
+                onClick={() => void handleTaslakKaydet()}
+              >
+                <Save className="h-4 w-4" />
+                Taslağa kaydet
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting}
+                onClick={() => setDraftPickerOpen(true)}
+                title="Kayıtlı taslak listesinden seçin"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Taslak çağır
+              </Button>
+              <Button type="button" variant="ghost" disabled={submitting} onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                Yazdır
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={submitting || !lastPostedBelge}
+                title={
+                  lastPostedBelge
+                    ? 'Son oluşturduğunuz belgenin bilgilerini forma yükler'
+                    : 'Önce en az bir belge oluşturun'
+                }
+                onClick={handleCopyFromLastPosted}
+              >
+                <Copy className="h-4 w-4" />
+                Kopyala
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={submitting || !entryId}
+                onClick={() => {
+                  setHeaderText('');
+                  setLineDrafts([]);
+                  setErr('');
+                }}
+              >
+                <Ban className="h-4 w-4" />
+                İptal et
+              </Button>
               <Button
                 type="button"
                 loading={submitting}
@@ -1642,19 +2520,63 @@ export default function FisGirisForm({
                 onClick={() => void handleBelgeOlustur()}
                 className="min-w-[10rem] shadow-[0_12px_28px_rgba(0,102,204,0.22)]"
               >
+                <CheckCircle2 className="h-4 w-4" />
                 Belge oluştur
               </Button>
             </div>
           </div>
-        </>
+          <Card className="border-slate-200/90 p-4 ring-1 ring-slate-200/60 shadow-[0_8px_28px_rgba(15,23,42,0.07)]">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Özet</p>
+                <p className="mt-1 text-sm font-semibold text-text-heading">Belge ilerleme durumu</p>
+              </div>
+              <Info className="mt-0.5 h-4 w-4 text-slate-500" />
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-text-muted">Belge no</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">{belgeNoTop}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-text-muted">Başlık tutarı (TRY)</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">
+                  {formatTrAmount(String(headerAmountTry), 'TRY')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-text-muted">Kalem toplamı</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">
+                  {formatTrAmount(String(lineGrossTotal), currencyCode)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-text-muted">Satır sayısı</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">{lineDrafts.length}</p>
+              </div>
+            </div>
+          </Card>
+        </div>
       )}
 
       <MessageDialog
         open={successDialogOpen}
-        title="Belge oluşturuldu"
+        title={successDialogTitle}
         description={successDialogDescription}
-        onClose={() => setSuccessDialogOpen(false)}
+        onClose={() => {
+          setSuccessDialogOpen(false);
+          setSuccessDialogTitle('Belge oluşturuldu');
+        }}
       />
     </div>
+    <VoucherDraftPickModal
+      open={draftPickerOpen}
+      onClose={() => setDraftPickerOpen(false)}
+      onPick={(id) => void handleDraftPicked(id)}
+      voucherTypeTitle={voucherTypeTitle}
+      formatTrAmount={formatTrAmount}
+      formatDateTr={formatDateTr}
+    />
+    </>
   );
 }

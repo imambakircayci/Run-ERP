@@ -148,6 +148,24 @@ export async function createVoucherEntry(body: VoucherEntryCreatePayload): Promi
   return data.data!;
 }
 
+/** Taslak oluşturur (durum DRAFT; belge numarası atanmaz). */
+export async function createVoucherDraft(body: VoucherEntryCreatePayload): Promise<VoucherEntryResponse> {
+  const { data } = await api.post<APIResponse<VoucherEntryResponse>>('/api/v1/voucher-entries/draft', body);
+  return data.data!;
+}
+
+/** Yalnızca DRAFT fişi günceller; kesinleştirmez. */
+export async function updateVoucherDraft(
+  id: string,
+  body: Record<string, unknown>,
+): Promise<VoucherEntryResponse> {
+  const { data } = await api.patch<APIResponse<VoucherEntryResponse>>(
+    `/api/v1/voucher-entries/${id}/draft`,
+    body,
+  );
+  return data.data!;
+}
+
 export async function updateVoucherEntry(
   id: string,
   body: Partial<VoucherEntryCreatePayload>,
