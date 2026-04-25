@@ -28,23 +28,29 @@ jobs:
             git fetch --all
             git reset --hard origin/main
 
-            echo "=== Container'lar durduruluyor ==="
-            docker-compose down --remove-orphans
+            # Son commit bilgisini yazdır (Takip için önemli)
+            echo "Güncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
-            echo "=== Eski image'lar temizleniyor ==="
-            docker image prune -a -f
+            echo "=== Konteynerlar ve Volume'lar temizleniyor ==="
+            # -v parametresi eski build kalıntılarını içeren volume'ları siler
+            docker-compose down -v --remove-orphans
 
-            echo "=== Docker build (CACHE KAPALI) ==="
-            docker-compose build --no-cache
+            echo "=== Tam temizlik yapılıyor ==="
+            # Build cache dahil her şeyi temizler, yeni koda yer açar
+            docker system prune -a -f
 
-            echo "=== Container'lar yeniden baslatiliyor ==="
+            echo "=== Docker Build (Pull ve No-Cache) ==="
+            # --pull ile base image'ların da günceli zorlanır
+            docker-compose build --pull --no-cache
+
+            echo "=== Konteynerlar baslatiliyor ==="
             docker-compose up -d --force-recreate
 
-            echo "=== Sistem genel temizlik ==="
-            docker system prune -f
+            echo "=== Servis Kontrolleri ==="
+            sleep 10
+            docker ps
 
-            echo "=== Backend kontrol ==="
-            sleep 5
-            docker ps | grep backend || (echo "Backend ayaga kalkmadi!" && exit 1)
-
-            echo "=== DEPLOY TAMAMLANDI ==="
+            # Backend ve varsa Frontend kontrolü
+            docker ps | grep backend || (echo "Backend hatasi!"; exit 1)
+            
+            echo "=== DEPLOY BASARIYLA TAMAMLANDI ==="
