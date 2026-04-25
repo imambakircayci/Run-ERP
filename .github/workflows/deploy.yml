@@ -21,33 +21,29 @@ jobs:
           script: |
             set -e
 
-            echo "=== Klasore gidiliyor ==="
+            echo "=== 1. Klasore Gidiliyor ==="
             cd /root/Run-ERP || { echo "Klasor bulunamadi"; exit 1; }
 
-            echo "=== Guncel kod cekiliyor ==="
-            # Git islemleri kodun sunucuya indiginden emin olur
+            echo "=== 2. Guncel Kod Cekiliyor ==="
             git fetch --all
             git reset --hard origin/main
             echo "Guncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
-            echo "=== Mevcut Yapi Durduruluyor ==="
-            # Modern sistemlerde 'docker compose' (bosluklu) tercih edilir
+            echo "=== 3. Mevcut Yapiyi Durdur ve Temizle ==="
             docker compose down --remove-orphans || true
-
-            echo "=== KRITIK: Imaj ve Cache Temizligi ==="
-            # Ekranın değişmeme sebebi Docker'ın eski build katmanlarını kullanmasıdır.
-            # Bu komut her şeyi sıfırlar, yeni kodu kullanmaya zorlar.
+            
+            # Bu komut eski imajlari siler, ekranin guncellenmesi icin mecburidir.
             docker system prune -a -f
 
-            echo "=== Docker Build (Tertemiz) ==="
-            # --no-cache kullanarak her satırın baştan çalışmasını sağlıyoruz
-            docker compose build --no-cache
+            echo "=== 4. Docker Build (BuildKit kapali, no-cache) ==="
+            # Monorepo kok docker-compose.yml ile uyumlu; yanlis ./frontend ./backend yolu yok.
+            DOCKER_BUILDKIT=0 docker compose build --no-cache
 
-            echo "=== Konteynerlar Yeniden Baslatiliyor ==="
+            echo "=== 5. Konteynerlar Yeniden Baslatiliyor ==="
             docker compose up -d --force-recreate
 
-            echo "=== Kontrol Ediliyor ==="
+            echo "=== 6. Kontrol ==="
             sleep 5
             docker compose ps
-            
-            echo "=== DEPLOY TAMAMLANDI ==="
+
+            echo "=== DEPLOY BASARIYLA TAMAMLANDI ==="
