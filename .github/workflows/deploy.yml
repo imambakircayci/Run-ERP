@@ -27,24 +27,24 @@ jobs:
             echo "=== Guncel kod cekiliyor ==="
             git fetch --all
             git reset --hard origin/main
-            echo "Güncel Commit: $(git log -1 --pretty=format:'%h - %s')"
+            echo "Guncel Commit: $(git log -1 --pretty=format:'%h - %s')"
 
             echo "=== Konteynerlar durduruluyor ==="
-            # Hata veren --pull yerine daha basit bir temizlik yapıyoruz
-            docker-compose down --remove-orphans
+            # Hata riskini azaltmak icin en sade komut
+            docker-compose down --remove-orphans || true
 
-            echo "=== Sistem temizliği (İmajlar siliniyor) ==="
-            # Ekranın değişmemesi imaj çakışmasından olabilir, bu yüzden temizlik önemli
+            echo "=== TAM TEMIZLIK (Ekran guncellenmeme cozumu) ==="
+            # Eski imajlari zorla siliyoruz ki Docker yeni kodu kullanmaya mecbur kalsin
             docker system prune -a -f
 
             echo "=== Docker Build (No Cache) ==="
-            # Hata veren --pull parametresini komuttan kaldırdık, --no-cache yeterli olacaktır
+            # Logdaki hatalara sebep olan tum karmasik parametreleri cikardik
             docker-compose build --no-cache
 
             echo "=== Konteynerlar yeniden baslatiliyor ==="
             docker-compose up -d --force-recreate
 
-            echo "=== Kontrol ediliyor ==="
+            echo "=== Durum Kontrolu ==="
             sleep 5
             docker ps
             
