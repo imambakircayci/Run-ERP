@@ -17,6 +17,7 @@ jobs:
           host: ${{ secrets.SERVER_IP }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 45m
           script: |
             set -e
             cd /root/Run-ERP || exit 1
@@ -26,18 +27,19 @@ jobs:
             git reset --hard origin/main
 
             echo "=== 2. Temizlik ==="
-            # Eski yapıları temizle, volume'ları koru
-            (docker-compose down --remove-orphans || docker compose down --remove-orphans) || true
+            # Sadece 'docker compose' (v2 eklentisi): tireli 'docker-compose' v1, name/build.pull ile uyumsuz.
+            docker compose down --remove-orphans || true
             docker system prune -a -f
 
             echo "=== 3. Build ==="
             # Backend Dockerfile: RUN --mount=type=cache -> BuildKit zorunlu
+            # Compose v5 + build: sunucuda 'docker buildx version' >= 0.17 olmali; degilse: apt install docker-buildx-plugin
             export DOCKER_BUILDKIT=1
             export COMPOSE_DOCKER_CLI_BUILD=1
-            (docker-compose build --no-cache || docker compose build --no-cache)
+            docker compose build --pull --no-cache
 
             echo "=== 4. Baslatma ==="
-            (docker-compose up -d --force-recreate || docker compose up -d --force-recreate)
+            docker compose up -d --force-recreate
 
             echo "=== 5. Kontrol ==="
             sleep 5
