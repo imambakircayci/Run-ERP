@@ -76,3 +76,67 @@ export async function patchPartner(
   );
   return data.data!;
 }
+
+export type PartnerAddressApiRow = {
+  id: string;
+  partner_id: string;
+  address_type: string;
+  label: string;
+  address_line1: string;
+  address_line2: string | null;
+  district: string;
+  city: string;
+  postal_code: string | null;
+  country: string;
+  phone: string | null;
+  contact_name: string | null;
+  is_default_delivery: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listPartnerAddresses(
+  partnerId: string,
+  addressType?: string,
+): Promise<PartnerAddressApiRow[]> {
+  const { data } = await api.get<APIResponse<PartnerAddressApiRow[]>>(
+    `/api/v1/partners/${partnerId}/addresses`,
+    { params: addressType ? { address_type: addressType } : {} },
+  );
+  return data.data ?? [];
+}
+
+export async function createPartnerAddress(
+  partnerId: string,
+  body: Partial<PartnerAddressApiRow> & {
+    address_type: string;
+    label: string;
+    address_line1: string;
+    district: string;
+    city: string;
+    country: string;
+  },
+): Promise<PartnerAddressApiRow> {
+  const { data } = await api.post<APIResponse<PartnerAddressApiRow>>(
+    `/api/v1/partners/${partnerId}/addresses`,
+    body,
+  );
+  return data.data!;
+}
+
+export async function patchPartnerAddress(
+  partnerId: string,
+  addrId: string,
+  body: Partial<PartnerAddressApiRow>,
+): Promise<PartnerAddressApiRow> {
+  const { data } = await api.patch<APIResponse<PartnerAddressApiRow>>(
+    `/api/v1/partners/${partnerId}/addresses/${addrId}`,
+    body,
+  );
+  return data.data!;
+}
+
+export async function deletePartnerAddress(partnerId: string, addrId: string): Promise<void> {
+  await api.delete(`/api/v1/partners/${partnerId}/addresses/${addrId}`);
+}

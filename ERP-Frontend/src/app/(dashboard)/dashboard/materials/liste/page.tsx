@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 
 import Link from 'next/link';
+import AuthorizedImage from '@/components/ui/AuthorizedImage';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   CircleDashed,
   Download,
   Eye,
+  FileSpreadsheet,
   LayoutGrid,
   List,
   Package,
@@ -100,11 +102,14 @@ function downloadCsv(rows: MaterialResponse[], unitById: Map<string, UnitOfMeasu
     'satis',
     'para_birimi',
     'stok',
+    'negatif_izin',
     'durum',
   ].join(',');
   const lines = rows.map((row) => {
     const u = unitById.get(row.base_unit_of_measure_id);
     const onHand = onHandById.get(row.id) ?? 0;
+    const negLabel =
+      row.material_type === 'service' ? '—' : row.allow_negative_stock ? 'Evet' : 'Hayır';
     return [
       csvEscape(row.material_number),
       csvEscape(row.name),
@@ -114,6 +119,7 @@ function downloadCsv(rows: MaterialResponse[], unitById: Map<string, UnitOfMeasu
       csvEscape(row.sales_price),
       csvEscape(row.currency),
       csvEscape(String(onHand)),
+      csvEscape(negLabel),
       csvEscape(row.is_active ? 'Aktif' : 'Pasif'),
     ].join(',');
   });
@@ -419,6 +425,13 @@ export default function MaterialsListePage() {
             Yenile
           </button>
           <Link
+            href="/dashboard/materials/toplu-aktarim"
+            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[#dde3ed] bg-white px-3.5 text-[13px] font-semibold text-text-body transition hover:bg-slate-50"
+          >
+            <FileSpreadsheet className="h-[13px] w-[13px]" strokeWidth={2.3} />
+            Toplu yükle
+          </Link>
+          <Link
             href="/dashboard/materials/yeni"
             className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[7px] bg-primary px-3.5 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-110"
           >
@@ -573,6 +586,9 @@ export default function MaterialsListePage() {
                       aria-label="Tümünü seç"
                     />
                   </th>
+                  <th className="w-12 px-2 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted">
+                    Görsel
+                  </th>
                   <th className="w-[110px] px-3.5 py-2.5">
                     <button
                       type="button"
@@ -625,11 +641,14 @@ export default function MaterialsListePage() {
                   <th className="hidden w-20 px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted lg:table-cell">
                     Birim
                   </th>
-                  <th className="hidden w-[150px] px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted xl:table-cell">
+                  <th className="hidden w-[150px] px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted lg:table-cell">
                     Alış / Satış
                   </th>
-                  <th className="hidden w-[110px] px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted xl:table-cell">
+                  <th className="hidden w-[110px] px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted md:table-cell">
                     Stok
+                  </th>
+                  <th className="hidden w-[100px] px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted md:table-cell">
+                    Eksi izin
                   </th>
                   <th className="w-20 px-3.5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted">
                     Durum
@@ -642,13 +661,13 @@ export default function MaterialsListePage() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-14 text-center text-sm text-text-muted">
+                    <td colSpan={11} className="px-4 py-14 text-center text-sm text-text-muted">
                       Yükleniyor…
                     </td>
                   </tr>
                 ) : pageSlice.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="p-0">
+                    <td colSpan={11} className="p-0">
                       <div className="flex flex-col items-center px-6 py-14 text-center text-text-muted">
                         <Package className="mb-3 h-10 w-10 opacity-35" strokeWidth={1.5} />
                         <p className="text-sm font-semibold text-text-body">Sonuç bulunamadı</p>
@@ -687,6 +706,23 @@ export default function MaterialsListePage() {
                             aria-label={`Seç: ${row.material_number}`}
                           />
                         </td>
+                        <td className="px-2 py-2.5 align-middle">
+                          <div className="h-10 w-10 overflow-hidden rounded-md border border-[#e5e7eb] bg-[#f8fafc]">
+                            {row.thumbnail_url ? (
+                              <AuthorizedImage
+                                src={row.thumbnail_url}
+                                alt={`${row.name} küçük görsel`}
+                                width={40}
+                                height={40}
+                                className="h-10 w-10 object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-text-muted">
+                                <Package className="h-4 w-4" strokeWidth={1.8} />
+                              </div>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3.5 py-2.5 align-middle">
                           <span className="font-mono text-xs font-bold text-primary">{row.material_number}</span>
                         </td>
@@ -709,11 +745,25 @@ export default function MaterialsListePage() {
                         <td className="hidden px-3.5 py-2.5 align-middle text-xs font-semibold text-text-body lg:table-cell">
                           {u?.code ?? '—'}
                         </td>
-                        <td className="hidden px-3.5 py-2.5 align-middle xl:table-cell">
+                        <td className="hidden px-3.5 py-2.5 align-middle lg:table-cell">
                           <PriceCell row={row} />
                         </td>
-                        <td className="hidden px-3.5 py-2.5 align-middle xl:table-cell">
+                        <td className="hidden px-3.5 py-2.5 align-middle md:table-cell">
                           <StockCell row={row} onHand={onHand} />
+                        </td>
+                        <td className="hidden px-3.5 py-2.5 align-middle md:table-cell">
+                          {row.material_type === 'service' ? (
+                            <span className="text-xs text-text-muted">—</span>
+                          ) : (
+                            <span
+                              className={cn(
+                                'inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                                row.allow_negative_stock ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-600',
+                              )}
+                            >
+                              {row.allow_negative_stock ? 'Evet' : 'Hayır'}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3.5 py-2.5 align-middle">
                           <span

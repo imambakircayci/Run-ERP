@@ -6,6 +6,21 @@ const MATERIAL_TYPE_LABELS: Record<string, string> = {
   service: 'Hizmet',
 };
 
+/** Excel toplu içe aktarma ve listelerle aynı sıra / metin (Türkçe etiket → API anahtarı). */
+export const MATERIAL_TYPE_ORDER: { type: string; labelTr: string }[] = [
+  { type: 'raw_material', labelTr: 'Hammadde' },
+  { type: 'semi_finished', labelTr: 'Yarı mamul' },
+  { type: 'finished_good', labelTr: 'Mamul' },
+  { type: 'trading_good', labelTr: 'Ticari mal' },
+  { type: 'service', labelTr: 'Hizmet' },
+];
+
+export function materialTypeFromTurkishLabel(label: string): string | undefined {
+  const t = label.trim();
+  const hit = MATERIAL_TYPE_ORDER.find((x) => x.labelTr === t);
+  return hit?.type;
+}
+
 const PROCUREMENT_TYPE_LABELS: Record<string, string> = {
   purchase: 'Satınalma',
   production: 'Üretim',

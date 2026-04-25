@@ -49,7 +49,7 @@ FROM runtime-base AS production
 RUN groupadd -r erp && useradd -r -g erp -d /app -s /sbin/nologin erp
 
 COPY . .
-RUN chown -R erp:erp /app
+RUN mkdir -p /var/app/uploads && chown -R erp:erp /app /var/app/uploads
 
 USER erp
 

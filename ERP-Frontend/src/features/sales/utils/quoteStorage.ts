@@ -1,6 +1,6 @@
 import { bumpDocumentSequenceFromExisting } from '@/features/sales/utils/documentNumbering';
 
-export type QuoteStatus = 'DRAFT' | 'SENT' | 'FOLLOW_UP' | 'WON' | 'LOST' | 'EXPIRED';
+export type QuoteStatus = 'DRAFT' | 'SENT' | 'FOLLOW_UP' | 'WON' | 'LOST' | 'EXPIRED' | 'CONVERTED';
 
 export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
   DRAFT: 'Taslak',
@@ -9,6 +9,7 @@ export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
   WON: 'Kazanıldı',
   LOST: 'Kaybedildi',
   EXPIRED: 'Süresi doldu',
+  CONVERTED: 'Siparişe dönüştü',
 };
 
 export type QuoteLinePersist = {
@@ -19,6 +20,8 @@ export type QuoteLinePersist = {
   line_discount_percent: string;
   line_discount_amount: string;
   vat_rate: string;
+  /** ÖTV % — eski kayıtlarda yok */
+  otv_rate?: string;
 };
 
 export type QuoteSnapshot = {
@@ -51,9 +54,39 @@ export type SavedQuoteRecord = {
   status: QuoteStatus;
   updated_at: string;
   snapshot: QuoteSnapshot;
+  /** Revizyon zinciri kökü (ilk teklif id); yoksa bu kayıt kök */
+  parent_quote_id?: string;
+  /** Sürüm no, varsayılan 1 */
+  version?: number;
+  revision_note?: string;
 };
 
 const LIST_KEY = 'erp-sales-quotes-index';
+
+function todayIsoDate(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Süresi geçmiş DRAFT/SENT teklifleri EXPIRED yapar ve gerekirse localStorage'a yazar. */
+export function markExpiredQuotes(rows: SavedQuoteRecord[]): SavedQuoteRecord[] {
+  const today = todayIsoDate();
+  let changed = false;
+  const out = rows.map((r) => {
+    const u = r.snapshot?.quote_valid_until?.trim();
+    if (!u || u.length < 8) return r;
+    if (r.status !== 'DRAFT' && r.status !== 'SENT') return r;
+    if (u < today) {
+      changed = true;
+      return { ...r, status: 'EXPIRED' as QuoteStatus, updated_at: new Date().toISOString() };
+    }
+    return r;
+  });
+  if (changed) {
+    saveQuoteIndex(out);
+  }
+  return out;
+}
 
 export function loadQuoteIndex(): SavedQuoteRecord[] {
   try {
@@ -68,7 +101,7 @@ export function loadQuoteIndex(): SavedQuoteRecord[] {
         bumpDocumentSequenceFromExisting('quote', row.snapshot?.document_no);
       }
     }
-    return parsed;
+    return markExpiredQuotes(parsed);
   } catch {
     return [];
   }
@@ -107,7 +140,47 @@ export function duplicateQuote(sourceId: string): SavedQuoteRecord | null {
     status: 'DRAFT',
     updated_at: new Date().toISOString(),
     snapshot,
+    version: 1,
+    parent_quote_id: undefined,
+    revision_note: undefined,
   };
   upsertQuote(duplicated);
   return duplicated;
+}
+
+function _maxVersionInChain(list: SavedQuoteRecord[], rootId: string): number {
+  let m = 1;
+  for (const r of list) {
+    const inChain = r.id === rootId || r.parent_quote_id === rootId;
+    if (!inChain) continue;
+    const v = r.version ?? 1;
+    if (v > m) m = v;
+  }
+  return m;
+}
+
+/** Orijinali değiştirmeden yeni sürüm taslağı oluşturur (yeni id, DRAFT, version+1). */
+export function reviseQuote(sourceId: string, note?: string): SavedQuoteRecord | null {
+  const list = loadQuoteIndex();
+  const source = list.find((row) => row.id === sourceId);
+  if (!source) return null;
+  const rootId = source.parent_quote_id ?? source.id;
+  const nextVer = _maxVersionInChain(list, rootId) + 1;
+  const snapshot: QuoteSnapshot = JSON.parse(JSON.stringify(source.snapshot));
+  snapshot.document_no = '';
+  const baseRef = source.quote_no?.trim() || source.snapshot.document_no?.trim() || '';
+  snapshot.reference_no = baseRef ? `${baseRef}-Rv${nextVer}` : snapshot.reference_no || '';
+  const rec: SavedQuoteRecord = {
+    id: crypto.randomUUID(),
+    quote_no: undefined,
+    name: `${source.name} · Rev ${nextVer}`,
+    status: 'DRAFT',
+    updated_at: new Date().toISOString(),
+    snapshot,
+    parent_quote_id: rootId,
+    version: nextVer,
+    revision_note: note?.trim() || undefined,
+  };
+  upsertQuote(rec);
+  return rec;
 }

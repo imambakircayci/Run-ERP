@@ -57,6 +57,7 @@ class SalesOrderLine(TenantBase):
     line_discount_percent: Mapped[Decimal | None] = mapped_column(Numeric(9, 4), nullable=True)
     line_discount_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0"))
+    otv_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0"), server_default="0")
 
     bom_header_id_snapshot: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

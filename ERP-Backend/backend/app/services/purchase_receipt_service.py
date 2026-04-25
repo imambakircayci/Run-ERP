@@ -18,6 +18,7 @@ from app.repositories.purchase_receipt_repository import PurchaseReceiptReposito
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
 from app.schemas.procurement import PurchaseReceiptCreate
+from app.services.material_price_history_writer import record_purchase_receipt_line
 from app.services.stock_service import StockService
 
 
@@ -221,6 +222,25 @@ class PurchaseReceiptService:
                 po_line = await self._po_line_repo.get_by_id(line.purchase_order_line_id)
                 if po_line:
                     po_line.received_quantity = Decimal(po_line.received_quantity) + qty_dec
+
+            doc_note = (
+                f"Mal kabul {header.document_no.strip()}"
+                if header.document_no and header.document_no.strip()
+                else f"Mal kabul belgesi ({str(header.id)[:8]}…)"
+            )
+            await record_purchase_receipt_line(
+                self._session,
+                material_id=line.material_id,
+                receipt_date=header.receipt_date,
+                unit_price=unit_price_dec,
+                currency_code=(header.currency_code or "TRY").strip().upper()[:3],
+                receipt_line_id=line.id,
+                partner_id=header.partner_id,
+                quantity=qty_dec,
+                moving_average_after=new_avg,
+                document_note=doc_note[:500],
+                created_by=user_id,
+            )
 
         header.status = "posted"
         header.posted_at = posted_at

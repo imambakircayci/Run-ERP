@@ -33,6 +33,11 @@ class SalesOrderHeader(TenantBase):
     reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="DRAFT", server_default="DRAFT")
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    exchange_rate_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    quote_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    quote_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     delivery_note_policy: Mapped[str] = mapped_column(
         String(20), nullable=False, default="REQUIRED", server_default="REQUIRED",

@@ -615,6 +615,7 @@ class StockService:
         material_id: uuid.UUID,
         warehouse_id: uuid.UUID,
         delta: Decimal,
+        enforce_available: bool = True,
     ) -> StockBalance:
         """Rezerv miktarını değiştirir (delta>0 rezerv artar, delta<0 azalır). Stok hareketi oluşturmaz."""
         mat = await self._mat_repo.get_by_id(material_id)
@@ -637,7 +638,7 @@ class StockService:
         if new_reserved < 0:
             raise ERPException(status_code=409, detail="Rezerv azaltması mevcut rezervi aşamaz.")
 
-        if delta > 0:
+        if delta > 0 and enforce_available:
             available = balance.on_hand_quantity - balance.reserved_quantity
             if delta > available and not mat.allow_negative_stock:
                 raise ERPException(

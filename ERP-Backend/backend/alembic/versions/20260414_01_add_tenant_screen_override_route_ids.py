@@ -9,7 +9,6 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "20260414_01"
@@ -19,17 +18,16 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "tenants",
-        sa.Column(
-            "screen_override_route_ids",
-            postgresql.JSONB(astext_type=sa.Text()),
-            nullable=False,
-            server_default=sa.text("'[]'::jsonb"),
-        ),
-        schema="public",
+    op.execute(
+        sa.text(
+            """
+            ALTER TABLE public.tenants
+            ADD COLUMN IF NOT EXISTS screen_override_route_ids JSONB
+            NOT NULL DEFAULT '[]'::jsonb
+            """
+        )
     )
 
 
 def downgrade() -> None:
-    op.drop_column("tenants", "screen_override_route_ids", schema="public")
+    op.execute(sa.text("ALTER TABLE public.tenants DROP COLUMN IF EXISTS screen_override_route_ids"))

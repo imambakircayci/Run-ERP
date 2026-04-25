@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     FRONTEND_BASE_URL: str = "http://localhost:3000"
     EMAIL_VERIFICATION_TOKEN_EXPIRE_MINUTES: int = 15
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 15
+    UPLOAD_DIR: str = "/var/app/uploads"
+    MAX_UPLOAD_SIZE_MB: int = 5
+    IMAGE_MAX_DIM: int = 1200
+    THUMB_DIM: int = 120
+    IMAGE_QUALITY: int = 80
+    THUMB_QUALITY: int = 75
 
     @field_validator("SYSTEM_API_KEY", mode="before")
     @classmethod

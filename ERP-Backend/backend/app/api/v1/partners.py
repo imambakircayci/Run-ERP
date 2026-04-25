@@ -8,7 +8,7 @@ erişilemez. Silme yok; pasifleştirme ``PATCH`` ile ``status=PASSIVE`` yapılı
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session
@@ -16,6 +16,8 @@ from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.partner import PartnerCreate, PartnerPatch, PartnerResponse
+from app.schemas.partner_address import PartnerAddressCreate, PartnerAddressPatch
+from app.services.partner_address_service import PartnerAddressService
 from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.partner_service import PartnerService
 from app.services.voucher_entry_service import VoucherEntryService
@@ -141,3 +143,52 @@ async def patch_partner(
         message="Partner güncellendi.",
         data=row.model_dump(mode="json"),
     )
+
+
+def _partner_address_service(session: AsyncSession = Depends(get_tenant_session)) -> PartnerAddressService:
+    return PartnerAddressService(session)
+
+
+@router.get("/{partner_id}/addresses", response_model=APIResponse)
+async def list_partner_addresses(
+    partner_id: uuid.UUID,
+    address_type: str | None = Query(default=None),
+    svc: PartnerAddressService = Depends(_partner_address_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await svc.list_addresses(partner_id, address_type=address_type)
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
+
+
+@router.post("/{partner_id}/addresses", response_model=APIResponse)
+async def create_partner_address(
+    partner_id: uuid.UUID,
+    body: PartnerAddressCreate,
+    svc: PartnerAddressService = Depends(_partner_address_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    row = await svc.create(partner_id, body)
+    return APIResponse(message="Adres eklendi.", data=row.model_dump(mode="json"))
+
+
+@router.patch("/{partner_id}/addresses/{addr_id}", response_model=APIResponse)
+async def patch_partner_address(
+    partner_id: uuid.UUID,
+    addr_id: uuid.UUID,
+    body: PartnerAddressPatch,
+    svc: PartnerAddressService = Depends(_partner_address_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    row = await svc.patch(partner_id, addr_id, body)
+    return APIResponse(message="Adres güncellendi.", data=row.model_dump(mode="json"))
+
+
+@router.delete("/{partner_id}/addresses/{addr_id}", status_code=204)
+async def delete_partner_address(
+    partner_id: uuid.UUID,
+    addr_id: uuid.UUID,
+    svc: PartnerAddressService = Depends(_partner_address_service),
+    _user: User = Depends(get_current_user),
+) -> Response:
+    await svc.delete(partner_id, addr_id)
+    return Response(status_code=204)

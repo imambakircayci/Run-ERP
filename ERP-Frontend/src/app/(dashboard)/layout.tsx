@@ -73,6 +73,23 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
       pathname.startsWith('/dashboard/stock')
     );
   }
+  /** Malzeme menüsü grupları: üst satır, alt sayfadayken de vurgulu kalsın */
+  if (hrefPath === '/dashboard/materials/malzemeler') {
+    return (
+      pathname === hrefPath ||
+      pathname.startsWith('/dashboard/materials/liste') ||
+      pathname.startsWith('/dashboard/materials/toplu-aktarim') ||
+      pathname.startsWith('/dashboard/materials/yeni') ||
+      pathname.startsWith('/dashboard/materials/gruplar')
+    );
+  }
+  if (hrefPath === '/dashboard/materials/paket-ve-recete') {
+    return (
+      pathname === hrefPath ||
+      pathname.startsWith('/dashboard/bom') ||
+      pathname.startsWith('/dashboard/materials/paketler')
+    );
+  }
   if (hrefPath === '/dashboard/procurement') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
@@ -249,19 +266,36 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setNestedNavExpanded((prev) => {
       const next = { ...prev };
-      const bom = pathname === '/dashboard/bom' || pathname.startsWith('/dashboard/bom/');
-      const stock = pathname === '/dashboard/stock' || pathname.startsWith('/dashboard/stock/');
-      const mat = pathname === '/dashboard/materials' || pathname.startsWith('/dashboard/materials/');
-      if (bom || stock || mat) {
-        if (bom) {
-          next['/dashboard/bom'] = true;
-          next['/dashboard/stock'] = false;
-        } else if (stock) {
-          next['/dashboard/stock'] = true;
-          next['/dashboard/bom'] = false;
+      const bomLike =
+        pathname.startsWith('/dashboard/bom') ||
+        pathname.startsWith('/dashboard/materials/paket-ve-recete') ||
+        pathname.startsWith('/dashboard/materials/paketler');
+      const stockLike =
+        pathname.startsWith('/dashboard/stock') || pathname.startsWith('/dashboard/materials/mal-kabul');
+      const matSection =
+        pathname === '/dashboard/materials' || pathname.startsWith('/dashboard/materials/');
+
+      if (matSection) {
+        if (bomLike) {
+          next['dashboard-paket-recete-home'] = true;
+          next['dashboard-stock-home'] = false;
+        } else if (stockLike) {
+          next['dashboard-stock-home'] = true;
+          next['dashboard-paket-recete-home'] = false;
         } else {
-          next['/dashboard/bom'] = false;
-          next['/dashboard/stock'] = false;
+          next['dashboard-paket-recete-home'] = false;
+          next['dashboard-stock-home'] = false;
+        }
+
+        const malzemelerLike =
+          pathname.startsWith('/dashboard/materials/liste') ||
+          pathname.startsWith('/dashboard/materials/toplu-aktarim') ||
+          pathname.startsWith('/dashboard/materials/yeni') ||
+          pathname.startsWith('/dashboard/materials/gruplar') ||
+          pathname === '/dashboard/materials/malzemeler';
+
+        if (malzemelerLike) {
+          next['dashboard-materials-malzemeler-group'] = true;
         }
       }
 
@@ -518,17 +552,18 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                     {branches.map((branch) => {
                       const BranchIcon = branch.route.icon;
                       const branchActive = navItemActive(pathname, branch.route.href, fisContext);
+                      const branchKey = branch.route.id;
                       const href = branch.route.href;
                       const hasNested = branch.children.length > 0;
                       const defaultNestedOpen =
                         branchActive ||
                         branch.children.some((c) => navItemActive(pathname, c.href, fisContext));
                       const nestedOpen = hasNested
-                        ? (nestedNavExpanded[href] ?? defaultNestedOpen)
+                        ? (nestedNavExpanded[branchKey] ?? defaultNestedOpen)
                         : true;
 
                       return (
-                        <div key={branch.route.href} className="space-y-1">
+                        <div key={branchKey} className="space-y-1">
                           <div className="flex items-stretch gap-0.5 rounded-xl">
                             {hasNested && (
                               <button
@@ -539,8 +574,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                 onClick={(e) => {
                                   e.preventDefault();
                                   setNestedNavExpanded((prev) => {
-                                    const current = prev[href] ?? defaultNestedOpen;
-                                    return { ...prev, [href]: !current };
+                                    const current = prev[branchKey] ?? defaultNestedOpen;
+                                    return { ...prev, [branchKey]: !current };
                                   });
                                 }}
                               >
@@ -575,7 +610,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                   const childItemActive = navItemActive(pathname, child.href, fisContext);
                                   return (
                                     <Link
-                                      key={child.href}
+                                      key={child.id}
                                       href={child.href}
                                       className={cn(
                                         'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',

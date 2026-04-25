@@ -1,5 +1,6 @@
 import re
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import delete, select
@@ -14,8 +15,18 @@ from app.models.inventory.warehouse import Warehouse
 from app.repositories.material_group_repository import MaterialGroupRepository
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
-from app.schemas.material import MaterialCreate, MaterialPatch
+from app.schemas.material import (
+    MaterialBulkImportRequest,
+    MaterialBulkImportResponse,
+    MaterialBulkImportResultItem,
+    MaterialBulkQueueItem,
+    MaterialCreate,
+    MaterialPatch,
+)
+from app.schemas.stock import StockMovementCreate
 from app.services.accounting_setup_service import AccountingSetupService
+from app.services.material_price_history_writer import record_material_card_price_change
+from app.services.stock_service import StockService
 
 # Kategori → önek (malzeme türü + paket türleri)
 _MATERIAL_NUMBER_CATEGORY_PREFIX: dict[str, str] = {
@@ -183,6 +194,48 @@ class MaterialService:
             all_branches=data.all_branches,
             created_by=user_id,
             updated_by=user_id,
+            weight_net=_float(data.weight_net) if data.weight_net is not None else None,
+            weight_gross=_float(data.weight_gross) if data.weight_gross is not None else None,
+            volume=_float(data.volume) if data.volume is not None else None,
+            length=_float(data.length) if data.length is not None else None,
+            width=_float(data.width) if data.width is not None else None,
+            height=_float(data.height) if data.height is not None else None,
+            package_type=data.package_type,
+            units_per_package=data.units_per_package,
+            customs_tariff_number=data.customs_tariff_number,
+            country_of_origin=data.country_of_origin,
+            import_duty_rate=_float(data.import_duty_rate) if data.import_duty_rate is not None else None,
+            shelf_life_days=data.shelf_life_days,
+            expiry_tracking_enabled=data.expiry_tracking_enabled,
+            min_remaining_shelf_life_pct=_float(data.min_remaining_shelf_life_pct)
+            if data.min_remaining_shelf_life_pct is not None
+            else None,
+            storage_temperature_min=_float(data.storage_temperature_min)
+            if data.storage_temperature_min is not None
+            else None,
+            storage_temperature_max=_float(data.storage_temperature_max)
+            if data.storage_temperature_max is not None
+            else None,
+            humidity_min=_float(data.humidity_min) if data.humidity_min is not None else None,
+            humidity_max=_float(data.humidity_max) if data.humidity_max is not None else None,
+            storage_conditions=data.storage_conditions,
+            hazardous_material=data.hazardous_material,
+            hazardous_class=data.hazardous_class,
+            quality_inspection_required=data.quality_inspection_required,
+            inspection_type=data.inspection_type,
+            certificate_required=data.certificate_required,
+            tolerance_plus=_float(data.tolerance_plus) if data.tolerance_plus is not None else None,
+            tolerance_minus=_float(data.tolerance_minus) if data.tolerance_minus is not None else None,
+            purchase_blocked=data.purchase_blocked,
+            sales_blocked=data.sales_blocked,
+            production_blocked=data.production_blocked,
+            discontinuation_date=data.discontinuation_date,
+            abc_class=data.abc_class,
+            xyz_class=data.xyz_class,
+            image_url=data.image_url,
+            thumbnail_url=data.thumbnail_url,
+            document_urls=data.document_urls,
+            gl_accounts=data.gl_accounts,
         )
         created = await self._repo.create(entity)
         await self._apply_material_branches(
@@ -192,6 +245,274 @@ class MaterialService:
         )
         await self._session.refresh(created)
         return created
+
+    async def bulk_create(
+        self,
+        req: MaterialBulkImportRequest,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> MaterialBulkImportResponse:
+        """Toplu malzeme oluşturma: all_or_nothing veya satır bazlı savepoint (skip_errors)."""
+        total = len(req.items)
+        results: list[MaterialBulkImportResultItem] = []
+
+        if req.mode == "all_or_nothing":
+            fail_idx = 0
+            try:
+                for idx, item in enumerate(req.items):
+                    fail_idx = idx
+                    row = await self.create(item, user_id=user_id)
+                    results.append(
+                        MaterialBulkImportResultItem(
+                            row_index=idx,
+                            ok=True,
+                            material_id=row.id,
+                            material_number=row.material_number,
+                            error=None,
+                            field=None,
+                        ),
+                    )
+            except Exception as exc:  # noqa: BLE001 — DuplicateRecordError / ERPException / DB vb.
+                await self._session.rollback()
+                detail = getattr(exc, "detail", None) if isinstance(exc, ERPException) else str(exc)
+                results = []
+                for i in range(total):
+                    if i < fail_idx:
+                        err = "Toplu kayıt iptal edildi (all_or_nothing); bu satır veritabanına yazılmadı."
+                    elif i == fail_idx:
+                        err = detail
+                    else:
+                        err = "İşlenmedi (all_or_nothing)."
+                    results.append(
+                        MaterialBulkImportResultItem(
+                            row_index=i,
+                            ok=False,
+                            material_id=None,
+                            material_number=None,
+                            error=err,
+                            field=None,
+                        ),
+                    )
+                return MaterialBulkImportResponse(
+                    total=total,
+                    success=0,
+                    failed=total,
+                    items=results,
+                )
+
+            return MaterialBulkImportResponse(
+                total=total,
+                success=total,
+                failed=0,
+                items=results,
+            )
+
+        # skip_errors: her satır ayrı savepoint
+        success = 0
+        for idx, item in enumerate(req.items):
+            try:
+                async with self._session.begin_nested():
+                    created = await self.create(item, user_id=user_id)
+            except (DuplicateRecordError, ERPException) as exc:
+                detail = exc.detail if isinstance(exc, ERPException) else str(exc)
+                results.append(
+                    MaterialBulkImportResultItem(
+                        row_index=idx,
+                        ok=False,
+                        material_id=None,
+                        material_number=item.material_number.strip() if item.material_number else None,
+                        error=detail,
+                        field=None,
+                    ),
+                )
+                continue
+            except Exception as exc:  # noqa: BLE001 — beklenmeyen hata; satırı atla
+                results.append(
+                    MaterialBulkImportResultItem(
+                        row_index=idx,
+                        ok=False,
+                        material_id=None,
+                        material_number=item.material_number.strip() if item.material_number else None,
+                        error=str(exc),
+                        field=None,
+                    ),
+                )
+                continue
+
+            results.append(
+                MaterialBulkImportResultItem(
+                    row_index=idx,
+                    ok=True,
+                    material_id=created.id,
+                    material_number=created.material_number,
+                    error=None,
+                    field=None,
+                ),
+            )
+            success += 1
+
+        return MaterialBulkImportResponse(
+            total=total,
+            success=success,
+            failed=total - success,
+            items=results,
+        )
+
+    async def bulk_create_with_openings(
+        self,
+        items: list[MaterialBulkQueueItem],
+        mode: str,
+        *,
+        user_id: uuid.UUID | None,
+        tenant_id: uuid.UUID,
+    ) -> MaterialBulkImportResponse:
+        """Toplu oluşturma + satır başı açılış stoğu (561). Boş malzeme numarası sunucuda atanır."""
+
+        async def _queue_to_create(q: MaterialBulkQueueItem) -> MaterialCreate:
+            raw = q.model_dump(exclude={"opening_quantity"}, mode="python")
+            num = (raw.get("material_number") or "").strip()
+            if not num:
+                num = await self.next_suggested_material_number(str(raw.get("material_type") or ""))
+            raw["material_number"] = num
+            return MaterialCreate.model_validate(raw)
+
+        async def _post_opening(
+            stock: StockService,
+            created: MaterialMaster,
+            body: MaterialCreate,
+            oq: Decimal | None,
+        ) -> None:
+            if oq is None or oq <= 0:
+                return
+            if body.material_type == MaterialType.SERVICE:
+                return
+            wh_id = created.default_warehouse_id
+            if wh_id is None:
+                raise ERPException(status_code=400, detail="Açılış stoğu için varsayılan depo yok.")
+            await stock.post_movement(
+                StockMovementCreate(
+                    movement_type="561",
+                    material_id=created.id,
+                    quantity=oq,
+                    unit_of_measure_id=body.base_unit_of_measure_id,
+                    warehouse_id=wh_id,
+                    note="Toplu içe aktarma — açılış stoğu",
+                ),
+                user_id=user_id,
+            )
+
+        stock = StockService(self._session, tenant_id=tenant_id)
+        total = len(items)
+        results: list[MaterialBulkImportResultItem] = []
+
+        if mode == "all_or_nothing":
+            fail_idx = 0
+            try:
+                for idx, q in enumerate(items):
+                    fail_idx = idx
+                    body = await _queue_to_create(q)
+                    row = await self.create(body, user_id=user_id)
+                    await _post_opening(stock, row, body, q.opening_quantity)
+                    results.append(
+                        MaterialBulkImportResultItem(
+                            row_index=idx,
+                            ok=True,
+                            material_id=row.id,
+                            material_number=row.material_number,
+                            error=None,
+                            field=None,
+                        ),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                await self._session.rollback()
+                detail = getattr(exc, "detail", None) if isinstance(exc, ERPException) else str(exc)
+                results = []
+                for i in range(total):
+                    if i < fail_idx:
+                        err = "Toplu kayıt iptal edildi (all_or_nothing); bu satır veritabanına yazılmadı."
+                    elif i == fail_idx:
+                        err = detail
+                    else:
+                        err = "İşlenmedi (all_or_nothing)."
+                    results.append(
+                        MaterialBulkImportResultItem(
+                            row_index=i,
+                            ok=False,
+                            material_id=None,
+                            material_number=None,
+                            error=err,
+                            field=None,
+                        ),
+                    )
+                return MaterialBulkImportResponse(
+                    total=total,
+                    success=0,
+                    failed=total,
+                    items=results,
+                )
+
+            return MaterialBulkImportResponse(
+                total=total,
+                success=total,
+                failed=0,
+                items=results,
+            )
+
+        success = 0
+        for idx, q in enumerate(items):
+            created_id: uuid.UUID | None = None
+            created_mnum: str | None = None
+            try:
+                async with self._session.begin_nested():
+                    body = await _queue_to_create(q)
+                    created = await self.create(body, user_id=user_id)
+                    await _post_opening(stock, created, body, q.opening_quantity)
+                    created_id = created.id
+                    created_mnum = created.material_number
+            except (DuplicateRecordError, ERPException) as exc:
+                detail = exc.detail if isinstance(exc, ERPException) else str(exc)
+                results.append(
+                    MaterialBulkImportResultItem(
+                        row_index=idx,
+                        ok=False,
+                        material_id=None,
+                        material_number=(q.material_number or "").strip() or None,
+                        error=detail,
+                        field=None,
+                    ),
+                )
+                continue
+            except Exception as exc:  # noqa: BLE001
+                results.append(
+                    MaterialBulkImportResultItem(
+                        row_index=idx,
+                        ok=False,
+                        material_id=None,
+                        material_number=(q.material_number or "").strip() or None,
+                        error=str(exc),
+                        field=None,
+                    ),
+                )
+                continue
+
+            results.append(
+                MaterialBulkImportResultItem(
+                    row_index=idx,
+                    ok=True,
+                    material_id=created_id,
+                    material_number=created_mnum,
+                    error=None,
+                    field=None,
+                ),
+            )
+            success += 1
+
+        return MaterialBulkImportResponse(
+            total=total,
+            success=success,
+            failed=total - success,
+            items=results,
+        )
 
     async def get(self, material_id: uuid.UUID) -> MaterialMaster | None:
         return await self._repo.get_by_id(material_id)
@@ -242,6 +563,9 @@ class MaterialService:
         entity = await self._repo.get_by_id(material_id)
         if not entity:
             return None
+
+        snap_purchase = Decimal(str(entity.purchase_price))
+        snap_sales = Decimal(str(entity.sales_price))
 
         if data.material_group_id is not None:
             grp = await self._group_repo.get_by_id(data.material_group_id)
@@ -357,21 +681,150 @@ class MaterialService:
         if user_id is not None:
             payload["updated_by"] = user_id
 
+        ext_touched = _extended_material_patch_fields_touched(data)
+
         if (
             not payload
+            and not ext_touched
             and "all_branches" not in data.model_fields_set
             and "branch_ids" not in data.model_fields_set
             and "default_warehouse_id" not in data.model_fields_set
         ):
             return entity
         out = await self._repo.update(entity, payload) if payload else entity
+        if ext_touched:
+            _apply_extended_material_patch(out, data)
+            await self._session.flush()
+            await self._session.refresh(out)
         if "all_branches" in data.model_fields_set or "branch_ids" in data.model_fields_set:
             ab = out.all_branches
             bids = list(data.branch_ids) if "branch_ids" in data.model_fields_set and data.branch_ids is not None else []
             await self._apply_material_branches(out.id, all_branches=ab, branch_ids=bids)
             await self._session.refresh(out)
+        if payload and ("purchase_price" in payload or "sales_price" in payload):
+            eff = datetime.now(timezone.utc).date()
+            cur = (out.currency or "TRY").strip().upper()
+            if "purchase_price" in payload:
+                new_pp = Decimal(str(payload["purchase_price"]))
+                if new_pp != snap_purchase:
+                    await record_material_card_price_change(
+                        self._session,
+                        material_id=material_id,
+                        effective_date=eff,
+                        unit_price=new_pp,
+                        currency=cur,
+                        price_kind="purchase",
+                        created_by=user_id,
+                    )
+            if "sales_price" in payload:
+                new_sp = Decimal(str(payload["sales_price"]))
+                if new_sp != snap_sales:
+                    await record_material_card_price_change(
+                        self._session,
+                        material_id=material_id,
+                        effective_date=eff,
+                        unit_price=new_sp,
+                        currency=cur,
+                        price_kind="sales",
+                        created_by=user_id,
+                    )
         return out
 
 
 def _float(v: Decimal) -> float:
     return float(v)
+
+
+_EXTENDED_PATCH_KEYS: frozenset[str] = frozenset(
+    {
+        "weight_net",
+        "weight_gross",
+        "volume",
+        "length",
+        "width",
+        "height",
+        "package_type",
+        "units_per_package",
+        "customs_tariff_number",
+        "country_of_origin",
+        "import_duty_rate",
+        "shelf_life_days",
+        "expiry_tracking_enabled",
+        "min_remaining_shelf_life_pct",
+        "storage_temperature_min",
+        "storage_temperature_max",
+        "humidity_min",
+        "humidity_max",
+        "storage_conditions",
+        "hazardous_material",
+        "hazardous_class",
+        "quality_inspection_required",
+        "inspection_type",
+        "certificate_required",
+        "tolerance_plus",
+        "tolerance_minus",
+        "purchase_blocked",
+        "sales_blocked",
+        "production_blocked",
+        "discontinuation_date",
+        "abc_class",
+        "xyz_class",
+        "image_url",
+        "thumbnail_url",
+        "document_urls",
+        "gl_accounts",
+    },
+)
+
+
+def _extended_material_patch_fields_touched(data: MaterialPatch) -> bool:
+    return bool(data.model_fields_set.intersection(_EXTENDED_PATCH_KEYS))
+
+
+def _apply_extended_material_patch(entity: MaterialMaster, data: MaterialPatch) -> None:
+    """BaseRepository.update None atlamadığı için genişletilmiş alanları doğrudan uygular."""
+    for key in _EXTENDED_PATCH_KEYS:
+        if key not in data.model_fields_set:
+            continue
+        val = getattr(data, key)
+        if key in {"document_urls", "gl_accounts"}:
+            setattr(entity, key, val)
+        elif key == "discontinuation_date":
+            setattr(entity, key, val)
+        elif key == "units_per_package":
+            setattr(entity, key, val)
+        elif key == "shelf_life_days":
+            setattr(entity, key, val)
+        elif key in {
+            "expiry_tracking_enabled",
+            "hazardous_material",
+            "quality_inspection_required",
+            "certificate_required",
+            "purchase_blocked",
+            "sales_blocked",
+            "production_blocked",
+        }:
+            setattr(entity, key, val)
+        elif key in {
+            "package_type",
+            "customs_tariff_number",
+            "country_of_origin",
+            "storage_conditions",
+            "hazardous_class",
+            "inspection_type",
+            "abc_class",
+            "xyz_class",
+            "image_url",
+            "thumbnail_url",
+        }:
+            if isinstance(val, str):
+                stripped = val.strip()
+                setattr(entity, key, stripped if stripped else None)
+            else:
+                setattr(entity, key, val)
+        elif isinstance(val, Decimal):
+            setattr(entity, key, _float(val))
+        elif val is None:
+            setattr(entity, key, None)
+        else:
+            setattr(entity, key, val)

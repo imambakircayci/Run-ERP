@@ -1,8 +1,7 @@
 'use client';
 
-import { Suspense, useState, useEffect, useCallback } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-
 import MaterialForm, { type MaterialFormTabId } from '@/features/materials/MaterialForm';
 import { getMaterial } from '@/features/materials/services/materialApi';
 import type { MaterialResponse } from '@/types';
@@ -21,12 +20,13 @@ function DuzenleMalzemeInner() {
     tabParam === 'suppliers' ||
     tabParam === 'accounting' ||
     tabParam === 'migration' ||
-    tabParam === 'movements'
+    tabParam === 'movements' ||
+    tabParam === 'other'
       ? (tabParam as MaterialFormTabId)
       : tabParam === 'units'
         ? 'general'
         : undefined;
-  const canView = true;
+
   const [material, setMaterial] = useState<MaterialResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,16 +47,8 @@ function DuzenleMalzemeInner() {
   }, [id]);
 
   useEffect(() => {
-    if (canView && id) void load();
-  }, [canView, id, load]);
-
-  if (!canView) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-text-body">
-        Bu sayfayı görüntülemek için yetkiniz yok.
-      </div>
-    );
-  }
+    if (id) void load();
+  }, [id, load]);
 
   if (!id) {
     return (

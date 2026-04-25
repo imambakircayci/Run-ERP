@@ -3,20 +3,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BarChart3, ChevronDown, ChevronRight, Copy, Loader2, Package, Plus, Save, Trash2 } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, Copy, Loader2, Package, Plus, Printer, Save, Trash2, X } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listBranches } from '@/features/finance/services/accountingSetupApi';
-import { getPartner } from '@/features/partners/services/partnerApi';
-import { SALES_QUOTE_TO_ORDER_KEY, type PersistedSalesDraft } from '@/features/sales/components/SalesOrderDraftForm';
+import {
+  getPartner,
+  getPartnerVoucherBalanceSummary,
+  listPartnerAddresses,
+  type PartnerAddressApiRow,
+} from '@/features/partners/services/partnerApi';
+import { partnerDisplayName } from '@/features/partners/partnerLabels';
 import {
   applyLineDiscounts,
   computeOrderMoneyTotals,
   formatMoneyTr,
   lineGrossExVat,
+  lineOtvAmount,
   lineVatAmount,
 } from '@/features/sales/utils/salesTotals';
-import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
+import { createSalesOrderFromQuote, getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
+import { buildSalesOrderFromQuotePayload, normalizeSalesCurrencyCode } from '@/features/sales/utils/salesOrderFromQuotePayload';
+import {
+  applyQuoteSnapshot,
+  emptyQuoteLine,
+  snapshotFromState,
+  todayIsoDate,
+  type QuoteWorkspaceLineDraft,
+} from '@/features/sales/utils/quoteSnapshotApply';
 import {
   deleteQuote,
   duplicateQuote,
@@ -27,10 +42,19 @@ import {
   upsertQuote,
   type SavedQuoteRecord,
 } from '@/features/sales/utils/quoteStorage';
+import { printQuoteDocument, type QuotePrintLineRow } from '@/features/sales/utils/quotePrint';
+import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
+import { getAxiosErrorMessage } from '@/utils/apiError';
+import type { AxiosError } from 'axios';
 import {
   reserveNextQuoteNumber,
+  reserveNextOrderNumber,
   bumpDocumentSequenceFromExisting,
 } from '@/features/sales/utils/documentNumbering';
+import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
+import { PartnerInsightCard } from '@/features/sales/components/workspace/PartnerInsightCard';
+import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
+import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
 import { getBomTree, listBomsByMaterial } from '@/features/bom/services/bomApi';
 import { materialTypeLabel, procurementTypeLabel } from '@/features/materials/materialLabels';
 import type {
@@ -53,11 +77,6 @@ const qCardHeadTitle = 'text-[10px] font-bold uppercase tracking-[0.09em] text-t
 const qSep = 'my-3.5 h-px bg-border';
 const CURRENCY_OPTIONS = ['TRY', 'USD', 'EUR', 'GBP'] as const;
 const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
-
-function todayIsoDate(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function parseNum(s: string): number | null {
   const raw = s.trim();
@@ -169,16 +188,7 @@ type LineBomState =
   | { status: 'dynamic'; message: string }
   | { status: 'tree'; tree: BomTreeNode; bomCode: string };
 
-type LineDraft = {
-  key: string;
-  material_id: string;
-  unit_of_measure_id: string;
-  quantity: string;
-  unit_price: string;
-  line_discount_percent: string;
-  line_discount_amount: string;
-  vat_rate: string;
-};
+type LineDraft = QuoteWorkspaceLineDraft;
 
 type BomComponentPriceDraft = {
   material_id: string;
@@ -188,130 +198,6 @@ type BomComponentPriceDraft = {
   unit_label: string;
   unit_price: string;
 };
-
-function emptyLine(): LineDraft {
-  return {
-    key: crypto.randomUUID(),
-    material_id: '',
-    unit_of_measure_id: '',
-    quantity: '1',
-    unit_price: '',
-    line_discount_percent: '',
-    line_discount_amount: '',
-    vat_rate: '',
-  };
-}
-
-function snapshotFromState(args: {
-  branchId: string;
-  partnerId: string;
-  orderDate: string;
-  dueDate: string;
-  quoteValidUntil: string;
-  currency: string;
-  exchangeRateToTry: string;
-  exchangeNote: string;
-  documentNo: string;
-  referenceNo: string;
-  warehouseId: string;
-  deliveryPolicy: 'REQUIRED' | 'NOT_USED';
-  headerDiscountType: 'none' | 'percent' | 'amount';
-  headerDiscountValue: string;
-  specialCaseCode: string;
-  specialCaseNote: string;
-  notes: string;
-  addressSelectionIndex: string;
-  addressDetailText: string;
-  lines: LineDraft[];
-}): QuoteSnapshot {
-  return {
-    branch_id: args.branchId,
-    partner_id: args.partnerId,
-    order_date: args.orderDate,
-    due_date: args.dueDate,
-    quote_valid_until: args.quoteValidUntil,
-    currency: args.currency,
-    exchange_rate_to_try: args.exchangeRateToTry,
-    exchange_note: args.exchangeNote,
-    document_no: args.documentNo,
-    reference_no: args.referenceNo,
-    warehouse_id: args.warehouseId,
-    delivery_policy: args.deliveryPolicy,
-    header_discount_type: args.headerDiscountType,
-    header_discount_value: args.headerDiscountValue,
-    special_case_code: args.specialCaseCode,
-    special_case_note: args.specialCaseNote,
-    notes: args.notes,
-    address_selection_index: args.addressSelectionIndex,
-    address_detail_text: args.addressDetailText,
-    lines: args.lines.map((l) => ({
-      material_id: l.material_id,
-      unit_of_measure_id: l.unit_of_measure_id,
-      quantity: l.quantity,
-      unit_price: l.unit_price,
-      line_discount_percent: l.line_discount_percent,
-      line_discount_amount: l.line_discount_amount,
-      vat_rate: l.vat_rate,
-    })),
-  };
-}
-
-function applySnapshot(s: QuoteSnapshot, setters: {
-  setBranchId: (v: string) => void;
-  setPartnerId: (v: string) => void;
-  setOrderDate: (v: string) => void;
-  setDueDate: (v: string) => void;
-  setQuoteValidUntil: (v: string) => void;
-  setCurrency: (v: string) => void;
-  setExchangeRateToTry: (v: string) => void;
-  setExchangeNote: (v: string) => void;
-  setDocumentNo: (v: string) => void;
-  setReferenceNo: (v: string) => void;
-  setWarehouseId: (v: string) => void;
-  setDeliveryPolicy: (v: 'REQUIRED' | 'NOT_USED') => void;
-  setHeaderDiscountType: (v: 'none' | 'percent' | 'amount') => void;
-  setHeaderDiscountValue: (v: string) => void;
-  setSpecialCaseCode: (v: string) => void;
-  setSpecialCaseNote: (v: string) => void;
-  setNotes: (v: string) => void;
-  setAddressSelectionIndex: (v: string) => void;
-  setAddressDetailText: (v: string) => void;
-  setLines: (v: LineDraft[]) => void;
-}) {
-  setters.setBranchId(s.branch_id ?? '');
-  setters.setPartnerId(s.partner_id ?? '');
-  setters.setOrderDate(s.order_date || todayIsoDate());
-  setters.setDueDate(s.due_date ?? '');
-  setters.setQuoteValidUntil(s.quote_valid_until ?? '');
-  setters.setCurrency(s.currency || 'TRY');
-  setters.setExchangeRateToTry(s.exchange_rate_to_try ?? '');
-  setters.setExchangeNote(s.exchange_note ?? '');
-  setters.setDocumentNo(s.document_no ?? '');
-  setters.setReferenceNo(s.reference_no ?? '');
-  setters.setWarehouseId(s.warehouse_id ?? '');
-  setters.setDeliveryPolicy(s.delivery_policy ?? 'REQUIRED');
-  setters.setHeaderDiscountType(s.header_discount_type ?? 'none');
-  setters.setHeaderDiscountValue(s.header_discount_value ?? '');
-  setters.setSpecialCaseCode(s.special_case_code ?? 'NONE');
-  setters.setSpecialCaseNote(s.special_case_note ?? '');
-  setters.setNotes(s.notes ?? '');
-  setters.setAddressSelectionIndex(s.address_selection_index ?? '');
-  setters.setAddressDetailText(s.address_detail_text ?? '');
-  setters.setLines(
-    s.lines?.length
-      ? s.lines.map((l) => ({
-          key: crypto.randomUUID(),
-          material_id: l.material_id,
-          unit_of_measure_id: l.unit_of_measure_id,
-          quantity: l.quantity,
-          unit_price: l.unit_price,
-          line_discount_percent: l.line_discount_percent,
-          line_discount_amount: l.line_discount_amount,
-          vat_rate: l.vat_rate,
-        }))
-      : [emptyLine()],
-  );
-}
 
 type Props = {
   loadingRefs: boolean;
@@ -325,6 +211,14 @@ type Props = {
   mode?: 'edit' | 'view';
 };
 
+function quoteStatusTone(status: QuoteStatus): 'info' | 'success' | 'warning' | 'danger' | 'default' {
+  if (status === 'WON') return 'success';
+  if (status === 'LOST') return 'danger';
+  if (status === 'EXPIRED') return 'warning';
+  if (status === 'CONVERTED') return 'default';
+  return 'info';
+}
+
 export function SalesQuoteWorkspace({
   loadingRefs,
   partners,
@@ -335,7 +229,7 @@ export function SalesQuoteWorkspace({
   mode = 'edit',
 }: Props) {
   const router = useRouter();
-  const readOnly = mode === 'view';
+  const readOnlyByMode = mode === 'view';
   const customers = useMemo(() => partners.filter((p) => p.roles?.is_customer), [partners]);
 
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
@@ -345,7 +239,16 @@ export function SalesQuoteWorkspace({
   const urlIdPrevRef = useRef<string | undefined>(undefined);
   const branchSelectRef = useRef<HTMLSelectElement | null>(null);
   const warehouseSelectRef = useRef<HTMLSelectElement | null>(null);
-  const partnerSelectRef = useRef<HTMLSelectElement | null>(null);
+  const partnerComboWrapRef = useRef<HTMLDivElement | null>(null);
+  const partnerComboInputRef = useRef<HTMLInputElement | null>(null);
+  const [partnerMenuOpen, setPartnerMenuOpen] = useState(false);
+  const [partnerQuery, setPartnerQuery] = useState('');
+  const [voucherBalance, setVoucherBalance] = useState<{
+    borc: string;
+    alacak: string;
+    bakiye: string;
+  } | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
 
   const [branchId, setBranchId] = useState('');
   const [partnerId, setPartnerId] = useState('');
@@ -367,7 +270,9 @@ export function SalesQuoteWorkspace({
   const [notes, setNotes] = useState('');
   const [addressSelectionIndex, setAddressSelectionIndex] = useState('');
   const [addressDetailText, setAddressDetailText] = useState('');
-  const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
+  const [addressOptions, setAddressOptions] = useState<Array<{ key: string; label: string; snapshot: string }>>([]);
+  const [convertingOrder, setConvertingOrder] = useState(false);
+  const [lines, setLines] = useState<LineDraft[]>([emptyQuoteLine()]);
   const [expandedLineKeys, setExpandedLineKeys] = useState<Record<string, boolean>>({});
   const [bomByLineKey, setBomByLineKey] = useState<Record<string, LineBomState>>({});
   const [bomComponentDraftsByLineKey, setBomComponentDraftsByLineKey] = useState<
@@ -382,10 +287,67 @@ export function SalesQuoteWorkspace({
   const [generalRatesError, setGeneralRatesError] = useState('');
 
   useEffect(() => {
+    if (!showProfitability) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowProfitability(false);
+    };
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showProfitability]);
+
+  const selectedPartnerSummary = useMemo(() => {
+    const p = customers.find((x) => x.id === partnerId);
+    if (!p) return '';
+    return `${p.code} — ${partnerDisplayName(p)}`;
+  }, [customers, partnerId]);
+
+  const partnerPickList = useMemo(() => {
+    const q = partnerQuery.trim().toLowerCase();
+    const base = [...customers].sort((a, b) => a.code.localeCompare(b.code, 'tr'));
+    if (!q) return base.slice(0, 100);
+    return base
+      .filter((p) => {
+        const name = partnerDisplayName(p).toLowerCase();
+        const legal = (p.legal_name ?? '').toLowerCase();
+        const sn = (p.search_name ?? '').toLowerCase();
+        const code = p.code.toLowerCase();
+        return code.includes(q) || name.includes(q) || legal.includes(q) || sn.includes(q);
+      })
+      .slice(0, 100);
+  }, [customers, partnerQuery]);
+
+  useEffect(() => {
     void listBranches()
       .then(setBranches)
       .catch(() => setBranches([]));
   }, []);
+
+  /** Yeni teklifte varsayılan şube: `is_default`, yoksa sıralı ilk aktif şube. */
+  useEffect(() => {
+    if (initialQuoteId?.trim()) return;
+    if (branchId.trim()) return;
+    const active = branches.filter((b) => b.is_active);
+    if (!active.length) return;
+    const def = active.find((b) => b.is_default) ?? [...active].sort((a, b) => a.sort_order - b.sort_order)[0];
+    if (def) setBranchId(def.id);
+  }, [branches, initialQuoteId, branchId]);
+
+  /** Şubeye göre varsayılan depo: `is_default`, yoksa ilk aktif depo. */
+  useEffect(() => {
+    if (!branchId.trim()) return;
+    const list = warehouses.filter((w) => w.is_active && w.branch_id === branchId);
+    if (!list.length) return;
+    const needPick = !warehouseId.trim() || !list.some((w) => w.id === warehouseId);
+    if (needPick) {
+      const pick = list.find((w) => w.is_default) ?? list[0];
+      if (pick) setWarehouseId(pick.id);
+    }
+  }, [branchId, warehouses, warehouseId]);
 
   useEffect(() => {
     if (!orderDate) {
@@ -418,53 +380,116 @@ export function SalesQuoteWorkspace({
   }, [orderDate]);
 
   const warehousesForBranch = useMemo(() => {
-    if (!branchId.trim()) return warehouses;
-    return warehouses.filter((w) => w.branch_id === branchId);
+    const active = warehouses.filter((w) => w.is_active);
+    if (!branchId.trim()) return active;
+    return active.filter((w) => w.branch_id === branchId);
   }, [warehouses, branchId]);
 
   useEffect(() => {
     if (!partnerId) {
       setPartnerDetail(null);
       setAddressSelectionIndex('');
+      setAddressOptions([]);
       return;
     }
     let cancelled = false;
-    void getPartner(partnerId)
-      .then((p) => {
+    void (async () => {
+      try {
+        const p = await getPartner(partnerId);
         if (cancelled) return;
         setPartnerDetail(p);
-        if (!p.addresses.length) {
-          setAddressSelectionIndex('');
-          return;
+        let apiRows: PartnerAddressApiRow[] = [];
+        try {
+          apiRows = await listPartnerAddresses(partnerId, 'DELIVERY');
+        } catch {
+          apiRows = [];
         }
-        setAddressSelectionIndex((prevIdx) => {
-          const n = Number(prevIdx);
-          if (prevIdx !== '' && Number.isFinite(n) && p.addresses[n]) return prevIdx;
-          const def = p.addresses.findIndex((a) => a.is_default_delivery);
-          const pick = def >= 0 ? def : 0;
-          return String(pick);
+        let opts: Array<{ key: string; label: string; snapshot: string }>;
+        if (apiRows.length) {
+          const sorted = [...apiRows].sort((a, b) => Number(b.is_default_delivery) - Number(a.is_default_delivery));
+          opts = sorted.map((a) => ({
+            key: `api:${a.id}`,
+            label: `${a.label} — ${a.district}, ${a.city}`,
+            snapshot: partnerAddressRowToSnapshot(a),
+          }));
+        } else {
+          opts = (p.addresses ?? []).map((a, i) => ({
+            key: `json:${i}`,
+            label: `${a.label} — ${a.district}, ${a.city}`,
+            snapshot: formatAddress(a),
+          }));
+        }
+        setAddressOptions(opts);
+        setAddressSelectionIndex((prev) => {
+          if (prev && opts.some((o) => o.key === prev)) return prev;
+          return opts[0]?.key ?? '';
         });
         setAddressDetailText((prevText) => {
           if (prevText.trim()) return prevText;
-          const def = p.addresses.findIndex((a) => a.is_default_delivery);
-          const pick = def >= 0 ? def : 0;
-          return formatAddress(p.addresses[pick]);
+          return opts[0]?.snapshot ?? '';
         });
+      } catch {
+        if (!cancelled) {
+          setPartnerDetail(null);
+          setAddressOptions([]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [partnerId]);
+
+  useEffect(() => {
+    if (!partnerId.trim()) {
+      setVoucherBalance(null);
+      setBalanceLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setBalanceLoading(true);
+    void getPartnerVoucherBalanceSummary(partnerId.trim())
+      .then((rows) => {
+        if (cancelled) return;
+        const hit = rows[0];
+        if (hit) {
+          setVoucherBalance({
+            borc: hit.borc_total,
+            alacak: hit.alacak_total,
+            bakiye: hit.bakiye,
+          });
+        } else {
+          setVoucherBalance({ borc: '0', alacak: '0', bakiye: '0' });
+        }
       })
       .catch(() => {
-        if (!cancelled) setPartnerDetail(null);
+        if (!cancelled) setVoucherBalance(null);
+      })
+      .finally(() => {
+        if (!cancelled) setBalanceLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [partnerId]);
 
-  const onAddressSelectChange = (idxStr: string) => {
-    setAddressSelectionIndex(idxStr);
-    if (!partnerDetail?.addresses.length) return;
-    const i = Number(idxStr);
-    const a = partnerDetail.addresses[i];
-    if (a) setAddressDetailText(formatAddress(a));
+  useEffect(() => {
+    if (!partnerMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const el = partnerComboWrapRef.current;
+      if (el && e.target instanceof Node && !el.contains(e.target)) {
+        setPartnerMenuOpen(false);
+        setPartnerQuery('');
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [partnerMenuOpen]);
+
+  const onAddressSelectChange = (key: string) => {
+    setAddressSelectionIndex(key);
+    const o = addressOptions.find((x) => x.key === key);
+    if (o) setAddressDetailText(o.snapshot);
   };
 
   const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
@@ -491,10 +516,17 @@ export function SalesQuoteWorkspace({
           vat = Number.isFinite(v) ? v : 0;
         }
         vat = vat ?? 0;
+        let otv = parseNum(l.otv_rate);
+        if (otv == null && mat) {
+          const o = parseFloat(String(mat.special_consumption_tax_rate ?? '0'));
+          otv = Number.isFinite(o) ? o : 0;
+        }
+        otv = otv ?? 0;
         return {
           quantity: qty,
           unitPriceEx: unitEx,
           vatRatePercent: vat,
+          otvRatePercent: otv,
           lineDiscountPercent: parseNum(l.line_discount_percent),
           lineDiscountAmount: parseNum(l.line_discount_amount),
         };
@@ -581,61 +613,111 @@ export function SalesQuoteWorkspace({
     });
   }, [effectiveRateToTry, generalRatesByCurrency, selectedCurrencyCode, totalsInput.grandIncVat]);
 
-  const buildPersistedDraftForOrder = useCallback((quoteNo: string): PersistedSalesDraft => {
-    return {
-      v: 2,
-      branch_id: branchId,
-      exchange_rate_to_try: exchangeRateToTry,
-      exchange_note: exchangeNote,
-      quote_valid_until: quoteValidUntil,
-      source_quote_no: quoteNo,
-      partner_id: partnerId,
-      order_date: orderDate,
-      due_date: dueDate,
-      currency,
-      document_no: '',
-      reference_no: referenceNo.trim() || quoteNo,
-      warehouse_id: warehouseId,
-      delivery_policy: deliveryPolicy,
-      header_discount_type: headerDiscountType,
-      header_discount_value: headerDiscountValue,
-      special_case_code: specialCaseCode,
-      special_case_note: specialCaseNote,
-      notes: notes.trim()
-        ? `${notes.trim()}\nTeklif adres özeti:\n${addressDetailText.trim()}`.trim()
-        : `Teklif adres özeti:\n${addressDetailText.trim()}`.trim(),
-      lines: lines.map((l) => ({
-        material_id: l.material_id,
-        unit_of_measure_id: l.unit_of_measure_id,
-        quantity: l.quantity,
-        unit_price: l.unit_price,
-        line_discount_percent: l.line_discount_percent,
-        line_discount_amount: l.line_discount_amount,
-        vat_rate: l.vat_rate,
-      })),
-    };
+  const handlePrintQuote = useCallback(() => {
+    const printLines: QuotePrintLineRow[] = [];
+    let n = 0;
+    for (const line of lines) {
+      if (!line.material_id || !line.unit_of_measure_id) continue;
+      const mat = materialById.get(line.material_id);
+      const qty = parseNum(line.quantity) ?? 0;
+      if (qty <= 0) continue;
+      n += 1;
+      let unitEx = parseNum(line.unit_price);
+      if (unitEx == null && mat) {
+        const sp = parseFloat(mat.sales_price);
+        unitEx = Number.isFinite(sp) ? sp : 0;
+      }
+      unitEx = unitEx ?? 0;
+      let vatP = parseNum(line.vat_rate);
+      if (vatP == null && mat) {
+        const v = parseFloat(mat.sales_vat_rate ?? mat.vat_rate);
+        vatP = Number.isFinite(v) ? v : 0;
+      }
+      vatP = vatP ?? 0;
+      let otvP = parseNum(line.otv_rate);
+      if (otvP == null && mat) {
+        const o = parseFloat(String(mat.special_consumption_tax_rate ?? '0'));
+        otvP = Number.isFinite(o) ? o : 0;
+      }
+      otvP = otvP ?? 0;
+      const gross = lineGrossExVat(qty, unitEx);
+      const netAfter = applyLineDiscounts(
+        gross,
+        parseNum(line.line_discount_percent),
+        parseNum(line.line_discount_amount),
+      );
+      const otvAmt = lineOtvAmount(netAfter, otvP);
+      const vatAmt = lineVatAmount(netAfter + otvAmt, vatP);
+      const uom = units.find((u) => u.id === line.unit_of_measure_id)?.code ?? '—';
+      printLines.push({
+        lineNo: n,
+        materialCode: mat?.material_number ?? '',
+        materialName: mat?.name ?? '',
+        qty: line.quantity,
+        uom,
+        unitPriceEx: formatMoneyTr(unitEx, currency),
+        discPct: line.line_discount_percent || '0',
+        discAmt: line.line_discount_amount || '0',
+        vatPct: String(vatP),
+        otvPct: String(otvP),
+        lineTotalInc: formatMoneyTr(netAfter + otvAmt + vatAmt, currency),
+      });
+    }
+    if (!printLines.length) {
+      setFormError('Yazdırmak için en az bir geçerli satır girin.');
+      setSuccess('');
+      return;
+    }
+    setFormError('');
+    const pLegal = partnerDetail?.legal_name || partnerDetail?.search_name || '';
+    const pTax = partnerDetail?.tax_id ? `VKN/TCKN: ${partnerDetail.tax_id}` : '';
+    const custLines = [pLegal, addressDetailText.trim(), pTax].filter(Boolean);
+    printQuoteDocument({
+      companyTitle: 'Teklif veren',
+      companyLines: ['Şirket bilgileri (ERP tenant / satış ayarları)'],
+      quoteNo: documentNo.trim() || '—',
+      quoteDate: orderDate,
+      validUntil: quoteValidUntil.trim() || '—',
+      customerLines: custLines.length ? custLines : ['—'],
+      paymentTerms: 'Ödeme koşulları: müşteri anlaşmasına göre',
+      lines: printLines,
+      subtotalEx: formatMoneyTr(totalsInput.subtotalEx, currency),
+      lineDisc: formatMoneyTr(totalsInput.lineLevelDiscountEx, currency),
+      headerDisc: formatMoneyTr(totalsInput.headerDiscountEx, currency),
+      netEx: formatMoneyTr(totalsInput.netExAfterHeader, currency),
+      otvTotal: formatMoneyTr(totalsInput.otvTotal, currency),
+      vatTotal: formatMoneyTr(totalsInput.vatTotal, currency),
+      grandTotal: formatMoneyTr(totalsInput.grandIncVat, currency),
+      currency: currency.toUpperCase(),
+      notes: [notes.trim(), referenceNo.trim() ? `Ref: ${referenceNo}` : ''].filter(Boolean).join('\n') || '—',
+      signatory: 'Yetkili adı / ünvan',
+    });
   }, [
-    branchId,
-    exchangeRateToTry,
-    exchangeNote,
-    quoteValidUntil,
-    partnerId,
-    orderDate,
-    dueDate,
-    currency,
-    referenceNo,
-    warehouseId,
-    deliveryPolicy,
-    headerDiscountType,
-    headerDiscountValue,
-    specialCaseCode,
-    specialCaseNote,
-    notes,
-    addressDetailText,
     lines,
+    materialById,
+    units,
+    totalsInput,
+    partnerDetail,
+    addressDetailText,
+    documentNo,
+    orderDate,
+    quoteValidUntil,
+    currency,
+    notes,
+    referenceNo,
   ]);
 
-  const pushToOrderScreen = () => {
+  const convertQuoteToOrder = async () => {
+    const vu = quoteValidUntil.trim();
+    if (vu) {
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (vu < today) {
+        setFormError('Teklif geçerlilik tarihi dolmuş; siparişe aktarılamaz.');
+        setSuccess('');
+        return;
+      }
+    }
     if (!branchId.trim()) {
       setFormError('Şube seçimi zorunlu.');
       setSuccess('');
@@ -651,7 +733,7 @@ export function SalesQuoteWorkspace({
     if (!partnerId.trim()) {
       setFormError('Müşteri seçimi zorunlu.');
       setSuccess('');
-      partnerSelectRef.current?.focus();
+      partnerComboInputRef.current?.focus();
       return;
     }
     const currentNo = documentNo.trim();
@@ -665,29 +747,110 @@ export function SalesQuoteWorkspace({
       setSuccess('');
       return;
     }
-    const resolvedQuoteNo = currentNo;
-    bumpDocumentSequenceFromExisting('quote', resolvedQuoteNo);
-    try {
-      sessionStorage.setItem(
-        SALES_QUOTE_TO_ORDER_KEY,
-        JSON.stringify(buildPersistedDraftForOrder(resolvedQuoteNo)),
-      );
-    } catch {
-      /* ignore */
+    const cc = normalizeSalesCurrencyCode(currency);
+    if (cc !== 'TRY') {
+      const r = parseNum(exchangeRateToTry);
+      if (r == null || r <= 0) {
+        setFormError('TRY dışı para biriminde kur (1 birim döviz = ? TRY) zorunludur.');
+        setSuccess('');
+        return;
+      }
     }
-    router.push('/dashboard/sales/siparis?import=1');
+    const payloadLines = lines
+      .filter((l) => l.material_id && l.unit_of_measure_id)
+      .map((l) => {
+        const up = l.unit_price.trim();
+        const vatRaw = l.vat_rate.trim();
+        const otvRaw = l.otv_rate.trim();
+        const pDisc = l.line_discount_percent.trim();
+        const aDisc = l.line_discount_amount.trim();
+        return {
+          material_id: l.material_id,
+          unit_of_measure_id: l.unit_of_measure_id,
+          quantity: parseNum(l.quantity) ?? 0,
+          unit_price: up === '' ? null : parseNum(up),
+          line_discount_percent: pDisc === '' ? null : parseNum(pDisc),
+          line_discount_amount: aDisc === '' ? null : parseNum(aDisc),
+          vat_rate: vatRaw === '' ? null : parseNum(vatRaw),
+          otv_rate: otvRaw === '' ? null : parseNum(otvRaw),
+        };
+      });
+    if (!payloadLines.length) {
+      setFormError('En az bir geçerli satır girin.');
+      setSuccess('');
+      return;
+    }
+    for (const pl of payloadLines) {
+      if (!Number.isFinite(pl.quantity) || pl.quantity <= 0) {
+        setFormError('Miktarlar pozitif olmalıdır.');
+        setSuccess('');
+        return;
+      }
+    }
+    const hdv = headerDiscountValue.trim();
+    const addrBlock = addressDetailText.trim()
+      ? `Teklif teslimat adresi:\n${addressDetailText.trim()}`
+      : '';
+    const mergedNotes = [notes.trim(), addrBlock].filter(Boolean).join('\n\n').trim() || null;
+    const specParts = [
+      specialCaseCode !== 'NONE' ? `Özel durum: ${specialCaseCode}` : '',
+      specialCaseNote.trim() ? `Özel durum notu: ${specialCaseNote.trim()}` : '',
+      exchangeNote.trim() ? `Kur notu: ${exchangeNote.trim()}` : '',
+    ].filter(Boolean);
+    const notesPayload = [mergedNotes, ...specParts].filter(Boolean).join('\n').trim() || null;
+
+    setFormError('');
+    setSuccess('');
+    setConvertingOrder(true);
+    try {
+      const resolvedOrderNo = reserveNextOrderNumber();
+      bumpDocumentSequenceFromExisting('order', resolvedOrderNo);
+      const ord = await createSalesOrderFromQuote(
+        buildSalesOrderFromQuotePayload({
+          partner_id: partnerId,
+          order_date: orderDate,
+          due_date: dueDate.trim() ? dueDate : null,
+          currency_code: cc,
+          exchange_rate: cc !== 'TRY' ? parseNum(exchangeRateToTry) : null,
+          exchange_rate_date: cc !== 'TRY' ? orderDate : null,
+          document_no: resolvedOrderNo,
+          reference_no: referenceNo.trim() || currentNo,
+          delivery_note_policy: deliveryPolicy,
+          warehouse_id: warehouseId.trim() ? warehouseId : null,
+          header_discount_type: headerDiscountType,
+          header_discount_value: hdv === '' ? null : Number(hdv.replace(',', '.')),
+          notes: notesPayload,
+          lines: payloadLines,
+          quote_reference: currentNo,
+          quote_date: orderDate,
+        }),
+      );
+      bumpDocumentSequenceFromExisting('quote', currentNo);
+      const list = loadQuoteIndex();
+      const rec = list.find((r) => r.id === quoteId);
+      if (rec) {
+        upsertQuote({ ...rec, status: 'CONVERTED', updated_at: new Date().toISOString() });
+      }
+      router.push(`/dashboard/sales/siparis?id=${encodeURIComponent(ord.id)}`);
+    } catch (err) {
+      setFormError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setConvertingOrder(false);
+    }
   };
 
   const applyFromRecord = useCallback((rec: SavedQuoteRecord) => {
     setQuoteId(rec.id);
     setQuoteName(rec.name);
     setStatus(rec.status);
+    setPartnerMenuOpen(false);
+    setPartnerQuery('');
     if (rec.snapshot.partner_id) {
       void getPartner(rec.snapshot.partner_id).then(setPartnerDetail).catch(() => setPartnerDetail(null));
     } else {
       setPartnerDetail(null);
     }
-    applySnapshot(rec.snapshot, {
+    applyQuoteSnapshot(rec.snapshot, {
       setBranchId,
       setPartnerId,
       setOrderDate,
@@ -727,6 +890,8 @@ export function SalesQuoteWorkspace({
     setStatus('DRAFT');
     setBranchId('');
     setPartnerId('');
+    setPartnerMenuOpen(false);
+    setPartnerQuery('');
     setPartnerDetail(null);
     setOrderDate(todayIsoDate());
     setDueDate('');
@@ -745,7 +910,8 @@ export function SalesQuoteWorkspace({
     setNotes('');
     setAddressSelectionIndex('');
     setAddressDetailText('');
-    setLines([emptyLine()]);
+    setAddressOptions([]);
+    setLines([emptyQuoteLine()]);
     setExpandedLineKeys({});
     setBomByLineKey({});
     setBomComponentDraftsByLineKey({});
@@ -881,7 +1047,7 @@ export function SalesQuoteWorkspace({
     if (!partnerId.trim()) {
       setFormError('Kayıt için müşteri seçin.');
       setSuccess('');
-      partnerSelectRef.current?.focus();
+      partnerComboInputRef.current?.focus();
       return;
     }
     const currentNo = documentNo.trim();
@@ -916,6 +1082,9 @@ export function SalesQuoteWorkspace({
     const name =
       quoteName.trim() ||
       (resolvedQuoteNo ? `Teklif ${resolvedQuoteNo}` : `Teklif ${new Date().toLocaleDateString('tr-TR')}`);
+    const existing = loadQuoteIndex().find((x) => x.id === quoteId);
+    const isVersionedChange = Boolean(existing?.quote_no);
+    const nextVersion = isVersionedChange ? (existing?.version ?? 1) + 1 : (existing?.version ?? 1);
     const rec: SavedQuoteRecord = {
       id: quoteId,
       quote_no: resolvedQuoteNo,
@@ -923,10 +1092,13 @@ export function SalesQuoteWorkspace({
       status,
       updated_at: new Date().toISOString(),
       snapshot: snap,
+      parent_quote_id: existing?.parent_quote_id,
+      version: nextVersion,
+      revision_note: existing?.revision_note,
     };
     upsertQuote(rec);
     router.replace(`/dashboard/sales/teklif?id=${encodeURIComponent(rec.id)}`);
-    setSuccess('Teklif kaydedildi (tarayıcı).');
+    setSuccess(isVersionedChange ? `Teklif değiştirildi (v${nextVersion}).` : 'Teklif yaratıldı.');
   };
 
   const newQuote = () => {
@@ -985,6 +1157,9 @@ export function SalesQuoteWorkspace({
             const vr = mat.sales_vat_rate ?? mat.vat_rate;
             const v = parseFloat(vr);
             next.vat_rate = Number.isFinite(v) ? formatPercentInput(String(v)) : '';
+            const otv = parseFloat(String(mat.special_consumption_tax_rate ?? '0'));
+            next.otv_rate =
+              Number.isFinite(otv) && otv > 0 ? formatPercentInput(String(otv)) : '';
           }
         }
         return next;
@@ -992,7 +1167,7 @@ export function SalesQuoteWorkspace({
     );
   };
 
-  const addLine = () => setLines((prev) => [...prev, emptyLine()]);
+  const addLine = () => setLines((prev) => [...prev, emptyQuoteLine()]);
   const removeLine = (key: string) => {
     setBomByLineKey((p) => {
       if (!(key in p)) return p;
@@ -1020,13 +1195,18 @@ export function SalesQuoteWorkspace({
 
   const customerRole = partnerDetail?.customer;
 
-  const dis = readOnly || loadingRefs;
   const filledLineCount = useMemo(
     () => lines.filter((l) => l.material_id?.trim() && l.unit_of_measure_id?.trim()).length,
     [lines],
   );
+  const isConverted = status === 'CONVERTED';
+  const readOnly = readOnlyByMode || isConverted;
+  const dis = readOnly || loadingRefs;
   const canDeletePersisted = useMemo(() => loadQuoteIndex().some((r) => r.id === quoteId), [quoteId]);
   const showQuoteActions = canDeletePersisted;
+  const hasQuoteNumber = /^1\d{7}$/.test(documentNo.trim());
+  const canConvertToOrder = showQuoteActions && hasQuoteNumber;
+  const saveButtonLabel = hasQuoteNumber ? 'Değiştir' : 'Teklifi yarat';
   const profitabilityRows = useMemo(() => {
     const grouped = new Map<
       string,
@@ -1080,6 +1260,48 @@ export function SalesQuoteWorkspace({
 
   return (
     <form className="text-[13px] leading-normal text-text-body">
+      <WorkspaceTopbar
+        title="Satış teklifi"
+        subtitle="Teklif kaydı, müşteri seçimi, satır hesapları ve siparişe aktarma işlemleri."
+        backHref="/dashboard/sales/teklif-listesi"
+        backLabel="Teklif listesine dön"
+        badges={
+          <>
+            <StatusPill label={QUOTE_STATUS_LABELS[status]} tone={quoteStatusTone(status)} />
+            <StatusPill label={currency.toUpperCase()} />
+            {documentNo ? <StatusPill label={`Belge: ${documentNo}`} /> : null}
+          </>
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant={showProfitability ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setShowProfitability(true)}
+            >
+              <BarChart3 className="mr-1 h-4 w-4" />
+              Karlılık
+            </Button>
+            <Button type="button" variant="secondary" size="sm" onClick={handlePrintQuote} disabled={dis || filledLineCount === 0}>
+              <Printer className="mr-1 h-4 w-4" />
+              Yazdır
+            </Button>
+            {!readOnly && canConvertToOrder ? (
+              <Button type="button" variant="secondary" size="sm" onClick={() => void convertQuoteToOrder()} disabled={dis || convertingOrder}>
+                {convertingOrder ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Siparişe aktar'}
+              </Button>
+            ) : null}
+            {!readOnly ? (
+              <Button type="button" variant="secondary" size="sm" onClick={saveLocalQuote} disabled={dis}>
+                <Save className="mr-1 h-4 w-4" />
+                {saveButtonLabel}
+              </Button>
+            ) : null}
+          </>
+        }
+        className="mb-4"
+      />
       {formError ? (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{formError}</div>
       ) : null}
@@ -1088,9 +1310,32 @@ export function SalesQuoteWorkspace({
       ) : null}
       {readOnly ? (
         <div className="mb-4 rounded-lg border border-[#c8c4f0] bg-[#f1f0f8]/90 px-3 py-2 text-xs font-medium text-[#3C3489]">
-          Salt okunur görünüm — düzenlemek için &quot;Düzenle&quot;ye basın.
+          {isConverted
+            ? 'Bu teklif siparişe dönüştürüldü; değişiklik yapılamaz.'
+            : 'Salt okunur görünüm — düzenlemek için "Değiştir"ye basın.'}
         </div>
       ) : null}
+
+      <div className="mb-4 flex flex-col gap-4 rounded-xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 max-w-md flex-1">
+          <span className={qLabel}>Belge no</span>
+          <input
+            className={qField}
+            value={documentNo}
+            disabled
+            readOnly
+            placeholder="Kaydetmede otomatik atanır"
+            aria-label="Belge numarası"
+          />
+          <p className="mt-1 text-[11px] text-text-muted">
+            Teklif kaydedildiğinde 8 haneli takip numarası üretilir (<code>1xxxxxxx</code>).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusPill label={QUOTE_STATUS_LABELS[status]} tone={quoteStatusTone(status)} />
+          <StatusPill label={currency.toUpperCase()} />
+        </div>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_260px] lg:items-start">
         <div className="min-w-0 space-y-4">
@@ -1099,38 +1344,16 @@ export function SalesQuoteWorkspace({
               <span className={qCardHeadTitle}>Müşteri &amp; teklif bilgileri</span>
             </div>
             <div className="space-y-4 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-                <div className="min-w-0 max-w-xl flex-1">
-                  <span className={qLabel}>Teklif başlığı (listede görünür)</span>
-                  <input
-                    type="text"
-                    className={`${qField} font-medium`}
-                    value={quoteName}
-                    onChange={(e) => setQuoteName(e.target.value)}
-                    placeholder="Örn. Müşteri adı — teklif"
-                    disabled={dis}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#c8c4f0] bg-[#f1f0f8] px-2.5 py-0.5 text-[11px] font-semibold text-[#534AB7]">
-                    {documentNo.trim() || 'Belge no —'}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                      status === 'WON'
-                        ? 'border-[#97c459] bg-[#eaf3de] text-[#27500a]'
-                        : status === 'LOST' || status === 'EXPIRED'
-                          ? 'border-[#ddd] bg-[#f5f5f5] text-[#555]'
-                          : 'border-[#AFA9EC] bg-[#f1f0f8] text-[#3C3489]'
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                    {QUOTE_STATUS_LABELS[status]}
-                  </span>
-                  <span className="rounded-full border border-[#ddd] bg-[#f5f5f5] px-2.5 py-0.5 text-[11px] font-semibold text-[#555]">
-                    {currency.toUpperCase()}
-                  </span>
-                </div>
+              <div className="flex flex-col gap-1">
+                <span className={qLabel}>Teklif başlığı (listede görünür)</span>
+                <input
+                  type="text"
+                  className={`${qField} font-medium`}
+                  value={quoteName}
+                  onChange={(e) => setQuoteName(e.target.value)}
+                  placeholder="Örn. Müşteri adı — teklif"
+                  disabled={dis}
+                />
               </div>
               <div className={qSep} />
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1192,100 +1415,110 @@ export function SalesQuoteWorkspace({
                   <input className={qField} type="date" value={quoteValidUntil} onChange={(e) => setQuoteValidUntil(e.target.value)} disabled={dis} />
                 </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
-                  <span className={qLabel}>Belge no</span>
-                  <input
-                    className={qField}
-                    value={documentNo}
-                    disabled
-                    readOnly
-                    placeholder="Kaydetmede otomatik atanır"
-                  />
-                  <p className="text-[11px] text-text-muted">
-                    Teklif kaydedildiğinde 8 haneli takip numarası üretilir (<code>1xxxxxxx</code>).
-                  </p>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className={qLabel}>Referans</span>
-                  <input className={qField} value={referenceNo} onChange={(e) => setReferenceNo(e.target.value)} disabled={dis} />
-                </div>
+              <div className="flex flex-col gap-1">
+                <span className={qLabel}>Referans</span>
+                <input className={qField} value={referenceNo} onChange={(e) => setReferenceNo(e.target.value)} disabled={dis} />
               </div>
               <div className={qSep} />
               <div className="grid gap-4 lg:grid-cols-2">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Müşteri *</span>
-                  <select
-                    ref={partnerSelectRef}
-                    className={qField}
-                    value={partnerId}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setPartnerId(v);
-                      setAddressDetailText('');
-                      setAddressSelectionIndex('');
-                    }}
-                    disabled={dis}
-                    required
-                  >
-                    <option value="">Seçin</option>
-                    {customers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} — {p.legal_name || p.search_name || p.id}
-                      </option>
-                    ))}
-                  </select>
+                  <div ref={partnerComboWrapRef} className="relative">
+                    <input
+                      ref={partnerComboInputRef}
+                      type="search"
+                      className={qField}
+                      value={partnerMenuOpen ? partnerQuery : selectedPartnerSummary}
+                      onChange={(e) => {
+                        setPartnerQuery(e.target.value);
+                        setPartnerMenuOpen(true);
+                      }}
+                      onFocus={() => {
+                        setPartnerMenuOpen(true);
+                        setPartnerQuery('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setPartnerMenuOpen(false);
+                          setPartnerQuery('');
+                        }
+                      }}
+                      placeholder="Kod veya ünvan ile ara…"
+                      disabled={dis}
+                      autoComplete="off"
+                    />
+                    {partnerMenuOpen && !dis ? (
+                      <ul
+                        className="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-border bg-white py-1 text-xs shadow-lg"
+                        role="listbox"
+                      >
+                        {partnerPickList.length === 0 ? (
+                          <li className="px-3 py-2 text-text-muted">Sonuç yok</li>
+                        ) : (
+                          partnerPickList.map((p) => (
+                            <li key={p.id}>
+                              <button
+                                type="button"
+                                className="flex w-full items-baseline gap-2 px-3 py-2 text-left hover:bg-slate-50"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  setPartnerId(p.id);
+                                  setAddressDetailText('');
+                                  setAddressSelectionIndex('');
+                                  setPartnerMenuOpen(false);
+                                  setPartnerQuery('');
+                                }}
+                              >
+                                <span className="shrink-0 font-mono text-[11px] text-text-muted">{p.code}</span>
+                                <span className="min-w-0 font-medium text-text-heading">{partnerDisplayName(p)}</span>
+                              </button>
+                            </li>
+                          ))
+                        )}
+                        {customers.length > 100 && !partnerQuery.trim() ? (
+                          <li className="border-t border-border px-3 py-1.5 text-[10px] text-text-muted">
+                            İlk 100 müşteri listelenir; daraltmak için arama yazın.
+                          </li>
+                        ) : null}
+                      </ul>
+                    ) : null}
+                  </div>
+                  {partnerId && !dis ? (
+                    <button
+                      type="button"
+                      className="mt-1 w-fit text-[11px] text-primary underline-offset-2 hover:underline"
+                      onClick={() => {
+                        setPartnerId('');
+                        setPartnerMenuOpen(false);
+                        setPartnerQuery('');
+                        setAddressDetailText('');
+                        setAddressSelectionIndex('');
+                      }}
+                    >
+                      Müşteri seçimini temizle
+                    </button>
+                  ) : null}
                   {partnerDetail ? (
-                    <div className="mt-2 grid gap-1.5 rounded-lg border border-[#ebebeb] bg-[#fafafa] p-3 text-[11px] text-[#444]">
-                      <p>
-                        <span className="text-[#888]">Ünvan:</span>{' '}
-                        <span className="font-medium text-[#111]">{partnerDetail.legal_name || partnerDetail.search_name || '—'}</span>
-                      </p>
-                      <p>
-                        <span className="text-[#888]">VKN / TCKN:</span> {partnerDetail.tax_id ?? '—'}
-                      </p>
-                      <p>
-                        <span className="text-[#888]">Vergi dairesi:</span> {partnerDetail.tax_office ?? '—'}
-                      </p>
-                      <p>
-                        <span className="text-[#888]">Ülke:</span> {partnerDetail.country}
-                      </p>
-                      <p>
-                        <span className="text-[#888]">Telefon / e-posta:</span>{' '}
-                        {[partnerDetail.phone1, partnerDetail.email1].filter(Boolean).join(' · ') || '—'}
-                      </p>
-                      {customerRole ? (
-                        <>
-                          <p>
-                            <span className="text-[#888]">Ödeme vadesi (gün):</span> {customerRole.sales_term_days ?? '—'}
-                          </p>
-                          <p>
-                            <span className="text-[#888]">Varsayılan iskonto %:</span>{' '}
-                            {customerRole.default_discount_rate != null ? `${customerRole.default_discount_rate}` : '—'}
-                          </p>
-                          <p>
-                            <span className="text-[#888]">Min. sipariş tutarı:</span> {customerRole.min_order_amount ?? '—'}
-                          </p>
-                          <p>
-                            <span className="text-[#888]">Kredi limiti:</span> {customerRole.credit_limit ?? '—'}
-                          </p>
-                          <p>
-                            <span className="text-[#888]">E-fatura:</span> {customerRole.e_invoice_status ?? '—'}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-[#888]">Müşteri rolü tanımı yok.</p>
-                      )}
-                    </div>
+                    <PartnerInsightCard
+                      partnerDetail={partnerDetail}
+                      customerRole={customerRole}
+                      voucherBalance={voucherBalance}
+                      balanceLoading={balanceLoading}
+                    />
                   ) : null}
                 </div>
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Kayıtlı adres seç</span>
-                  {partnerDetail && partnerDetail.addresses.length > 0 ? (
-                    <select className={qField} value={addressSelectionIndex} onChange={(e) => onAddressSelectChange(e.target.value)} disabled={dis}>
-                      {partnerDetail.addresses.map((a, i) => (
-                        <option key={`${i}-${a.label}`} value={String(i)}>
-                          {a.label} — {a.district}, {a.city}
+                  {partnerDetail && addressOptions.length > 0 ? (
+                    <select
+                      className={qField}
+                      value={addressSelectionIndex}
+                      onChange={(e) => onAddressSelectChange(e.target.value)}
+                      disabled={dis}
+                    >
+                      {addressOptions.map((o) => (
+                        <option key={o.key} value={o.key}>
+                          {o.label}
                         </option>
                       ))}
                     </select>
@@ -1452,6 +1685,10 @@ export function SalesQuoteWorkspace({
                 <span className="font-semibold tabular-nums text-[#333]">{formatMoneyTr(totalsInput.netExAfterHeader, currency)}</span>
               </div>
               <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
+                <span className="text-[#666]">ÖTV</span>
+                <span className="tabular-nums text-[#333]">{formatMoneyTr(totalsInput.otvTotal, currency)}</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
                 <span className="text-[#666]">KDV</span>
                 <span className="tabular-nums text-[#333]">{formatMoneyTr(totalsInput.vatTotal, currency)}</span>
               </div>
@@ -1503,7 +1740,7 @@ export function SalesQuoteWorkspace({
           ) : null}
         </div>
         <div className="overflow-x-auto p-2 pb-4">
-          <table className="w-full min-w-[880px] border-collapse table-fixed text-[12px]">
+          <table className="w-full min-w-[1020px] border-collapse table-fixed text-[12px]">
             <thead>
               <tr className="border-b border-[#ebebeb] bg-[#fafafa] text-[10px] font-bold uppercase tracking-wide text-[#888]">
                 <th className="w-8 px-1 py-2 text-center">#</th>
@@ -1513,10 +1750,12 @@ export function SalesQuoteWorkspace({
                 <th className="w-20 px-1 py-2 text-right">Miktar</th>
                 <th className="w-12 px-1 py-2 text-center">Br</th>
                 <th className="w-24 px-1 py-2 text-right">Birim fiyat</th>
-                <th className="w-14 px-1 py-2 text-center">KDV%</th>
-                <th className="w-24 px-1 py-2 text-right">KDV tutarı</th>
-                <th className="w-14 px-1 py-2 text-center">İsk%</th>
-                <th className="w-28 px-1 py-2 text-right pr-3">Tutar (KDV dahil)</th>
+                <th className="w-12 px-1 py-2 text-center">ÖTV%</th>
+                <th className="w-12 px-1 py-2 text-center">KDV%</th>
+                <th className="w-20 px-1 py-2 text-right">ÖTV tut.</th>
+                <th className="w-20 px-1 py-2 text-right">KDV tut.</th>
+                <th className="w-12 px-1 py-2 text-center">İsk%</th>
+                <th className="w-28 px-1 py-2 text-right pr-3">Tutar (vergi dahil)</th>
                 <th className="w-9 px-0 py-2" />
               </tr>
             </thead>
@@ -1537,14 +1776,21 @@ export function SalesQuoteWorkspace({
                   vatP = Number.isFinite(v) ? v : 0;
                 }
                 vatP = vatP ?? 0;
+                let otvP = parseNum(line.otv_rate);
+                if (otvP == null && mat) {
+                  const o = parseFloat(String(mat.special_consumption_tax_rate ?? '0'));
+                  otvP = Number.isFinite(o) ? o : 0;
+                }
+                otvP = otvP ?? 0;
                 const grossEx = lineGrossExVat(qty, unitEx);
                 const netAfterDisc = applyLineDiscounts(
                   grossEx,
                   parseNum(line.line_discount_percent),
                   parseNum(line.line_discount_amount),
                 );
-                const vatAmt = lineVatAmount(netAfterDisc, vatP);
-                const lineInc = netAfterDisc + vatAmt;
+                const otvAmt = lineOtvAmount(netAfterDisc, otvP);
+                const vatAmt = lineVatAmount(netAfterDisc + otvAmt, vatP);
+                const lineInc = netAfterDisc + otvAmt + vatAmt;
                 const uomLabel = units.find((u) => u.id === line.unit_of_measure_id)?.code ?? '—';
                 const lineBom = bomByLineKey[line.key];
                 return (
@@ -1628,6 +1874,25 @@ export function SalesQuoteWorkspace({
                       <td className="px-1 py-1.5 align-middle">
                         <input
                           className={`${qField} h-9 text-center tabular-nums`}
+                          value={line.otv_rate}
+                          onChange={(e) => updateLine(line.key, { otv_rate: sanitizeDecimalInput(e.target.value) })}
+                          onBlur={() =>
+                            updateLine(line.key, {
+                              otv_rate: formatDecimalInput(
+                                lines.find((l) => l.key === line.key)?.otv_rate ?? '',
+                                2,
+                                2,
+                              ),
+                            })
+                          }
+                          disabled={dis}
+                          inputMode="decimal"
+                          title="ÖTV %"
+                        />
+                      </td>
+                      <td className="px-1 py-1.5 align-middle">
+                        <input
+                          className={`${qField} h-9 text-center tabular-nums`}
                           value={line.vat_rate}
                           onChange={(e) => updateLine(line.key, { vat_rate: sanitizeDecimalInput(e.target.value) })}
                           onBlur={() =>
@@ -1642,6 +1907,9 @@ export function SalesQuoteWorkspace({
                           disabled={dis}
                           inputMode="decimal"
                         />
+                      </td>
+                      <td className="px-1 py-1.5 text-right align-middle font-medium tabular-nums text-[#444]">
+                        {formatMoneyTr(otvAmt, currency)}
                       </td>
                       <td className="px-1 py-1.5 text-right align-middle font-medium tabular-nums text-[#444]">
                         {formatMoneyTr(vatAmt, currency)}
@@ -1681,7 +1949,7 @@ export function SalesQuoteWorkspace({
                     </tr>
                     {open && mat ? (
                       <tr className="border-b border-[#ebebeb] bg-[#fafafa]">
-                        <td colSpan={12} className="px-4 py-3 text-[11px] text-[#444]">
+                        <td colSpan={14} className="px-4 py-3 text-[11px] text-[#444]">
                           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                             <p>
                               <span className="text-[#888]">Malzeme türü:</span>{' '}
@@ -1712,8 +1980,9 @@ export function SalesQuoteWorkspace({
                               <span className="text-[#888]">Stok yönetimi:</span> {mat.stock_management_enabled ? 'Evet' : 'Hayır'}
                             </p>
                             <p>
-                              <span className="text-[#888]">Satır net (hariç) / KDV:</span>{' '}
-                              {formatMoneyTr(netAfterDisc, currency)} / {formatMoneyTr(vatAmt, currency)}
+                              <span className="text-[#888]">Satır net (hariç) / ÖTV / KDV:</span>{' '}
+                              {formatMoneyTr(netAfterDisc, currency)} / {formatMoneyTr(otvAmt, currency)} /{' '}
+                              {formatMoneyTr(vatAmt, currency)}
                             </p>
                           </div>
                           {line.material_id ? (
@@ -1872,11 +2141,14 @@ export function SalesQuoteWorkspace({
         </p>
       </div>
 
-      <div className="sticky bottom-0 z-20 mt-4 rounded-t-xl border border-border border-b-0 bg-white/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_32px_rgba(15,23,42,0.08)] backdrop-blur-md">
+      <WorkspaceFooter>
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[#666]">
             <span>
               Net: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.netExAfterHeader, currency)}</strong>
+            </span>
+            <span>
+              ÖTV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.otvTotal, currency)}</strong>
             </span>
             <span>
               KDV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.vatTotal, currency)}</strong>
@@ -1891,99 +2163,13 @@ export function SalesQuoteWorkspace({
               </span>
             ) : null}
           </div>
-          <Button
-            type="button"
-            variant={showProfitability ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setShowProfitability((prev) => !prev)}
-            className="shrink-0"
-          >
-            <BarChart3 className="mr-1 h-4 w-4" />
-            Karlılık
-          </Button>
         </div>
 
-        {showProfitability ? (
-          <div className="mt-3 rounded-lg border border-border bg-slate-50/60 p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-text-heading">
-                Alış / satış fiyatına göre tahmini karlılık
-              </p>
-              <Link
-                href="/dashboard/materials/paketler"
-                className="text-[11px] font-semibold text-primary hover:underline"
-              >
-                Paket listesine git
-              </Link>
-            </div>
-            {profitabilityRows.length > 0 ? (
-              <>
-                <div className="max-h-52 overflow-auto rounded-md border border-border bg-white">
-                  <table className="w-full min-w-[700px] text-[11px]">
-                    <thead className="sticky top-0 bg-slate-100 text-left text-text-muted">
-                      <tr>
-                        <th className="px-2 py-1.5">Malzeme</th>
-                        <th className="px-2 py-1.5 text-right">Miktar</th>
-                        <th className="px-2 py-1.5 text-right">Alış toplam</th>
-                        <th className="px-2 py-1.5 text-right">Satış toplam</th>
-                        <th className="px-2 py-1.5 text-right">Kar</th>
-                        <th className="px-2 py-1.5 text-right">Kar %</th>
-                        <th className="px-2 py-1.5 text-right">Detay</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {profitabilityRows.map((row) => (
-                        <tr key={row.material.id} className="border-t border-border">
-                          <td className="px-2 py-1.5">
-                            <div className="font-medium text-text-heading">
-                              {row.material.material_number} — {row.material.name}
-                            </div>
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">{row.quantity.toLocaleString('tr-TR')}</td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">{formatMoneyTr(row.purchaseAmount, currency)}</td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">{formatMoneyTr(row.salesAmount, currency)}</td>
-                          <td
-                            className={`px-2 py-1.5 text-right tabular-nums font-semibold ${
-                              row.profitAmount >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
-                          >
-                            {formatMoneyTr(row.profitAmount, currency)}
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">{row.profitRate.toFixed(1)}%</td>
-                          <td className="px-2 py-1.5 text-right">
-                            <Link
-                              href={`/dashboard/materials/duzenle/${row.material.id}${row.material.bundle_type ? '?tab=bom' : ''}`}
-                              className="font-semibold text-primary hover:underline"
-                            >
-                              {row.material.bundle_type ? 'Paket detayı' : 'Kart detayı'}
-                            </Link>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
-                  <span>
-                    Toplam alış: <strong className="tabular-nums">{formatMoneyTr(profitabilityTotals.purchaseAmount, currency)}</strong>
-                  </span>
-                  <span>
-                    Toplam satış: <strong className="tabular-nums">{formatMoneyTr(profitabilityTotals.salesAmount, currency)}</strong>
-                  </span>
-                  <span className={profitabilityTotals.profitAmount >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                    Kar: <strong className="tabular-nums">{formatMoneyTr(profitabilityTotals.profitAmount, currency)}</strong> ({profitabilityTotals.profitRate.toFixed(1)}%)
-                  </span>
-                </div>
-              </>
-            ) : (
-              <p className="text-[11px] text-text-muted">
-                Karlılık hesaplamak için satış satırlarına malzeme ve miktar girin.
-              </p>
-            )}
-          </div>
-        ) : null}
-
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <Button type="button" variant="secondary" size="sm" onClick={handlePrintQuote} disabled={dis || filledLineCount === 0}>
+            <Printer className="mr-1 h-4 w-4" />
+            Yazdır / PDF
+          </Button>
           <Link
             href="/dashboard/sales/teklif-listesi"
             className="inline-flex h-9 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body transition-colors hover:bg-slate-50"
@@ -1992,12 +2178,14 @@ export function SalesQuoteWorkspace({
           </Link>
           {readOnly ? (
             <>
-              <Link
-                href={`/dashboard/sales/teklif?id=${encodeURIComponent(quoteId)}`}
-                className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-xs font-semibold text-white transition-colors hover:opacity-95"
-              >
-                Düzenle
-              </Link>
+              {!isConverted ? (
+                <Link
+                  href={`/dashboard/sales/teklif?id=${encodeURIComponent(quoteId)}`}
+                  className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-xs font-semibold text-white transition-colors hover:opacity-95"
+                >
+                  Değiştir
+                </Link>
+              ) : null}
               {showQuoteActions ? (
                 <Button type="button" variant="secondary" size="sm" onClick={duplicateCurrentQuote}>
                   <Copy className="h-4 w-4" />
@@ -2022,9 +2210,17 @@ export function SalesQuoteWorkspace({
                   >
                     Sil
                   </Button>
-                  <Button type="button" variant="secondary" size="sm" onClick={pushToOrderScreen} disabled={dis}>
-                    Siparişe aktar
-                  </Button>
+                  {canConvertToOrder ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void convertQuoteToOrder()}
+                      disabled={dis || convertingOrder}
+                    >
+                      {convertingOrder ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Siparişe aktar'}
+                    </Button>
+                  ) : null}
                   <Button type="button" variant="secondary" size="sm" onClick={duplicateCurrentQuote}>
                     <Copy className="h-4 w-4" />
                     Kopyala
@@ -2033,12 +2229,152 @@ export function SalesQuoteWorkspace({
               ) : null}
               <Button type="button" variant="secondary" size="sm" onClick={saveLocalQuote} disabled={dis} className="ml-auto">
                 <Save className="mr-1 h-4 w-4" />
-                Teklifi kaydet
+                {saveButtonLabel}
               </Button>
             </>
           )}
         </div>
-      </div>
+      </WorkspaceFooter>
+
+      {showProfitability ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setShowProfitability(false)}
+        >
+          <Card
+            noPadding
+            className="flex max-h-[min(90vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[1.5rem] border border-border/90 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quote-profitability-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-gradient-to-r from-primary-soft/80 to-white px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <BarChart3 className="h-5 w-5" aria-hidden />
+                  </span>
+                  <div>
+                    <h2 id="quote-profitability-title" className="text-lg font-semibold text-text-heading">
+                      Tahmini karlılık
+                    </h2>
+                    <p className="mt-0.5 text-xs text-text-muted">
+                      Malzeme kartındaki alış ve teklif satırındaki satış birim fiyatlarına göre özet; KDV/ÖTV dahil değildir.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Link
+                  href="/dashboard/materials/paketler"
+                  className="hidden text-xs font-semibold text-primary hover:underline sm:inline"
+                  onClick={() => setShowProfitability(false)}
+                >
+                  Paket listesi
+                </Link>
+                <button
+                  type="button"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-white text-text-muted transition hover:bg-slate-50 hover:text-text-heading"
+                  aria-label="Kapat"
+                  onClick={() => setShowProfitability(false)}
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              {profitabilityRows.length > 0 ? (
+                <>
+                  <div className="overflow-x-auto rounded-xl border border-border bg-slate-50/40">
+                    <table className="w-full min-w-[700px] text-left text-xs">
+                      <thead className="sticky top-0 z-[1] border-b border-border bg-slate-100/95 text-text-muted backdrop-blur-sm">
+                        <tr>
+                          <th className="px-3 py-2.5 font-semibold">Malzeme</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Miktar</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Alış toplam</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Satış toplam</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Kar</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Kar %</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Detay</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border bg-white">
+                        {profitabilityRows.map((row) => (
+                          <tr key={row.material.id} className="hover:bg-primary-soft/30">
+                            <td className="px-3 py-2.5">
+                              <div className="font-medium text-text-heading">
+                                {row.material.material_number} — {row.material.name}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-text-body">
+                              {row.quantity.toLocaleString('tr-TR')}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-text-body">
+                              {formatMoneyTr(row.purchaseAmount, currency)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-text-body">
+                              {formatMoneyTr(row.salesAmount, currency)}
+                            </td>
+                            <td
+                              className={`px-3 py-2.5 text-right text-sm font-semibold tabular-nums ${
+                                row.profitAmount >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {formatMoneyTr(row.profitAmount, currency)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-text-body">{row.profitRate.toFixed(1)}%</td>
+                            <td className="px-3 py-2.5 text-right">
+                              <Link
+                                href={`/dashboard/materials/duzenle/${row.material.id}${row.material.bundle_type ? '?tab=bom' : ''}`}
+                                className="font-semibold text-primary hover:underline"
+                                onClick={() => setShowProfitability(false)}
+                              >
+                                {row.material.bundle_type ? 'Paket detayı' : 'Kart detayı'}
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-slate-50/80 px-4 py-3 text-xs text-text-body">
+                    <span>
+                      Toplam alış:{' '}
+                      <strong className="tabular-nums text-text-heading">
+                        {formatMoneyTr(profitabilityTotals.purchaseAmount, currency)}
+                      </strong>
+                    </span>
+                    <span>
+                      Toplam satış:{' '}
+                      <strong className="tabular-nums text-text-heading">
+                        {formatMoneyTr(profitabilityTotals.salesAmount, currency)}
+                      </strong>
+                    </span>
+                    <span className={profitabilityTotals.profitAmount >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                      Kar:{' '}
+                      <strong className="tabular-nums">{formatMoneyTr(profitabilityTotals.profitAmount, currency)}</strong> (
+                      {profitabilityTotals.profitRate.toFixed(1)}%)
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-xl border border-dashed border-border bg-slate-50/60 px-4 py-10 text-center text-sm text-text-muted">
+                  Karlılık hesaplamak için satış satırlarına malzeme ve pozitif miktar girin.
+                </div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-white px-5 py-3">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setShowProfitability(false)}>
+                Kapat
+              </Button>
+            </div>
+          </Card>
+        </div>
+      ) : null}
     </form>
   );
 }

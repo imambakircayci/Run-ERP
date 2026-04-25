@@ -17,8 +17,13 @@ from app.models.finance import (
 from app.models.inventory import (
     BomHeader,
     BomLine,
+    MaterialAlternative,
+    MaterialCustomer,
     MaterialGroup,
+    MaterialBranch,
+    MaterialImportJob,
     MaterialMaster,
+    MaterialPriceHistory,
     MaterialSupplier,
     StockBalance,
     StockMovement,
@@ -34,6 +39,7 @@ from app.models.procurement import (
     PurchaseReceiptLine,
 )
 from app.models.partner import Partner
+from app.models.partner_address import PartnerAddress
 from app.models.partner_branch import PartnerBranch
 from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
@@ -69,10 +75,16 @@ __all__ = [
     "VoucherEntryLine",
     "BomHeader",
     "BomLine",
+    "MaterialAlternative",
+    "MaterialCustomer",
     "MaterialGroup",
+    "MaterialBranch",
+    "MaterialImportJob",
     "MaterialMaster",
+    "MaterialPriceHistory",
     "MaterialSupplier",
     "Partner",
+    "PartnerAddress",
     "PartnerBranch",
     "ExchangeRate",
     "GeneralBankCode",

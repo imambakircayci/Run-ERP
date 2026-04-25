@@ -331,6 +331,10 @@ export interface PartnerResponse {
   email1: string | null;
   email2: string | null;
   website: string | null;
+  /** İlk sınıf kolonlar; yoksa müşteri rolündeki JSON kullanılabilir. */
+  credit_limit?: string | null;
+  credit_limit_currency?: string;
+  credit_blocked?: boolean;
   addresses: PartnerAddressDto[];
   contacts: PartnerContactDto[];
   roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
@@ -364,6 +368,9 @@ export interface PartnerCreatePayload {
   email1?: string | null;
   email2?: string | null;
   website?: string | null;
+  credit_limit?: number | null;
+  credit_limit_currency?: string;
+  credit_blocked?: boolean;
   addresses: Array<{
     id?: string | null;
     label: string;
@@ -522,6 +529,83 @@ export interface MaterialResponse {
   branch_ids?: string[];
   /** Varsayılan depo (mal kabul / stok önerisi) */
   default_warehouse_id?: string | null;
+
+  weight_net?: string | null;
+  weight_gross?: string | null;
+  volume?: string | null;
+  length?: string | null;
+  width?: string | null;
+  height?: string | null;
+  package_type?: string | null;
+  units_per_package?: number | null;
+  customs_tariff_number?: string | null;
+  country_of_origin?: string | null;
+  import_duty_rate?: string | null;
+  shelf_life_days?: number | null;
+  expiry_tracking_enabled?: boolean;
+  min_remaining_shelf_life_pct?: string | null;
+  storage_temperature_min?: string | null;
+  storage_temperature_max?: string | null;
+  humidity_min?: string | null;
+  humidity_max?: string | null;
+  storage_conditions?: string | null;
+  hazardous_material?: boolean;
+  hazardous_class?: string | null;
+  quality_inspection_required?: boolean;
+  inspection_type?: string | null;
+  certificate_required?: boolean;
+  tolerance_plus?: string | null;
+  tolerance_minus?: string | null;
+  purchase_blocked?: boolean;
+  sales_blocked?: boolean;
+  production_blocked?: boolean;
+  discontinuation_date?: string | null;
+  abc_class?: string | null;
+  xyz_class?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
+  document_urls?: Record<string, unknown> | null;
+  gl_accounts?: Record<string, unknown> | null;
+}
+
+export interface MaterialAlternativeResponse {
+  id: string;
+  material_id: string;
+  alternative_material_id: string;
+  priority: number;
+  substitution_mode: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MaterialCustomerResponse {
+  id: string;
+  material_id: string;
+  partner_id: string;
+  customer_material_code: string;
+  customer_material_name: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MaterialPriceHistoryResponse {
+  id: string;
+  material_id: string;
+  effective_date: string;
+  unit_price: string;
+  currency: string;
+  source: string;
+  reference_id: string | null;
+  notes: string | null;
+  /** manual_form | material_card_* | purchase_receipt_line | sales_* */
+  entry_kind: string;
+  partner_id: string | null;
+  quantity: string | null;
+  moving_average_unit_price: string | null;
+  created_by: string | null;
+  created_at: string;
 }
 
 /** PATCH /api/v1/materials/:id — alanların çoğu opsiyonel */
@@ -562,6 +646,43 @@ export interface MaterialPatchPayload {
   all_branches?: boolean;
   branch_ids?: string[];
   default_warehouse_id?: string | null;
+
+  weight_net?: number | string | null;
+  weight_gross?: number | string | null;
+  volume?: number | string | null;
+  length?: number | string | null;
+  width?: number | string | null;
+  height?: number | string | null;
+  package_type?: string | null;
+  units_per_package?: number | null;
+  customs_tariff_number?: string | null;
+  country_of_origin?: string | null;
+  import_duty_rate?: number | string | null;
+  shelf_life_days?: number | null;
+  expiry_tracking_enabled?: boolean | null;
+  min_remaining_shelf_life_pct?: number | string | null;
+  storage_temperature_min?: number | string | null;
+  storage_temperature_max?: number | string | null;
+  humidity_min?: number | string | null;
+  humidity_max?: number | string | null;
+  storage_conditions?: string | null;
+  hazardous_material?: boolean | null;
+  hazardous_class?: string | null;
+  quality_inspection_required?: boolean | null;
+  inspection_type?: string | null;
+  certificate_required?: boolean | null;
+  tolerance_plus?: number | string | null;
+  tolerance_minus?: number | string | null;
+  purchase_blocked?: boolean | null;
+  sales_blocked?: boolean | null;
+  production_blocked?: boolean | null;
+  discontinuation_date?: string | null;
+  abc_class?: string | null;
+  xyz_class?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
+  document_urls?: Record<string, unknown> | null;
+  gl_accounts?: Record<string, unknown> | null;
 }
 
 export interface NextMaterialNumberResponse {
@@ -627,6 +748,86 @@ export interface MaterialCreatePayload {
   all_branches?: boolean;
   branch_ids?: string[];
   default_warehouse_id?: string | null;
+
+  weight_net?: number | string | null;
+  weight_gross?: number | string | null;
+  volume?: number | string | null;
+  length?: number | string | null;
+  width?: number | string | null;
+  height?: number | string | null;
+  package_type?: string | null;
+  units_per_package?: number | null;
+  customs_tariff_number?: string | null;
+  country_of_origin?: string | null;
+  import_duty_rate?: number | string | null;
+  shelf_life_days?: number | null;
+  expiry_tracking_enabled?: boolean;
+  min_remaining_shelf_life_pct?: number | string | null;
+  storage_temperature_min?: number | string | null;
+  storage_temperature_max?: number | string | null;
+  humidity_min?: number | string | null;
+  humidity_max?: number | string | null;
+  storage_conditions?: string | null;
+  hazardous_material?: boolean;
+  hazardous_class?: string | null;
+  quality_inspection_required?: boolean;
+  inspection_type?: string | null;
+  certificate_required?: boolean;
+  tolerance_plus?: number | string | null;
+  tolerance_minus?: number | string | null;
+  purchase_blocked?: boolean;
+  sales_blocked?: boolean;
+  production_blocked?: boolean;
+  discontinuation_date?: string | null;
+  abc_class?: string | null;
+  xyz_class?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
+  document_urls?: Record<string, unknown> | null;
+  gl_accounts?: Record<string, unknown> | null;
+}
+
+export type MaterialBulkImportMode = 'all_or_nothing' | 'skip_errors';
+
+export interface MaterialBulkImportPayload {
+  items: MaterialCreatePayload[];
+  mode?: MaterialBulkImportMode;
+}
+
+export interface MaterialBulkImportResultItem {
+  row_index: number;
+  ok: boolean;
+  material_id?: string | null;
+  material_number?: string | null;
+  error?: string | null;
+  field?: string | null;
+}
+
+export interface MaterialBulkImportResult {
+  total: number;
+  success: number;
+  failed: number;
+  items: MaterialBulkImportResultItem[];
+}
+
+/** POST /materials/bulk/jobs yanıtı */
+export interface MaterialBulkImportJobCreateResponse {
+  job_id: string;
+  status: string;
+}
+
+/** GET /materials/bulk/jobs/{id} — arka plan iş durumu */
+export interface MaterialBulkImportJobStatus {
+  id: string;
+  status: string;
+  mode: string;
+  progress_current: number;
+  progress_total: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error_message: string | null;
+  result: MaterialBulkImportResult | null;
 }
 
 export interface UnitOfMeasureCreatePayload {

@@ -75,7 +75,6 @@ type ContactForm = {
 type CustomerForm = {
   sales_term_days: string;
   default_discount_rate: string;
-  credit_limit: string;
   min_order_amount: string;
   sales_blocked: boolean;
   sales_block_reason: string;
@@ -124,6 +123,9 @@ type FormState = {
   email1: string;
   email2: string;
   website: string;
+  credit_limit: string;
+  credit_limit_currency: string;
+  credit_blocked: boolean;
   roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
   addresses: AddressForm[];
   contacts: ContactForm[];
@@ -207,13 +209,15 @@ function emptyForm(): FormState {
     email1: '',
     email2: '',
     website: '',
+    credit_limit: '',
+    credit_limit_currency: 'TRY',
+    credit_blocked: false,
     roles: { is_customer: true, is_supplier: false, is_personnel: false },
     addresses: [emptyAddress()],
     contacts: [emptyContact()],
     customer: {
       sales_term_days: '',
       default_discount_rate: '',
-      credit_limit: '',
       min_order_amount: '',
       sales_blocked: false,
       sales_block_reason: '',
@@ -283,6 +287,10 @@ function mapPartnerToFormState(p: PartnerResponse): FormState {
     email1: p.email1 ?? '',
     email2: p.email2 ?? '',
     website: p.website ?? '',
+    credit_limit:
+      p.credit_limit != null && String(p.credit_limit).trim() !== '' ? String(p.credit_limit) : num(cust?.credit_limit),
+    credit_limit_currency: (p.credit_limit_currency ?? 'TRY').toUpperCase(),
+    credit_blocked: Boolean(p.credit_blocked),
     roles: {
       is_customer: Boolean(p.roles?.is_customer),
       is_supplier: Boolean(p.roles?.is_supplier),
@@ -321,7 +329,6 @@ function mapPartnerToFormState(p: PartnerResponse): FormState {
     customer: {
       sales_term_days: num(cust?.sales_term_days),
       default_discount_rate: num(cust?.default_discount_rate),
-      credit_limit: num(cust?.credit_limit),
       min_order_amount: num(cust?.min_order_amount),
       sales_blocked: Boolean(cust?.sales_blocked),
       sales_block_reason: cust?.sales_block_reason ?? '',
@@ -766,6 +773,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
     }
 
     let customer: PartnerCreatePayload['customer'] = null;
+    let creditLimitForPayload: number | null = null;
     if (form.roles.is_customer) {
       const eDocEmail = form.customer.e_doc_email.trim().toLowerCase();
       const salesTermDays = parseNumber(
@@ -782,9 +790,9 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         'customer',
         { min: 0, max: 100 },
       );
-      const creditLimit = parseNumber(
-        form.customer.credit_limit,
-        'customer.credit_limit',
+      creditLimitForPayload = parseNumber(
+        form.credit_limit,
+        'credit_limit',
         'Kredi limiti',
         'customer',
         { min: 0 },
@@ -810,7 +818,6 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       customer = {
         sales_term_days: salesTermDays,
         default_discount_rate: defaultDiscountRate,
-        credit_limit: creditLimit,
         min_order_amount: minOrderAmount,
         sales_blocked: form.customer.sales_blocked,
         sales_block_reason: form.customer.sales_block_reason.trim() || null,
@@ -919,6 +926,13 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         email1: email1 || null,
         email2: email2 || null,
         website: website || null,
+        ...(form.roles.is_customer
+          ? {
+              credit_limit: creditLimitForPayload,
+              credit_limit_currency: form.credit_limit_currency.trim().toUpperCase() || 'TRY',
+              credit_blocked: form.credit_blocked,
+            }
+          : {}),
         addresses,
         contacts,
         roles: {
@@ -1666,10 +1680,37 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                 />
                 <Input
                   label="Kredi limiti"
-                  value={form.customer.credit_limit}
-                  onChange={(event) => updateCustomer('credit_limit', event.target.value)}
-                  error={errors['customer.credit_limit']}
+                  value={form.credit_limit}
+                  onChange={(event) => setForm((prev) => ({ ...prev, credit_limit: event.target.value }))}
+                  error={errors.credit_limit}
                 />
+                <div>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-800">Kredi limiti para birimi</label>
+                  <select
+                    className={selectClass(false)}
+                    value={form.credit_limit_currency}
+                    onChange={(event) =>
+                      setForm((prev) => ({ ...prev, credit_limit_currency: event.target.value.toUpperCase() }))
+                    }
+                  >
+                    {['TRY', 'USD', 'EUR', 'GBP'].map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={form.credit_blocked}
+                      onChange={(event) => setForm((prev) => ({ ...prev, credit_blocked: event.target.checked }))}
+                      className="rounded border-slate-300"
+                    />
+                    Kredi bloğu (sipariş onayı engellenir)
+                  </label>
+                </div>
                 <Input
                   label="Minimum sipariş tutarı"
                   value={form.customer.min_order_amount}
