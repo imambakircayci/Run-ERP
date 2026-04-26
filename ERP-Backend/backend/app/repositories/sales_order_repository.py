@@ -5,6 +5,9 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.sales.sales_delivery_header import SalesDeliveryHeader
+from app.models.sales.sales_invoice_delivery_link import SalesInvoiceDeliveryLink
+from app.models.sales.sales_invoice_header import SalesInvoiceHeader
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.repositories.base import BaseRepository
 
@@ -20,6 +23,22 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             .options(
                 selectinload(SalesOrderHeader.lines),
                 selectinload(SalesOrderHeader.reservations),
+                selectinload(SalesOrderHeader.deliveries),
+                selectinload(SalesOrderHeader.invoices),
+            )
+        )
+        r = await self._session.execute(stmt)
+        return r.scalar_one_or_none()
+
+    async def get_for_hard_delete(self, header_id: uuid.UUID) -> SalesOrderHeader | None:
+        """Sipariş + satır + rezervasyon + teslimat (taslak irsaliye satırları FK nedeniyle önce silinir)."""
+        stmt = (
+            select(SalesOrderHeader)
+            .where(SalesOrderHeader.id == header_id)
+            .options(
+                selectinload(SalesOrderHeader.lines),
+                selectinload(SalesOrderHeader.reservations),
+                selectinload(SalesOrderHeader.deliveries).selectinload(SalesDeliveryHeader.lines),
             )
         )
         r = await self._session.execute(stmt)
@@ -79,7 +98,9 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             .options(
                 selectinload(SalesOrderHeader.lines),
                 selectinload(SalesOrderHeader.deliveries),
-                selectinload(SalesOrderHeader.invoices),
+                selectinload(SalesOrderHeader.invoices).selectinload(
+                    SalesInvoiceHeader.invoice_delivery_links,
+                ).selectinload(SalesInvoiceDeliveryLink.delivery),
             )
         )
         conds: list = []

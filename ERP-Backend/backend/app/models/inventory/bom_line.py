@@ -37,6 +37,9 @@ class BomLine(TenantBase):
     scrap_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0"))
     is_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unit_price_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 4), nullable=True, comment="BOM oluşturma/güncellemede bileşen net birim fiyat snapshot",
+    )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

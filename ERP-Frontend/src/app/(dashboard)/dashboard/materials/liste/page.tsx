@@ -412,30 +412,33 @@ export default function MaterialsListePage() {
     <MaterialsWorkspaceShell className="overflow-hidden">
       <div className="min-h-0 flex-1 bg-[#f4f6f9] pb-24">
       {/* Topbar */}
-      <header className="sticky top-0 z-50 border-b border-[#dde3ed] bg-white">
-        <div className="flex h-[52px] w-full min-w-0 items-center gap-3 px-0 sm:px-1">
+      <header className="sticky top-0 z-50 border-b border-[#dde3ed] bg-gradient-to-r from-white via-white to-primary-soft/40 shadow-sm">
+        <div className="flex min-h-[64px] w-full min-w-0 flex-wrap items-center gap-3 px-0 py-2 sm:px-1">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[15px] font-bold text-text-heading">Malzeme listesi</h1>
+            <p className="mt-0.5 truncate text-[11px] text-text-muted">
+              Fiyat, stok ve durumları tek ekranda takip edin; toplu aksiyonları buradan yönetin.
+            </p>
           </div>
           <button
             type="button"
             onClick={() => void fetchList()}
             disabled={loading}
-            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[#dde3ed] bg-white px-3.5 text-[13px] font-semibold text-text-body transition hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#dde3ed] bg-white px-3.5 text-[13px] font-semibold text-text-body transition hover:bg-slate-50 disabled:opacity-50"
           >
             <RefreshCw className={cn('h-[13px] w-[13px]', loading && 'animate-spin')} />
             Yenile
           </button>
           <Link
             href="/dashboard/materials/toplu-aktarim"
-            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[#dde3ed] bg-white px-3.5 text-[13px] font-semibold text-text-body transition hover:bg-slate-50"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#dde3ed] bg-white px-3.5 text-[13px] font-semibold text-text-body transition hover:bg-slate-50"
           >
             <FileSpreadsheet className="h-[13px] w-[13px]" strokeWidth={2.3} />
             Toplu yükle
           </Link>
           <Link
             href="/dashboard/materials/yeni"
-            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[7px] bg-primary px-3.5 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-110"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-primary px-3.5 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-110"
           >
             <Plus className="h-[13px] w-[13px]" strokeWidth={2.3} />
             Yeni malzeme
@@ -443,14 +446,14 @@ export default function MaterialsListePage() {
         </div>
       </header>
 
-      <main className="flex w-full min-w-0 max-w-none flex-col gap-3.5 px-0 py-5 sm:px-1">
+      <main className="flex w-full min-w-0 max-w-none flex-col gap-3.5 px-1 py-5 sm:px-2">
         {error ? (
           <div className="rounded-lg border border-error/30 bg-error/10 px-4 py-2 text-sm text-error">{error}</div>
         ) : null}
 
         {/* Stats */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5">
+          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5 shadow-sm transition hover:shadow">
             <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[9px] bg-[#eff6ff]">
               <Package className="h-[18px] w-[18px] text-primary" strokeWidth={2} />
             </div>
@@ -459,7 +462,7 @@ export default function MaterialsListePage() {
               <div className="mt-0.5 text-[11px] text-text-muted">Toplam malzeme</div>
             </div>
           </div>
-          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5">
+          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5 shadow-sm transition hover:shadow">
             <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[9px] bg-[#f0fdf4]">
               <CheckCircle2 className="h-[18px] w-[18px] text-[#22c55e]" strokeWidth={2} />
             </div>
@@ -468,7 +471,7 @@ export default function MaterialsListePage() {
               <div className="mt-0.5 text-[11px] text-text-muted">Aktif</div>
             </div>
           </div>
-          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5">
+          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5 shadow-sm transition hover:shadow">
             <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[9px] bg-[#fef2f2]">
               <AlertTriangle className="h-[18px] w-[18px] text-[#ef4444]" strokeWidth={2} />
             </div>
@@ -477,7 +480,7 @@ export default function MaterialsListePage() {
               <div className="mt-0.5 text-[11px] text-text-muted">Kritik stok</div>
             </div>
           </div>
-          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5">
+          <div className="flex items-center gap-3 rounded-[10px] border border-[#dde3ed] bg-white px-[18px] py-3.5 shadow-sm transition hover:shadow">
             <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[9px] bg-[#fffbeb]">
               <CircleDashed className="h-[18px] w-[18px] text-[#f59e0b]" strokeWidth={2} />
             </div>
@@ -489,7 +492,7 @@ export default function MaterialsListePage() {
         </div>
 
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-2.5 rounded-[10px] border border-[#dde3ed] bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5 rounded-[10px] border border-[#dde3ed] bg-white px-4 py-3 shadow-sm">
           <div className="flex min-h-9 min-w-[200px] flex-1 items-center gap-2 rounded-[7px] border-[1.5px] border-[#dde3ed] bg-[#fafbfc] px-2.5 transition focus-within:border-primary focus-within:bg-white">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />
             <input
@@ -557,7 +560,7 @@ export default function MaterialsListePage() {
         </div>
 
         {/* Table card */}
-        <div className="overflow-hidden rounded-[10px] border border-[#dde3ed] bg-white">
+        <div className="overflow-hidden rounded-[10px] border border-[#dde3ed] bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dde3ed] px-[18px] py-3">
             <p className="text-xs text-text-muted">
               <strong className="text-text-heading">{sorted.length}</strong> malzeme listeleniyor

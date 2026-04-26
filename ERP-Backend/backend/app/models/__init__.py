@@ -51,6 +51,7 @@ from app.models.registration import RegistrationRequest
 from app.models.sales import (
     SalesDeliveryHeader,
     SalesDeliveryLine,
+    SalesInvoiceDeliveryLink,
     SalesInvoiceHeader,
     SalesInvoiceLine,
     SalesOrderHeader,
@@ -102,6 +103,7 @@ __all__ = [
     "RegistrationRequest",
     "SalesDeliveryHeader",
     "SalesDeliveryLine",
+    "SalesInvoiceDeliveryLink",
     "SalesInvoiceHeader",
     "SalesInvoiceLine",
     "SalesOrderHeader",

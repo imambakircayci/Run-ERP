@@ -7,7 +7,9 @@ from sqlalchemy.orm import selectinload
 
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
+from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
+from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
 from app.repositories.base import BaseRepository
 
 
@@ -72,6 +74,41 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
         stmt = (
             select(PurchaseOrderLine.header_id)
             .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
+            .where(PurchaseOrderLine.header_id.in_(header_ids))
+            .distinct()
+        )
+        result = await self._session.execute(stmt)
+        return {row[0] for row in result.all()}
+
+    async def header_ids_with_posted_purchase_receipt_links(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Post edilmiş mal kabul ile bağlı sipariş başlıkları (stok/teslim etkisi olanlar)."""
+        if not header_ids:
+            return set()
+        stmt = (
+            select(PurchaseOrderLine.header_id)
+            .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
+            .join(PurchaseReceiptHeader, PurchaseReceiptHeader.id == PurchaseReceiptLine.header_id)
+            .where(
+                PurchaseOrderLine.header_id.in_(header_ids),
+                PurchaseReceiptHeader.status == "posted",
+            )
+            .distinct()
+        )
+        result = await self._session.execute(stmt)
+        return {row[0] for row in result.all()}
+
+    async def header_ids_with_supplier_purchase_invoice_for_po(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """SAS satırı üzerinden tedarikçi alış faturası kesilmiş sipariş başlıkları."""
+        if not header_ids:
+            return set()
+        stmt = (
+            select(PurchaseOrderLine.header_id)
+            .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
+            .join(PurchaseReceiptHeader, PurchaseReceiptHeader.id == PurchaseReceiptLine.header_id)
+            .join(
+                SupplierPurchaseInvoiceHeader,
+                SupplierPurchaseInvoiceHeader.purchase_receipt_id == PurchaseReceiptHeader.id,
+            )
             .where(PurchaseOrderLine.header_id.in_(header_ids))
             .distinct()
         )

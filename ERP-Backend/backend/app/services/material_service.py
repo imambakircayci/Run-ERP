@@ -188,6 +188,10 @@ class MaterialService:
             is_active=data.is_active,
             default_warehouse_id=default_wh,
             bundle_type=data.bundle_type,
+            sales_discount_rate=_float(data.sales_discount_rate),
+            assembly_duration=data.assembly_duration,
+            assembly_duration_unit=data.assembly_duration_unit,
+            internal_note=data.internal_note,
             legacy_material_number=data.legacy_material_number,
             source_system=data.source_system,
             migration_notes=data.migration_notes,
@@ -647,6 +651,26 @@ class MaterialService:
 
         if data.lead_time_days is not None:
             payload["lead_time_days"] = data.lead_time_days
+
+        if "sales_discount_rate" in data.model_fields_set:
+            payload["sales_discount_rate"] = (
+                _float(data.sales_discount_rate) if data.sales_discount_rate is not None else 0.0
+            )
+        if "assembly_duration" in data.model_fields_set:
+            payload["assembly_duration"] = (
+                _float(data.assembly_duration) if data.assembly_duration is not None else None
+            )
+        if "assembly_duration_unit" in data.model_fields_set:
+            payload["assembly_duration_unit"] = data.assembly_duration_unit
+        if "internal_note" in data.model_fields_set:
+            inn = data.internal_note
+            if inn is None:
+                payload["internal_note"] = None
+            elif isinstance(inn, str):
+                stripped = inn.strip()
+                payload["internal_note"] = stripped if stripped else None
+            else:
+                payload["internal_note"] = inn
 
         if "bundle_type" in data.model_fields_set:
             payload["bundle_type"] = data.bundle_type

@@ -517,6 +517,12 @@ export interface MaterialResponse {
   gl_account_code: string | null;
   is_active: boolean;
   bundle_type: string | null;
+  /** Kart bazlı satış iskonto % */
+  sales_discount_rate?: string;
+  assembly_duration?: string | null;
+  /** HOUR | MINUTE | DAY */
+  assembly_duration_unit?: string | null;
+  internal_note?: string | null;
   legacy_material_number: string | null;
   source_system: string | null;
   migration_notes: string | null;
@@ -640,6 +646,10 @@ export interface MaterialPatchPayload {
   gl_account_code?: string | null;
   is_active?: boolean;
   bundle_type?: string | null;
+  sales_discount_rate?: number | null;
+  assembly_duration?: number | null;
+  assembly_duration_unit?: 'HOUR' | 'MINUTE' | 'DAY' | null;
+  internal_note?: string | null;
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
@@ -742,6 +752,10 @@ export interface MaterialCreatePayload {
   gl_account_code?: string | null;
   is_active?: boolean;
   bundle_type?: string | null;
+  sales_discount_rate?: number;
+  assembly_duration?: number | null;
+  assembly_duration_unit?: 'HOUR' | 'MINUTE' | 'DAY' | null;
+  internal_note?: string | null;
   legacy_material_number?: string | null;
   source_system?: string | null;
   migration_notes?: string | null;
@@ -846,6 +860,8 @@ export interface BomLineInput {
   scrap_rate?: string;
   is_critical?: boolean;
   note?: string | null;
+  /** Bileşen net birim fiyat snapshot (malzeme para birimi) */
+  unit_price_snapshot?: string | null;
 }
 
 export interface BomLineResponse {
@@ -858,6 +874,7 @@ export interface BomLineResponse {
   scrap_rate: string;
   is_critical: boolean;
   note: string | null;
+  unit_price_snapshot?: string | null;
   created_at: string;
   updated_at: string;
 }

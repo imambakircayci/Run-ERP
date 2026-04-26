@@ -1,7 +1,6 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import { SalesOrderWorkspace } from '@/features/sales/components/SalesOrderWorkspace';
@@ -28,6 +27,8 @@ function SiparisEditorShell({
   const sp = useSearchParams();
   const id = sp.get('id');
   const quoteId = sp.get('quoteId');
+  const mode = sp.get('mode') === 'view' ? 'view' : 'edit';
+  const initialEditing = sp.get('editing') === '1';
 
   return (
     <SalesOrderWorkspace
@@ -38,7 +39,8 @@ function SiparisEditorShell({
       warehouses={warehouses}
       initialOrderId={id}
       initialQuoteId={quoteId}
-      mode="edit"
+      mode={mode}
+      initialEditing={initialEditing}
     />
   );
 }
@@ -93,43 +95,20 @@ export default function SalesOrderPage() {
 
   return (
     <SalesWorkspaceShell className="min-h-0 bg-white">
-      <SalesWorkspaceBody className="min-h-0 overflow-y-auto">
-        <header className="border-b border-neutral-200/90 bg-white py-4">
-          <h1 className="text-xl font-semibold tracking-tight text-neutral-900 sm:text-2xl">Satış siparişi</h1>
-          <p className="mt-1 max-w-3xl text-sm text-neutral-500">
-            Teklif seçerek veya manuel olarak yeni sipariş oluşturun. Kayıtlı siparişler <code className="text-xs">?id=</code> ile
-            açılır.
-          </p>
-        </header>
-
-        <div className="space-y-6 py-6">
-          <div className="flex flex-wrap gap-2">
-            <Link
-              href="/dashboard/sales"
-              className="inline-flex h-9 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body transition-colors hover:bg-slate-50"
-            >
-              Satış modülü
-            </Link>
-          </div>
-
-          <div className="bg-white pb-28">
-            <Suspense
-              fallback={
-                <div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">
-                  Yükleniyor…
-                </div>
-              }
-            >
-              <SiparisEditorShell
-                loadingRefs={loadingRefs}
-                partners={partners}
-                materials={materials}
-                units={units}
-                warehouses={warehouses}
-              />
-            </Suspense>
-          </div>
-        </div>
+      <SalesWorkspaceBody className="flex h-full min-h-0 flex-col overflow-hidden p-0 sm:px-0">
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-[#ebebeb] bg-white px-4 py-8 text-center text-sm text-[#888]">Yükleniyor…</div>
+          }
+        >
+          <SiparisEditorShell
+            loadingRefs={loadingRefs}
+            partners={partners}
+            materials={materials}
+            units={units}
+            warehouses={warehouses}
+          />
+        </Suspense>
       </SalesWorkspaceBody>
     </SalesWorkspaceShell>
   );

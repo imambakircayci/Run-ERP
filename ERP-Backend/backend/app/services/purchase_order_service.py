@@ -238,7 +238,11 @@ class PurchaseOrderService:
             await self._session.flush()
 
     async def delete_open(self, header_id: uuid.UUID) -> None:
-        """Yalnızca açık ve hiç teslim alınmamış siparişi siler."""
+        """Açık, teslim miktarı sıfır, post edilmemiş mal kabul ve tedarikçi faturası olmayan siparişi siler.
+
+        Taslak mal kabul satırı bağlantısı varken silmeye izin verilir (satır FK'ları SET NULL olur).
+        Post edilmiş mal kabul veya alış faturası varsa silinemez.
+        """
         row = await self._header_repo.get_with_lines(header_id)
         if not row:
             raise ERPException(status_code=404, detail="Satınalma siparişi bulunamadı.")
@@ -253,14 +257,26 @@ class PurchaseOrderService:
                     status_code=409,
                     detail="Teslim alınmış sipariş silinemez.",
                 )
-        linked = await self._header_repo.header_ids_with_purchase_receipt_links([header_id])
-        if header_id in linked:
+        posted = await self._header_repo.header_ids_with_posted_purchase_receipt_links([header_id])
+        if header_id in posted:
             raise ERPException(
                 status_code=409,
-                detail="Bu siparişe bağlı mal kabul kaydı bulunduğundan silinemez.",
+                detail="Post edilmiş mal kabul kaydı ile ilişkili sipariş silinemez.",
+            )
+        invoiced = await self._header_repo.header_ids_with_supplier_purchase_invoice_for_po([header_id])
+        if header_id in invoiced:
+            raise ERPException(
+                status_code=409,
+                detail="Tedarikçi alış faturasına bağlı sipariş silinemez.",
             )
         await self._session.delete(row)
         await self._session.flush()
 
     async def header_ids_with_purchase_receipt_links(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         return await self._header_repo.header_ids_with_purchase_receipt_links(header_ids)
+
+    async def header_ids_with_posted_purchase_receipt_links(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        return await self._header_repo.header_ids_with_posted_purchase_receipt_links(header_ids)
+
+    async def header_ids_with_supplier_purchase_invoice_for_po(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        return await self._header_repo.header_ids_with_supplier_purchase_invoice_for_po(header_ids)

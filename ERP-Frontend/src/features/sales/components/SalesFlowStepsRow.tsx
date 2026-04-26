@@ -83,7 +83,9 @@ export function SalesFlowStepsRow({ row }: { row: SalesOrderFlowSummaryItem }) {
     row.teslimat_step === 'not_applicable' || (row.posted_invoice_count > 0 && row.posted_delivery_count === 0);
 
   const steps = [
-    { key: 'teklif', label: 'Teklif', short: 'Teklif', Icon: FileText, tone: teklifTone },
+    ...(row.teklif_step === 'linked'
+      ? [{ key: 'teklif', label: 'Teklif', short: 'Teklif', Icon: FileText, tone: teklifTone }]
+      : []),
     { key: 'siparis', label: 'Sipariş', short: 'Sipariş', Icon: ShoppingCart, tone: siparisTone },
     ...(hideDeliveryStep
       ? []

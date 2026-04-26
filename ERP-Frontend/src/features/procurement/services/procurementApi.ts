@@ -99,8 +99,12 @@ export type PurchaseOrderHeaderResponse = {
   warehouse_id?: string | null;
   status: string;
   currency_code: string;
-  /** Mal kabul satırı bu siparişe bağlıysa true; silme UI'da gizlenir. */
+  /** Mal kabul satırı bu siparişe bağlıysa true (taslak dahil). */
   has_purchase_receipt?: boolean;
+  /** Post edilmiş mal kabul bağlantısı; silinemez. */
+  has_posted_purchase_receipt?: boolean;
+  /** Tedarikçi alış faturası kesilmiş; silinemez. */
+  has_supplier_purchase_invoice?: boolean;
   created_by: string | null;
   created_at: string;
   updated_at: string;

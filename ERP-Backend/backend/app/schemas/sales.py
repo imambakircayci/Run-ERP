@@ -73,6 +73,10 @@ class SalesOrderCreateFromQuote(SalesOrderCreate):
     quote_date: date
 
 
+class SalesOrderUpdate(SalesOrderCreate):
+    """Taslak siparişi güncelleme payload'ı."""
+
+
 class SalesOrderLineResponse(BaseModel):
     id: uuid.UUID
     header_id: uuid.UUID
@@ -127,6 +131,8 @@ class SalesOrderHeaderResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     lines: list[SalesOrderLineResponse]
+    # Sipariş kalıcı silinebilir mi (fatura yok; teslim/fatura miktarı yok; post irsaliye yok).
+    hard_delete_allowed: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -140,10 +146,37 @@ class SalesDeliveryCreate(BaseModel):
     sales_order_id: uuid.UUID
     delivery_date: date
     document_no: str | None = None
+    reference_no: str | None = None
     note: str | None = None
     ship_to_address_snapshot: str | None = None
     warehouse_id: uuid.UUID | None = None
+    transport_method: str | None = None
+    driver_name: str | None = None
+    driver_phone: str | None = None
+    vehicle_plate: str | None = None
+    vehicle_type: str | None = None
+    package_count: Decimal | None = Field(default=None, ge=0)
+    gross_weight_kg: Decimal | None = Field(default=None, ge=0)
+    volume_m3: Decimal | None = Field(default=None, ge=0)
     lines: list[SalesDeliveryLineInput]
+
+
+class SalesDeliveryPatch(BaseModel):
+    """Faturalanmamış teslimat başlık alanları (stok / satır miktarı değişmez)."""
+
+    delivery_date: date | None = None
+    document_no: str | None = None
+    reference_no: str | None = None
+    note: str | None = None
+    ship_to_address_snapshot: str | None = None
+    transport_method: str | None = None
+    driver_name: str | None = None
+    driver_phone: str | None = None
+    vehicle_plate: str | None = None
+    vehicle_type: str | None = None
+    package_count: Decimal | None = Field(default=None, ge=0)
+    gross_weight_kg: Decimal | None = Field(default=None, ge=0)
+    volume_m3: Decimal | None = Field(default=None, ge=0)
 
 
 class SalesDeliveryLineResponse(BaseModel):
@@ -162,9 +195,18 @@ class SalesDeliveryHeaderResponse(BaseModel):
     sales_order_id: uuid.UUID
     delivery_date: date
     document_no: str | None
+    reference_no: str | None = None
     status: str
     note: str | None
     ship_to_address_snapshot: str | None
+    transport_method: str | None = None
+    driver_name: str | None = None
+    driver_phone: str | None = None
+    vehicle_plate: str | None = None
+    vehicle_type: str | None = None
+    package_count: Decimal | None = None
+    gross_weight_kg: Decimal | None = None
+    volume_m3: Decimal | None = None
     warehouse_id: uuid.UUID | None
     created_by: uuid.UUID | None
     created_at: datetime
@@ -172,6 +214,35 @@ class SalesDeliveryHeaderResponse(BaseModel):
     lines: list[SalesDeliveryLineResponse]
 
     model_config = {"from_attributes": True}
+
+
+class SalesDeliveryListItem(BaseModel):
+    """Teslimat belge listesi satırı (özet)."""
+
+    id: uuid.UUID
+    sales_order_id: uuid.UUID
+    partner_id: uuid.UUID
+    order_document_no: str | None
+    order_reference_no: str | None
+    delivery_date: date
+    document_no: str | None
+    reference_no: str | None = None
+    transport_method: str | None = None
+    status: str
+    warehouse_id: uuid.UUID | None
+    delivered_line_count: int = Field(ge=0)
+    delivered_total_qty: Decimal = Field(ge=0)
+    linked_invoice_count: int = Field(ge=0)
+    uninvoiced_open_total_qty: Decimal = Field(ge=0, description="Satır bazlı üst sınır toplamı (UI göstergesi)")
+
+
+class SalesDeliveryDetailResponse(SalesDeliveryHeaderResponse):
+    partner_id: uuid.UUID
+    order_document_no: str | None
+    order_reference_no: str | None
+    delivered_total_qty: Decimal = Field(ge=0)
+    linked_invoice_count: int = Field(ge=0)
+    uninvoiced_open_total_qty: Decimal = Field(ge=0)
 
 
 class SalesInvoiceLineInput(BaseModel):
@@ -182,6 +253,7 @@ class SalesInvoiceLineInput(BaseModel):
 class SalesInvoiceCreate(BaseModel):
     sales_order_id: uuid.UUID
     sales_delivery_id: uuid.UUID | None = None
+    sales_delivery_ids: list[uuid.UUID] | None = None
     invoice_date: date
     document_no: str | None = None
     note: str | None = None
@@ -202,10 +274,39 @@ class SalesInvoiceLineResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class SalesInvoiceLinkedDeliveryItem(BaseModel):
+    id: uuid.UUID
+    delivery_date: date
+    document_no: str | None
+
+
+class SalesInvoiceListItem(BaseModel):
+    """Belge listesi / e-Fatura sekmesi için hafif satır (sipariş özeti ile)."""
+
+    id: uuid.UUID
+    sales_order_id: uuid.UUID
+    order_document_no: str | None = None
+    partner_id: uuid.UUID
+    currency_code: str
+    invoice_date: date
+    document_no: str | None
+    status: str
+    e_invoice_uuid: str | None = None
+    e_invoice_status: str | None = None
+    e_invoice_sent_at: datetime | None = None
+    e_invoice_type: str | None = None
+    linked_delivery_document_nos: list[str] = Field(
+        default_factory=list,
+        description="Bağlı irsaliye belge numaraları (link sırası; legacy sales_delivery_id dahil).",
+    )
+
+
 class SalesInvoiceHeaderResponse(BaseModel):
     id: uuid.UUID
     sales_order_id: uuid.UUID
     sales_delivery_id: uuid.UUID | None
+    sales_delivery_ids: list[uuid.UUID] = Field(default_factory=list)
+    linked_deliveries: list[SalesInvoiceLinkedDeliveryItem] = Field(default_factory=list)
     invoice_date: date
     document_no: str | None
     status: str
@@ -244,6 +345,11 @@ class SalesOrderFlowSummaryItem(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    delivery_note_policy: str = Field(
+        default="REQUIRED",
+        description="REQUIRED: irsaliye ile sevk; NOT_USED: doğrudan faturada stok çıkışı.",
+    )
+
     delivery_ratio: float = Field(ge=0.0, le=1.0, description="Satır bazlı teslim / sipariş miktarı oranı")
     invoice_ratio: float = Field(ge=0.0, le=1.0, description="Satır bazlı faturalanan / sipariş miktarı oranı")
     posted_delivery_count: int = Field(ge=0)
@@ -259,3 +365,8 @@ class SalesOrderFlowSummaryItem(BaseModel):
     e_invoice_sent_at: datetime | None = None
     e_invoice_uuid: str | None = None
     latest_posted_invoice_id: uuid.UUID | None = None
+    latest_posted_invoice_document_no: str | None = None
+    latest_posted_invoice_delivery_document_nos: list[str] = Field(
+        default_factory=list,
+        description="Son POSTED faturaya bağlı irsaliye belge no'ları (varsa).",
+    )

@@ -29,6 +29,9 @@ type LineDraft = {
   quantity: string;
   unit_of_measure_id: string;
   scrap_rate: string;
+  unit_price_snapshot: string;
+  is_critical: boolean;
+  note: string;
 };
 
 const selectClass =
@@ -36,6 +39,12 @@ const selectClass =
 
 function newLineKey() {
   return `line-${Math.random().toString(36).slice(2)}`;
+}
+
+function numFromApi(v: string | null | undefined, fallback: string): string {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? String(n) : fallback;
 }
 
 function linesFromResponse(b: BomHeaderResponse): LineDraft[] {
@@ -46,6 +55,12 @@ function linesFromResponse(b: BomHeaderResponse): LineDraft[] {
     quantity: String(l.quantity),
     unit_of_measure_id: l.unit_of_measure_id,
     scrap_rate: String(l.scrap_rate),
+    unit_price_snapshot:
+      l.unit_price_snapshot != null && l.unit_price_snapshot !== ''
+        ? numFromApi(l.unit_price_snapshot, '0')
+        : '',
+    is_critical: Boolean(l.is_critical),
+    note: l.note ?? '',
   }));
 }
 
@@ -159,6 +174,9 @@ function BomDuzenleContent() {
           quantity: '1',
           unit_of_measure_id: units[0]?.id || '',
           scrap_rate: '0',
+          unit_price_snapshot: '0',
+          is_critical: false,
+          note: '',
         },
       ];
     });
@@ -173,7 +191,21 @@ function BomDuzenleContent() {
   }
 
   function updateLine(key: string, patch: Partial<LineDraft>) {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.key !== key) return l;
+        const next = { ...l, ...patch };
+        if (patch.component_material_id != null) {
+          const mat = matById.get(patch.component_material_id);
+          if (mat) {
+            next.unit_price_snapshot = numFromApi(mat.purchase_price, '0');
+            const uid = mat.stock_unit_of_measure_id || mat.base_unit_of_measure_id;
+            if (uid) next.unit_of_measure_id = uid;
+          }
+        }
+        return next;
+      }),
+    );
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -197,14 +229,16 @@ function BomDuzenleContent() {
         setFormError('Her satırda ölçü birimi seçin.');
         return;
       }
+      const snap = Number(l.unit_price_snapshot) || 0;
       payloadLines.push({
         line_number: l.line_number,
         component_material_id: l.component_material_id,
         quantity: l.quantity.trim() || '1',
         unit_of_measure_id: l.unit_of_measure_id,
         scrap_rate: l.scrap_rate.trim() || '0',
-        is_critical: false,
-        note: null,
+        is_critical: l.is_critical,
+        note: l.note.trim() || null,
+        unit_price_snapshot: snap > 0 ? snap.toFixed(4) : null,
       });
     }
 
@@ -414,7 +448,10 @@ function BomDuzenleContent() {
                   <th className="px-3 py-2 font-semibold min-w-[200px]">Bileşen</th>
                   <th className="px-3 py-2 font-semibold">Miktar</th>
                   <th className="px-3 py-2 font-semibold">Birim</th>
+                  <th className="px-3 py-2 font-semibold min-w-[90px]">Birim fiyat</th>
                   <th className="px-3 py-2 font-semibold">Fire %</th>
+                  <th className="px-3 py-2 font-semibold text-center">Kritik</th>
+                  <th className="px-3 py-2 font-semibold min-w-[140px]">Not</th>
                   {!isReadOnly && <th className="px-3 py-2 w-10" />}
                 </tr>
               </thead>
@@ -463,6 +500,18 @@ function BomDuzenleContent() {
                         ))}
                       </select>
                     </td>
+                    <td className="px-3 py-2 w-28">
+                      <Input
+                        label=""
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={l.unit_price_snapshot}
+                        onChange={(e) => updateLine(l.key, { unit_price_snapshot: e.target.value })}
+                        className="h-10"
+                        disabled={isReadOnly}
+                      />
+                    </td>
                     <td className="px-3 py-2 w-24">
                       <Input
                         label=""
@@ -470,6 +519,25 @@ function BomDuzenleContent() {
                         onChange={(e) => updateLine(l.key, { scrap_rate: e.target.value })}
                         className="h-10"
                         disabled={isReadOnly}
+                      />
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={l.is_critical}
+                        onChange={(e) => updateLine(l.key, { is_critical: e.target.checked })}
+                        disabled={isReadOnly}
+                        className="h-4 w-4 rounded border-border"
+                        aria-label="Kritik bileşen"
+                      />
+                    </td>
+                    <td className="px-3 py-2 min-w-[120px]">
+                      <input
+                        className={selectClass}
+                        value={l.note}
+                        onChange={(e) => updateLine(l.key, { note: e.target.value })}
+                        disabled={isReadOnly}
+                        placeholder="Not"
                       />
                     </td>
                     {!isReadOnly && (

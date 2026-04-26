@@ -108,6 +108,8 @@ export type SalesOrderHeaderResponse = {
   created_at: string;
   updated_at: string;
   lines: SalesOrderLineResponse[];
+  /** Backend: fatura yok; teslim/fatura miktarı yok; post irsaliye yok. */
+  hard_delete_allowed?: boolean;
 };
 
 export type SalesDeliveryLineInput = {
@@ -115,14 +117,97 @@ export type SalesDeliveryLineInput = {
   quantity: number;
 };
 
+export type SalesDeliveryTransportMethod = 'OWN_VEHICLE' | 'CARGO_COMPANY' | 'CUSTOMER_PICKUP';
+
 export type SalesDeliveryCreatePayload = {
   sales_order_id: string;
   delivery_date: string;
   document_no?: string | null;
+  reference_no?: string | null;
   note?: string | null;
   ship_to_address_snapshot?: string | null;
   warehouse_id?: string | null;
+  transport_method?: SalesDeliveryTransportMethod | null;
+  driver_name?: string | null;
+  driver_phone?: string | null;
+  vehicle_plate?: string | null;
+  vehicle_type?: string | null;
+  package_count?: number | null;
+  gross_weight_kg?: number | null;
+  volume_m3?: number | null;
   lines: SalesDeliveryLineInput[];
+};
+
+export type SalesDeliveryLineResponse = {
+  id: string;
+  header_id: string;
+  sales_order_line_id: string;
+  quantity: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SalesDeliveryHeaderResponse = {
+  id: string;
+  sales_order_id: string;
+  delivery_date: string;
+  document_no: string | null;
+  reference_no?: string | null;
+  status: string;
+  note: string | null;
+  ship_to_address_snapshot: string | null;
+  transport_method?: string | null;
+  driver_name?: string | null;
+  driver_phone?: string | null;
+  vehicle_plate?: string | null;
+  vehicle_type?: string | null;
+  package_count?: string | null;
+  gross_weight_kg?: string | null;
+  volume_m3?: string | null;
+  warehouse_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  lines: SalesDeliveryLineResponse[];
+};
+
+/** Teslimat belge listesi satırı (GET /sales/deliveries). */
+export type SalesDeliveryListItem = {
+  id: string;
+  sales_order_id: string;
+  partner_id: string;
+  order_document_no: string | null;
+  order_reference_no: string | null;
+  delivery_date: string;
+  document_no: string | null;
+  reference_no?: string | null;
+  transport_method?: string | null;
+  status: string;
+  warehouse_id: string | null;
+  delivered_line_count: number;
+  delivered_total_qty: string;
+  linked_invoice_count: number;
+  uninvoiced_open_total_qty: string;
+};
+
+export type SalesDeliveryDetailResponse = SalesDeliveryHeaderResponse & {
+  partner_id: string;
+  order_document_no: string | null;
+  order_reference_no: string | null;
+  delivered_total_qty: string;
+  linked_invoice_count: number;
+  uninvoiced_open_total_qty: string;
+};
+
+export type ListSalesDeliveriesParams = {
+  skip?: number;
+  limit?: number;
+  sales_order_id?: string;
+  partner_id?: string;
+  delivery_date_from?: string;
+  delivery_date_to?: string;
+  document_no?: string;
+  status?: string;
 };
 
 export type SalesInvoiceLineInput = {
@@ -133,6 +218,7 @@ export type SalesInvoiceLineInput = {
 export type SalesInvoiceCreatePayload = {
   sales_order_id: string;
   sales_delivery_id?: string | null;
+  sales_delivery_ids?: string[] | null;
   invoice_date: string;
   document_no?: string | null;
   note?: string | null;
@@ -194,6 +280,8 @@ export type SalesOrderFlowSummaryItem = {
   quote_date?: string | null;
   created_at: string;
   updated_at: string;
+  /** REQUIRED: irsaliye ile sevk; NOT_USED: doğrudan fatura. */
+  delivery_note_policy?: string;
   delivery_ratio: number;
   invoice_ratio: number;
   posted_delivery_count: number;
@@ -207,6 +295,10 @@ export type SalesOrderFlowSummaryItem = {
   e_invoice_sent_at?: string | null;
   e_invoice_uuid?: string | null;
   latest_posted_invoice_id?: string | null;
+  /** Son POSTED faturanın belge no (akış listesi). */
+  latest_posted_invoice_document_no?: string | null;
+  /** Son POSTED faturaya bağlı irsaliye belge no'ları (varsa). */
+  latest_posted_invoice_delivery_document_nos?: string[];
 };
 
 export type ListSalesOrdersFlowSummaryParams = ListSalesOrdersParams;
@@ -235,6 +327,14 @@ export async function createSalesOrder(body: SalesOrderCreatePayload): Promise<S
   return data.data!;
 }
 
+export async function updateSalesOrder(
+  id: string,
+  body: SalesOrderCreatePayload,
+): Promise<SalesOrderHeaderResponse> {
+  const { data } = await api.put<APIResponse<SalesOrderHeaderResponse>>(`/api/v1/sales/orders/${id}`, body);
+  return data.data!;
+}
+
 export async function createSalesOrderFromQuote(
   body: SalesOrderCreateFromQuotePayload,
 ): Promise<SalesOrderHeaderResponse> {
@@ -252,15 +352,99 @@ export async function cancelSalesOrder(id: string): Promise<SalesOrderHeaderResp
   return data.data!;
 }
 
+/** Satış faturası ve post edilmiş teslimat yoksa siparişi kalıcı siler. */
+export async function deleteSalesOrder(id: string): Promise<void> {
+  await api.delete(`/api/v1/sales/orders/${encodeURIComponent(id)}`);
+}
+
 export async function postSalesDelivery(body: SalesDeliveryCreatePayload): Promise<unknown> {
   const { data } = await api.post<APIResponse<unknown>>('/api/v1/sales/deliveries', body);
   return data.data;
+}
+
+export async function listSalesDeliveries(params?: ListSalesDeliveriesParams): Promise<SalesDeliveryListItem[]> {
+  const { data } = await api.get<APIResponse<SalesDeliveryListItem[]>>('/api/v1/sales/deliveries', { params });
+  return data.data ?? [];
+}
+
+export async function getSalesDelivery(deliveryId: string): Promise<SalesDeliveryDetailResponse> {
+  const { data } = await api.get<APIResponse<SalesDeliveryDetailResponse>>(
+    `/api/v1/sales/deliveries/${encodeURIComponent(deliveryId)}`,
+  );
+  return data.data!;
+}
+
+export type SalesDeliveryPatchPayload = {
+  delivery_date?: string;
+  document_no?: string | null;
+  reference_no?: string | null;
+  note?: string | null;
+  ship_to_address_snapshot?: string | null;
+  transport_method?: SalesDeliveryTransportMethod | null;
+  driver_name?: string | null;
+  driver_phone?: string | null;
+  vehicle_plate?: string | null;
+  vehicle_type?: string | null;
+  package_count?: number | null;
+  gross_weight_kg?: number | null;
+  volume_m3?: number | null;
+};
+
+export async function patchSalesDelivery(
+  deliveryId: string,
+  body: SalesDeliveryPatchPayload,
+): Promise<SalesDeliveryHeaderResponse> {
+  const { data } = await api.patch<APIResponse<SalesDeliveryHeaderResponse>>(
+    `/api/v1/sales/deliveries/${encodeURIComponent(deliveryId)}`,
+    body,
+  );
+  return data.data!;
+}
+
+export async function deleteSalesDelivery(deliveryId: string): Promise<void> {
+  await api.delete(`/api/v1/sales/deliveries/${encodeURIComponent(deliveryId)}`);
+}
+
+/** GET /sales/invoices liste satırı (e-Fatura sekmesi). */
+export type SalesInvoiceListItem = {
+  id: string;
+  sales_order_id: string;
+  order_document_no: string | null;
+  partner_id: string;
+  currency_code: string;
+  invoice_date: string;
+  document_no: string | null;
+  status: string;
+  e_invoice_uuid?: string | null;
+  e_invoice_status?: string | null;
+  e_invoice_sent_at?: string | null;
+  e_invoice_type?: string | null;
+  linked_delivery_document_nos?: string[];
+};
+
+export type ListSalesInvoicesParams = {
+  skip?: number;
+  limit?: number;
+  /** Örn. POSTED */
+  status?: string;
+  partner_id?: string;
+  document_no?: string;
+  order_document_no?: string;
+  invoice_date_from?: string;
+  invoice_date_to?: string;
+};
+
+export async function listSalesInvoices(params?: ListSalesInvoicesParams): Promise<SalesInvoiceListItem[]> {
+  const { data } = await api.get<APIResponse<SalesInvoiceListItem[]>>('/api/v1/sales/invoices', { params });
+  return data.data ?? [];
 }
 
 export type SalesInvoiceHeaderResponse = {
   id: string;
   sales_order_id: string;
   sales_delivery_id: string | null;
+  sales_delivery_ids?: string[];
+  linked_deliveries?: { id: string; delivery_date: string; document_no: string | null }[];
   invoice_date: string;
   document_no: string | null;
   status: string;
@@ -283,5 +467,22 @@ export type SalesInvoiceHeaderResponse = {
 
 export async function postSalesInvoice(body: SalesInvoiceCreatePayload): Promise<SalesInvoiceHeaderResponse> {
   const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>('/api/v1/sales/invoices', body);
+  return data.data!;
+}
+
+export async function getSalesInvoice(invoiceId: string): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.get<APIResponse<SalesInvoiceHeaderResponse>>(`/api/v1/sales/invoices/${invoiceId}`);
+  return data.data!;
+}
+
+export async function deleteSalesInvoice(invoiceId: string): Promise<void> {
+  await api.delete<APIResponse<null>>(`/api/v1/sales/invoices/${invoiceId}`);
+}
+
+/** POST — e-Fatura gönderim kaydı (entegrasyon öncesi yerel işaretleme; UUID üretir). */
+export async function sendSalesInvoiceEInvoice(invoiceId: string): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/e-invoice/send`,
+  );
   return data.data!;
 }

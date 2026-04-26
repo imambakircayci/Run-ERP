@@ -118,6 +118,14 @@ class PurchaseOrderHeaderResponse(BaseModel):
         default=False,
         description="Herhangi bir mal kabul satırı bu sipariş satırına bağlıysa doğru.",
     )
+    has_posted_purchase_receipt: bool = Field(
+        default=False,
+        description="Post edilmiş mal kabul bu siparişe bağlıysa doğru; silme engellenir.",
+    )
+    has_supplier_purchase_invoice: bool = Field(
+        default=False,
+        description="Bu sipariş satırları üzerinden kesilmiş tedarikçi alış faturası varsa doğru; silme engellenir.",
+    )
 
     model_config = {"from_attributes": True}
 

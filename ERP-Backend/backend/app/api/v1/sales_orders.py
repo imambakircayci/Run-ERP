@@ -14,6 +14,7 @@ from app.schemas.sales import (
     SalesOrderCreateFromQuote,
     SalesOrderHeaderResponse,
     SalesOrderLineResponse,
+    SalesOrderUpdate,
 )
 from app.services.sales_order_service import SalesOrderService
 
@@ -56,6 +57,7 @@ def _header_to_response(h: SalesOrderHeader) -> dict:
         created_at=h.created_at,
         updated_at=h.updated_at,
         lines=[SalesOrderLineResponse.model_validate(x) for x in lines],
+        hard_delete_allowed=SalesOrderService.header_hard_delete_allowed(h),
     )
     return payload.model_dump(mode="json")
 
@@ -147,6 +149,17 @@ async def create_sales_order(
     return APIResponse(message="Satış siparişi oluşturuldu.", data=_header_to_response(row))
 
 
+@router.put("/{order_id}", response_model=APIResponse)
+async def update_sales_order(
+    order_id: uuid.UUID,
+    body: SalesOrderUpdate,
+    svc: SalesOrderService = Depends(get_sales_order_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    row = await svc.update(order_id, body, user_id=current_user.id)
+    return APIResponse(message="Satış siparişi güncellendi.", data=_header_to_response(row))
+
+
 @router.post("/from-quote", response_model=APIResponse)
 async def create_sales_order_from_quote(
     body: SalesOrderCreateFromQuote,
@@ -175,3 +188,13 @@ async def cancel_sales_order(
 ) -> APIResponse:
     row = await svc.cancel_confirmed(order_id)
     return APIResponse(message="Sipariş iptal edildi; rezervasyonlar serbest bırakıldı.", data=_header_to_response(row))
+
+
+@router.delete("/{order_id}", response_model=APIResponse)
+async def delete_sales_order(
+    order_id: uuid.UUID,
+    svc: SalesOrderService = Depends(get_sales_order_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    await svc.delete_uninvoiced(order_id)
+    return APIResponse(message="Satış siparişi silindi.")

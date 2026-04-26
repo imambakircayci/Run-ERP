@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -13,6 +14,7 @@ class BomLineInput(BaseModel):
     scrap_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100)
     is_critical: bool = False
     note: str | None = None
+    unit_price_snapshot: Annotated[Decimal | None, Field(None, ge=0)] = None
 
 
 class BomLineResponse(BaseModel):
@@ -25,6 +27,7 @@ class BomLineResponse(BaseModel):
     scrap_rate: Decimal
     is_critical: bool
     note: str | None
+    unit_price_snapshot: Decimal | None = None
     created_at: datetime
     updated_at: datetime
 

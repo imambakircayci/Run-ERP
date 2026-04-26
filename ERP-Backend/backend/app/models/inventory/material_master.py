@@ -109,6 +109,21 @@ class MaterialMaster(TenantBase):
 
     bundle_type: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 
+    # Paket / set kartı — satış iskontosu, montaj, iç not
+    sales_discount_rate: Mapped[float] = mapped_column(
+        Numeric(5, 2), nullable=False, default=0, server_default="0",
+        comment="Kart bazlı satış iskonto oranı % (0–100)",
+    )
+    assembly_duration: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2), nullable=True, comment="Bir adet paket montaj süresi (pozitif)",
+    )
+    assembly_duration_unit: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True, comment="HOUR | MINUTE | DAY",
+    )
+    internal_note: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, comment="Sadece iç kullanım notu",
+    )
+
     legacy_material_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     source_system: Mapped[str | None] = mapped_column(String(50), nullable=True)
     migration_notes: Mapped[str | None] = mapped_column(Text, nullable=True)

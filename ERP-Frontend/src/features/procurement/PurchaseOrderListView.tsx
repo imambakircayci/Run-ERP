@@ -15,6 +15,7 @@ import {
 } from '@/features/procurement/procurementListDateRange';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
+import { purchaseOrderDeletable } from '@/features/procurement/purchaseOrderDeletable';
 import {
   deletePurchaseOrder,
   listPurchaseOrders,
@@ -53,16 +54,11 @@ function supplierOptionSubtitle(s: PartnerResponse): string | undefined {
   return undefined;
 }
 
-function purchaseOrderDeletable(o: PurchaseOrderHeaderResponse): boolean {
-  if (o.has_purchase_receipt) return false;
-  if ((o.status || '').toLowerCase() !== 'open') return false;
-  return (o.lines ?? []).every((ln) => {
-    const rec = Number(ln.received_quantity);
-    return !Number.isFinite(rec) || rec <= 0;
-  });
-}
+type PurchaseOrderListViewProps = {
+  embedded?: boolean;
+};
 
-export default function PurchaseOrderListView() {
+export default function PurchaseOrderListView({ embedded = false }: PurchaseOrderListViewProps) {
   const defRange = useMemo(() => procurementDefaultDateRange(), []);
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -75,6 +71,7 @@ export default function PurchaseOrderListView() {
   const [debouncedQ, setDebouncedQ] = useState('');
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const { dateFrom: rangeFrom, dateTo: rangeTo } = useMemo(
@@ -148,6 +145,11 @@ export default function PurchaseOrderListView() {
     return rows;
   }, [orders, rangeFrom, rangeTo, partnerFilter, debouncedQ]);
 
+  const deletableInView = useMemo(
+    () => filteredOrders.filter((o) => purchaseOrderDeletable(o)),
+    [filteredOrders],
+  );
+
   const onDelete = useCallback(async (id: string) => {
     if (
       !confirm(
@@ -167,6 +169,43 @@ export default function PurchaseOrderListView() {
       setDeletingId(null);
     }
   }, [load]);
+
+  const onBulkDeleteUninvoiced = useCallback(async () => {
+    const targets = deletableInView;
+    if (targets.length === 0) return;
+    if (
+      !confirm(
+        `Tabloda süzülmüş ${targets.length} sipariş, alış faturası veya post edilmiş mal kabul içermediği için silinebilir durumda. Tümü kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`,
+      )
+    )
+      return;
+    setBulkDeleting(true);
+    setNotice(null);
+    let ok = 0;
+    const failures: string[] = [];
+    for (const o of targets) {
+      try {
+        await deletePurchaseOrder(o.id);
+        ok += 1;
+      } catch (e) {
+        const label = o.document_no?.trim() || o.id.slice(0, 8);
+        failures.push(`${label}: ${getAxiosErrorMessage(e as AxiosError)}`);
+      }
+    }
+    if (failures.length === 0) {
+      setNotice({ ok: true, text: `${ok} sipariş silindi.` });
+    } else {
+      setNotice({
+        ok: false,
+        text: `${ok} silindi, ${failures.length} hata. ${failures.slice(0, 3).join(' · ')}${failures.length > 3 ? '…' : ''}`,
+      });
+    }
+    try {
+      await load();
+    } finally {
+      setBulkDeleting(false);
+    }
+  }, [deletableInView, load]);
 
   const onExportCsv = useCallback(() => {
     if (filteredOrders.length === 0) return;
@@ -338,6 +377,22 @@ export default function PurchaseOrderListView() {
           <div className="pr-talep-toolbar-meta">
             <button
               type="button"
+              className="pr-talep-export-btn border-rose-200/80 text-rose-800 hover:bg-rose-50"
+              disabled={bulkDeleting || loading || deletableInView.length === 0}
+              title="Süzülmüş listede, faturaya dönmeyen ve silinebilir tüm siparişleri tek seferde siler"
+              onClick={() => void onBulkDeleteUninvoiced()}
+            >
+              {bulkDeleting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+              )}
+              {bulkDeleting
+                ? 'Toplu siliniyor…'
+                : `Faturalanmamışı sil (${deletableInView.length})`}
+            </button>
+            <button
+              type="button"
               className="pr-talep-export-btn"
               disabled={exporting || loading || filteredOrders.length === 0}
               onClick={onExportCsv}
@@ -356,9 +411,11 @@ export default function PurchaseOrderListView() {
           <p>
             Sipariş tarihi aralığı, tedarikçi ve arama kutusu bu sayfada yüklenen listeyi süzülür; arama birkaç yüz
             milisaniye gecikmeyle uygulanır. <strong className="font-semibold text-[var(--pr-ink-2)]">Dışa aktar (CSV)</strong>, o
-            anda tabloda görünen satırları indirir. Silme, yalnızca <strong className="font-semibold text-[var(--pr-ink-2)]">açık</strong>{' '}
-            ve henüz teslim alınmamış; ayrıca herhangi bir <strong className="font-semibold text-[var(--pr-ink-2)]">mal kabul</strong>{' '}
-            kaydına bağlı olmayan siparişler için gösterilir.
+            anda tabloda görünen satırları indirir. Silme (tekil veya toplu), yalnızca{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">açık</strong>, teslim miktarı sıfır,{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">post edilmiş mal kabul</strong> ve{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">tedarikçi alış faturası</strong> olmayan siparişler
+            için mümkündür; taslak mal kabul bağlantısı silmeyi engellemez.
           </p>
         </div>
       </div>
@@ -454,7 +511,7 @@ export default function PurchaseOrderListView() {
                           <button
                             type="button"
                             className="pr-act-btn text-[var(--pr-red)] hover:bg-[var(--pr-red-bg)]"
-                            title="Siparişi sil (yalnızca açık ve teslimsiz)"
+                            title="Siparişi sil (faturalanmamış, post edilmemiş mal kabul)"
                             aria-label="Satın alma siparişini sil"
                             disabled={deletingId === o.id}
                             onClick={() => void onDelete(o.id)}

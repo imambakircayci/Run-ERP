@@ -1,234 +1,1619 @@
 'use client';
 
-import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { Eye, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Download, Eye, Plus, RefreshCw, Search, X } from 'lucide-react';
 
+import {
+  cariPartnerInputLine,
+  cariPartnerQuerySuffix,
+  normQuickQuery,
+  partnerQuickFilterRows,
+  PartnerQuickPickTable,
+} from '@/components/finance/CariFisShell';
 import FisListPeriodFilters, {
   buildFisListQueryFilters,
+  dateRangeForPreset,
+  mergeManualDocumentDateBounds,
   type FisListPeriodPreset,
 } from '@/components/finance/FisListPeriodFilters';
-import { listVoucherEntries, type VoucherEntryResponse } from '@/features/finance/services/voucherEntryApi';
-import { getPartners } from '@/features/partners/services/partnerApi';
+import FisListSearchModal, { emptyFisListSearchState } from '@/components/finance/FisListSearchModal';
+import PartnerPickModal from '@/components/finance/PartnerPickModal';
+import Button from '@/components/ui/Button';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
+import {
+  listVoucherEntries,
+  type VoucherEntryResponse,
+  type VoucherLineOut,
+} from '@/features/finance/services/voucherEntryApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
+import {
+  getPartnerVoucherBalanceLines,
+  getPartnerVoucherBalanceSummary,
+  getPartners,
+  type PartnerVoucherBalanceLine,
+  type PartnerVoucherBalanceRow,
+} from '@/features/partners/services/partnerApi';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
 import type { PartnerResponse } from '@/types';
+import { formatAmountComputed } from '@/utils/amountInput';
 import { cn } from '@/utils/cn';
 
-const VOUCHER_LABEL: Record<string, string> = {
+/** Fiş formu ile aynı girdi sınıfı (FisGirisForm) */
+const FIS_FIELD =
+  'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60 disabled:cursor-not-allowed';
+
+const PAGE_SIZE = 10;
+
+const CARI_TYPES = new Set(['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN']);
+
+function normId(s: string): string {
+  return s.trim().toLowerCase();
+}
+
+function findPartnerVoucherBalanceRow(
+  rows: PartnerVoucherBalanceRow[],
+  partnerId: string,
+): PartnerVoucherBalanceRow | null {
+  const want = normId(partnerId);
+  const hit = rows.find((r) => normId(r.partner_id) === want);
+  if (hit) return hit;
+  if (rows.length === 1) return rows[0] ?? null;
+  return null;
+}
+
+function emptyPartnerVoucherBalance(partnerId: string): PartnerVoucherBalanceRow {
+  return {
+    partner_id: partnerId.trim(),
+    borc_total: '0',
+    alacak_total: '0',
+    bakiye: '0',
+  };
+}
+
+function bakiyeForPartnerId(
+  balanceRows: PartnerVoucherBalanceRow[],
+  partnerId: string | null | undefined,
+): string {
+  if (!partnerId?.trim()) return '0';
+  return findPartnerVoucherBalanceRow(balanceRows, partnerId)?.bakiye ?? '0';
+}
+
+/**
+ * CariFisShell’de cari seçildikten sonraki kartlarla aynı: onaylı kümülatif cari borç / alacak (TRY).
+ * Liste satırlarında o carinin tam özet tutarlarını tekrarlar (tutar sütunları = ilgili fiş).
+ */
+function partnerKumulBorcAlacakCells(
+  partnerId: string | null | undefined,
+  balanceRows: PartnerVoucherBalanceRow[],
+  balanceError: boolean,
+  loading: boolean,
+): { borc: string; alacak: string } {
+  if (!partnerId?.trim() || balanceError) {
+    return { borc: '—', alacak: '—' };
+  }
+  if (loading) {
+    return { borc: '…', alacak: '…' };
+  }
+  const b =
+    findPartnerVoucherBalanceRow(balanceRows, partnerId) ?? emptyPartnerVoucherBalance(partnerId);
+  return {
+    borc: formatTrAmountTryCurrency(String(b.borc_total)),
+    alacak: formatTrAmountTryCurrency(String(b.alacak_total)),
+  };
+}
+
+const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
+  PARTNER_VIRMAN: 'Cari virman',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
   VIRMAN_CASH_BANK: 'Virman',
 };
 
-function formatTrAmount(value: string | undefined): string {
-  if (value == null || value === '') return '—';
+type TipFilter = '' | 'CB' | 'CA' | 'CV' | 'SF';
+type DurumFilter = '' | 'Taslak' | 'Onaylandı' | 'İptal';
+type SortKey = 'no' | 'tip' | 'tarih' | 'cari' | 'tutar' | '';
+
+/** Liste satırı: cari virman fişi iki satır (borç / alacak cari) olarak gösterilir. */
+type CariFisListLeg = 'borc' | 'alacak' | null;
+type CariFisListRow = { entry: VoucherEntryResponse; leg: CariFisListLeg };
+
+function formatTrAmount(value: string | undefined, empty = '—'): string {
+  if (value == null || value === '') return empty;
   const n = Number(value);
-  if (Number.isNaN(n)) return value;
+  if (Number.isNaN(n)) return empty;
   return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
+/** Cari fiş oluşturma ekranı (FisGirisForm → CariFisShell `formatTrAmount(v, 'TRY')`) ile aynı TRY gösterimi. */
+function formatTrAmountTryCurrency(amount: string | undefined, empty = '—'): string {
+  if (amount == null || amount === '') return empty;
+  const n = Number(String(amount).trim());
+  if (Number.isNaN(n)) return empty;
+  try {
+    return new Intl.NumberFormat('tr-TR', {
+      style: 'currency',
+      currency: 'TRY',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return `${n.toFixed(2)} TRY`;
+  }
+}
+
+/**
+ * API `amount_local` = belge para birimindeki tutar (FisGirisForm ile aynı).
+ * Listede cari tutar sütunları TRY olmalı: döviz × kur.
+ */
+function voucherAmountTryNumber(r: VoucherEntryResponse): number {
+  const cur = (r.currency_code ?? 'TRY').trim().toUpperCase();
+  const doc = Number(String(r.amount_local).trim());
+  if (!Number.isFinite(doc)) return 0;
+  if (cur === 'TRY') return doc;
+  const fx = Number(String(r.fx_rate).trim());
+  if (!Number.isFinite(fx) || fx <= 0) return doc;
+  return doc * fx;
+}
+
+/**
+ * Cari borç / alacak (CB, CA) fişi: FisGirisForm ile aynı — tüm satırlar net+KDV, belge PB → TRY (kur);
+ * satır yoksa başlık tutarı (`voucherAmountTryNumber`). Tek satırlık başlık tutarı değil.
+ */
+function cariFisMovementTryNumber(r: VoucherEntryResponse): number {
+  const vt = r.voucher_type;
+  if (vt !== 'PARTNER_DEBIT' && vt !== 'PARTNER_CREDIT' && vt !== 'PARTNER_VIRMAN') {
+    return voucherAmountTryNumber(r);
+  }
+  const lines = r.lines ?? [];
+  if (lines.length === 0) {
+    return voucherAmountTryNumber(r);
+  }
+  const cur = (r.currency_code ?? 'TRY').trim().toUpperCase();
+  const fx = Number(String(r.fx_rate).trim().replace(/\s/g, ''));
+  let docGross = 0;
+  for (const ln of lines) {
+    const net = Number(String(ln.amount_local).trim().replace(/\s/g, ''));
+    if (!Number.isFinite(net)) continue;
+    const vrRaw = ln.vat_rate != null && String(ln.vat_rate).trim() !== '' ? String(ln.vat_rate).replace(',', '.') : '0';
+    const vr = Number(vrRaw);
+    const vatPart = Number.isFinite(vr) && vr > 0 ? (net * vr) / 100 : 0;
+    docGross += net + vatPart;
+  }
+  if (cur === 'TRY') return docGross;
+  if (!Number.isFinite(fx) || fx <= 0) return docGross;
+  return docGross * fx;
+}
+
+function formatTrAmountFromVoucherTry(r: VoucherEntryResponse): string {
+  return formatTrAmount(formatAmountComputed(cariFisMovementTryNumber(r)), '0,00');
+}
+
+/** Belge para birimi (ISO, üst bilgi). */
+function voucherDocumentCurrencyCode(r: VoucherEntryResponse): string {
+  return (r.currency_code ?? 'TRY').trim().toUpperCase() || 'TRY';
+}
+
+/**
+ * `amount_local` = belge cinsinden tutar. Örn. 1000 EUR → tr-TR para biçiminde 1.000,00 €.
+ * CB/CA için listenin diğer tutar sütunlarıyla aynı işaret.
+ */
+function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'CA' | 'CV' | 'SF' | null): string {
+  const ccy = voucherDocumentCurrencyCode(r);
+  const doc = Number(String(r.amount_local).trim());
+  if (!Number.isFinite(doc) || doc === 0) return '—';
+  const absN = Math.abs(doc);
+  let formatted: string;
+  try {
+    formatted = new Intl.NumberFormat('tr-TR', {
+      style: 'currency',
+      currency: /^[A-Z]{3}$/.test(ccy) ? ccy : 'TRY',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(absN);
+  } catch {
+    formatted = `${formatTrAmount(String(absN), '0,00')} ${ccy}`;
+  }
+  if (tip === 'CB') return `−${formatted}`;
+  if (tip === 'CA') return `+${formatted}`;
+  if (tip === 'CV') return formatted;
+  if (tip === 'SF') return `−${formatted}`;
+  return formatted;
+}
+
+function formatTrDate(iso: string): string {
+  const p = iso.split('T')[0];
+  if (!p) return iso;
+  const [y, m, d] = p.split('-');
+  if (!y || !m || !d) return iso;
+  return `${d.padStart(2, '0')}.${m.padStart(2, '0')}.${y}`;
+}
+
+function statusTr(s: VoucherEntryResponse['status']): 'Taslak' | 'Onaylandı' | 'İptal' {
+  if (s === 'DRAFT') return 'Taslak';
+  if (s === 'CANCELLED') return 'İptal';
+  return 'Onaylandı';
+}
+
+function toTipFromVt(vt: string): 'CB' | 'CA' | 'CV' | null {
+  if (vt === 'PARTNER_DEBIT') return 'CB';
+  if (vt === 'PARTNER_CREDIT') return 'CA';
+  if (vt === 'PARTNER_VIRMAN') return 'CV';
+  return null;
+}
+
+type SalesVoucherRefs = {
+  orderId: string | null;
+  deliveryId: string | null;
+  invoiceId: string | null;
+};
+
+function parseSalesVoucherRefs(metaText: string | null | undefined): SalesVoucherRefs {
+  const text = (metaText ?? '').trim();
+  if (!text) return { orderId: null, deliveryId: null, invoiceId: null };
+  const read = (key: 'AUTO_SALES_INVOICE' | 'ORDER_ID' | 'DELIVERY_ID'): string | null => {
+    const m = text.match(new RegExp(`${key}:([^|\\s]+)`));
+    const val = m?.[1]?.trim();
+    if (!val) return null;
+    return val;
+  };
+  return {
+    orderId: read('ORDER_ID'),
+    deliveryId: read('DELIVERY_ID'),
+    invoiceId: read('AUTO_SALES_INVOICE'),
+  };
+}
+
+function parseInvoiceNo(metaText: string | null | undefined, headerText: string | null | undefined): string | null {
+  const meta = (metaText ?? '').trim();
+  const fromMeta = meta.match(/INVOICE_NO:([^|\s]+)/)?.[1]?.trim();
+  if (fromMeta) return fromMeta;
+  const h = (headerText ?? '').trim();
+  const fromHeader = h.match(/^Fatura\s+(.+?)\s*-\s*Faturasına/i)?.[1]?.trim();
+  return fromHeader || null;
+}
+
+function toTip(r: VoucherEntryResponse): 'CB' | 'CA' | 'CV' | 'SF' | null {
+  if ((r.series_code ?? '').trim().toUpperCase() === 'SF') return 'SF';
+  return toTipFromVt(r.voucher_type);
+}
+
+function expandCariFisListRows(vouchers: VoucherEntryResponse[]): CariFisListRow[] {
+  const out: CariFisListRow[] = [];
+  for (const r of vouchers) {
+    if (
+      r.voucher_type === 'PARTNER_VIRMAN' &&
+      r.partner_id?.trim() &&
+      r.counterparty_partner_id?.trim()
+    ) {
+      out.push({ entry: r, leg: 'borc' });
+      out.push({ entry: r, leg: 'alacak' });
+    } else {
+      out.push({ entry: r, leg: null });
+    }
+  }
+  return out;
+}
+
+function listRowPartnerId(row: CariFisListRow): string | undefined {
+  const r = row.entry;
+  if (row.leg === 'borc') return r.partner_id?.trim() || undefined;
+  if (row.leg === 'alacak') return r.counterparty_partner_id?.trim() || undefined;
+  return r.partner_id?.trim() || undefined;
+}
+
+function listRowCariName(row: CariFisListRow, partnerById: Map<string, PartnerResponse>): string {
+  const pid = listRowPartnerId(row);
+  if (!pid) return '';
+  const p = partnerById.get(pid);
+  return p ? partnerDisplayName(p) : '';
+}
+
+/** Virman: başlık tutarı (× kur) — satır toplamı 2 kalemle çifte sayılmaz. */
+function listRowTryAmountN(row: CariFisListRow): number {
+  if (row.entry.voucher_type === 'PARTNER_VIRMAN' && row.leg) {
+    return voucherAmountTryNumber(row.entry);
+  }
+  return cariFisMovementTryNumber(row.entry);
+}
+
+function listRowVoucherDocumentAmountCell(
+  r: VoucherEntryResponse,
+  leg: CariFisListLeg,
+): string {
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
+    return formatVoucherDocumentAmountCell(r, 'CB');
+  }
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'alacak') {
+    return formatVoucherDocumentAmountCell(r, 'CA');
+  }
+  return formatVoucherDocumentAmountCell(r, toTip(r));
+}
+
+function listRowTutarTryCell(r: VoucherEntryResponse, leg: CariFisListLeg): string {
+  const tipFull = toTip(r);
+  const n = listRowTryAmountN({ entry: r, leg });
+  const s = formatAmountComputed(n);
+  if (tipFull === 'SF') {
+    return '−' + formatTrAmount(s, '0,00');
+  }
+  const tipVt = toTipFromVt(r.voucher_type);
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
+    return `−${formatTrAmount(s, '0,00')}`;
+  }
+  if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'alacak') {
+    return `+${formatTrAmount(s, '0,00')}`;
+  }
+  if (tipVt === 'CB') return '−' + formatTrAmount(s, '0,00');
+  if (tipVt === 'CA') return '+' + formatTrAmount(s, '0,00');
+  if (tipVt === 'CV') return '↔ ' + formatTrAmount(s, '0,00');
+  return formatTrAmount(s, '0,00');
+}
+
+function legOrder(l: CariFisListLeg): number {
+  if (l === 'borc') return 0;
+  if (l === 'alacak') return 1;
+  return 0;
+}
+
+function sortCariFisListRows(
+  rows: CariFisListRow[],
+  sortKey: SortKey,
+  sortDir: number,
+  partnerById: Map<string, PartnerResponse>,
+): CariFisListRow[] {
+  if (!sortKey) return [...rows];
+  const out = [...rows];
+  const mul = sortDir;
+  out.sort((a, b) => {
+    const ra = a.entry;
+    const rb = b.entry;
+    if (sortKey === 'tutar') {
+      const d = listRowTryAmountN(a) - listRowTryAmountN(b);
+      if (d !== 0) return d * mul;
+    }
+    if (sortKey === 'tarih') {
+      const primary = ra.document_date.localeCompare(rb.document_date) * mul;
+      if (primary !== 0) return primary;
+      const sec = compareBelgeNumber10(ra, rb) * mul;
+      if (sec !== 0) return sec;
+    }
+    if (sortKey === 'tip') {
+      const t = String(toTip(ra) ?? '').localeCompare(String(toTip(rb) ?? ''), 'tr') * mul;
+      if (t !== 0) return t;
+    }
+    if (sortKey === 'cari') {
+      const c = listRowCariName(a, partnerById).localeCompare(listRowCariName(b, partnerById), 'tr') * mul;
+      if (c !== 0) return c;
+    }
+    if (sortKey === 'no') {
+      const n = fisNo(ra).localeCompare(fisNo(rb), 'tr') * mul;
+      if (n !== 0) return n;
+    }
+    const idC = String(ra.id).localeCompare(String(rb.id));
+    if (idC !== 0) return idC;
+    return legOrder(a.leg) - legOrder(b.leg);
+  });
+  return out;
+}
+
+function fisNo(r: VoucherEntryResponse): string {
+  const num = r.document_number_10?.trim();
+  if (num) return `${r.fiscal_year} / ${num}`;
+  return `${r.fiscal_year} / —`;
+}
+
+function matchesFisMaliYilFilter(fiscalYear: number | string, filter: string): boolean {
+  const m = filter.trim();
+  if (!m) return true;
+  const fy = String(fiscalYear);
+  if (m.length === 4 && /^\d{4}$/.test(m)) return fy === m;
+  return fy.includes(m);
+}
+
+/** Aynı belge gününde belge no (10) ile ikincil sıra: küçükten büyüğe. */
+function compareBelgeNumber10(a: VoucherEntryResponse, b: VoucherEntryResponse): number {
+  const na = (a.document_number_10 ?? '').trim();
+  const nb = (b.document_number_10 ?? '').trim();
+  return na.localeCompare(nb, 'tr', { numeric: true });
+}
+
+/** Cari fiş listesinden fiş açarken `context=cari` zorunlu; aksi halde fiş girişi kasa varsayılanına düşer. */
+function cariFisGirisEntryHref(entryId: string, partnerId: string | null | undefined): string {
+  const q = new URLSearchParams();
+  q.set('context', 'cari');
+  q.set('entry_id', entryId);
+  if (partnerId?.trim()) q.set('partner_id', partnerId.trim());
+  return `/dashboard/fis-giris?${q.toString()}`;
+}
+
+function periodBadgeLabel(preset: FisListPeriodPreset): string {
+  const now = new Date();
+  const mo = [
+    'Ocak',
+    'Şubat',
+    'Mart',
+    'Nisan',
+    'Mayıs',
+    'Haziran',
+    'Temmuz',
+    'Ağustos',
+    'Eylül',
+    'Ekim',
+    'Kasım',
+    'Aralık',
+  ];
+  switch (preset) {
+    case 'all':
+      return 'Tüm dönemler';
+    case 'today':
+      return `${now.getDate()}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
+    case 'month':
+    case 'prev_month': {
+      const d = preset === 'prev_month' ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : now;
+      return `${mo[d.getMonth()]} ${d.getFullYear()}`;
+    }
+    case 'year':
+    case 'quarter':
+      return String(now.getFullYear());
+    default:
+      return `${mo[now.getMonth()]} ${now.getFullYear()}`;
+  }
+}
+
+function voucherLinesSummaryText(lines: VoucherLineOut[]): string {
+  if (!lines?.length) return '';
+  return lines
+    .map((l) => {
+      const segs: string[] = [`#${l.line_no}`];
+      if (l.description?.trim()) segs.push(l.description.replace(/\r?\n/g, ' ').trim());
+      segs.push(`Tutar: ${l.amount_local ?? ''}`);
+      if (l.vat_rate) segs.push(`KDV: ${l.vat_rate}`);
+      if (l.maturity_date) segs.push(`Vade: ${l.maturity_date}`);
+      return segs.join(' · ');
+    })
+    .join(' | ');
+}
+
+async function exportCariFisExcel(
+  rows: CariFisListRow[],
+  branchById: Map<string, AccountingBranch>,
+  partnerById: Map<string, PartnerResponse>,
+  /** Tüm cariler: `getPartnerVoucherBalanceSummary(null)` — fiş oluşturma ekranı ile aynı API. */
+  balanceRows: PartnerVoucherBalanceRow[],
+) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'ERP';
+  wb.created = new Date();
+  const sheet1 = wb.addWorksheet('Cari fişler', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  const headers1 = [
+    'Kayıt ID',
+    'Şube ID',
+    'Partner ID',
+    'Fiş no',
+    'Mali yıl',
+    'Fiş serisi',
+    'Belge no (10)',
+    'Tip (CB/CA/CV/SF)',
+    'Fiş tipi (sistem)',
+    'Durum (kod)',
+    'Durum',
+    'Belge tarihi',
+    'Belge saati',
+    'Şube kodu',
+    'Şube adı',
+    'Cari kod',
+    'Cari ünvan',
+    'Belge para birimi',
+    'Kur',
+    'Tutar (belge PB)',
+    'Tutar (TRY)',
+    'Cari borç (TRY)',
+    'Cari alacak (TRY)',
+    'Güncel bakiye (TRY)',
+    'Üst açıklama',
+    'B/A göstergesi',
+    'Kasa hareket türü no',
+    'Kasa defter ID',
+    'Banka hesap ID',
+    'Karşı banka ID',
+    'Gider ödeme / mahsup tipi',
+    'Virman bankadan',
+    'Kullanıcı banka — şirket',
+    'Kullanıcı banka — banka kodu',
+    'Kullanıcı banka — banka adı',
+    'Kullanıcı banka — şube',
+    'Kullanıcı banka — hesap no',
+    'Banka muhatap etiketi',
+    'Oluşturan',
+    'Oluşturulma (UTC)',
+    'Güncelleme (UTC)',
+    'Satır adedi',
+    'Satırlar (kısa özet)',
+  ];
+  const h1 = sheet1.addRow(headers1);
+  h1.font = { bold: true };
+  h1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+
+  for (const listRow of rows) {
+    const r = listRow.entry;
+    const leg = listRow.leg;
+    const tip = toTip(r);
+    const kumulPid = listRowPartnerId(listRow);
+    const pr = kumulPid ? partnerById.get(kumulPid) : undefined;
+    const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
+    const tryN = listRowTryAmountN(listRow);
+    const tryAmt = Number(formatAmountComputed(tryN)) || 0;
+    const docNum = Number(String(r.amount_local).trim()) || 0;
+    const balRow =
+      kumulPid == null
+        ? null
+        : (findPartnerVoucherBalanceRow(balanceRows, kumulPid) ?? emptyPartnerVoucherBalance(kumulPid));
+    const kumBorc = balRow == null ? '' : Number(String(balRow.borc_total).replace(/,/g, '')) || 0;
+    const kumAlac = balRow == null ? '' : Number(String(balRow.alacak_total).replace(/,/g, '')) || 0;
+    const fx = Number(String(r.fx_rate).trim());
+    const linesArr = r.lines ?? [];
+    const bakStr = kumulPid ? bakiyeForPartnerId(balanceRows, kumulPid) : '0';
+    const bakNum = Number(formatAmountComputed(Number(String(bakStr).trim()) || 0));
+    const tipCell =
+      tip === 'CV' && (leg === 'borc' || leg === 'alacak')
+        ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}`
+        : tip === 'SF'
+          ? 'SF'
+          : (tip ?? '');
+    sheet1.addRow([
+      r.id,
+      r.branch_id,
+      kumulPid ?? '',
+      fisNo(r),
+      r.fiscal_year,
+      r.series_code,
+      r.document_number_10 ?? '',
+      tipCell,
+      r.voucher_type,
+      r.status,
+      statusTr(r.status),
+      r.document_date,
+      r.document_time ?? '',
+      br?.code ?? '',
+      br?.name ?? '',
+      pr?.code ?? '',
+      pr ? partnerDisplayName(pr) : '',
+      voucherDocumentCurrencyCode(r),
+      Number.isFinite(fx) ? fx : 0,
+      docNum,
+      tryAmt,
+      kumulPid && balRow != null ? kumBorc : '',
+      kumulPid && balRow != null ? kumAlac : '',
+      bakNum,
+      r.header_text ?? '',
+      r.dc_indicator ?? '',
+      r.cash_trans_type_num ?? '',
+      r.cash_journal_id ?? '',
+      r.bank_account_id ?? '',
+      r.counter_bank_account_id ?? '',
+      r.expense_settlement_type ?? '',
+      r.virman_from_bank == null ? '' : r.virman_from_bank ? 'Evet' : 'Hayır',
+      r.user_bank_company_code ?? '',
+      r.user_bank_bankcode ?? '',
+      r.user_bank_bank ?? '',
+      r.user_bank_branch ?? '',
+      r.user_bank_acc_num ?? '',
+      r.bank_counterparty_label ?? '',
+      r.created_by ?? '',
+      r.created_at,
+      r.updated_at,
+      linesArr.length,
+      voucherLinesSummaryText(linesArr),
+    ]);
+  }
+  const w1: number[] = [
+    26, 14, 14, 16, 9, 10, 12, 10, 20, 12, 10, 12, 10, 10, 10, 18, 10, 28, 8, 10, 14, 12, 12, 12, 12, 36, 8, 14, 14, 14, 14, 20, 10, 14, 12, 14, 10, 18, 18, 24, 20, 22,
+    48,
+  ];
+  headers1.forEach((_, i) => {
+    sheet1.getColumn(i + 1).width = w1[i] ?? 14;
+  });
+  [19, 20, 21, 22, 23, 24].forEach((c) => {
+    sheet1.getColumn(c).numFmt = '#,##0.00';
+  });
+
+  const sheet2 = wb.addWorksheet('Fiş satırları', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  const headers2 = [
+    'Üst fiş ID',
+    'Fiş no',
+    'Mali yıl',
+    'Seri',
+    'Belge no (10)',
+    'Belge para birimi',
+    'Belge satır no',
+    'Satır ID',
+    'Açıklama',
+    'KDV oranı',
+    'Tutar (belge PB)',
+    'Vade',
+  ];
+  const h2 = sheet2.addRow(headers2);
+  h2.font = { bold: true };
+  h2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+  const uniqueVouchers = new Map<string, VoucherEntryResponse>();
+  for (const lr of rows) {
+    uniqueVouchers.set(lr.entry.id, lr.entry);
+  }
+  for (const r of uniqueVouchers.values()) {
+    const ccy = voucherDocumentCurrencyCode(r);
+    for (const ln of r.lines ?? []) {
+      const lineAmt = Number(String(ln.amount_local).trim());
+      sheet2.addRow([
+        r.id,
+        fisNo(r),
+        r.fiscal_year,
+        r.series_code,
+        r.document_number_10 ?? '',
+        ccy,
+        ln.line_no,
+        ln.id,
+        ln.description ?? '',
+        ln.vat_rate ?? '',
+        Number.isFinite(lineAmt) ? lineAmt : ln.amount_local,
+        ln.maturity_date ?? '',
+      ]);
+    }
+  }
+  headers2.forEach((_, i) => {
+    sheet2.getColumn(i + 1).width = [16, 16, 9, 10, 12, 10, 10, 16, 40, 10, 14, 12][i] ?? 14;
+  });
+  sheet2.getColumn(11).numFmt = '#,##0.00';
+
+  const buf = await wb.xlsx.writeBuffer();
+  saveAs(
+    new Blob([buf], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    `cari_fisler_${new Date().toISOString().slice(0, 10)}.xlsx`,
+  );
+}
+
 function CariFisKayitlariInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const partnerFilterId = searchParams.get('partner_id')?.trim() ?? '';
   const canView = true;
 
   const [rows, setRows] = useState<VoucherEntryResponse[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
+  /** Fiş oluştur ile aynı: cari hızlı arama + gelişmiş arama */
+  const [partnerQuery, setPartnerQuery] = useState('');
+  const [partnerPickOpen, setPartnerPickOpen] = useState(false);
+  /** Belge no / üst açıklama (fiş alanları) */
+  const [headerDocQuery, setHeaderDocQuery] = useState('');
+  const [fisSearchAdvanced, setFisSearchAdvanced] = useState(() => ({ ...emptyFisListSearchState }));
+  const [fisListSearchOpen, setFisListSearchOpen] = useState(false);
   const [periodPreset, setPeriodPreset] = useState<FisListPeriodPreset>('all');
-  const currentFiscalYearStr = useMemo(() => String(new Date().getFullYear()), []);
+  const [fTip, setFTip] = useState<TipFilter>('');
+  const [fDurum, setFDurum] = useState<DurumFilter>('');
+  const [fSube, setFSube] = useState<string>('');
+  const [sortKey, setSortKey] = useState<SortKey>('tarih');
+  const [sortDir, setSortDir] = useState(1);
+  const [page, setPage] = useState(1);
+  const [fiscalYearStr, setFiscalYearStr] = useState(() => String(new Date().getFullYear()));
+  /** Elle girilen fiş (belge) tarihi sınırı — API ile dönem aralığının kesişimi. Varsayılan: bulunduğumuz ay. */
+  const [manualDocDateFrom, setManualDocDateFrom] = useState(
+    () => dateRangeForPreset('month').document_date_from ?? '',
+  );
+  const [manualDocDateTo, setManualDocDateTo] = useState(
+    () => dateRangeForPreset('month').document_date_to ?? '',
+  );
+  const cariInputSyncedToUrlId = useRef<string | null>(null);
+  const [balanceSummaryRows, setBalanceSummaryRows] = useState<PartnerVoucherBalanceRow[]>([]);
+  const [balanceSummaryError, setBalanceSummaryError] = useState(false);
+  const [balLinesMode, setBalLinesMode] = useState<'net' | 'borc' | 'alacak' | null>(null);
+  const [balLines, setBalLines] = useState<PartnerVoucherBalanceLine[]>([]);
+  const [balLinesLoading, setBalLinesLoading] = useState(false);
+  const [balLinesError, setBalLinesError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const loadRequestId = useRef(0);
 
   const partnerById = useMemo(() => new Map(partners.map((p) => [p.id, p])), [partners]);
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+  const defaultBranchId = useMemo(
+    () => branches.find((b) => b.is_default)?.id ?? branches[0]?.id ?? '',
+    [branches],
+  );
+  const cariQuickPickRows = useMemo(
+    () => partnerQuickFilterRows(partners, partnerQuery),
+    [partners, partnerQuery],
+  );
+  const filterPartner = partnerFilterId ? partnerById.get(partnerFilterId) : undefined;
+  const cariQuickPickSuppressed = useMemo(
+    () =>
+      Boolean(
+        filterPartner &&
+          partnerFilterId === filterPartner.id &&
+          normQuickQuery(partnerQuery) === normQuickQuery(cariPartnerInputLine(filterPartner)),
+      ),
+    [filterPartner, partnerFilterId, partnerQuery],
+  );
+
+  const newFisHref = partnerFilterId
+    ? `/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(partnerFilterId)}`
+    : '/dashboard/fis-giris?context=cari';
+
+  useEffect(() => {
+    setBalLinesMode(null);
+  }, [partnerFilterId]);
+
+  useEffect(() => {
+    if (!balLinesMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBalLinesMode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [balLinesMode]);
+
+  useEffect(() => {
+    if (!balLinesMode || !partnerFilterId) return;
+    let cancelled = false;
+    setBalLinesLoading(true);
+    setBalLinesError(false);
+    void getPartnerVoucherBalanceLines(partnerFilterId)
+      .then((rows) => {
+        if (!cancelled) setBalLines(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBalLines([]);
+          setBalLinesError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBalLinesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [balLinesMode, partnerFilterId]);
+
+  const selectedPartnerBalance = useMemo((): PartnerVoucherBalanceRow | null => {
+    if (!partnerFilterId) return null;
+    return (
+      findPartnerVoucherBalanceRow(balanceSummaryRows, partnerFilterId) ??
+      emptyPartnerVoucherBalance(partnerFilterId)
+    );
+  }, [balanceSummaryRows, partnerFilterId]);
+
+  const fmtVoucherCard = (field: 'borc_total' | 'alacak_total' | 'bakiye') => {
+    if (loading) return '…';
+    if (balanceSummaryError) return '—';
+    const v = selectedPartnerBalance?.[field] ?? '0';
+    return formatTrAmountTryCurrency(String(v));
+  };
+
+  const balLinesDisplayed = useMemo(() => {
+    if (balLinesMode === 'borc') return balLines.filter((r) => Number(r.borc_local) !== 0);
+    if (balLinesMode === 'alacak') return balLines.filter((r) => Number(r.alacak_local) !== 0);
+    return balLines;
+  }, [balLines, balLinesMode]);
+
+  const balLinesModalTitle =
+    balLinesMode === 'net'
+      ? 'Güncel bakiye — onaylı fiş dökümü'
+      : balLinesMode === 'borc'
+        ? 'Cari borç — ilgili fişler'
+        : balLinesMode === 'alacak'
+          ? 'Cari alacak — ilgili fişler'
+          : '';
 
   const load = useCallback(async () => {
     if (!canView) return;
+    const req = ++loadRequestId.current;
     setLoading(true);
+    setBalanceSummaryError(false);
     try {
-      const filters = buildFisListQueryFilters(periodPreset, currentFiscalYearStr);
-      const [v, p] = await Promise.all([
+      const filters = mergeManualDocumentDateBounds(
+        buildFisListQueryFilters(periodPreset, fiscalYearStr),
+        manualDocDateFrom,
+        manualDocDateTo,
+      );
+      const [v, p, b, bal] = await Promise.all([
         listVoucherEntries({
-          status: 'APPROVED',
           only_with_partner: true,
-          limit: 500,
+          limit: 2000,
           skip: 0,
           ...filters,
           ...(partnerFilterId ? { partner_id: partnerFilterId } : {}),
         }),
         getPartners(),
+        listBranches(),
+        getPartnerVoucherBalanceSummary(null),
       ]);
+      if (req !== loadRequestId.current) return;
       setRows(v);
       setPartners(p);
+      setBranches(b.filter((x) => x.is_active));
+      setBalanceSummaryRows(bal ?? []);
     } catch {
+      if (req !== loadRequestId.current) return;
       setRows([]);
+      setBalanceSummaryRows([]);
+      setBalanceSummaryError(true);
     } finally {
-      setLoading(false);
+      if (req === loadRequestId.current) {
+        setLoading(false);
+      }
     }
-  }, [canView, partnerFilterId, periodPreset, currentFiscalYearStr]);
+  }, [canView, partnerFilterId, periodPreset, fiscalYearStr, manualDocDateFrom, manualDocDateTo]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => {
-      const pr = r.partner_id ? partnerById.get(r.partner_id) : undefined;
-      const code = pr?.code?.toLowerCase() ?? '';
-      const name = pr ? partnerDisplayName(pr).toLowerCase() : '';
-      const num = r.document_number_10?.toLowerCase() ?? '';
-      return code.includes(q) || name.includes(q) || num.includes(q);
-    });
-  }, [rows, query, partnerById]);
+  useEffect(() => {
+    setPage(1);
+  }, [
+    headerDocQuery,
+    fisSearchAdvanced,
+    fTip,
+    fDurum,
+    fSube,
+    periodPreset,
+    partnerFilterId,
+    fiscalYearStr,
+    manualDocDateFrom,
+    manualDocDateTo,
+  ]);
 
-  const filterPartner = partnerFilterId ? partnerById.get(partnerFilterId) : undefined;
+  const cariRows = useMemo(
+    () => rows.filter((r) => r.voucher_type && CARI_TYPES.has(r.voucher_type)),
+    [rows],
+  );
+
+  const summary = useMemo(() => {
+    let cbCount = 0;
+    let caCount = 0;
+    let cvCount = 0;
+    let pending = 0;
+    for (const r of cariRows) {
+      if (r.voucher_type === 'PARTNER_DEBIT') cbCount += 1;
+      else if (r.voucher_type === 'PARTNER_CREDIT') caCount += 1;
+      else if (r.voucher_type === 'PARTNER_VIRMAN') cvCount += 1;
+      if (r.status === 'DRAFT') pending += 1;
+    }
+    return {
+      count: cariRows.length,
+      cbCount,
+      caCount,
+      cvCount,
+      pending,
+    };
+  }, [cariRows]);
+
+  /**
+   * Fiş oluşturma (CariFisShell) ile aynı kaynak: onaylı kümülatif cari borç / alacak (TRY).
+   * Tek cari seçiliyse o cari; değilse tüm carilerin özet toplamı.
+   */
+  const kumulBorcAlacakTry = useMemo(() => {
+    if (balanceSummaryError) return { borc: 0, alacak: 0 };
+    if (partnerFilterId) {
+      const row =
+        findPartnerVoucherBalanceRow(balanceSummaryRows, partnerFilterId) ??
+        emptyPartnerVoucherBalance(partnerFilterId);
+      const borc = Number(String(row.borc_total).replace(/,/g, ''));
+      const alacak = Number(String(row.alacak_total).replace(/,/g, ''));
+      return {
+        borc: Number.isFinite(borc) ? borc : 0,
+        alacak: Number.isFinite(alacak) ? alacak : 0,
+      };
+    }
+    let borc = 0;
+    let alacak = 0;
+    for (const b of balanceSummaryRows) {
+      const nb = Number(String(b.borc_total).replace(/,/g, ''));
+      const na = Number(String(b.alacak_total).replace(/,/g, ''));
+      if (Number.isFinite(nb)) borc += nb;
+      if (Number.isFinite(na)) alacak += na;
+    }
+    return { borc, alacak };
+  }, [balanceSummaryRows, balanceSummaryError, partnerFilterId]);
+
+  const filteredUnsorted = useMemo(() => {
+    const q = headerDocQuery.trim().toLowerCase();
+    const adv = fisSearchAdvanced;
+    const s = adv.seri.trim().toLowerCase();
+    const b10 = adv.belgeNo10.trim().toLowerCase();
+    const u = adv.ustAciklama.trim().toLowerCase();
+    return cariRows.filter((r) => {
+      const tip = toTip(r);
+      if (fTip && tip !== fTip) return false;
+      const st = statusTr(r.status);
+      if (fDurum && st !== fDurum) return false;
+      if (fSube && r.branch_id !== fSube) return false;
+      if (partnerFilterId) {
+        const matchesPartner = r.partner_id === partnerFilterId;
+        const matchesCp =
+          r.voucher_type === 'PARTNER_VIRMAN' && r.counterparty_partner_id === partnerFilterId;
+        if (!matchesPartner && !matchesCp) return false;
+      }
+      if (!matchesFisMaliYilFilter(r.fiscal_year, adv.maliYil)) return false;
+      if (s && !(r.series_code ?? '').toLowerCase().includes(s)) return false;
+      if (b10 && !(r.document_number_10 ?? '').toLowerCase().includes(b10)) return false;
+      if (u && !(r.header_text ?? '').toLowerCase().includes(u)) return false;
+      if (!q) return true;
+      const header = (r.header_text ?? '').toLowerCase();
+      const no = fisNo(r).toLowerCase();
+      const seri = (r.series_code ?? '').toLowerCase();
+      const d10 = (r.document_number_10 ?? '').toLowerCase();
+      return no.includes(q) || header.includes(q) || seri.includes(q) || d10.includes(q);
+    });
+  }, [cariRows, headerDocQuery, fisSearchAdvanced, fTip, fDurum, fSube, partnerFilterId]);
+
+  const sortedDisplayRows = useMemo(() => {
+    const expanded = expandCariFisListRows(filteredUnsorted);
+    return sortCariFisListRows(expanded, sortKey, sortDir, partnerById);
+  }, [filteredUnsorted, sortKey, sortDir, partnerById]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedDisplayRows.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pageRows = useMemo(
+    () => sortedDisplayRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [sortedDisplayRows, safePage],
+  );
+  const from = sortedDisplayRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const to = Math.min(safePage * PAGE_SIZE, sortedDisplayRows.length);
+
+  const visiblePageNums = useMemo(() => {
+    const tp = totalPages;
+    const cur = safePage;
+    if (tp <= 7) return Array.from({ length: tp }, (_, i) => i + 1) as (number | '…')[];
+    const set = new Set([1, tp, cur, cur - 1, cur + 1].filter((p) => p >= 1 && p <= tp));
+    const arr = [...set].sort((a, b) => a - b);
+    const out: (number | '…')[] = [];
+    for (let i = 0; i < arr.length; i += 1) {
+      if (i > 0 && arr[i]! - arr[i - 1]! > 1) out.push('…');
+      out.push(arr[i]!);
+    }
+    return out;
+  }, [totalPages, safePage]);
+
+  const onSort = (k: NonNullable<SortKey>) => {
+    if (sortKey === k) setSortDir((d) => -d);
+    else {
+      setSortKey(k);
+      setSortDir(1);
+    }
+  };
+
+  const applyPartnerToUrl = useCallback(
+    (pid: string | null, queryLine: string) => {
+      const q = new URLSearchParams(searchParams.toString());
+      if (pid) {
+        q.set('partner_id', pid);
+        setPartnerQuery(queryLine);
+        cariInputSyncedToUrlId.current = pid;
+      } else {
+        q.delete('partner_id');
+        setPartnerQuery('');
+        cariInputSyncedToUrlId.current = null;
+      }
+      const s = q.toString();
+      router.replace(s ? `/dashboard/cari/fis-kayitlari?${s}` : '/dashboard/cari/fis-kayitlari');
+    },
+    [router, searchParams],
+  );
+
+  useEffect(() => {
+    if (!partnerFilterId) {
+      setPartnerQuery('');
+      cariInputSyncedToUrlId.current = null;
+      return;
+    }
+    if (cariInputSyncedToUrlId.current === partnerFilterId) {
+      return;
+    }
+    const p = partnerById.get(partnerFilterId);
+    if (p) {
+      const line = `${p.code} ${cariPartnerQuerySuffix(p)}`.trim();
+      setPartnerQuery(line);
+      cariInputSyncedToUrlId.current = partnerFilterId;
+    }
+  }, [partnerFilterId, partnerById]);
 
   if (!canView) {
-    return (
-      <p className="text-sm text-text-muted">Bu ekran için gerekli yetkiler tanımlı değil.</p>
-    );
+    return <p className="text-sm text-[#888780]">Bu ekran şu anda kullanılamıyor.</p>;
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-text-heading">Fiş kayıtları</h1>
-        <p className="mt-1 text-sm text-text-muted">Cari bağlantılı fiş dökümü.</p>
+    <div
+      className="flex min-h-[calc(100dvh-4rem)] w-full min-w-0 flex-col bg-background px-4 py-2 text-[#1a1a18] sm:min-h-[calc(100dvh-3.5rem)] sm:px-5 lg:px-6"
+    >
+      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-xs text-[#888780]">Pano › Cari › Fiş listesi</div>
+          <h1 className="mt-0.5 text-lg font-medium text-[#1a1a18]">Fiş listesi</h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setExporting(true);
+              void exportCariFisExcel(
+                sortedDisplayRows,
+                branchById,
+                partnerById,
+                balanceSummaryRows,
+              ).finally(() => setExporting(false));
+            }}
+            disabled={loading || exporting || sortedDisplayRows.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-3.5 text-[13px] font-medium text-[#1a1a18] hover:bg-slate-100/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className={cn('h-3.5 w-3.5', exporting && 'animate-pulse')} aria-hidden />
+            {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar'}
+          </button>
+          <Link
+            href={newFisHref}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#185FA5] bg-[#185FA5] px-3.5 text-[13px] font-medium text-white hover:border-[#0C447C] hover:bg-[#0C447C]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            Yeni fiş
+          </Link>
+        </div>
       </div>
 
-      <Card className="rounded-2xl border-slate-200/90 p-4 sm:p-5">
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                onClick={() => void load()}
-                disabled={loading}
-                className="shrink-0"
-              >
-                <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} aria-hidden />
-                Yenile
-              </Button>
-              <Link
-                href={
-                  partnerFilterId
-                    ? `/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(partnerFilterId)}`
-                    : '/dashboard/fis-giris?context=cari'
-                }
-                className={cn(
-                  'inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg px-5 text-sm font-medium transition-all duration-200',
-                  'bg-gradient-to-r from-primary to-primary-hover text-white',
-                  'shadow-[0_16px_35px_rgba(0,102,204,0.26)] hover:shadow-[0_20px_45px_rgba(0,102,204,0.34)] hover:-translate-y-0.5',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
-                )}
-              >
-                <FileSpreadsheet className="h-4 w-4" aria-hidden />
-                Fiş oluştur
-              </Link>
-            </div>
-            <div className="min-w-0 flex-1 xl:max-w-3xl">
-              <FisListPeriodFilters
-                idPrefix="cari-fis"
-                fiscalYearMode="current"
-                periodPreset={periodPreset}
-                onPeriodPresetChange={setPeriodPreset}
-                disabled={loading}
-              />
+      <div className="mb-4 min-w-0">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <FisListPeriodFilters
+            idPrefix="cari-fis"
+            fiscalYearMode="editable"
+            fiscalYearStr={fiscalYearStr}
+            onFiscalYearStrChange={setFiscalYearStr}
+            periodPreset={periodPreset}
+            onPeriodPresetChange={setPeriodPreset}
+            disabled={loading}
+            documentDateFrom={manualDocDateFrom}
+            documentDateTo={manualDocDateTo}
+            onDocumentDateFromChange={setManualDocDateFrom}
+            onDocumentDateToChange={setManualDocDateTo}
+          />
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-3 text-sm font-medium text-[#5f5e5a] hover:bg-slate-100/90 disabled:opacity-50"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} aria-hidden />
+            Yenile
+          </button>
+        </div>
+      </div>
+
+      <div className="mb-5 flex flex-col gap-2.5 min-[1200px]:flex-row min-[1200px]:items-stretch min-[1200px]:gap-3">
+        <div className="grid min-w-0 flex-1 grid-cols-2 gap-2.5 min-[900px]:grid-cols-4">
+          <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
+            <div className="text-[11px] text-[#888780]">Toplam fiş</div>
+            <div className="text-lg font-medium tabular-nums text-[#1a1a18]">{loading ? '—' : summary.count}</div>
+            <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
+              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA, {summary.cvCount} CV
             </div>
           </div>
-          <div className="relative w-full max-w-xl">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
-              placeholder="Cari kodu, ünvan veya belge no ile süz"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Kayıtlarda ara"
-            />
+          <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
+            <div className="text-[11px] text-[#888780]">Cari borç (kümüle)</div>
+            <div className="text-lg font-medium text-[#185FA5] tabular-nums">
+              {loading
+                ? '—'
+                : balanceSummaryError
+                  ? '—'
+                  : `${formatTrAmount(String(kumulBorcAlacakTry.borc), '0,00')} ₺`}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
+              Onaylı toplam — fiş girişiyle aynı
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
+            <div className="text-[11px] text-[#888780]">Cari alacak (kümüle)</div>
+            <div className="text-lg font-medium text-[#27500A] tabular-nums">
+              {loading
+                ? '—'
+                : balanceSummaryError
+                  ? '—'
+                  : `${formatTrAmount(String(kumulBorcAlacakTry.alacak), '0,00')} ₺`}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
+              Onaylı toplam — fiş girişiyle aynı
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
+            <div className="text-[11px] text-[#888780]">Onay bekleyen</div>
+            <div className="text-lg font-medium text-[#854F0B] tabular-nums">
+              {loading ? '—' : summary.pending}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#5f5e5a]">Taslak fişler</div>
           </div>
         </div>
-        {partnerFilterId ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-text-muted">Seçili cari:</span>
-            <span className="font-medium text-text-heading">
-              {filterPartner ? `${filterPartner.code} — ${partnerDisplayName(filterPartner)}` : partnerFilterId}
-            </span>
-            <Link href="/dashboard/cari/fis-kayitlari" className="text-primary hover:underline">
-              Tüm cariler
-            </Link>
+        {filterPartner ? (
+          <div className="grid min-w-0 shrink-0 grid-cols-1 gap-2 min-[500px]:grid-cols-2 min-[1200px]:grid-cols-4 min-[1200px]:w-[min(100%,38rem)]">
+            <button
+              type="button"
+              onClick={() => setBalLinesMode('net')}
+              className={cn(
+                'rounded-2xl border border-[rgba(0,0,0,0.1)] bg-white px-3 py-2.5 text-left transition',
+                'hover:border-[#185FA5]/40 hover:shadow-sm',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185FA5]/25',
+              )}
+              aria-label="Güncel bakiyeyi oluşturan fişleri göster"
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#888780]">Güncel bakiye</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-[#1a1a18]">{fmtVoucherCard('bakiye')}</p>
+              <p className="mt-0.5 text-[10px] text-[#888780]">Onaylı fişler (net) - Tıkla</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBalLinesMode('borc')}
+              className={cn(
+                'rounded-2xl border border-[rgba(0,0,0,0.1)] bg-white px-3 py-2.5 text-left transition',
+                'hover:border-[#185FA5]/40 hover:shadow-sm',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185FA5]/25',
+              )}
+              aria-label="Cari borç bakiyesine giren fişleri göster"
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#888780]">Cari borç bakiye</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-[#1a1a18]">{fmtVoucherCard('borc_total')}</p>
+              <p className="mt-0.5 text-[10px] text-[#888780]">Borç fişleri - Tıkla</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBalLinesMode('alacak')}
+              className={cn(
+                'rounded-2xl border border-[rgba(0,0,0,0.1)] bg-white px-3 py-2.5 text-left transition',
+                'hover:border-[#185FA5]/40 hover:shadow-sm',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#185FA5]/25',
+              )}
+              aria-label="Cari alacak bakiyesine giren fişleri göster"
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#888780]">Cari alacak bakiye</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-[#1a1a18]">{fmtVoucherCard('alacak_total')}</p>
+              <p className="mt-0.5 text-[10px] text-[#888780]">Alacak fişleri - Tıkla</p>
+            </button>
+            <div
+              className="rounded-2xl border border-[rgba(0,0,0,0.1)] bg-white px-3 py-2.5 text-left"
+              title="Onaylı fişlerde net cari: borç toplamı − alacak toplamı (TRY). Karttaki değer API ile aynıdır."
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#888780]">Cari toplam (net)</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-[#1a1a18]">{fmtVoucherCard('bakiye')}</p>
+              <p className="mt-0.5 text-[10px] text-[#888780]">Borç − alacak, onaylı</p>
+            </div>
           </div>
         ) : null}
-      </Card>
+      </div>
 
-      <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50/80 text-text-muted">
-              <tr>
-                <th className="px-4 py-3 font-semibold">Tarih</th>
-                <th className="px-4 py-3 font-semibold">Belge no</th>
-                <th className="px-4 py-3 font-semibold">Fiş türü</th>
-                <th className="px-4 py-3 font-semibold">Cari</th>
-                <th className="px-4 py-3 font-semibold text-right">Tutar</th>
-                <th className="px-4 py-3 font-semibold">Para birimi</th>
-                <th className="px-4 py-3 font-semibold w-[1%] whitespace-nowrap">İşlem</th>
+      <div className="mb-4 space-y-3">
+        <div className="min-w-0 max-w-2xl">
+          <span className="mb-1 block text-sm text-[#5f5e5a]">C/H ünvanı</span>
+          <div className="flex gap-2">
+            <input
+              className={cn('min-w-0 flex-1 py-2 pl-3 pr-3', FIS_FIELD)}
+              placeholder="Cari ara (kod, arama adı, ünvan, VKN)…"
+              value={partnerQuery}
+              onChange={(e) => setPartnerQuery(e.target.value)}
+              aria-label="Cari ara"
+            />
+            <button
+              type="button"
+              onClick={() => setPartnerPickOpen(true)}
+              className="inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50"
+              aria-label="Gelişmiş cari arama"
+              title="Gelişmiş arama: VKN, ünvan, arama adı, şube, sıralama"
+            >
+              <Search className="h-4 w-4" aria-hidden />
+            </button>
+            {partnerFilterId ? (
+              <button
+                type="button"
+                onClick={() => applyPartnerToUrl(null, '')}
+                className="inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50"
+                aria-label="Cari filtrelerini temizle"
+                title="Cari filtrelerini temizle"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+          {partnerQuery.trim().length > 0 && !cariQuickPickSuppressed ? (
+            <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200/90 bg-slate-50/50 text-sm shadow-inner">
+              <PartnerQuickPickTable
+                rows={cariQuickPickRows}
+                branches={branches}
+                activeId={partnerFilterId}
+                emptyMessage="Kriterlere uygun kayıt yok."
+                showCapHint={cariQuickPickRows.length >= 60}
+                onPick={(x) => {
+                  const line = `${x.code} ${cariPartnerQuerySuffix(x)}`.trim();
+                  applyPartnerToUrl(x.id, line);
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+        <div className="min-w-0 max-w-2xl">
+          <span className="mb-1 block text-sm text-[#5f5e5a]">Fiş no / açıklama</span>
+          <div className="flex gap-2">
+            <input
+              type="search"
+              className={cn(
+                'h-9 min-w-0 flex-1 py-1.5 pl-3 pr-3 text-[13px] text-[#1a1a18] placeholder:text-[#888780]',
+                FIS_FIELD,
+              )}
+              placeholder="Fiş no veya üst açıklama ara…"
+              value={headerDocQuery}
+              onChange={(e) => setHeaderDocQuery(e.target.value)}
+              aria-label="Fiş no veya açıklama"
+            />
+            <button
+              type="button"
+              onClick={() => setFisListSearchOpen(true)}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-600 shadow-sm transition hover:bg-slate-50"
+              aria-label="Gelişmiş fiş arama"
+              title="Gelişmiş arama: mali yıl, seri, belge no, üst açıklama, önizleme"
+            >
+              <Search className="h-4 w-4" aria-hidden />
+            </button>
+            {headerDocQuery.trim() || Object.values(fisSearchAdvanced).some((v) => String(v).trim()) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setHeaderDocQuery('');
+                  setFisSearchAdvanced({ ...emptyFisListSearchState });
+                }}
+                className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-600 shadow-sm transition hover:bg-slate-50"
+                aria-label="Fiş metin ve gelişmiş filtreleri temizle"
+                title="Fiş aramasını ve gelişmiş filtreleri temizle"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select
+          className="h-9 cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
+          value={fTip}
+          onChange={(e) => setFTip(e.target.value as TipFilter)}
+        >
+          <option value="">Tüm tipler</option>
+          <option value="CB">Cari borç (CB)</option>
+          <option value="CA">Cari alacak (CA)</option>
+          <option value="CV">Cari virman (CV)</option>
+          <option value="SF">Satış fatura (SF)</option>
+        </select>
+        <select
+          className="h-9 cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
+          value={fDurum}
+          onChange={(e) => setFDurum(e.target.value as DurumFilter)}
+        >
+          <option value="">Tüm durumlar</option>
+          <option value="Taslak">Taslak</option>
+          <option value="Onaylandı">Onaylandı</option>
+          <option value="İptal">İptal</option>
+        </select>
+        <select
+          className="h-9 max-w-[200px] cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
+          value={fSube}
+          onChange={(e) => setFSube(e.target.value)}
+        >
+          <option value="">Tüm şubeler</option>
+          {branches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.code} – {b.name}
+            </option>
+          ))}
+        </select>
+        <div className="min-w-0 flex-1" />
+        <span className="shrink-0 text-xs text-[#888780]">
+          {loading ? '…' : `${sortedDisplayRows.length} kayıt`}
+        </span>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[rgba(0,0,0,0.12)] bg-white">
+        <div className="min-h-0 flex-1 overflow-x-auto overflow-y-auto">
+          <table className="w-full min-w-[1440px] table-fixed border-collapse text-[13px]">
+            <colgroup>
+              <col className="w-[7%]" />
+              <col className="w-[5%]" />
+              <col className="w-[5%]" />
+              <col className="w-[4%]" />
+              <col className="w-[11%]" />
+              <col className="w-[4%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[29%]" />
+            </colgroup>
+            <thead className="sticky top-0 z-[1]">
+              <tr className="border-b border-slate-200/90 bg-slate-50/90 text-left text-[11px] font-medium text-[#5f5e5a]">
+                <th
+                  className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
+                  onClick={() => onSort('no')}
+                >
+                  <span className="whitespace-nowrap">
+                    Fiş no {sortKey === 'no' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
+                  </span>
+                </th>
+                <th className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3" onClick={() => onSort('tip')}>
+                  <span className="whitespace-nowrap">Tip {sortKey === 'tip' ? (sortDir > 0 ? '↑' : '↓') : '↕'}</span>
+                </th>
+                <th className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3" onClick={() => onSort('tarih')}>
+                  <span className="whitespace-nowrap">Tarih {sortKey === 'tarih' ? (sortDir > 0 ? '↑' : '↓') : '↕'}</span>
+                </th>
+                <th className="px-2 py-2.5 sm:px-3">
+                  <span className="whitespace-nowrap">Şube</span>
+                </th>
+                <th
+                  className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
+                  onClick={() => onSort('cari')}
+                >
+                  <span
+                    className="whitespace-nowrap"
+                    title="Cari ünvan; cari virman fişi iki ayrı satırda. Alt satırda fiş serisi ve belge no (10)"
+                  >
+                    Cari {sortKey === 'cari' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
+                  </span>
+                </th>
+                <th
+                  className="px-2 py-2.5 text-center sm:px-3"
+                  title="Belge para birimi (ISO döviz kodu)"
+                >
+                  <span className="inline-block whitespace-nowrap">Belge PB</span>
+                </th>
+                <th className="px-2 py-2.5 text-right sm:px-3" title="Tutar, belge para birimi cinsinden">
+                  <span className="inline-block whitespace-nowrap">Tutar (belge)</span>
+                </th>
+                <th
+                  className="cursor-pointer select-none px-2 py-2.5 text-right hover:text-[#1a1a18] sm:px-3"
+                  onClick={() => onSort('tutar')}
+                >
+                  <span className="inline-block whitespace-nowrap">
+                    Tutar (₺) {sortKey === 'tutar' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
+                  </span>
+                </th>
+                <th
+                  className="px-2 py-2.5 text-right sm:px-3"
+                  title="Fiş girişinde cari sonrası özet: onaylı kümülatif toplam borç (getPartnerVoucherBalanceSummary) — tüm onaylı fiş, TRY"
+                >
+                  <span className="inline-block whitespace-nowrap">Cari borç (₺)</span>
+                </th>
+                <th
+                  className="px-2 py-2.5 text-right sm:px-3"
+                  title="Fiş girişinde cari sonrası özet: onaylı kümülatif toplam alacak (getPartnerVoucherBalanceSummary) — tüm onaylı fiş, TRY"
+                >
+                  <span className="inline-block whitespace-nowrap">Cari alacak (₺)</span>
+                </th>
+                <th
+                  className="px-2 py-2.5 text-right sm:px-3"
+                  title="Cari fiş oluşturma ekranındaki bakiye ile aynı: getPartnerVoucherBalanceSummary — onaylı fiş, net (borç − alacak), TRY. Her satırın carisine göre."
+                >
+                  <span className="inline-block whitespace-nowrap">Güncel bakiye</span>
+                </th>
+                <th className="px-2 py-2.5 text-right sm:px-3 sm:pl-3">
+                  <span className="whitespace-nowrap">Durum / işlem</span>
+                </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-[rgba(0,0,0,0.08)]">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted">
+                  <td colSpan={12} className="px-3 py-12 text-center text-sm text-[#888780]">
                     Yükleniyor…
                   </td>
                 </tr>
-              ) : filtered.length === 0 ? (
+              ) : pageRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted">
+                  <td colSpan={12} className="px-3 py-12 text-center text-sm text-[#888780]">
                     Kayıt bulunamadı.
                   </td>
                 </tr>
               ) : (
-                filtered.map((r) => {
-                  const pr = r.partner_id ? partnerById.get(r.partner_id) : undefined;
+                pageRows.map((row, idx) => {
+                  const r = row.entry;
+                  const leg = row.leg;
+                  const tip = toTip(r);
+                  const prPid = listRowPartnerId(row);
+                  const pr = prPid ? partnerById.get(prPid) : undefined;
+                  const sube = r.branch_id ? branchById.get(r.branch_id)?.code ?? '—' : '—';
+                  const st = statusTr(r.status);
+                  const stClass =
+                    st === 'Taslak'
+                      ? 'bg-[#F1EFE8] text-[#5F5E5A]'
+                      : st === 'Onaylandı'
+                        ? 'bg-[#EAF3DE] text-[#27500A]'
+                        : 'bg-[#FCEBEB] text-[#791F1F]';
+                  const entryHref = cariFisGirisEntryHref(r.id, prPid);
+                  const kumulPartnerId = prPid;
+                  const salesRefs = parseSalesVoucherRefs(r.bank_counterparty_label);
+                  const invoiceNo = parseInvoiceNo(r.bank_counterparty_label, r.header_text);
+                  const shownSeries = tip === 'SF' ? 'SF' : (r.series_code?.trim() || '—');
+                  const shownNo = tip === 'SF' ? (invoiceNo ?? r.document_number_10?.trim() ?? '—') : (r.document_number_10?.trim() || '—');
+                  const salesOrderHref = salesRefs.orderId
+                    ? `/dashboard/sales/siparis?id=${encodeURIComponent(salesRefs.orderId)}&mode=view`
+                    : null;
+                  const salesDeliveryHref = salesRefs.orderId
+                    ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(salesRefs.orderId)}`
+                    : null;
+                  const salesInvoiceHref = salesRefs.invoiceId
+                    ? `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(salesRefs.invoiceId)}&returnTo=${encodeURIComponent('/dashboard/cari/fis-kayitlari')}`
+                    : salesRefs.orderId
+                      ? `/dashboard/sales/fatura?orderId=${encodeURIComponent(salesRefs.orderId)}&returnTo=${encodeURIComponent('/dashboard/cari/fis-kayitlari')}`
+                      : null;
+                  const kumBorcAlac = partnerKumulBorcAlacakCells(
+                    kumulPartnerId,
+                    balanceSummaryRows,
+                    balanceSummaryError,
+                    loading,
+                  );
+                  const docColor =
+                    leg === 'borc' || tip === 'CB' || tip === 'SF'
+                      ? 'text-[#791F1F]'
+                      : leg === 'alacak' || tip === 'CA'
+                        ? 'text-[#27500A]'
+                        : 'text-[#1a1a18]';
+                  const rowKey = leg ? `${r.id}-${leg}` : r.id;
                   return (
-                    <tr key={r.id} className="border-b border-slate-100/90">
-                      <td className="px-4 py-2 tabular-nums text-text-body">{r.document_date}</td>
-                      <td className="px-4 py-2 font-mono text-xs">
-                        {r.fiscal_year} / {r.document_number_10 ?? '—'}
+                    <tr
+                      key={rowKey}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:bg-[#f0f0ed]',
+                        idx % 2 === 0 ? 'bg-white' : 'bg-[#fafaf8]',
+                      )}
+                      onClick={() => router.push(entryHref)}
+                    >
+                      <td className="max-w-none whitespace-nowrap px-3 py-2.5 align-top text-xs font-medium tabular-nums text-[#185FA5]">
+                        {fisNo(r)}
                       </td>
-                      <td className="px-4 py-2">{VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type}</td>
-                      <td className="px-4 py-2">
-                        {pr ? (
-                          <Link
-                            href={`/dashboard/cari/goruntule/${pr.id}`}
-                            className="font-medium text-primary hover:underline"
-                          >
-                            {pr.code} — {partnerDisplayName(pr)}
-                          </Link>
+                      <td className="px-3 py-2.5">
+                        {tip === 'SF' ? (
+                          <span className="inline-block rounded-full bg-[#e8edff] px-1.5 py-0.5 text-[11px] font-medium text-[#1e40af]">
+                            SF – Satış Fatura
+                          </span>
+                        ) : tip === 'CB' ? (
+                          <span className="inline-block rounded-full bg-[#FAEEDA] px-1.5 py-0.5 text-[11px] font-medium text-[#633806]">
+                            CB – Borç
+                          </span>
+                        ) : tip === 'CA' ? (
+                          <span className="inline-block rounded-full bg-[#E1F5EE] px-1.5 py-0.5 text-[11px] font-medium text-[#085041]">
+                            CA – Alacak
+                          </span>
+                        ) : tip === 'CV' ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-block rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-900">
+                              CV – Virman
+                            </span>
+                            {leg === 'borc' ? (
+                              <div className="text-[10px] font-medium text-sky-800/90">Borç cari</div>
+                            ) : leg === 'alacak' ? (
+                              <div className="text-[10px] font-medium text-sky-800/90">Alacak cari</div>
+                            ) : null}
+                          </div>
                         ) : (
                           '—'
                         )}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums">{formatTrAmount(r.amount_local)}</td>
-                      <td className="px-4 py-2 font-mono text-xs">{r.currency_code}</td>
-                      <td className="px-4 py-2">
-                        <Link
-                          href={`/dashboard/fis-giris?entry_id=${encodeURIComponent(r.id)}`}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-slate-50"
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden />
-                          Görüntüle
-                        </Link>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs text-[#5f5e5a]">
+                        {formatTrDate(r.document_date)}
+                      </td>
+                      <td className="overflow-hidden text-ellipsis whitespace-nowrap px-3 py-2.5 text-xs text-[#5f5e5a]">
+                        {sube}
+                      </td>
+                      <td className="min-w-0 max-w-[14rem] px-3 py-2.5 align-top sm:max-w-[18rem]">
+                        <div className="min-w-0">
+                          {pr ? (
+                            <Link
+                              href={`/dashboard/cari/goruntule/${pr.id}`}
+                              className="block truncate font-medium text-[#1a1a18] hover:underline"
+                              onClick={(e) => e.stopPropagation()}
+                              title={partnerDisplayName(pr)}
+                            >
+                              {partnerDisplayName(pr)}
+                            </Link>
+                          ) : (
+                            <span className="font-medium text-[#5f5e5a]">—</span>
+                          )}
+                          <div
+                            className="mt-0.5 truncate font-mono text-[11px] leading-snug tabular-nums text-[#888780]"
+                            title="Fiş serisi · belge no (on hane)"
+                          >
+                            <span className="text-[#a8a6a0]">Seri</span> {shownSeries}
+                            <span className="mx-1.5 text-[#d4d2cc]">·</span>
+                            <span className="text-[#a8a6a0]">No</span> {shownNo}
+                          </div>
+                          {tip === 'SF' && (r.lines?.length ?? 0) > 0 ? (
+                            <div className="mt-1 truncate text-[10px] text-[#6b7280]" title={voucherLinesSummaryText(r.lines ?? [])}>
+                              {voucherLinesSummaryText(r.lines ?? []).slice(0, 180)}
+                            </div>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-center text-xs font-mono text-[#5f5e5a]">
+                        {voucherDocumentCurrencyCode(r)}
+                      </td>
+                      <td className={cn('px-2 py-2.5 text-right text-sm font-medium tabular-nums', docColor)}>
+                        {listRowVoucherDocumentAmountCell(r, leg)}
+                      </td>
+                      <td className={cn('px-2 py-2.5 text-right text-sm font-medium tabular-nums', docColor)}>
+                        {listRowTutarTryCell(r, leg)}
+                      </td>
+                      <td className="px-2 py-2.5 text-right text-sm tabular-nums text-[#791F1F]">
+                        {kumBorcAlac.borc}
+                      </td>
+                      <td className="px-2 py-2.5 text-right text-sm tabular-nums text-[#27500A]">
+                        {kumBorcAlac.alacak}
+                      </td>
+                      <td className="px-2 py-2.5 text-right text-sm font-medium tabular-nums text-[#1a1a18]">
+                        {loading
+                          ? '…'
+                          : balanceSummaryError
+                            ? '—'
+                            : kumulPartnerId
+                              ? formatTrAmountTryCurrency(
+                                  bakiyeForPartnerId(balanceSummaryRows, kumulPartnerId),
+                                )
+                              : '—'}
+                      </td>
+                      <td className="px-2 py-2 pl-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-3 pr-1 sm:pr-2 md:pr-3">
+                          <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', stClass)}>{st}</span>
+                          <div className="flex shrink-0 items-center justify-end gap-1.5">
+                            {salesOrderHref ? (
+                              <Link
+                                href={salesOrderHref}
+                                className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] shadow-sm hover:bg-slate-100/90"
+                              >
+                                Sipariş
+                              </Link>
+                            ) : null}
+                            {salesDeliveryHref && salesRefs.deliveryId ? (
+                              <Link
+                                href={salesDeliveryHref}
+                                className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] shadow-sm hover:bg-slate-100/90"
+                              >
+                                Teslimat
+                              </Link>
+                            ) : null}
+                            {salesInvoiceHref && salesRefs.invoiceId ? (
+                              <Link
+                                href={salesInvoiceHref}
+                                className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] shadow-sm hover:bg-slate-100/90"
+                              >
+                                Fatura
+                              </Link>
+                            ) : null}
+                            <Link
+                              href={entryHref}
+                              className="rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 py-1 text-[11px] font-medium text-[#5f5e5a] shadow-sm hover:bg-slate-100/90"
+                            >
+                              Görüntüle
+                            </Link>
+                            <Link
+                              href={entryHref}
+                              className="rounded-lg border border-[#b5d4f4] bg-white px-2.5 py-1 text-[11px] font-medium text-[#185FA5] shadow-sm hover:bg-[#f0f6fc]"
+                            >
+                              Düzenle
+                            </Link>
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -237,14 +1622,186 @@ function CariFisKayitlariInner() {
             </tbody>
           </table>
         </div>
-      </Card>
+        <div className="flex items-center justify-between border-t border-[rgba(0,0,0,0.12)] px-3 py-3 text-xs text-[#5f5e5a]">
+          <span>
+            {sortedDisplayRows.length === 0
+              ? '0 / 0 kayıt'
+              : `${from}–${to} / ${sortedDisplayRows.length} kayıt`}
+          </span>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[rgba(0,0,0,0.22)] bg-white text-xs disabled:opacity-40"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              aria-label="Önceki"
+            >
+              ‹
+            </button>
+            {visiblePageNums.map((item, i) =>
+              item === '…' ? (
+                <span key={`e-${i}`} className="px-1">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  className={cn(
+                    'flex h-7 min-w-7 items-center justify-center rounded-lg border text-xs',
+                    item === safePage
+                      ? 'border-[#185FA5] bg-[#185FA5] text-white'
+                      : 'border-[rgba(0,0,0,0.22)] bg-white hover:bg-slate-100/90',
+                  )}
+                  onClick={() => setPage(item)}
+                >
+                  {item}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[rgba(0,0,0,0.22)] bg-white text-xs disabled:opacity-40"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              aria-label="Sonraki"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <PartnerPickModal
+        open={partnerPickOpen}
+        onClose={() => setPartnerPickOpen(false)}
+        title="Cari ara"
+        partners={partners}
+        branches={branches}
+        currentBranchId={defaultBranchId}
+        fieldClass={FIS_FIELD}
+        initialSearchSeed={partnerQuery}
+        onSelect={(row) => {
+          const line = `${row.code} ${cariPartnerQuerySuffix(row)}`.trim();
+          applyPartnerToUrl(row.id, line);
+          setPartnerPickOpen(false);
+        }}
+      />
+
+      <FisListSearchModal
+        open={fisListSearchOpen}
+        onClose={() => setFisListSearchOpen(false)}
+        title="Fiş no / açıklama — gelişmiş arama"
+        entries={cariRows}
+        fieldClass={FIS_FIELD}
+        initialFreeText={headerDocQuery}
+        initialAdvanced={fisSearchAdvanced}
+        partnerById={partnerById}
+        onApply={({ freeText, advanced }) => {
+          setHeaderDocQuery(freeText);
+          setFisSearchAdvanced({ ...advanced });
+        }}
+      />
+
+      {balLinesMode && filterPartner ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setBalLinesMode(null)}
+        >
+          <div
+            className="flex max-h-[min(90vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[1.25rem] border border-[rgba(0,0,0,0.1)] bg-white shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="fis-list-bal-lines-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="min-w-0">
+                <h2 id="fis-list-bal-lines-title" className="text-base font-semibold text-[#1a1a18]">
+                  {balLinesModalTitle}
+                </h2>
+                <p className="mt-1 truncate text-xs text-[#888780]">
+                  {filterPartner.code} — {filterPartner.search_name ?? filterPartner.legal_name ?? '—'}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button type="button" variant="secondary" className="!text-xs" onClick={() => setBalLinesMode(null)}>
+                  Kapat
+                </Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto px-3 py-3 sm:px-5">
+              {balLinesLoading ? (
+                <p className="py-12 text-center text-sm text-[#888780]">Yükleniyor…</p>
+              ) : balLinesError ? (
+                <p className="py-12 text-center text-sm text-red-600">Liste yüklenemedi.</p>
+              ) : balLinesDisplayed.length === 0 ? (
+                <p className="py-12 text-center text-sm text-[#888780]">Bu görünüm için kayıt yok.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[880px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-[#5f5e5a]">
+                      <tr>
+                        <th className="px-2 py-2.5">Tarih</th>
+                        <th className="px-2 py-2.5">Belge no</th>
+                        <th className="px-2 py-2.5">Tür</th>
+                        <th className="px-2 py-2.5 text-right">Fiş tutarı</th>
+                        <th className="px-2 py-2.5 text-right">Borç (cari)</th>
+                        <th className="px-2 py-2.5 text-right">Alacak (cari)</th>
+                        <th className="px-2 py-2.5 text-right">Net</th>
+                        <th className="px-2 py-2.5 whitespace-nowrap">İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {balLinesDisplayed.map((r) => (
+                        <tr key={r.voucher_id} className="border-b border-slate-100/90">
+                          <td className="px-2 py-2 tabular-nums text-[#1a1a18]">{r.document_date}</td>
+                          <td className="px-2 py-2 font-mono text-xs">
+                            {r.fiscal_year} / {r.document_number_10 ?? '—'}
+                          </td>
+                          <td className="px-2 py-2">
+                            {BALANCE_LINE_VTYPE_LABEL[r.voucher_type] ?? r.voucher_type}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-[#1a1a18]">
+                            {formatTrAmount(r.amount_local, '—')}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-[#1a1a18]">
+                            {Number(r.borc_local) === 0 ? '—' : formatTrAmount(r.borc_local, '—')}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums text-[#1a1a18]">
+                            {Number(r.alacak_local) === 0 ? '—' : formatTrAmount(r.alacak_local, '—')}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono tabular-nums font-medium text-[#1a1a18]">
+                            {formatTrAmount(r.net_local, '—')}
+                          </td>
+                          <td className="px-2 py-2">
+                            <Link
+                              href={cariFisGirisEntryHref(r.voucher_id, filterPartner?.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-[#185FA5] hover:bg-slate-50"
+                              onClick={() => setBalLinesMode(null)}
+                            >
+                              <Eye className="h-3 w-3 shrink-0" aria-hidden />
+                              Aç
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export default function CariFisKayitlariPage() {
   return (
-    <Suspense fallback={<p className="text-sm text-text-muted">Yükleniyor…</p>}>
+    <Suspense fallback={<p className="text-sm text-[#888780]">Yükleniyor…</p>}>
       <CariFisKayitlariInner />
     </Suspense>
   );

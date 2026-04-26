@@ -65,6 +65,11 @@ class SalesInvoiceHeader(TenantBase):
     )
 
     sales_order: Mapped["SalesOrderHeader"] = relationship("SalesOrderHeader", back_populates="invoices")
+    invoice_delivery_links: Mapped[list["SalesInvoiceDeliveryLink"]] = relationship(
+        "SalesInvoiceDeliveryLink",
+        back_populates="invoice",
+        cascade="all, delete-orphan",
+    )
     lines: Mapped[list["SalesInvoiceLine"]] = relationship(
         "SalesInvoiceLine",
         back_populates="header",

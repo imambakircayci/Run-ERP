@@ -2037,7 +2037,7 @@ export default function MalKabulScreen({
                 </p>
               ) : null}
               <Link href={backHref} className="pr-btn pr-btn-ghost pr-btn-sm">
-                {postedViewReadOnly ? 'Geri' : 'Vazgeç'}
+                Geri
               </Link>
               {postedViewReadOnly ? (
                 <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm gap-2 shadow-md shadow-[var(--pr-blue)]/20">
@@ -2096,7 +2096,7 @@ export default function MalKabulScreen({
                   href={backHref}
                   className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-3 text-sm font-semibold text-text-muted transition-colors hover:bg-slate-100 hover:text-text-heading"
                 >
-                  İptal
+                  Geri
                 </Link>
                 <Button
                   type="button"
