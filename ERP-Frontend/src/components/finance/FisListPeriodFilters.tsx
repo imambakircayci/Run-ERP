@@ -101,11 +101,46 @@ export function buildFisListQueryFilters(
   return out;
 }
 
+/** API filtreleri ile el ile girilen belge tarihi sınırlarının kesişimi (dar aralık). */
+export function mergeManualDocumentDateBounds(
+  base: FisListFilterApiParams,
+  manualDocDateFrom: string,
+  manualDocDateTo: string,
+): FisListFilterApiParams {
+  const out: FisListFilterApiParams = { ...base };
+  const mf = manualDocDateFrom.trim();
+  const mt = manualDocDateTo.trim();
+
+  const maxIso = (a?: string, b?: string): string | undefined => {
+    if (!a) return b;
+    if (!b) return a;
+    return a >= b ? a : b;
+  };
+  const minIso = (a?: string, b?: string): string | undefined => {
+    if (!a) return b;
+    if (!b) return a;
+    return a <= b ? a : b;
+  };
+
+  if (mf) {
+    out.document_date_from = maxIso(out.document_date_from, mf);
+  }
+  if (mt) {
+    out.document_date_to = minIso(out.document_date_to, mt);
+  }
+  return out;
+}
+
 type BaseProps = {
   periodPreset: FisListPeriodPreset;
   onPeriodPresetChange: (v: FisListPeriodPreset) => void;
   disabled?: boolean;
   idPrefix?: string;
+  /** İsteğe bağlı: belge tarihi üst sınırı (liste ile API aralığının kesişimi). */
+  documentDateFrom?: string;
+  documentDateTo?: string;
+  onDocumentDateFromChange?: (v: string) => void;
+  onDocumentDateToChange?: (v: string) => void;
 };
 
 type EditableFyProps = BaseProps & {
@@ -162,9 +197,15 @@ export default function FisListPeriodFilters(props: FisListPeriodFiltersProps) {
     onPeriodPresetChange,
     disabled,
     idPrefix = 'fis-list',
+    documentDateFrom,
+    documentDateTo,
+    onDocumentDateFromChange,
+    onDocumentDateToChange,
   } = props;
   const sid = `${idPrefix}-period`;
   const yid = `${idPrefix}-fy`;
+  const dfId = `${idPrefix}-doc-from`;
+  const dtId = `${idPrefix}-doc-to`;
 
   const fiscalYearMode = props.fiscalYearMode ?? 'editable';
   const currentYear = new Date().getFullYear();
@@ -195,35 +236,73 @@ export default function FisListPeriodFilters(props: FisListPeriodFiltersProps) {
     );
   }
 
+  const showDocDates =
+    documentDateFrom !== undefined &&
+    documentDateTo !== undefined &&
+    onDocumentDateFromChange != null &&
+    onDocumentDateToChange != null;
+
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:min-w-[min(100%,16rem)] sm:max-w-md">
-        <CalendarRange className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-        <span className="hidden shrink-0 text-xs font-medium text-slate-600 sm:inline">Dönem</span>
-        <select
-          id={sid}
-          className={`${controlClass} min-w-0 flex-1 cursor-pointer appearance-none bg-[length:1rem] bg-[right_0.65rem_center] bg-no-repeat px-3 pr-9`}
-          style={{
-            backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E")`,
-          }}
-          value={periodPreset}
-          disabled={disabled}
-          onChange={(e) => onPeriodPresetChange(e.target.value as FisListPeriodPreset)}
-          aria-label="Dönem (belge tarihi)"
-        >
-          <option value="all">Tümü</option>
-          <option value="today">Bugün</option>
-          <option value="week">Bu hafta (Pzt–Paz)</option>
-          <option value="last7">Son 7 gün</option>
-          <option value="last30">Son 30 gün</option>
-          <option value="last90">Son 90 gün</option>
-          <option value="month">Bu ay</option>
-          <option value="prev_month">Geçen ay</option>
-          <option value="quarter">Bu çeyrek</option>
-          <option value="year">Bu yıl (takvim)</option>
-        </select>
+    <div className="flex w-full min-w-0 flex-col gap-3">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:min-w-[min(100%,16rem)] sm:max-w-md">
+          <CalendarRange className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+          <span className="hidden shrink-0 text-xs font-medium text-slate-600 sm:inline">Dönem</span>
+          <select
+            id={sid}
+            className={`${controlClass} min-w-0 flex-1 cursor-pointer appearance-none bg-[length:1rem] bg-[right_0.65rem_center] bg-no-repeat px-3 pr-9`}
+            style={{
+              backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E")`,
+            }}
+            value={periodPreset}
+            disabled={disabled}
+            onChange={(e) => onPeriodPresetChange(e.target.value as FisListPeriodPreset)}
+            aria-label="Dönem (belge tarihi)"
+          >
+            <option value="all">Tümü</option>
+            <option value="today">Bugün</option>
+            <option value="week">Bu hafta (Pzt–Paz)</option>
+            <option value="last7">Son 7 gün</option>
+            <option value="last30">Son 30 gün</option>
+            <option value="last90">Son 90 gün</option>
+            <option value="month">Bu ay</option>
+            <option value="prev_month">Geçen ay</option>
+            <option value="quarter">Bu çeyrek</option>
+            <option value="year">Bu yıl (takvim)</option>
+          </select>
+        </div>
+        <div className="flex shrink-0 items-center">{fiscalBlock}</div>
       </div>
-      <div className="flex shrink-0 items-center">{fiscalBlock}</div>
+      {showDocDates ? (
+        <div className="flex w-full min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
+          <div className="flex min-w-[10rem] flex-1 flex-col gap-1">
+            <label htmlFor={dfId} className="text-xs font-medium text-slate-600">
+              Belge tarihi (başlangıç)
+            </label>
+            <input
+              id={dfId}
+              type="date"
+              disabled={disabled}
+              className={`${controlClass} w-full px-3 tabular-nums`}
+              value={documentDateFrom}
+              onChange={(e) => onDocumentDateFromChange(e.target.value)}
+            />
+          </div>
+          <div className="flex min-w-[10rem] flex-1 flex-col gap-1">
+            <label htmlFor={dtId} className="text-xs font-medium text-slate-600">
+              Belge tarihi (bitiş)
+            </label>
+            <input
+              id={dtId}
+              type="date"
+              disabled={disabled}
+              className={`${controlClass} w-full px-3 tabular-nums`}
+              value={documentDateTo}
+              onChange={(e) => onDocumentDateToChange(e.target.value)}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

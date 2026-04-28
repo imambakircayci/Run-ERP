@@ -121,62 +121,39 @@ class SalesDeliveryService:
         except Exception:
             return Decimal("0")
 
-    def _package_root_open_invoice_qty(self, order: SalesOrderHeader, root: SalesOrderLine) -> Decimal:
-        """Faturalama alt bileşenlerde; üst paket biriminde kalan faturaya açık adet."""
-        children = [
-            ln for ln in order.lines if ln.parent_line_id == root.id and ln.line_kind == "PACKAGE_COMPONENT"
-        ]
-        rq = self._money_decimal(root.quantity)
-        if not children or rq <= 0:
+    @staticmethod
+    def _delivery_header_total_qty(delivery: SalesDeliveryHeader) -> Decimal:
+        return sum((SalesDeliveryService._money_decimal(dl.quantity) for dl in delivery.lines), start=Decimal("0"))
+
+    @staticmethod
+    def _uninvoiced_qty_delivery_minus_invoices(
+        delivery_id: uuid.UUID,
+        del_total: Decimal,
+        posted_inv_ids_for_this_delivery: set[uuid.UUID],
+        inv_line_qty_sum: dict[uuid.UUID, Decimal],
+        inv_linked_delivery_ids: dict[uuid.UUID, set[uuid.UUID]],
+        delivery_totals_by_id: dict[uuid.UUID, Decimal],
+    ) -> Decimal:
+        """
+        Kalan faturalanabilir (teslimat belgesi bazında):
+        teslimat satır toplamı − bu teslimata bağlı POSTED faturaların satır toplamlarının payı.
+        Çoklu irsaliyeli faturada pay, irsaliye teslim miktarlarına orantılı dağıtılır.
+        """
+        allocated = Decimal("0")
+        for inv_id in posted_inv_ids_for_this_delivery:
+            linked = inv_linked_delivery_ids.get(inv_id, set())
+            if delivery_id not in linked:
+                continue
+            line_sum = inv_line_qty_sum.get(inv_id, Decimal("0"))
+            weight = sum(delivery_totals_by_id.get(d, Decimal("0")) for d in linked)
+            if weight <= 0:
+                continue
+            my_w = delivery_totals_by_id.get(delivery_id, Decimal("0"))
+            allocated += line_sum * (my_w / weight)
+        left = del_total - allocated
+        if left <= 0:
             return Decimal("0")
-        required = (order.delivery_note_policy or "").strip().upper() == "REQUIRED"
-        caps: list[Decimal] = []
-        for ch in children:
-            cq = self._money_decimal(ch.quantity)
-            if cq <= 0:
-                continue
-            if required:
-                open_ch = max(
-                    Decimal("0"),
-                    self._money_decimal(ch.delivered_quantity) - self._money_decimal(ch.invoiced_quantity),
-                )
-            else:
-                open_ch = max(Decimal("0"), cq - self._money_decimal(ch.invoiced_quantity))
-            caps.append(open_ch * rq / cq)
-        return min(caps) if caps else Decimal("0")
-
-    def _order_line_open_invoice_qty(self, order: SalesOrderHeader, ol: SalesOrderLine) -> Decimal:
-        if ol.line_kind == "PACKAGE_ROOT":
-            return self._package_root_open_invoice_qty(order, ol)
-        if (order.delivery_note_policy or "").strip().upper() == "REQUIRED":
-            return max(
-                Decimal("0"),
-                self._money_decimal(ol.delivered_quantity) - self._money_decimal(ol.invoiced_quantity),
-            )
-        return max(
-            Decimal("0"),
-            self._money_decimal(ol.quantity) - self._money_decimal(ol.invoiced_quantity),
-        )
-
-    def _delivery_qty_and_uninvoiced_hint(
-        self,
-        delivery: SalesDeliveryHeader,
-        order: SalesOrderHeader,
-    ) -> tuple[Decimal, Decimal, int]:
-        line_map = {ln.id: ln for ln in order.lines}
-        total_qty = Decimal("0")
-        uninvoiced_hint = Decimal("0")
-        line_count = 0
-        for dl in delivery.lines:
-            line_count += 1
-            q = self._money_decimal(dl.quantity)
-            total_qty += q
-            ol = line_map.get(dl.sales_order_line_id)
-            if not ol:
-                continue
-            open_inv = self._order_line_open_invoice_qty(order, ol)
-            uninvoiced_hint += min(q, open_inv)
-        return total_qty, uninvoiced_hint, line_count
+        return left.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
     async def _posted_invoice_ids_by_delivery(
         self,
@@ -185,8 +162,13 @@ class SalesDeliveryService:
         out: dict[uuid.UUID, set[uuid.UUID]] = {did: set() for did in delivery_ids}
         if not delivery_ids:
             return out
-        link_stmt = select(SalesInvoiceDeliveryLink.sales_invoice_id, SalesInvoiceDeliveryLink.sales_delivery_id).where(
-            SalesInvoiceDeliveryLink.sales_delivery_id.in_(delivery_ids),
+        link_stmt = (
+            select(SalesInvoiceDeliveryLink.sales_invoice_id, SalesInvoiceDeliveryLink.sales_delivery_id)
+            .join(SalesInvoiceHeader, SalesInvoiceHeader.id == SalesInvoiceDeliveryLink.sales_invoice_id)
+            .where(
+                SalesInvoiceDeliveryLink.sales_delivery_id.in_(delivery_ids),
+                SalesInvoiceHeader.status == "POSTED",
+            )
         )
         lr = await self._session.execute(link_stmt)
         for inv_id, del_id in lr.all():
@@ -200,6 +182,52 @@ class SalesDeliveryService:
             if del_id is not None:
                 out[del_id].add(inv_id)
         return out
+
+    async def _invoice_line_qty_sums_posted(self, invoice_ids: set[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+        if not invoice_ids:
+            return {}
+        stmt = (
+            select(SalesInvoiceHeader)
+            .where(SalesInvoiceHeader.id.in_(invoice_ids), SalesInvoiceHeader.status == "POSTED")
+            .options(selectinload(SalesInvoiceHeader.lines))
+        )
+        invs = list((await self._session.execute(stmt)).scalars().unique().all())
+        return {inv.id: sum(self._money_decimal(ln.quantity) for ln in inv.lines) for inv in invs}
+
+    async def _invoice_linked_delivery_ids_posted(self, invoice_ids: set[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
+        if not invoice_ids:
+            return {}
+        out: dict[uuid.UUID, set[uuid.UUID]] = {i: set() for i in invoice_ids}
+        link_stmt = (
+            select(SalesInvoiceDeliveryLink.sales_invoice_id, SalesInvoiceDeliveryLink.sales_delivery_id)
+            .join(SalesInvoiceHeader, SalesInvoiceHeader.id == SalesInvoiceDeliveryLink.sales_invoice_id)
+            .where(
+                SalesInvoiceDeliveryLink.sales_invoice_id.in_(invoice_ids),
+                SalesInvoiceHeader.status == "POSTED",
+            )
+        )
+        for inv_id, del_id in (await self._session.execute(link_stmt)).all():
+            out[inv_id].add(del_id)
+        leg_stmt = select(SalesInvoiceHeader.id, SalesInvoiceHeader.sales_delivery_id).where(
+            SalesInvoiceHeader.id.in_(invoice_ids),
+            SalesInvoiceHeader.status == "POSTED",
+            SalesInvoiceHeader.sales_delivery_id.is_not(None),
+        )
+        for inv_id, del_id in (await self._session.execute(leg_stmt)).all():
+            if del_id is not None:
+                out[inv_id].add(del_id)
+        return out
+
+    async def _delivery_totals_by_header_ids(self, delivery_ids: set[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+        if not delivery_ids:
+            return {}
+        stmt = (
+            select(SalesDeliveryHeader)
+            .options(selectinload(SalesDeliveryHeader.lines))
+            .where(SalesDeliveryHeader.id.in_(delivery_ids))
+        )
+        rows = list((await self._session.execute(stmt)).scalars().unique().all())
+        return {h.id: self._delivery_header_total_qty(h) for h in rows}
 
     async def list_deliveries(
         self,
@@ -242,13 +270,33 @@ class SalesDeliveryService:
         rows = list(r.scalars().unique().all())
         d_ids = [h.id for h in rows]
         inv_by_d = await self._posted_invoice_ids_by_delivery(d_ids)
+        all_inv_ids: set[uuid.UUID] = set()
+        for s in inv_by_d.values():
+            all_inv_ids |= s
+        inv_line_sums = await self._invoice_line_qty_sums_posted(all_inv_ids)
+        inv_del_map = await self._invoice_linked_delivery_ids_posted(all_inv_ids)
+        extended_d_ids = set(d_ids)
+        for s in inv_del_map.values():
+            extended_d_ids |= s
+        delivery_totals_by_id = await self._delivery_totals_by_header_ids(extended_d_ids)
         items: list[SalesDeliveryListItem] = []
         for h in rows:
             order = h.sales_order
             if order is None:
                 continue
-            total_qty, uninvoiced_hint, ln_count = self._delivery_qty_and_uninvoiced_hint(h, order)
-            inv_count = len(inv_by_d.get(h.id, set()))
+            total_qty = delivery_totals_by_id.get(h.id, self._delivery_header_total_qty(h))
+            ln_count = len(h.lines)
+            inv_ids_set = inv_by_d.get(h.id, set())
+            uninvoiced_hint = self._uninvoiced_qty_delivery_minus_invoices(
+                h.id,
+                total_qty,
+                inv_ids_set,
+                inv_line_sums,
+                inv_del_map,
+                delivery_totals_by_id,
+            )
+            inv_ids_sorted = sorted(inv_ids_set, key=lambda u: str(u))
+            inv_count = len(inv_ids_sorted)
             items.append(
                 SalesDeliveryListItem(
                     id=h.id,
@@ -265,6 +313,7 @@ class SalesDeliveryService:
                     delivered_line_count=ln_count,
                     delivered_total_qty=total_qty,
                     linked_invoice_count=inv_count,
+                    linked_posted_invoice_ids=inv_ids_sorted,
                     uninvoiced_open_total_qty=uninvoiced_hint,
                 ),
             )
@@ -285,9 +334,25 @@ class SalesDeliveryService:
             return None
         order = h.sales_order
         lines = sorted(h.lines, key=lambda x: x.created_at)
-        total_qty, uninvoiced_hint, _ln_count = self._delivery_qty_and_uninvoiced_hint(h, order)
+        total_qty = self._delivery_header_total_qty(h)
         inv_by_d = await self._posted_invoice_ids_by_delivery([h.id])
-        inv_count = len(inv_by_d.get(h.id, set()))
+        inv_ids_set = inv_by_d.get(h.id, set())
+        inv_line_sums = await self._invoice_line_qty_sums_posted(set(inv_ids_set))
+        inv_del_map = await self._invoice_linked_delivery_ids_posted(set(inv_ids_set))
+        ext_del_ids: set[uuid.UUID] = {h.id}
+        for inv_id in inv_ids_set:
+            ext_del_ids |= inv_del_map.get(inv_id, set())
+        delivery_totals_by_id = await self._delivery_totals_by_header_ids(ext_del_ids)
+        delivery_totals_by_id.setdefault(h.id, total_qty)
+        uninvoiced_hint = self._uninvoiced_qty_delivery_minus_invoices(
+            h.id,
+            total_qty,
+            inv_ids_set,
+            inv_line_sums,
+            inv_del_map,
+            delivery_totals_by_id,
+        )
+        inv_count = len(inv_ids_set)
         return SalesDeliveryDetailResponse(
             id=h.id,
             sales_order_id=h.sales_order_id,

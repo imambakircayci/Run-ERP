@@ -58,6 +58,7 @@ import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/feature
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { ExchangeRateDatePayload, PartnerAddressDto, PartnerResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { cn } from '@/utils/cn';
 import type { AxiosError } from 'axios';
 import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
 import {
@@ -113,8 +114,16 @@ function todayIsoDate(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Paket kökü satırı fatura gönderiminde bileşenlere dağıtılıyorsa true (aksi halde normal satır gibi faturalanır). */
+function packageRootHasInvoiceExpansionChildren(order: SalesOrderHeaderResponse, rootId: string): boolean {
+  return order.lines.some((c) => c.parent_line_id === rootId && c.line_kind === 'PACKAGE_COMPONENT');
+}
+
 function invoiceableLines(order: SalesOrderHeaderResponse): SalesOrderLineResponse[] {
-  return order.lines.filter((l) => l.line_kind !== 'PACKAGE_ROOT');
+  return order.lines.filter((l) => {
+    if (l.line_kind !== 'PACKAGE_ROOT') return true;
+    return !packageRootHasInvoiceExpansionChildren(order, l.id);
+  });
 }
 
 function isPackageComponentOfRoot(ln: SalesOrderLineResponse, order: SalesOrderHeaderResponse): boolean {
@@ -273,7 +282,14 @@ function hasInvoiceableOpenQuantity(order: SalesOrderHeaderResponse): boolean {
 
 function deliveryListUninvoicedQty(r: SalesDeliveryListItem): number {
   const n = Number(String(r.uninvoiced_open_total_qty ?? '0').replace(',', '.'));
-  return Number.isFinite(n) ? n : 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e-6 ? 0 : n;
+}
+
+function formatDeliveryRemainingInvoiceQty(r: SalesDeliveryListItem): string {
+  const n = deliveryListUninvoicedQty(r);
+  if (n <= 0) return '0';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: 4 });
 }
 
 /** İrsaliye satırlarından satır tavanı — paket kökü satırı bileşenlere yayılır (backend ile aynı mantık). */
@@ -292,10 +308,14 @@ function mergeDeliveryDetailIntoLineCaps(
       const rq = Math.max(Number(ol.quantity), 0);
       if (rq <= 0) continue;
       const children = order.lines.filter((l) => l.parent_line_id === ol.id && l.line_kind === 'PACKAGE_COMPONENT');
-      for (const ch of children) {
-        const cq = Math.max(Number(ch.quantity), 0);
-        const share = Math.round((cq / rq) * q * 10000) / 10000;
-        if (share > 0) caps[ch.id] = (caps[ch.id] ?? 0) + share;
+      if (children.length === 0) {
+        caps[ol.id] = (caps[ol.id] ?? 0) + q;
+      } else {
+        for (const ch of children) {
+          const cq = Math.max(Number(ch.quantity), 0);
+          const share = Math.round((cq / rq) * q * 10000) / 10000;
+          if (share > 0) caps[ch.id] = (caps[ch.id] ?? 0) + share;
+        }
       }
     } else {
       caps[ol.id] = (caps[ol.id] ?? 0) + q;
@@ -742,6 +762,19 @@ export default function SalesInvoicePage() {
     };
   }, [detail?.id, detail?.delivery_note_policy]);
 
+  /** Tam faturalanmış irsaliyeler seçimden düşürülür (açık bakiye yok). */
+  useEffect(() => {
+    if (invoiceViewMode || !detail?.id) return;
+    setSelectedDeliveryIds((prev) => {
+      const next = prev.filter((id) => {
+        const row = orderDeliveries.find((d) => d.id === id);
+        if (!row) return true;
+        return deliveryListUninvoicedQty(row) > 0;
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [orderDeliveries, detail?.id, invoiceViewMode]);
+
   useEffect(() => {
     if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) {
       setDeliveryLineCaps({});
@@ -801,7 +834,9 @@ export default function SalesInvoicePage() {
       const next: Record<string, string> = {};
       const valueFor = (lineId: string, eff: number) => {
         const hasKey = Object.prototype.hasOwnProperty.call(prev, lineId);
-        const v = !hasKey ? eff : Math.min(parseQty(String(prev[lineId] ?? '')), eff);
+        const prevQty = parseQty(String(prev[lineId] ?? ''));
+        const v =
+          !hasKey ? eff : prevQty <= 0 ? eff : Math.min(prevQty, eff);
         return v > 0 ? String(v) : '';
       };
       for (const ln of detail.lines) {
@@ -1099,7 +1134,13 @@ export default function SalesInvoicePage() {
   };
 
   const toggleDeliveryId = (id: string) => {
-    setSelectedDeliveryIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const row = orderDeliveries.find((d) => d.id === id);
+    const openDel = row ? deliveryListUninvoicedQty(row) : 0;
+    setSelectedDeliveryIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (openDel <= 0) return prev;
+      return [...prev, id];
+    });
   };
 
   const resetForm = () => {
@@ -1706,30 +1747,51 @@ export default function SalesInvoicePage() {
                       <p className="text-xs text-[var(--text-xxs)]">Bu sipariş için kayıtlı irsaliye bulunamadı.</p>
                     ) : (
                       <div className="flex max-h-48 flex-col gap-2 overflow-y-auto pr-1">
-                        {orderDeliveries.map((d) => (
-                          <label
-                            key={d.id}
-                            className="flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--border-lt)] bg-white px-3 py-2 transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
-                          >
-                            <input
-                              type="checkbox"
-                              className="mt-0.5 h-4 w-4 rounded border-[var(--border)] text-[var(--brand)]"
-                              checked={selectedDeliveryIds.includes(d.id)}
-                              onChange={() => toggleDeliveryId(d.id)}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-xs font-bold text-[var(--brand)]">
-                                  {d.document_no ?? d.id.slice(0, 8)}
-                                </span>
-                                <span className="text-[10px] text-[var(--text-xxs)]">{d.delivery_date}</span>
+                        {orderDeliveries.map((d) => {
+                          const delOpen = deliveryListUninvoicedQty(d);
+                          const delSelectable = delOpen > 0;
+                          return (
+                            <label
+                              key={d.id}
+                              className={cn(
+                                'flex items-start gap-3 rounded-lg border border-[var(--border-lt)] bg-white px-3 py-2 transition',
+                                delSelectable
+                                  ? 'cursor-pointer hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40'
+                                  : 'cursor-not-allowed opacity-55',
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 rounded border-[var(--border)] text-[var(--brand)] disabled:cursor-not-allowed"
+                                disabled={!delSelectable}
+                                checked={selectedDeliveryIds.includes(d.id)}
+                                onChange={() => toggleDeliveryId(d.id)}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-xs font-bold text-[var(--brand)]">
+                                    {d.document_no ?? d.id.slice(0, 8)}
+                                  </span>
+                                  <span className="text-[10px] text-[var(--text-xxs)]">{d.delivery_date}</span>
+                                </div>
+                                <div className="mt-0.5 text-[10px] text-[var(--text-xxs)]">
+                                  Teslim: {d.delivered_total_qty} · Bağlı fatura: {d.linked_invoice_count}
+                                </div>
+                                <div
+                                  className={cn(
+                                    'mt-1 text-[11px] font-semibold tabular-nums',
+                                    delSelectable ? 'text-emerald-900' : 'text-[var(--text-xxs)]',
+                                  )}
+                                >
+                                  Kalan (faturalanabilir): {formatDeliveryRemainingInvoiceQty(d)}
+                                  {!delSelectable ? (
+                                    <span className="ml-1.5 font-medium text-amber-800">— seçilemez</span>
+                                  ) : null}
+                                </div>
                               </div>
-                              <div className="mt-0.5 text-[10px] text-[var(--text-xxs)]">
-                                Teslim: {d.delivered_total_qty} · Bağlı fatura: {d.linked_invoice_count}
-                              </div>
-                            </div>
-                          </label>
-                        ))}
+                            </label>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

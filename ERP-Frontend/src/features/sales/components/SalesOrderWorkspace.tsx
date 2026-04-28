@@ -377,6 +377,28 @@ export function SalesOrderWorkspace({
     return null;
   }, [loadedOrderHeader?.delivery_note_policy, deliveryPolicy]);
 
+  const orderFullyDeliveredFromFlow = useMemo(() => {
+    if (!orderFlowRow) return false;
+    return orderFlowRow.teslimat_step === 'done' || orderFlowRow.delivery_ratio >= 0.999;
+  }, [orderFlowRow]);
+
+  /** İrsaliye politikasında teslimat linki: açık miktar varken veya kayıtlı teslimat görüntülenecekse. */
+  const showTeslimatPolicyNavLink = useMemo(() => {
+    if (!loadedOrderId) return false;
+    if (resolvedOrderDeliveryPolicy !== 'REQUIRED') return false;
+    if (hasPostedInvoice) return false;
+    if (orderStatus === 'CANCELLED') return false;
+    if (!orderFullyDeliveredFromFlow) return true;
+    return (orderFlowRow?.posted_delivery_count ?? 0) > 0;
+  }, [
+    loadedOrderId,
+    resolvedOrderDeliveryPolicy,
+    hasPostedInvoice,
+    orderStatus,
+    orderFullyDeliveredFromFlow,
+    orderFlowRow?.posted_delivery_count,
+  ]);
+
   const linkedQuoteRecordNav = useMemo(
     () =>
       persistedQuoteRef.trim()
@@ -1580,15 +1602,12 @@ export function SalesOrderWorkspace({
                 Teklif görüntüle
               </Link>
             ) : null}
-            {loadedOrderId &&
-            resolvedOrderDeliveryPolicy === 'REQUIRED' &&
-            !hasPostedInvoice &&
-            orderStatus !== 'CANCELLED' ? (
+            {showTeslimatPolicyNavLink ? (
               <Link
                 href={
                   orderFlowFirstDeliveryId
-                    ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId)}&deliveryId=${encodeURIComponent(orderFlowFirstDeliveryId)}${(orderFlowRow?.posted_delivery_count ?? 0) > 0 ? `&mode=view` : ''}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
-                    : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                    ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId!)}&deliveryId=${encodeURIComponent(orderFlowFirstDeliveryId)}${(orderFlowRow?.posted_delivery_count ?? 0) > 0 ? `&mode=view` : ''}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                    : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId!)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
                 }
                 className={flowDocNavLinkClassOrder}
               >

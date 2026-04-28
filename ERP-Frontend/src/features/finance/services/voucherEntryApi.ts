@@ -4,6 +4,7 @@ import type { APIResponse } from '@/types';
 export type VoucherType =
   | 'PARTNER_DEBIT'
   | 'PARTNER_CREDIT'
+  | 'PARTNER_VIRMAN'
   | 'CASH_RECEIPT'
   | 'BANK_PAYMENT'
   | 'EXPENSE'
@@ -75,6 +76,8 @@ export type VoucherEntryResponse = {
   fx_rate: string;
   amount_local: string;
   partner_id: string | null;
+  /** Cari virman: karşı cari (API alanı yoksa undefined). */
+  counterparty_partner_id?: string | null;
   cash_journal_id: string | null;
   bank_account_id: string | null;
   counter_bank_account_id: string | null;

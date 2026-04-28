@@ -32,6 +32,12 @@ from app.services.stock_service import StockService
 from app.services.voucher_entry_service import VoucherEntryService
 
 
+def _package_root_has_component_children(order: SalesOrderHeader, root_id: uuid.UUID) -> bool:
+    return any(
+        ln.parent_line_id == root_id and ln.line_kind == "PACKAGE_COMPONENT" for ln in order.lines
+    )
+
+
 class SalesInvoiceService:
     def __init__(self, session: AsyncSession, *, tenant_id: uuid.UUID) -> None:
         self._session = session
@@ -79,9 +85,15 @@ class SalesInvoiceService:
             rq = Decimal(str(ol.quantity or 0))
             if rq <= 0:
                 return
-            for comp in order.lines:
-                if comp.parent_line_id != ol.id or comp.line_kind != "PACKAGE_COMPONENT":
-                    continue
+            comp_children = [
+                comp
+                for comp in order.lines
+                if comp.parent_line_id == ol.id and comp.line_kind == "PACKAGE_COMPONENT"
+            ]
+            if not comp_children:
+                caps[ol.id] = caps.get(ol.id, Decimal("0")) + q
+                return
+            for comp in comp_children:
                 cq = Decimal(str(comp.quantity or 0))
                 share = component_qty_for_package_delivery(rq, cq, q)
                 caps[comp.id] = caps.get(comp.id, Decimal("0")) + share
@@ -309,7 +321,7 @@ class SalesInvoiceService:
             ol = line_map.get(li.sales_order_line_id)
             if not ol:
                 raise ERPException(status_code=400, detail="Geçersiz sipariş satırı.")
-            if ol.line_kind == "PACKAGE_ROOT":
+            if ol.line_kind == "PACKAGE_ROOT" and _package_root_has_component_children(order, ol.id):
                 raise ERPException(
                     status_code=400,
                     detail="Dinamik paket kök satırına doğrudan fatura satırı eklenmez.",
@@ -406,7 +418,11 @@ class SalesInvoiceService:
         header.status = "POSTED"
         stock_lines: list = []
         for ln in order.lines:
-            if ln.line_kind not in ("NORMAL", "PACKAGE_COMPONENT"):
+            if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
+                pass
+            elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
+                pass
+            else:
                 continue
             m = await self._mat_repo.get_by_id(ln.material_id)
             if m and m.stock_management_enabled:
@@ -414,7 +430,12 @@ class SalesInvoiceService:
         if stock_lines:
             order.status = order_status_from_stock_managed_lines(stock_lines)
         else:
-            alt = [ln for ln in order.lines if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")]
+            alt = [
+                ln
+                for ln in order.lines
+                if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
+                or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
+            ]
             if alt:
                 order.status = order_status_from_stock_managed_lines(alt)
             else:
@@ -559,7 +580,11 @@ class SalesInvoiceService:
 
         stock_lines: list = []
         for ln in order.lines:
-            if ln.line_kind not in ("NORMAL", "PACKAGE_COMPONENT"):
+            if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
+                pass
+            elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
+                pass
+            else:
                 continue
             m = await self._mat_repo.get_by_id(ln.material_id)
             if m and m.stock_management_enabled:
@@ -569,7 +594,12 @@ class SalesInvoiceService:
             if stock_lines:
                 order.status = order_status_from_stock_managed_lines(stock_lines)
             else:
-                alt = [ln for ln in order.lines if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")]
+                alt = [
+                    ln
+                    for ln in order.lines
+                    if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
+                    or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
+                ]
                 order.status = order_status_from_stock_managed_lines(alt) if alt else "CONFIRMED"
         else:
             has_invoiced = any(Decimal(str(ln.invoiced_quantity or Decimal("0"))) > 0 for ln in stock_lines)

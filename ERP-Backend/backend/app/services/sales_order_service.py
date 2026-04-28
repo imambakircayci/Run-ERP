@@ -21,7 +21,13 @@ from app.repositories.partner_repository import PartnerRepository
 from app.repositories.sales_order_repository import SalesOrderRepository
 from app.repositories.sales_stock_reservation_repository import SalesStockReservationRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
-from app.schemas.sales import SalesOrderCreate, SalesOrderCreateFromQuote, SalesOrderFlowSummaryItem, SalesOrderUpdate
+from app.schemas.sales import (
+    FlowPostedDocumentRef,
+    SalesOrderCreate,
+    SalesOrderCreateFromQuote,
+    SalesOrderFlowSummaryItem,
+    SalesOrderUpdate,
+)
 from app.services.bom_service import BomService
 from app.services.sales_order_money import header_grand_total_inc_vat
 from app.services.sales_settings_service import SalesSettingsService
@@ -691,6 +697,49 @@ class SalesOrderService:
         return [ln for ln in header.lines if ln.line_kind in ("NORMAL", "PACKAGE_ROOT")]
 
     @staticmethod
+    def _flow_package_equivalent_sum(
+        header: SalesOrderHeader,
+        *,
+        quantity_attr: str,
+    ) -> Decimal:
+        """NORMAL + paket kökü (birim: sipariş satırı). Bileşen miktarları kök birimine çevrilir (min oran)."""
+        s = Decimal("0")
+        for ln in header.lines:
+            if ln.line_kind == "NORMAL":
+                s += _money_decimal(getattr(ln, quantity_attr))
+            elif ln.line_kind == "PACKAGE_ROOT":
+                children = [
+                    c
+                    for c in header.lines
+                    if c.parent_line_id == ln.id and c.line_kind == "PACKAGE_COMPONENT"
+                ]
+                rq = _money_decimal(ln.quantity)
+                if rq <= 0:
+                    continue
+                if not children:
+                    s += _money_decimal(getattr(ln, quantity_attr))
+                else:
+                    m: Decimal | None = None
+                    for ch in children:
+                        cq = _money_decimal(ch.quantity)
+                        if cq <= 0:
+                            continue
+                        part = _money_decimal(getattr(ch, quantity_attr))
+                        val = part * rq / cq
+                        m = val if m is None else min(m, val)
+                    if m is not None:
+                        s += m
+        return s
+
+    @staticmethod
+    def _flow_delivered_effective_sum(header: SalesOrderHeader) -> Decimal:
+        return SalesOrderService._flow_package_equivalent_sum(header, quantity_attr="delivered_quantity")
+
+    @staticmethod
+    def _flow_invoiced_effective_sum(header: SalesOrderHeader) -> Decimal:
+        return SalesOrderService._flow_package_equivalent_sum(header, quantity_attr="invoiced_quantity")
+
+    @staticmethod
     def _decimal_ratio(numerator: Decimal, denominator: Decimal) -> float:
         if denominator <= 0:
             return 0.0
@@ -733,8 +782,8 @@ class SalesOrderService:
     def _order_to_flow_summary(self, header: SalesOrderHeader) -> SalesOrderFlowSummaryItem:
         lines = self._flow_quantity_lines(header)
         total_qty = sum((ln.quantity for ln in lines), start=Decimal("0"))
-        delivered_sum = sum((ln.delivered_quantity for ln in lines), start=Decimal("0"))
-        invoiced_sum = sum((ln.invoiced_quantity for ln in lines), start=Decimal("0"))
+        delivered_sum = self._flow_delivered_effective_sum(header)
+        invoiced_sum = self._flow_invoiced_effective_sum(header)
 
         delivery_ratio = self._decimal_ratio(delivered_sum, total_qty)
         invoice_ratio = self._decimal_ratio(invoiced_sum, total_qty)
@@ -813,6 +862,39 @@ class SalesOrderService:
         pol_raw = (header.delivery_note_policy or "REQUIRED").strip().upper()
         delivery_note_policy = pol_raw if pol_raw in ("REQUIRED", "NOT_USED") else "REQUIRED"
 
+        posted_deliveries_sorted = sorted(
+            posted_deliveries,
+            key=lambda d: (d.delivery_date, d.created_at),
+            reverse=True,
+        )
+        posted_delivery_refs = [
+            FlowPostedDocumentRef(
+                id=d.id,
+                document_no=(d.document_no or "").strip() or None,
+                document_date=d.delivery_date,
+                reference_no=(d.reference_no or "").strip() or None,
+                transport_method=(d.transport_method or "").strip() or None,
+            )
+            for d in posted_deliveries_sorted
+        ]
+        posted_invoices_sorted = sorted(
+            posted_invoices,
+            key=lambda inv: (inv.invoice_date, inv.updated_at),
+            reverse=True,
+        )
+        posted_invoice_refs = [
+            FlowPostedDocumentRef(
+                id=inv.id,
+                document_no=(inv.document_no or "").strip() or None,
+                document_date=inv.invoice_date,
+                e_invoice_status=(inv.e_invoice_status or "").strip() or None,
+                e_invoice_uuid=(inv.e_invoice_uuid or "").strip() or None,
+                e_invoice_sent_at=inv.e_invoice_sent_at,
+                linked_delivery_document_nos=self._invoice_delivery_document_nos(inv, header.deliveries or []),
+            )
+            for inv in posted_invoices_sorted
+        ]
+
         return SalesOrderFlowSummaryItem(
             id=header.id,
             partner_id=header.partner_id,
@@ -842,6 +924,8 @@ class SalesOrderService:
             latest_posted_invoice_id=latest_posted_invoice_id,
             latest_posted_invoice_document_no=latest_posted_invoice_document_no,
             latest_posted_invoice_delivery_document_nos=latest_posted_invoice_delivery_document_nos,
+            posted_deliveries=posted_delivery_refs,
+            posted_invoices=posted_invoice_refs,
         )
 
     async def list_orders_flow_summary(

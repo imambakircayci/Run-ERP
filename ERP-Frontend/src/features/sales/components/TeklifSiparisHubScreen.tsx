@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Copy,
   Eye,
+  FileStack,
   Pencil,
   RefreshCw,
   FileSpreadsheet,
@@ -46,12 +47,16 @@ import {
   listSalesInvoices,
   listSalesOrdersFlowSummary,
   sendSalesInvoiceEInvoice,
+  type FlowPostedDocumentRef,
   type SalesDeliveryListItem,
   type SalesDeliveryTransportMethod,
   type SalesInvoiceListItem,
   type SalesOrderFlowSummaryItem,
 } from '@/features/sales/services/salesApi';
-import { hubFlowRowCanSendEInvoice } from '@/features/sales/utils/salesInvoiceEInvoice';
+import {
+  hubPostedInvoiceRefCanDelete,
+  hubPostedInvoiceRefCanSendEInvoice,
+} from '@/features/sales/utils/salesInvoiceEInvoice';
 import { salesOrderFlowRowDeletable } from '@/features/sales/utils/salesOrderFlowDeletable';
 import { orderDeliveryFullyComplete } from '@/features/sales/utils/salesOrderDeliveryComplete';
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
@@ -148,6 +153,38 @@ function shortUuid(u: string | null | undefined): string {
   return s.length > 14 ? `${s.slice(0, 8)}…` : s;
 }
 
+/** Liste API satırı → e-Fatura sil/gönder yardımcıları için ref. */
+function salesInvoiceListItemToPostedRef(inv: SalesInvoiceListItem): FlowPostedDocumentRef {
+  return {
+    id: inv.id,
+    document_no: inv.document_no,
+    document_date: inv.invoice_date,
+    e_invoice_status: inv.e_invoice_status,
+    e_invoice_uuid: inv.e_invoice_uuid,
+    e_invoice_sent_at: inv.e_invoice_sent_at,
+    linked_delivery_document_nos: inv.linked_delivery_document_nos ?? [],
+  };
+}
+
+/** Hub fatura sekmesi: sipariş satırındaki POSTED faturalar (API `posted_invoices` veya geriye dönük özet alanları). */
+function postedInvoicesForHubOrder(row: SalesOrderFlowSummaryItem): FlowPostedDocumentRef[] {
+  const raw = row.posted_invoices?.filter((i) => (i.id ?? '').trim()) ?? [];
+  if (raw.length > 0) return raw;
+  const lid = row.latest_posted_invoice_id?.trim();
+  if (!lid) return [];
+  return [
+    {
+      id: lid,
+      document_no: row.latest_posted_invoice_document_no ?? null,
+      document_date: undefined,
+      e_invoice_status: row.e_invoice_status,
+      e_invoice_uuid: row.e_invoice_uuid,
+      e_invoice_sent_at: row.e_invoice_sent_at,
+      linked_delivery_document_nos: row.latest_posted_invoice_delivery_document_nos ?? [],
+    },
+  ];
+}
+
 function orderStatusTone(status: string): 'default' | 'info' | 'success' | 'warning' | 'danger' {
   switch (status) {
     case 'CONFIRMED':
@@ -181,6 +218,14 @@ export function TeklifSiparisHubScreen() {
     return 'quote';
   });
 
+  const urlTab = (searchParams.get('tab') ?? '').toLowerCase();
+  const focusOrderIdFromUrl = (searchParams.get('focusOrderId') ?? '').trim();
+  useEffect(() => {
+    if (urlTab === 'order' || urlTab === 'invoice' || urlTab === 'delivery' || urlTab === 'efatura') {
+      setTab(urlTab);
+    }
+  }, [urlTab]);
+
   const [quoteRows, setQuoteRows] = useState<SavedQuoteRecord[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [quoteDeleteId, setQuoteDeleteId] = useState<string | null>(null);
@@ -194,6 +239,8 @@ export function TeklifSiparisHubScreen() {
   const [qSort, setQSort] = useState<'updated_desc' | 'updated_asc' | 'valid_asc' | 'name'>('updated_desc');
 
   const [flowRows, setFlowRows] = useState<SalesOrderFlowSummaryItem[]>([]);
+  /** Fatura sekmesi: kesilmiş faturalar (GET /sales/invoices) — akış özetinde tek tek garanti. */
+  const [postedInvoiceList, setPostedInvoiceList] = useState<SalesInvoiceListItem[]>([]);
   const [orderLoading, setOrderLoading] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [selectedFlowId, setSelectedFlowId] = useState<string | null>(null);
@@ -248,10 +295,18 @@ export function TeklifSiparisHubScreen() {
 
   useEffect(() => {
     const base = pathname || '/dashboard/sales/teklif-listesi';
-    const desiredSearch = tab === 'quote' ? '' : `?tab=${tab}`;
-    const currentSearch = searchParams.toString() ? `?${searchParams.toString()}` : '';
-    if (base + desiredSearch !== base + currentSearch) {
-      router.replace(base + desiredSearch);
+    const p = new URLSearchParams();
+    if (tab !== 'quote') {
+      p.set('tab', tab);
+    }
+    const fid = (searchParams.get('focusOrderId') ?? '').trim();
+    if (fid && tab === 'invoice') {
+      p.set('focusOrderId', fid);
+    }
+    const desiredQs = p.toString();
+    const currentQs = searchParams.toString();
+    if (desiredQs !== currentQs) {
+      router.replace(desiredQs ? `${base}?${desiredQs}` : base);
     }
   }, [tab, pathname, router, searchParams]);
 
@@ -386,9 +441,10 @@ export function TeklifSiparisHubScreen() {
     setOrderLoading(true);
     setOrderError('');
     try {
+      const flowLimit = tab === 'invoice' ? 500 : 200;
       const rows = await listSalesOrdersFlowSummary({
         skip: 0,
-        limit: 200,
+        limit: flowLimit,
         status: oStatus || undefined,
         partner_id: oPartnerId || undefined,
         order_date_from: oDateFrom || undefined,
@@ -397,13 +453,26 @@ export function TeklifSiparisHubScreen() {
         currency_code: oCurrency.trim().toUpperCase() || undefined,
       });
       setFlowRows(rows);
+      if (tab === 'invoice') {
+        const invs = await listSalesInvoices({
+          skip: 0,
+          limit: 500,
+          status: 'POSTED',
+          partner_id: oPartnerId || undefined,
+          order_document_no: oDoc.trim() || undefined,
+        });
+        setPostedInvoiceList(invs);
+      } else {
+        setPostedInvoiceList([]);
+      }
     } catch (e) {
       setOrderError(getAxiosErrorMessage(e as AxiosError));
       setFlowRows([]);
+      setPostedInvoiceList([]);
     } finally {
       setOrderLoading(false);
     }
-  }, [oStatus, oPartnerId, oDateFrom, oDateTo, oDoc, oCurrency]);
+  }, [tab, oStatus, oPartnerId, oDateFrom, oDateTo, oDoc, oCurrency]);
 
   const loadDeliveries = useCallback(async () => {
     setDeliveryLoading(true);
@@ -469,7 +538,14 @@ export function TeklifSiparisHubScreen() {
     return flowRows.filter((r) => {
       const part = partnerById.get(r.partner_id);
       const cari = `${part?.code ?? ''} ${part ? partnerDisplayLabel(part) : ''}`.toLowerCase();
-      const hay = `${r.document_no ?? ''} ${r.reference_no ?? ''} ${r.quote_reference ?? ''} ${r.latest_posted_invoice_document_no ?? ''} ${(r.latest_posted_invoice_delivery_document_nos ?? []).join(' ')} ${cari}`.toLowerCase();
+      const invParts = (r.posted_invoices ?? []).flatMap((inv) => [
+        inv.document_no ?? '',
+        inv.e_invoice_status ?? '',
+        inv.e_invoice_uuid ?? '',
+        ...((inv.linked_delivery_document_nos ?? []) as string[]),
+      ]);
+      const hay = `${r.document_no ?? ''} ${r.reference_no ?? ''} ${r.quote_reference ?? ''} ${r.latest_posted_invoice_document_no ?? ''} ${(r.latest_posted_invoice_delivery_document_nos ?? []).join(' ')} ${invParts.join(' ')} ${cari}`
+        .toLowerCase();
       return hay.includes(q);
     });
   }, [flowRows, oSearch, partnerById]);
@@ -479,6 +555,66 @@ export function TeklifSiparisHubScreen() {
     () => searchedFlowRows.filter((row) => isInvoiceFlowRow(row)),
     [searchedFlowRows],
   );
+
+  /** Fatura sekmesi tablo satırları: önce POSTED fatura API; yoksa akış `posted_invoices` (geriye dönük). */
+  const invoiceHubRows = useMemo(() => {
+    if (tab !== 'invoice') return [];
+
+    const orderById = new Map(filteredInvoices.map((o) => [o.id, o]));
+    const cur = oCurrency.trim().toUpperCase();
+    const q = oSearch.trim().toLowerCase();
+
+    const fromApi = postedInvoiceList.filter((inv) => {
+      if (!orderById.has(inv.sales_order_id)) return false;
+      if (cur && String(inv.currency_code ?? '').toUpperCase() !== cur) return false;
+      return true;
+    });
+
+    const buildFromFlow = (): { order: SalesOrderFlowSummaryItem; invoice: FlowPostedDocumentRef }[] => {
+      const rows: { order: SalesOrderFlowSummaryItem; invoice: FlowPostedDocumentRef }[] = [];
+      for (const order of filteredInvoices) {
+        for (const invoice of postedInvoicesForHubOrder(order)) {
+          rows.push({ order, invoice });
+        }
+      }
+      return rows;
+    };
+
+    const sortAndSearch = (rows: { order: SalesOrderFlowSummaryItem; invoice: FlowPostedDocumentRef }[]) => {
+      let out = rows;
+      if (q) {
+        out = out.filter(({ order, invoice: inv }) => {
+          const part = partnerById.get(order.partner_id);
+          const cari = `${part?.code ?? ''} ${part ? partnerDisplayLabel(part) : ''}`.toLowerCase();
+          const del = (inv.linked_delivery_document_nos ?? []).join(' ');
+          const hay = `${inv.document_no ?? ''} ${inv.id} ${order.document_no ?? ''} ${order.reference_no ?? ''} ${order.quote_reference ?? ''} ${inv.e_invoice_status ?? ''} ${inv.e_invoice_uuid ?? ''} ${del} ${cari}`.toLowerCase();
+          return hay.includes(q);
+        });
+      }
+      out.sort((a, b) => {
+        const da = a.invoice.document_date ?? '';
+        const db = b.invoice.document_date ?? '';
+        if (da !== db) return db.localeCompare(da);
+        return (b.invoice.document_no ?? '').localeCompare(a.invoice.document_no ?? '', undefined, { numeric: true });
+      });
+      return out;
+    };
+
+    if (postedInvoiceList.length > 0) {
+      const mapped = fromApi.map((inv) => ({
+        order: orderById.get(inv.sales_order_id)!,
+        invoice: salesInvoiceListItemToPostedRef(inv),
+      }));
+      const ready = sortAndSearch(mapped);
+      if (ready.length > 0) return ready;
+    }
+
+    let legacy = buildFromFlow();
+    if (cur) {
+      legacy = legacy.filter(({ order }) => String(order.currency_code ?? '').toUpperCase() === cur);
+    }
+    return sortAndSearch(legacy);
+  }, [tab, filteredInvoices, postedInvoiceList, oCurrency, oSearch, partnerById]);
   const filteredDeliveries = useMemo(() => {
     const q = dSearch.trim().toLowerCase();
     if (!q) return deliveryRows;
@@ -540,11 +676,10 @@ export function TeklifSiparisHubScreen() {
   const efaturaReturnHref = '/dashboard/sales/teklif-listesi?tab=efatura';
   const orderReturnHref = '/dashboard/sales/teklif-listesi?tab=order';
   const deliveryReturnHref = '/dashboard/sales/teklif-listesi?tab=delivery';
-  const selectedFlowRow = useMemo(() => {
-    if (!selectedFlowId) return null;
-    const source = tab === 'invoice' ? filteredInvoices : filteredOrders;
-    return source.find((r) => r.id === selectedFlowId) ?? null;
-  }, [filteredInvoices, filteredOrders, selectedFlowId, tab]);
+  const selectedInvoiceHubEntry = useMemo(() => {
+    if (tab !== 'invoice' || !selectedFlowId) return null;
+    return invoiceHubRows.find((x) => x.invoice.id === selectedFlowId) ?? null;
+  }, [tab, selectedFlowId, invoiceHubRows]);
 
   const sendHubEInvoice = useCallback(
     async (invoiceId: string) => {
@@ -565,6 +700,24 @@ export function TeklifSiparisHubScreen() {
   useEffect(() => {
     setSelectedFlowId(null);
   }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'invoice' || !focusOrderIdFromUrl) return;
+    const hit = flowRows.find((r) => r.id === focusOrderIdFromUrl);
+    if (hit && isInvoiceFlowRow(hit)) {
+      const pick =
+        invoiceHubRows.find((x) => x.order.id === focusOrderIdFromUrl)?.invoice.id ??
+        postedInvoicesForHubOrder(hit)[0]?.id ??
+        hit.latest_posted_invoice_id ??
+        null;
+      if (pick) setSelectedFlowId(pick);
+      const base = pathname || '/dashboard/sales/teklif-listesi';
+      const p = new URLSearchParams(searchParams.toString());
+      p.delete('focusOrderId');
+      const qs = p.toString();
+      void router.replace(qs ? `${base}?${qs}` : base);
+    }
+  }, [tab, focusOrderIdFromUrl, flowRows, pathname, router, searchParams, invoiceHubRows]);
 
   const clearQuoteFilters = () => {
     setQStatus('ALL');
@@ -634,7 +787,7 @@ export function TeklifSiparisHubScreen() {
               type="button"
               variant="primary"
               className="rounded-xl"
-              disabled={tab === 'invoice' && !selectedFlowRow}
+              disabled={tab === 'invoice' && !selectedInvoiceHubEntry}
               onClick={() => {
                 if (tab === 'quote') {
                   router.push('/dashboard/sales/teklif');
@@ -648,9 +801,9 @@ export function TeklifSiparisHubScreen() {
                   router.push('/dashboard/sales/teslimat');
                   return;
                 }
-                if (selectedFlowRow) {
+                if (selectedInvoiceHubEntry) {
                   router.push(
-                    `/dashboard/sales/fatura?orderId=${encodeURIComponent(selectedFlowRow.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`,
+                    `/dashboard/sales/fatura?orderId=${encodeURIComponent(selectedInvoiceHubEntry.order.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`,
                   );
                 }
               }}
@@ -700,7 +853,7 @@ export function TeklifSiparisHubScreen() {
                   ? filteredDeliveries.length
                   : tab === 'efatura'
                     ? filteredEfaturaRows.length
-                    : filteredInvoices.length}
+                    : invoiceHubRows.length}
           </p>
           <p className="mt-1 text-xs text-text-muted">Seçili sekmeye göre filtrelenmiş satır sayısı</p>
         </Card>
@@ -1241,7 +1394,41 @@ export function TeklifSiparisHubScreen() {
                         </td>
                         <td className="px-4 py-3 text-right text-xs tabular-nums">{r.delivered_line_count}</td>
                         <td className="px-4 py-3 text-right text-xs tabular-nums">{r.delivered_total_qty}</td>
-                        <td className="px-4 py-3 text-right text-xs tabular-nums">{r.linked_invoice_count}</td>
+                        <td className="px-4 py-3 text-right text-xs">
+                          {(() => {
+                            const invIds = r.linked_posted_invoice_ids ?? [];
+                            const n = r.linked_invoice_count;
+                            if (n <= 0) {
+                              return <span className="tabular-nums text-text-muted">0</span>;
+                            }
+                            if (n === 1) {
+                              const onlyId = invIds[0];
+                              const href = onlyId
+                                ? `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(onlyId)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`
+                                : `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`;
+                              return (
+                                <Link
+                                  href={href}
+                                  className="inline-flex items-center justify-end gap-1 font-semibold text-primary hover:underline"
+                                  title="Faturayı aç"
+                                >
+                                  <ReceiptText className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                                  Fatura
+                                </Link>
+                              );
+                            }
+                            return (
+                              <Link
+                                href={`/dashboard/sales/teklif-listesi?tab=invoice&focusOrderId=${encodeURIComponent(r.sales_order_id)}`}
+                                className="inline-flex items-center justify-end gap-1 font-semibold text-primary hover:underline"
+                                title="Siparişe ait faturalar — belge listesi"
+                              >
+                                <FileStack className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                                Fatura listesi
+                              </Link>
+                            );
+                          })()}
+                        </td>
                         <td className="px-4 py-3 text-right text-xs tabular-nums text-amber-800">{r.uninvoiced_open_total_qty}</td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap justify-end gap-1.5">
@@ -1494,20 +1681,19 @@ export function TeklifSiparisHubScreen() {
                     className="rounded-xl text-xs"
                     disabled={
                       eInvoiceSendBusy ||
-                      !selectedFlowRow ||
-                      !selectedFlowRow.latest_posted_invoice_id ||
-                      !hubFlowRowCanSendEInvoice(selectedFlowRow)
+                      !selectedInvoiceHubEntry ||
+                      !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
                     }
                     title={
-                      !selectedFlowRow
-                        ? 'Listeden bir satır seçin'
-                        : !hubFlowRowCanSendEInvoice(selectedFlowRow)
+                      !selectedInvoiceHubEntry
+                        ? 'Listeden bir fatura satırı seçin'
+                        : !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
                           ? 'Bu fatura için e-Fatura zaten işlendi veya gönderilemez'
-                          : 'Seçili satırın son faturası için e-Fatura gönderim kaydı oluştur'
+                          : 'Seçili fatura için e-Fatura gönderim kaydı oluştur'
                     }
                     onClick={() => {
-                      const id = selectedFlowRow?.latest_posted_invoice_id;
-                      if (id && selectedFlowRow && hubFlowRowCanSendEInvoice(selectedFlowRow)) {
+                      const id = selectedInvoiceHubEntry?.invoice.id;
+                      if (id && selectedInvoiceHubEntry && hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)) {
                         void sendHubEInvoice(id);
                       }
                     }}
@@ -1538,8 +1724,13 @@ export function TeklifSiparisHubScreen() {
             ) : null}
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
               <label className="text-xs font-medium text-text-muted">
-                Belge no
-                <Input className="mt-1 rounded-xl" value={oDoc} onChange={(e) => setODoc(e.target.value)} placeholder="İçerir…" />
+                {tab === 'invoice' ? 'Sipariş belge no' : 'Belge no'}
+                <Input
+                  className="mt-1 rounded-xl"
+                  value={oDoc}
+                  onChange={(e) => setODoc(e.target.value)}
+                  placeholder={tab === 'invoice' ? 'Sipariş no (içerir)…' : 'İçerir…'}
+                />
               </label>
               <label className="text-xs font-medium text-text-muted">
                 Durum
@@ -1604,12 +1795,21 @@ export function TeklifSiparisHubScreen() {
             <table className="w-full min-w-[1100px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  <th className="px-4 py-3">Sipariş</th>
-                  <th className="px-4 py-3">Tarih</th>
+                  {tab === 'invoice' ? (
+                    <>
+                      <th className="px-4 py-3">Fatura no</th>
+                      <th className="px-4 py-3">Sipariş</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-4 py-3">Sipariş</th>
+                      <th className="px-4 py-3">Tarih</th>
+                    </>
+                  )}
+                  <th className="px-4 py-3">{tab === 'invoice' ? 'Fatura tarihi' : 'Tarih'}</th>
                   <th className="px-4 py-3">Cari</th>
                   <th className="px-4 py-3">Durum</th>
                   <th className="px-4 py-3 min-w-[280px]">Süreç akışı</th>
-                  {tab === 'invoice' ? <th className="px-4 py-3">Fatura</th> : null}
                   <th className="px-4 py-3 w-[220px]">İşlem</th>
                 </tr>
               </thead>
@@ -1620,7 +1820,7 @@ export function TeklifSiparisHubScreen() {
                       Yükleniyor…
                     </td>
                   </tr>
-                ) : (tab === 'invoice' ? filteredInvoices.length : filteredOrders.length) === 0 ? (
+                ) : (tab === 'invoice' ? invoiceHubRows.length : filteredOrders.length) === 0 ? (
                   <tr>
                     <td colSpan={tab === 'invoice' ? 7 : 6} className="px-6 py-14 text-center text-sm text-text-muted">
                       {tab === 'invoice'
@@ -1628,8 +1828,84 @@ export function TeklifSiparisHubScreen() {
                         : 'Kayıt yok veya filtre sonucu boş. Filtreleri temizleyip yenileyin.'}
                     </td>
                   </tr>
+                ) : tab === 'invoice' ? (
+                  invoiceHubRows.map(({ order: r, invoice: inv }) => {
+                    const part = partnerById.get(r.partner_id);
+                    const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
+                    const stLabel = STATUS_LABELS[r.status] ?? r.status;
+                    const delNos = (inv.linked_delivery_document_nos ?? []).filter(Boolean);
+                    return (
+                      <tr
+                        key={`${r.id}:${inv.id}`}
+                        className={cn(
+                          'cursor-pointer border-b border-border/80 transition-colors hover:bg-primary-soft/35',
+                          selectedFlowId === inv.id && 'bg-primary-soft/55',
+                        )}
+                        onClick={() => setSelectedFlowId(inv.id)}
+                      >
+                        <td className="px-4 py-3">
+                          <div className="font-mono text-sm font-bold text-text-heading">{inv.document_no?.trim() ? inv.document_no : '—'}</div>
+                          <div className="mt-0.5 max-w-[220px] text-[11px] leading-snug text-text-body">
+                            İrsaliye: {delNos.length > 0 ? delNos.join(', ') : '—'}
+                          </div>
+                          <div className="text-[11px] text-text-muted">
+                            {inv.e_invoice_status?.trim() ? `e-Fatura: ${inv.e_invoice_status}` : 'e-Fatura: —'}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-mono text-xs font-semibold text-text-heading">{r.document_no ?? '—'}</div>
+                          {r.quote_reference ? (
+                            <div className="mt-0.5 text-[11px] text-text-muted">Teklif: {r.quote_reference}</div>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">
+                          {inv.document_date?.trim() ? inv.document_date : r.order_date}
+                        </td>
+                        <td className="max-w-[200px] truncate px-4 py-3 text-xs text-text-body" title={cari}>
+                          {cari}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusPill label={stLabel} tone={orderStatusTone(r.status)} />
+                        </td>
+                        <td className="px-4 py-3 align-top">
+                          <SalesFlowStepsRow row={r} returnTo={invoiceReturnHref} />
+                        </td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <div className="ml-auto flex w-full max-w-[340px] flex-wrap justify-end gap-1.5">
+                            <Link
+                              href={`/dashboard/sales/fatura?invoiceId=${encodeURIComponent(inv.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`}
+                              className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft"
+                            >
+                              Fatura görüntüle
+                            </Link>
+                            {hubPostedInvoiceRefCanSendEInvoice(inv) ? (
+                              <button
+                                type="button"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-900 shadow-sm hover:bg-violet-100 disabled:opacity-60"
+                                disabled={eInvoiceSendBusy}
+                                title="e-Fatura gönderim kaydı oluştur"
+                                onClick={() => void sendHubEInvoice(inv.id)}
+                              >
+                                <Zap className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                                e-Fatura gönder
+                              </button>
+                            ) : null}
+                            {hubPostedInvoiceRefCanDelete(inv) ? (
+                              <button
+                                type="button"
+                                className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
+                                onClick={() => setInvoiceDeleteId(inv.id)}
+                              >
+                                Faturayı sil
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
-                  (tab === 'invoice' ? filteredInvoices : filteredOrders).map((r) => {
+                  filteredOrders.map((r) => {
                     const part = partnerById.get(r.partner_id);
                     const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
                     const stLabel = STATUS_LABELS[r.status] ?? r.status;
@@ -1637,9 +1913,15 @@ export function TeklifSiparisHubScreen() {
                     const pol = (r.delivery_note_policy || 'REQUIRED').trim().toUpperCase();
                     const isIrsaliyePolicy = pol === 'REQUIRED';
                     const isDirectInvoicePolicy = pol === 'NOT_USED';
-                    /** İrsaliye politikası: sonraki adım teslimat ekranı. */
+                    /** Sipariş miktarının tamamı teslimata yansımış (veya teslim tamam). */
+                    const orderFullyDelivered =
+                      r.teslimat_step === 'done' || r.delivery_ratio >= 0.999;
+                    /** İrsaliye politikası: yalnızca hâlâ teslimata aktarılacak açık miktar varken. */
                     const showTeslimatAktarLink =
-                      !hasPostedInvoice && isIrsaliyePolicy && r.status !== 'CANCELLED';
+                      !hasPostedInvoice &&
+                      isIrsaliyePolicy &&
+                      r.status !== 'CANCELLED' &&
+                      !orderFullyDelivered;
                     /** Doğrudan fatura politikası: sonraki adım fatura ekranı. */
                     const showFaturayaAktar =
                       !hasPostedInvoice && isDirectInvoicePolicy && r.status !== 'CANCELLED';
@@ -1666,103 +1948,50 @@ export function TeklifSiparisHubScreen() {
                           <StatusPill label={stLabel} tone={orderStatusTone(r.status)} />
                         </td>
                         <td className="px-4 py-3 align-top">
-                          <SalesFlowStepsRow row={r} />
+                          <SalesFlowStepsRow row={r} returnTo={orderReturnHref} />
                         </td>
-                        {tab === 'invoice' ? (
-                          <td className="px-4 py-3 text-xs text-text-muted">
-                            <div className="font-mono font-semibold text-text-heading">
-                              No: {r.latest_posted_invoice_document_no?.trim() ? r.latest_posted_invoice_document_no : '—'}
-                            </div>
-                            <div className="mt-0.5 max-w-[220px] text-[11px] leading-snug text-text-body">
-                              İrsaliye:{' '}
-                              {(r.latest_posted_invoice_delivery_document_nos ?? []).filter(Boolean).length > 0
-                                ? (r.latest_posted_invoice_delivery_document_nos ?? []).join(', ')
-                                : '—'}
-                            </div>
-                            <div className="mt-0.5">Kesilen: {r.posted_invoice_count}</div>
-                            <div>{r.e_invoice_status ? `e-Fatura: ${r.e_invoice_status}` : 'e-Fatura: —'}</div>
-                          </td>
-                        ) : null}
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           <div className="ml-auto flex w-full max-w-[340px] flex-wrap justify-end gap-1.5">
-                            {tab === 'invoice' ? (
-                              <>
-                                <Link
-                                  href={
-                                    r.latest_posted_invoice_id
-                                      ? `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(r.latest_posted_invoice_id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`
-                                      : `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`
-                                  }
-                                  className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft"
-                                >
-                                  Fatura görüntüle
-                                </Link>
-                                {r.latest_posted_invoice_id && hubFlowRowCanSendEInvoice(r) ? (
-                                  <button
-                                    type="button"
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-900 shadow-sm hover:bg-violet-100 disabled:opacity-60"
-                                    disabled={eInvoiceSendBusy}
-                                    title="e-Fatura gönderim kaydı oluştur"
-                                    onClick={() => void sendHubEInvoice(r.latest_posted_invoice_id!)}
-                                  >
-                                    <Zap className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                    e-Fatura gönder
-                                  </button>
-                                ) : null}
-                                {r.latest_posted_invoice_id ? (
-                                  <button
-                                    type="button"
-                                    className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
-                                    onClick={() => setInvoiceDeleteId(r.latest_posted_invoice_id ?? null)}
-                                  >
-                                    Son faturayı sil
-                                  </button>
-                                ) : null}
-                              </>
-                            ) : (
-                              <>
-                                {hubOrderRowEditable(r) ? (
-                                  <Link
-                                    href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&editing=1`}
-                                    className="inline-flex h-8 items-center rounded-lg border border-primary/25 bg-primary-soft px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/80"
-                                  >
-                                    Düzenle
-                                  </Link>
-                                ) : null}
-                                <Link
-                                  href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&mode=view`}
-                                  className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body shadow-sm hover:bg-slate-50"
-                                >
-                                  Görüntüle
-                                </Link>
-                                {showTeslimatAktarLink ? (
-                                  <Link
-                                    href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
-                                    className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
-                                  >
-                                    Teslimata aktar
-                                  </Link>
-                                ) : null}
-                                {showFaturayaAktar ? (
-                                  <Link
-                                    href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
-                                    className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 shadow-sm hover:bg-emerald-100"
-                                  >
-                                    Faturaya aktar
-                                  </Link>
-                                ) : null}
-                                {salesOrderFlowRowDeletable(r) ? (
-                                  <button
-                                    type="button"
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
-                                    onClick={() => setOrderDeleteId(r.id)}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                    Siparişi sil
-                                  </button>
-                                ) : null}
-                              </>
-                            )}
+                            {hubOrderRowEditable(r) ? (
+                              <Link
+                                href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&editing=1`}
+                                className="inline-flex h-8 items-center rounded-lg border border-primary/25 bg-primary-soft px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/80"
+                              >
+                                Düzenle
+                              </Link>
+                            ) : null}
+                            <Link
+                              href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&mode=view`}
+                              className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body shadow-sm hover:bg-slate-50"
+                            >
+                              Görüntüle
+                            </Link>
+                            {showTeslimatAktarLink ? (
+                              <Link
+                                href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
+                                className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
+                              >
+                                Teslimata aktar
+                              </Link>
+                            ) : null}
+                            {showFaturayaAktar ? (
+                              <Link
+                                href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
+                                className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 shadow-sm hover:bg-emerald-100"
+                              >
+                                Faturaya aktar
+                              </Link>
+                            ) : null}
+                            {salesOrderFlowRowDeletable(r) ? (
+                              <button
+                                type="button"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
+                                onClick={() => setOrderDeleteId(r.id)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                                Siparişi sil
+                              </button>
+                            ) : null}
                           </div>
                         </td>
                       </tr>

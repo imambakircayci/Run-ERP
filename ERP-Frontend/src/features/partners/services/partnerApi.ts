@@ -1,4 +1,5 @@
 import api from '@/services/api';
+import { listVoucherEntries, type VoucherEntryResponse } from '@/features/finance/services/voucherEntryApi';
 import type {
   APIResponse,
   PartnerCreatePayload,
@@ -33,6 +34,59 @@ export async function getPartnerVoucherBalanceSummary(
     },
   );
   return data.data ?? [];
+}
+
+/** Onaylı fişlerde cari borç/alacak dökümü satırı (özet API ile aynı kuralların basitleştirilmiş uygulaması). */
+export type PartnerVoucherBalanceLine = {
+  voucher_id: string;
+  document_date: string;
+  fiscal_year: number;
+  document_number_10: string | null;
+  voucher_type: string;
+  amount_local: string;
+  borc_local: string;
+  alacak_local: string;
+  net_local: string;
+};
+
+function voucherEntryToBalanceLine(r: VoucherEntryResponse): PartnerVoucherBalanceLine {
+  const amt = String(r.amount_local ?? '0').trim() || '0';
+  const vt = r.voucher_type;
+  const dc = (r.dc_indicator ?? '').trim().toUpperCase();
+  let borc = '0';
+  let alacak = '0';
+  if (vt === 'PARTNER_DEBIT') {
+    borc = amt;
+  } else if (vt === 'PARTNER_CREDIT') {
+    alacak = amt;
+  } else if (r.partner_id && vt !== 'PARTNER_DEBIT' && vt !== 'PARTNER_CREDIT') {
+    if (dc === 'B') borc = amt;
+    else if (dc === 'A') alacak = amt;
+  }
+  const bn = Number(String(borc).replace(',', '.')) || 0;
+  const an = Number(String(alacak).replace(',', '.')) || 0;
+  return {
+    voucher_id: r.id,
+    document_date: r.document_date,
+    fiscal_year: r.fiscal_year,
+    document_number_10: r.document_number_10,
+    voucher_type: r.voucher_type,
+    amount_local: r.amount_local,
+    borc_local: borc,
+    alacak_local: alacak,
+    net_local: String(bn - an),
+  };
+}
+
+export async function getPartnerVoucherBalanceLines(partnerId: string): Promise<PartnerVoucherBalanceLine[]> {
+  const rows = await listVoucherEntries({
+    partner_id: partnerId,
+    status: 'APPROVED',
+    limit: 5000,
+    skip: 0,
+    only_with_partner: true,
+  });
+  return rows.map(voucherEntryToBalanceLine);
 }
 
 /** Tedarikçi rolü olan partnerlar (UI / filtre için). */

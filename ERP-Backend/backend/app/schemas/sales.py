@@ -233,6 +233,10 @@ class SalesDeliveryListItem(BaseModel):
     delivered_line_count: int = Field(ge=0)
     delivered_total_qty: Decimal = Field(ge=0)
     linked_invoice_count: int = Field(ge=0)
+    linked_posted_invoice_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        description="Bu teslimata bağlı fatura kimlikleri (linked_invoice_count ile aynı küme, UUID string sıralı)",
+    )
     uninvoiced_open_total_qty: Decimal = Field(ge=0, description="Satır bazlı üst sınır toplamı (UI göstergesi)")
 
 
@@ -329,6 +333,23 @@ class SalesInvoiceHeaderResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class FlowPostedDocumentRef(BaseModel):
+    """Akış satırında POSTED belge — liste / popup için id, no ve temel üst bilgiler."""
+
+    id: uuid.UUID
+    document_no: str | None = None
+    document_date: date | None = Field(default=None, description="İrsaliye: teslim tarihi; fatura: fatura tarihi")
+    reference_no: str | None = Field(default=None, description="İrsaliye referansı (varsa)")
+    transport_method: str | None = Field(default=None, description="İrsaliye taşıma şekli kodu")
+    e_invoice_status: str | None = Field(default=None, description="Fatura e-belge durumu (varsa)")
+    e_invoice_uuid: str | None = Field(default=None, description="Fatura e-belge UUID (varsa)")
+    e_invoice_sent_at: datetime | None = Field(default=None, description="Fatura e-belge gönderim zamanı (varsa)")
+    linked_delivery_document_nos: list[str] = Field(
+        default_factory=list,
+        description="Fatura: bağlı POSTED irsaliye belge no'ları (varsa).",
+    )
+
+
 class SalesOrderFlowSummaryItem(BaseModel):
     """Sipariş satırı için teklif→sipariş→teslimat→fatura→e-fatura akış özeti (liste ekranı)."""
 
@@ -369,4 +390,12 @@ class SalesOrderFlowSummaryItem(BaseModel):
     latest_posted_invoice_delivery_document_nos: list[str] = Field(
         default_factory=list,
         description="Son POSTED faturaya bağlı irsaliye belge no'ları (varsa).",
+    )
+    posted_deliveries: list[FlowPostedDocumentRef] = Field(
+        default_factory=list,
+        description="POSTED teslimatlar (tarih yeniden eskiye, UI navigasyon).",
+    )
+    posted_invoices: list[FlowPostedDocumentRef] = Field(
+        default_factory=list,
+        description="POSTED faturalar (tarih yeniden eskiye, UI navigasyon).",
     )

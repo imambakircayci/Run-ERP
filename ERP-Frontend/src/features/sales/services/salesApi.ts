@@ -187,6 +187,8 @@ export type SalesDeliveryListItem = {
   delivered_line_count: number;
   delivered_total_qty: string;
   linked_invoice_count: number;
+  /** Bağlı fatura kimlikleri (API sıralı döner; yoksa boş dizi). */
+  linked_posted_invoice_ids?: string[];
   uninvoiced_open_total_qty: string;
 };
 
@@ -266,6 +268,21 @@ export async function listSalesOrders(params?: ListSalesOrdersParams): Promise<S
   return data.data ?? [];
 }
 
+/** Akış satırında POSTED belge referansı (navigasyon + liste popup). */
+export type FlowPostedDocumentRef = {
+  id: string;
+  document_no: string | null;
+  /** İrsaliye: teslim tarihi; fatura: fatura tarihi (ISO). */
+  document_date?: string | null;
+  reference_no?: string | null;
+  transport_method?: string | null;
+  e_invoice_status?: string | null;
+  e_invoice_uuid?: string | null;
+  e_invoice_sent_at?: string | null;
+  /** Fatura: bağlı irsaliye belge no'ları. */
+  linked_delivery_document_nos?: string[];
+};
+
 /** Sipariş listesi ekranı — teklif→sipariş→teslimat→fatura→e-fatura özeti (GET /sales/orders/flow-summary). */
 export type SalesOrderFlowSummaryItem = {
   id: string;
@@ -299,6 +316,10 @@ export type SalesOrderFlowSummaryItem = {
   latest_posted_invoice_document_no?: string | null;
   /** Son POSTED faturaya bağlı irsaliye belge no'ları (varsa). */
   latest_posted_invoice_delivery_document_nos?: string[];
+  /** POSTED teslimatlar (yeniden eskiye). */
+  posted_deliveries?: FlowPostedDocumentRef[];
+  /** POSTED faturalar (yeniden eskiye). */
+  posted_invoices?: FlowPostedDocumentRef[];
 };
 
 export type ListSalesOrdersFlowSummaryParams = ListSalesOrdersParams;
