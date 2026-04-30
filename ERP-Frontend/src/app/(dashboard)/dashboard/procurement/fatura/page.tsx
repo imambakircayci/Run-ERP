@@ -1,7 +1,5 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import ProcurementFaturaHubView from '@/features/procurement/ProcurementFaturaHubView';
-
-export default function ProcurementFaturaHubPage() {
-  return <ProcurementFaturaHubView />;
+export default function ProcurementFaturaHubRedirectPage() {
+  redirect('/dashboard/procurement/fatura/yeni');
 }

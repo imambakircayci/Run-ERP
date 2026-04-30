@@ -9,8 +9,14 @@ function MalKabulYeniInner() {
   const searchParams = useSearchParams();
   const mak = searchParams.get('mak')?.trim() || null;
   const pol = mak ? null : searchParams.get('pol')?.trim() || null;
+  /**
+   * Aynı /yeni route’u ?mak= / ?pol= ile açıp sonra sorgusuz açınca state sıfırlanmazdı;
+   * sorgu imzası değişince tam remount.
+   */
+  const screenKey = searchParams.toString();
   return (
     <MalKabulScreen
+      key={screenKey}
       entryContext="procurement"
       initialPurchaseReceiptId={mak}
       initialPurchaseOrderLineId={pol}

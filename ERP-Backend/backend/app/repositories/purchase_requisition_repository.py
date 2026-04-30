@@ -24,6 +24,7 @@ def _search_clause(q: str | None):
     pattern = _ilike_pattern(t)
     parts = [
         PurchaseRequisitionHeader.notes.ilike(pattern, escape="\\"),
+        PurchaseRequisitionHeader.document_no.ilike(pattern, escape="\\"),
         cast(PurchaseRequisitionHeader.id, String).ilike(pattern, escape="\\"),
     ]
     try:

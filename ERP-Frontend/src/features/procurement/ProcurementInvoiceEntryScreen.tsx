@@ -14,14 +14,18 @@ import {
   Loader2,
   RefreshCw,
   Send,
+  Trash2,
 } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
+  deleteSupplierPurchaseInvoice,
   getPurchaseReceipt,
   listPurchaseReceipts,
+  registerSupplierPurchaseInvoice,
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { inputClass } from '@/features/procurement/purchaseRequisitionFormUtils';
 import {
@@ -30,7 +34,9 @@ import {
   PROCUREMENT_MAK_LISTE_HREF,
 } from '@/features/procurement/procurementUi';
 import type { PartnerResponse } from '@/types';
+import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import type { AxiosError } from 'axios';
 
 function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): string {
   if (!partnerId) return '—';
@@ -80,6 +86,10 @@ export default function ProcurementInvoiceEntryScreen() {
   const [docType, setDocType] = useState('efatura');
   const [postedReceipts, setPostedReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [receiptsLoading, setReceiptsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [removingInvoice, setRemovingInvoice] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saveMsg, setSaveMsg] = useState('');
 
   const loadReceiptsAndSuppliers = useCallback(async () => {
     setReceiptsLoading(true);
@@ -136,7 +146,13 @@ export default function ProcurementInvoiceEntryScreen() {
     [postedReceipts, makRef],
   );
 
+  useEffect(() => {
+    const c = (selectedReceipt?.currency_code || 'TRY').trim().toUpperCase().slice(0, 3) || 'TRY';
+    setCurrency(c);
+  }, [selectedReceipt?.id, selectedReceipt?.currency_code]);
+
   const partnerId = selectedReceipt?.partner_id?.trim() ?? '';
+  const alreadyRegistered = Boolean((selectedReceipt?.supplier_purchase_invoice_no ?? '').trim());
 
   const makLinkOptions = useMemo(
     () =>
@@ -179,7 +195,7 @@ export default function ProcurementInvoiceEntryScreen() {
     [],
   );
 
-  /** Mal kabul satırlarından matrah (satır tutarı), KDV, ÖTV ve genel toplam — fatura ön muhasebe ile uyumlu. */
+  /** Mal kabul satırlarından matrah, KDV, ÖTV ve genel toplam (önizleme). */
   const makTaxTotals = useMemo(() => {
     if (!selectedReceipt?.lines?.length) return { net: 0, vat: 0, otv: 0, gross: 0 };
     let net = 0;
@@ -198,7 +214,8 @@ export default function ProcurementInvoiceEntryScreen() {
 
   const makDisplayCurrency = selectedReceipt?.currency_code?.trim() || 'TRY';
 
-  const inp = cn(inputClass, 'pr-inp w-full');
+  const inp = cn(inputClass, 'pr-inp pr-inp-elevate w-full');
+  const inpReadonly = cn(inputClass, 'pr-inp w-full');
   const lbl = 'pr-field-label';
 
   const supplierReadonlyText = !makRef
@@ -224,10 +241,65 @@ export default function ProcurementInvoiceEntryScreen() {
     [makRef, selectedReceipt, partnerId, invoiceDate, invoiceNo],
   );
 
+  const canRegister = useMemo(
+    () => completionChecks.every((c) => c.ok) && !alreadyRegistered,
+    [completionChecks, alreadyRegistered],
+  );
+
+  const onRegister = useCallback(async () => {
+    if (!makRef || !selectedReceipt || !canRegister) return;
+    setSaveError('');
+    setSaveMsg('');
+    setSaving(true);
+    try {
+      const updated = await registerSupplierPurchaseInvoice(makRef, {
+        supplier_purchase_invoice_no: invoiceNo.trim(),
+        invoice_date: invoiceDate.trim(),
+      });
+      setPostedReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setSaveMsg('Tedarikçi faturası kaydedildi; tedarikçi cari fişi oluşturuldu.');
+    } catch (e) {
+      setSaveError(getAxiosErrorMessage(e as AxiosError));
+    } finally {
+      setSaving(false);
+    }
+  }, [makRef, selectedReceipt, canRegister, invoiceNo, invoiceDate]);
+
+  const onRemoveRegistration = useCallback(async () => {
+    if (!makRef.trim() || !selectedReceipt) return;
+    if (!String(selectedReceipt.supplier_purchase_invoice_no ?? '').trim()) return;
+    if (typeof window !== 'undefined' && !window.confirm('Tedarikçi faturası no ve cari (PARTNER_CREDIT) fişi kaldırılacak. Onaylıyor musunuz?')) {
+      return;
+    }
+    setSaveError('');
+    setSaveMsg('');
+    setRemovingInvoice(true);
+    try {
+      const updated = await deleteSupplierPurchaseInvoice(makRef.trim());
+      setPostedReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setSaveMsg('Tedarikçi faturası ve cari fişi kaldırıldı.');
+    } catch (e) {
+      setSaveError(getAxiosErrorMessage(e as AxiosError));
+    } finally {
+      setRemovingInvoice(false);
+    }
+  }, [makRef, selectedReceipt]);
+
+  useEffect(() => {
+    setSaveError('');
+    setSaveMsg('');
+    setInvoiceNo('');
+  }, [makRef]);
+
+  useEffect(() => {
+    const no = (selectedReceipt?.supplier_purchase_invoice_no ?? '').trim();
+    if (no) setInvoiceNo(no);
+  }, [selectedReceipt?.id, selectedReceipt?.supplier_purchase_invoice_no]);
+
   if (!can) {
     return (
       <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-6 text-sm text-[var(--pr-ink-2)]">
-        Bu modül için tedarikçi faturası girişi kullanılamıyor.
+        Bu modül için tedarikçi faturası girişi yetkisi gerekmektedir.
       </div>
     );
   }
@@ -238,34 +310,35 @@ export default function ProcurementInvoiceEntryScreen() {
         <div className="min-w-0 flex-1">
           <div className="pr-page-eyebrow">Satın alma</div>
           <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            Tedarikçi alış faturası — yeni kayıt
+            Yeni tedarikçi alış faturası
           </h1>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Kayıt; stok ve muhasebe işlemi tamamlanmış mal kabul belgesi ile ilişkilendirilir. Tedarikçi bilgisi yalnızca
-            seçilen mal kabul üzerinden gelir ve değiştirilemez.{' '}
+            Kayıt, stok ve muhasebe işlemi tamamlanmış mal kabul belgesi ile ilişkilendirilir; tedarikçi yalnızca seçilen
+            maldan gelir.{' '}
             <Link href={PROCUREMENT_FATURA_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              Belge listesi
+              Tedarikçi faturası listesi
             </Link>
             {' · '}
             <Link href={PROCUREMENT_MAK_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              Mal kabul belge listesi
-            </Link>
-            {' · '}
-            <Link href={PROCUREMENT_FATURA_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-              Fatura özeti
+              Mal kabul belgeleri
             </Link>
             .
           </p>
         </div>
-        <button
-          type="button"
-          className="pr-btn pr-btn-outline pr-btn-sm shrink-0 gap-1.5 self-start sm:self-center"
-          onClick={() => void loadReceiptsAndSuppliers()}
-          disabled={receiptsLoading}
-        >
-          <RefreshCw className={cn('h-3.5 w-3.5', receiptsLoading && 'animate-spin')} />
-          Verileri yenile
-        </button>
+        <div className="flex shrink-0 flex-col items-stretch gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+          <div className="rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-1.5 text-center text-xs font-semibold tracking-wide text-[var(--pr-ink-2)] sm:whitespace-nowrap">
+            Tedarikçi faturası
+          </div>
+          <button
+            type="button"
+            className="pr-btn pr-btn-outline pr-btn-sm gap-1.5"
+            onClick={() => void loadReceiptsAndSuppliers()}
+            disabled={receiptsLoading}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', receiptsLoading && 'animate-spin')} />
+            Verileri yenile
+          </button>
+        </div>
       </div>
 
       <div className="pr-stepper" aria-hidden>
@@ -293,14 +366,22 @@ export default function ProcurementInvoiceEntryScreen() {
         ))}
       </div>
 
-      <div
-        className="mb-4 rounded-xl border border-amber-200/90 bg-amber-50/90 px-3 py-2.5 text-sm text-amber-950"
-        role="status"
-      >
-        <span className="font-semibold">Fatura kaydı geçici olarak kapalı.</span>{' '}
-        Sunucudaki tedarikçi alış faturası kayıt uç noktası kaldırıldı; form yalnızca önizleme ve alan denemesi içindir.
-        Yeni akış hazır olduğunda buradan tekrar kayıt açılacaktır.
-      </div>
+      {saveMsg ? (
+        <div
+          className="mb-4 rounded-xl border border-emerald-200/90 bg-emerald-50/90 px-3 py-2.5 text-sm text-emerald-950"
+          role="status"
+        >
+          {saveMsg}
+        </div>
+      ) : null}
+      {saveError ? (
+        <div
+          className="mb-4 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-900"
+          role="alert"
+        >
+          {saveError}
+        </div>
+      ) : null}
 
       {receiptsLoading && postedReceipts.length === 0 ? (
         <div className="flex items-center gap-2 py-12 text-sm text-[var(--pr-ink-3)]">
@@ -352,7 +433,7 @@ export default function ProcurementInvoiceEntryScreen() {
                       id="inv-supplier-ro"
                       type="text"
                       readOnly
-                      className={cn(inp, 'cursor-not-allowed bg-[var(--pr-paper)]/80 text-[var(--pr-ink-2)]')}
+                      className={cn(inpReadonly, 'cursor-not-allowed bg-[var(--pr-paper)]/80 text-[var(--pr-ink-2)]')}
                       value={supplierReadonlyText}
                       aria-readonly="true"
                     />
@@ -421,6 +502,12 @@ export default function ProcurementInvoiceEntryScreen() {
                         placeholder="Para birimi seçiniz"
                         searchPlaceholder="Para birimi ara…"
                         aria-label="Para birimi"
+                        disabled={Boolean(makRef && selectedReceipt)}
+                        searchHelp={
+                          makRef && selectedReceipt
+                            ? 'Mal kabul belgesindeki para birimi; kayıtta bu belge esas alınır.'
+                            : 'Mal kabul seçildiğinde para birimi belgeden gelir.'
+                        }
                       />
                     </div>
                     <div>
@@ -529,15 +616,30 @@ export default function ProcurementInvoiceEntryScreen() {
                 </div>
                 <div className="pr-card-body">
                   <p className="text-center text-xs leading-relaxed text-[var(--pr-ink-3)]">
-                    Ön muhasebe için üst bilgiler ve mal kabul bağlantısı kaydedilir; satır bazlı fatura kalemi grid&apos;i
-                    ve genel muhasebe fişi üretimi sonraki adımda tamamlanacaktır. Tutar özeti sağ panel ve alt şeritte
-                    (matrah, KDV, genel toplam) gösterilir.
+                    Kayıtta mal kabul satırlarından (matrah, KDV, özet vergi) hesaplanan genel toplam, tedarikçi
+                    carisine <span className="font-semibold text-[var(--pr-ink-2)]">cari alış (PARTNER_CREDIT)</span> fişi
+                    ile işlenir (satış faturasındaki cari hareketi gibi, yön: tedarikçi). Satır bazlı muhasebe
+                    ayrıntısı ileride genişletilebilir; tutar özeti sağ panel ve altta gösterilir.
                   </p>
                 </div>
               </div>
             </div>
 
             <aside className="pr-side-panel" aria-label="Fatura giriş özeti">
+              <ProcurementBelgeFiscalBlock
+                belgeValue={
+                  selectedReceipt?.purchase_invoice_document_no?.trim() ||
+                  selectedReceipt?.document_no?.trim() ||
+                  ''
+                }
+                isUnassigned={
+                  !String(
+                    selectedReceipt?.purchase_invoice_document_no ||
+                      selectedReceipt?.document_no ||
+                      '',
+                  ).trim()
+                }
+              />
               <div className="pr-mini-card">
                 <div className="pr-mini-card-title">
                   <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
@@ -581,9 +683,11 @@ export default function ProcurementInvoiceEntryScreen() {
                     <span className="font-semibold">{makDisplayCurrency}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Mal kabul belgesi</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {selectedReceipt?.document_no?.trim() || (makRef ? `Kayıt ${makRef.slice(0, 8)}…` : '—')}
+                    <span className="text-[var(--pr-ink-3)]">Sistem fatura (SAF) / Mal kabul (MAK)</span>
+                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]" title="SAF: satınalma faturası; MAK: mal kabul">
+                      {selectedReceipt?.purchase_invoice_document_no?.trim() ||
+                        selectedReceipt?.document_no?.trim() ||
+                        (makRef ? `Kayıt ${makRef.slice(0, 8)}…` : '—')}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -592,7 +696,14 @@ export default function ProcurementInvoiceEntryScreen() {
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
-                    <span className="font-semibold text-[var(--pr-ink-3)]">Yeni</span>
+                    <span
+                      className={cn(
+                        'font-semibold',
+                        alreadyRegistered ? 'text-[var(--pr-green)]' : 'text-[var(--pr-ink-3)]',
+                      )}
+                    >
+                      {alreadyRegistered ? 'Tedarikçi faturası / cari fiş' : 'Beklemede'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -635,14 +746,37 @@ export default function ProcurementInvoiceEntryScreen() {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Belge listesine dön
               </Link>
+              {alreadyRegistered && makRef && selectedReceipt ? (
+                <button
+                  type="button"
+                  className="pr-btn pr-btn-outline pr-btn-sm gap-1.5 border-rose-200 text-rose-800 hover:border-rose-300 hover:bg-rose-50"
+                  disabled={removingInvoice}
+                  onClick={() => void onRemoveRegistration()}
+                  title="Cari fişi iptal eder ve fatura no’yu siler; mal kabul stokta kalır."
+                >
+                  {removingInvoice ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Trash2 className="h-3.5 w-3.5" aria-hidden />}
+                  {removingInvoice ? 'Kaldırılıyor…' : 'Fatura kaydını kaldır'}
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="pr-btn pr-btn-primary pr-btn-sm gap-1.5 opacity-60 !shadow-none"
-                disabled
-                title="Kayıt API’si kaldırıldı; yeni sürüm üzerinde çalışılıyor."
+                className={cn(
+                  'pr-btn pr-btn-primary pr-btn-sm gap-1.5',
+                  (!canRegister && !alreadyRegistered) || saving ? 'opacity-60' : null,
+                )}
+                disabled={saving || alreadyRegistered || !canRegister}
+                title={
+                  alreadyRegistered
+                    ? 'Bu mal kabul için tedarikçi faturası zaten kaydedildi.'
+                    : !canRegister
+                      ? 'Mal kabul, tedarikçi, fatura no ve fatura tarihi gerekir.'
+                      : 'Tedarikçi fatura no ve cari fişi kaydeder'
+                }
+                onClick={() => void onRegister()}
               >
-                <Send className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                Faturayı kaydet (devre dışı)
+                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} aria-hidden /> : null}
+                {!saving ? <Send className="h-3.5 w-3.5" strokeWidth={2} aria-hidden /> : null}
+                {alreadyRegistered ? 'Kayıtlı' : saving ? 'Kaydediliyor…' : 'Faturayı kaydet'}
               </button>
             </div>
           </div>

@@ -58,10 +58,13 @@ type PurchaseOrderListViewProps = {
   embedded?: boolean;
 };
 
+<<<<<<< HEAD
 type PurchaseOrderListViewProps = {
   embedded?: boolean;
 };
 
+=======
+>>>>>>> origin/ofu
 export default function PurchaseOrderListView({ embedded = false }: PurchaseOrderListViewProps) {
   const defRange = useMemo(() => procurementDefaultDateRange(), []);
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);

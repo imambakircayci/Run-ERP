@@ -39,7 +39,6 @@ from app.models.procurement import (
     PurchaseReceiptLine,
     PurchaseRequisitionHeader,
     PurchaseRequisitionLine,
-    SupplierPurchaseInvoiceHeader,
 )
 from app.models.partner import Partner
 from app.models.partner_address import PartnerAddress
@@ -99,7 +98,6 @@ __all__ = [
     "PurchaseReceiptLine",
     "PurchaseRequisitionHeader",
     "PurchaseRequisitionLine",
-    "SupplierPurchaseInvoiceHeader",
     "RegistrationRequest",
     "SalesDeliveryHeader",
     "SalesDeliveryLine",

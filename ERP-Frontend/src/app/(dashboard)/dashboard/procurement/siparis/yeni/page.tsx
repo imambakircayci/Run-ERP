@@ -2,6 +2,7 @@
 
 import { Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { PurchaseOrderCreateScreen } from '@/features/procurement/PurchaseOrderScreen';
 
 function SasFormFallback() {
@@ -13,10 +14,15 @@ function SasFormFallback() {
   );
 }
 
+function SiparisYeniInner() {
+  const searchParams = useSearchParams();
+  return <PurchaseOrderCreateScreen key={searchParams.toString()} />;
+}
+
 export default function SiparisYeniPage() {
   return (
     <Suspense fallback={<SasFormFallback />}>
-      <PurchaseOrderCreateScreen />
+      <SiparisYeniInner />
     </Suspense>
   );
 }

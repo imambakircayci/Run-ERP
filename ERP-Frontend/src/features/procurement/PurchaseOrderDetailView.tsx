@@ -13,8 +13,8 @@ import { getPurchaseOrder, type PurchaseOrderHeaderResponse } from '@/features/p
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
-function shortRef(id: string): string {
-  return id.replace(/-/g, '').slice(0, 8).toUpperCase();
+function satFallbackNo(id: string): string {
+  return `SAT-${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 }
 
 export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
@@ -107,14 +107,19 @@ export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
             <p className="pr-mono text-[var(--pr-ink-2)]">{order.reference_no ?? '—'}</p>
           </div>
           <div className="sm:col-span-2">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--pr-ink-3)]">Bağlı talep</span>
+            <span
+              className="text-[11px] font-medium uppercase tracking-wide text-[var(--pr-ink-3)]"
+              title="Bir önceki adım: talep (SAT)"
+            >
+              Talep
+            </span>
             <p className="mt-0.5">
               {order.purchase_requisition_id ? (
                 <Link
                   href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(order.purchase_requisition_id)}`}
                   className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
                 >
-                  Talep {shortRef(order.purchase_requisition_id)}
+                  {order.purchase_requisition_document_no?.trim() || satFallbackNo(order.purchase_requisition_id)}
                 </Link>
               ) : (
                 '—'
@@ -165,7 +170,7 @@ export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
                               className="text-[var(--pr-blue)] underline-offset-2 hover:underline"
                               title={`Sipariş satırı UUID: ${l.id}`}
                             >
-                              Yeni mal kabul
+                              Yeni mal kabul belgesi
                             </Link>
                           ) : (
                             <span className="text-[11px] text-[var(--pr-ink-3)]">Tamamlandı</span>

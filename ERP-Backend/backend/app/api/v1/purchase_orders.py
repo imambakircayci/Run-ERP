@@ -1,11 +1,13 @@
 import uuid
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session
 from app.core.exceptions import ERPException
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
+from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.procurement import (
@@ -14,6 +16,7 @@ from app.schemas.procurement import (
     PurchaseOrderLineResponse,
 )
 from app.services.purchase_order_service import PurchaseOrderService
+from app.services.purchase_requisition_service import PurchaseRequisitionService
 
 router = APIRouter()
 
@@ -22,8 +25,7 @@ def _header_to_response(
     h: PurchaseOrderHeader,
     *,
     has_purchase_receipt: bool = False,
-    has_posted_purchase_receipt: bool = False,
-    has_supplier_purchase_invoice: bool = False,
+    pr_document_no: str | None = None,
 ) -> dict:
     lines = sorted(h.lines, key=lambda x: x.line_no)
     payload = PurchaseOrderHeaderResponse(
@@ -33,6 +35,7 @@ def _header_to_response(
         document_no=h.document_no,
         reference_no=h.reference_no,
         purchase_requisition_id=h.purchase_requisition_id,
+        purchase_requisition_document_no=pr_document_no,
         branch_id=h.branch_id,
         warehouse_id=h.warehouse_id,
         status=h.status,
@@ -42,26 +45,26 @@ def _header_to_response(
         updated_at=h.updated_at,
         lines=[PurchaseOrderLineResponse.model_validate(x) for x in lines],
         has_purchase_receipt=has_purchase_receipt,
-        has_posted_purchase_receipt=has_posted_purchase_receipt,
-        has_supplier_purchase_invoice=has_supplier_purchase_invoice,
     )
     return payload.model_dump(mode="json")
 
 
-async def _header_to_response_with_receipt_flags(
-    service: PurchaseOrderService,
-    row: PurchaseOrderHeader,
-) -> dict:
-    header_ids = [row.id]
-    linked = await service.header_ids_with_purchase_receipt_links(header_ids)
-    posted = await service.header_ids_with_posted_purchase_receipt_links(header_ids)
-    invoiced = await service.header_ids_with_supplier_purchase_invoice_for_po(header_ids)
-    return _header_to_response(
-        row,
-        has_purchase_receipt=(row.id in linked),
-        has_posted_purchase_receipt=(row.id in posted),
-        has_supplier_purchase_invoice=(row.id in invoiced),
+async def _requisition_doc_map(
+    session: AsyncSession, pr_ids: list[uuid.UUID | None]
+) -> dict[uuid.UUID, str | None]:
+    ids = {i for i in pr_ids if i is not None}
+    if not ids:
+        return {}
+    pr_svc = PurchaseRequisitionService(session)
+    for pr_id in ids:
+        h = await session.get(PurchaseRequisitionHeader, pr_id)
+        if h is not None:
+            await pr_svc.ensure_header_document_number(h)
+    stmt = select(PurchaseRequisitionHeader.id, PurchaseRequisitionHeader.document_no).where(
+        PurchaseRequisitionHeader.id.in_(ids),
     )
+    result = await session.execute(stmt)
+    return {r[0]: (r[1] or None) for r in result.all()}
 
 
 @router.get("", response_model=APIResponse)
@@ -78,17 +81,15 @@ async def list_purchase_orders(
         limit=limit,
         purchase_requisition_id=purchase_requisition_id,
     )
+    pr_map = await _requisition_doc_map(session, [r.purchase_requisition_id for r in rows])
     header_ids = [r.id for r in rows]
     linked = await service.header_ids_with_purchase_receipt_links(header_ids)
-    posted = await service.header_ids_with_posted_purchase_receipt_links(header_ids)
-    invoiced = await service.header_ids_with_supplier_purchase_invoice_for_po(header_ids)
     return APIResponse(
         data=[
             _header_to_response(
                 r,
                 has_purchase_receipt=(r.id in linked),
-                has_posted_purchase_receipt=(r.id in posted),
-                has_supplier_purchase_invoice=(r.id in invoiced),
+                pr_document_no=pr_map.get(r.purchase_requisition_id) if r.purchase_requisition_id else None,
             )
             for r in rows
         ],
@@ -106,7 +107,15 @@ async def get_purchase_order_by_line(
     row = await service.get_by_line_id(line_id)
     if not row:
         raise ERPException(status_code=404, detail="Bu sipariş satırı bulunamadı.")
-    return APIResponse(data=await _header_to_response_with_receipt_flags(service, row))
+    pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
+    linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    return APIResponse(
+        data=_header_to_response(
+            row,
+            has_purchase_receipt=(row.id in linked),
+            pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
+        ),
+    )
 
 
 @router.get("/{order_id}", response_model=APIResponse)
@@ -119,7 +128,15 @@ async def get_purchase_order(
     row = await service.get(order_id)
     if not row:
         raise ERPException(status_code=404, detail="Satınalma siparişi bulunamadı.")
-    return APIResponse(data=await _header_to_response_with_receipt_flags(service, row))
+    pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
+    linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    return APIResponse(
+        data=_header_to_response(
+            row,
+            has_purchase_receipt=(row.id in linked),
+            pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
+        ),
+    )
 
 
 @router.post("", response_model=APIResponse)
@@ -130,9 +147,13 @@ async def create_purchase_order(
 ) -> APIResponse:
     service = PurchaseOrderService(session)
     row = await service.create(body, user_id=current_user.id)
+    pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
     return APIResponse(
         message="Satınalma siparişi oluşturuldu.",
-        data=_header_to_response(row),
+        data=_header_to_response(
+            row,
+            pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
+        ),
     )
 
 

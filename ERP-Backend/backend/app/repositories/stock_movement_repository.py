@@ -37,3 +37,12 @@ class StockMovementRepository(BaseRepository[StockMovement]):
         stmt = stmt.offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def find_102_reversing(self, original_101_id: uuid.UUID) -> StockMovement | None:
+        """Bu 101 hareketi tersine çevrilmiş mi (reversed_movement_id eşleşen tek 102)."""
+        stmt = select(StockMovement).where(
+            StockMovement.movement_type == "102",
+            StockMovement.reversed_movement_id == original_101_id,
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()

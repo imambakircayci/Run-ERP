@@ -6,10 +6,11 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 
-from sqlalchemy import extract, func, select
+from sqlalchemy import extract, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import (
     PO_STATUS_CANCELLED,
     PO_STATUS_CLOSED,
@@ -28,6 +29,7 @@ from app.repositories.purchase_requisition_repository import PurchaseRequisition
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
 from app.schemas.procurement import PurchaseOrderCreate
+from app.services.purchase_requisition_service import PurchaseRequisitionService
 
 
 class PurchaseOrderService:
@@ -120,13 +122,41 @@ class PurchaseOrderService:
                     ),
                 )
 
+        amount_new_by_pr_line: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+        for line_in in data.lines:
+            plid = line_in.purchase_requisition_line_id
+            if plid is None:
+                continue
+            amount_new_by_pr_line[plid] += Decimal(line_in.ordered_quantity) * Decimal(line_in.unit_price)
+
+        for pr_line_id, total_new_amount in amount_new_by_pr_line.items():
+            pr_line = pr_line_by_id[pr_line_id]
+            if pr_line.unit_price is None:
+                continue
+            max_ref_amount = Decimal(pr_line.quantity) * Decimal(pr_line.unit_price)
+            already_amount = await self._header_repo.sum_line_amount_for_requisition_line(pr_line_id)
+            if already_amount + total_new_amount > max_ref_amount:
+                raise ERPException(
+                    status_code=400,
+                    detail=(
+                        f"Talep satırı #{pr_line.line_no} için sipariş toplam tutarı (miktar × birim fiyat) "
+                        f"talep referans tutarını ({max_ref_amount}) aşamaz. "
+                        f"Mevcut siparişlerdeki toplam tutar: {already_amount}."
+                    ),
+                )
+
         doc_no = data.document_no.strip() if data.document_no else None
         ref_no = data.reference_no.strip() if data.reference_no else None
         if ref_no == "":
             ref_no = None
         if pr_header is not None and ref_no is None:
-            short = str(pr_header.id).replace("-", "")[:8].upper()
-            ref_no = f"SAT-{short}"
+            await PurchaseRequisitionService(self._session).ensure_header_document_number(pr_header)
+            dn = (pr_header.document_no or "").strip()
+            if dn:
+                ref_no = dn
+            else:
+                short = str(pr_header.id).replace("-", "")[:8].upper()
+                ref_no = f"SAT-{short}"
 
         header = PurchaseOrderHeader(
             partner_id=data.partner_id,
@@ -177,25 +207,50 @@ class PurchaseOrderService:
         await self._session.flush()
 
         if not header.document_no:
-            year = header.order_date.year
-            cnt = await self._session.scalar(
-                select(func.count())
-                .select_from(PurchaseOrderHeader)
-                .where(extract("year", PurchaseOrderHeader.order_date) == year),
+            year = int(header.order_date.year)
+            prefix = f"SAS-{year}-"
+            stmt = select(PurchaseOrderHeader.document_no).where(
+                extract("year", PurchaseOrderHeader.order_date) == year,
+                PurchaseOrderHeader.document_no.isnot(None),
+                PurchaseOrderHeader.document_no.like(f"{prefix}%"),
             )
-            seq = int(cnt or 0)
-            header.document_no = f"SAS-{year}-{seq:04d}"
+            res = await self._session.execute(stmt)
+            next_n = max_numeric_suffix([d[0] for d in res.all()], prefix) + 1
+            header.document_no = procurement_doc_number("SAS", year, next_n)
             await self._session.flush()
 
         out = await self._header_repo.get_with_lines(header.id)
         return out or header
 
+    async def ensure_header_document_number(self, header: PurchaseOrderHeader) -> bool:
+        """Boş belge no için ``SAS-YYYY-NNNNNN``; doluysa değişmez."""
+        if (header.document_no or "").strip():
+            return False
+        y = int(header.order_date.year)
+        prefix = f"SAS-{y}-"
+        stmt = select(PurchaseOrderHeader.document_no).where(
+            extract("year", PurchaseOrderHeader.order_date) == y,
+            PurchaseOrderHeader.document_no.isnot(None),
+            PurchaseOrderHeader.document_no.like(f"{prefix}%"),
+        )
+        res = await self._session.execute(stmt)
+        next_n = max_numeric_suffix([d[0] for d in res.all()], prefix) + 1
+        header.document_no = procurement_doc_number("SAS", y, next_n)
+        await self._session.flush()
+        return True
+
     async def get(self, header_id: uuid.UUID) -> PurchaseOrderHeader | None:
-        return await self._header_repo.get_with_lines(header_id)
+        row = await self._header_repo.get_with_lines(header_id)
+        if row is not None:
+            await self.ensure_header_document_number(row)
+        return row
 
     async def get_by_line_id(self, line_id: uuid.UUID) -> PurchaseOrderHeader | None:
         """Satın alma siparişi satırına göre başlık (liste limiti dışında kalan belgeler için)."""
-        return await self._header_repo.get_header_by_line_id(line_id)
+        row = await self._header_repo.get_header_by_line_id(line_id)
+        if row is not None:
+            await self.ensure_header_document_number(row)
+        return row
 
     async def list_recent(
         self,

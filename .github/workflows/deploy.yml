@@ -22,28 +22,25 @@ jobs:
             set -e
             cd /root/Run-ERP || exit 1
 
-            echo "=== 1. Kodlar Cekiliyor ==="
+            echo "=== 1. Kodlar Güncelleniyor ==="
             git fetch --all
             git reset --hard origin/main
 
-            echo "=== 2. Portlari Serbest Birak ve Temizle ==="
-            # Eğer bir süreç 80 veya 3000'i tutuyorsa zorla kapat (Garanti yöntem)
-            sudo fuser -k 80/tcp || true
-            sudo fuser -k 3000/tcp || true
-            
-            # Eski konteynerları durdur
+            echo "=== 2. Eski Konteyner ve Çakışma Temizliği ==="
+            # 'Redis is already in use' hatasını önlemek için her şeyi durdur ve temizle
             docker compose down --remove-orphans
             
-            # Sadece kullanılmayan imaj ve ağları sil (Hızlı temizlik)
+            # Sunucuyu yormayan hafif bir temizlik (askıda kalan networkler için)
             docker system prune -f
             
-            echo "=== 3. Modern Build ve Deploy ==="
-            # Cache kullanmadan build al (Hataları önlemek için)
-            docker compose build --no-cache
-            
-            # Yeni imajla yayına al
+            echo "=== 3. Akıllı Build (Daha Hızlı) ==="
+            # --no-cache'i kaldırdık; paketler değişmediyse hızlıca geçer
+            docker compose build
+
+            echo "=== 4. Yayına Alınıyor ==="
+            # Konteynerları yeniden oluştur ve arka planda başlat
             docker compose up -d --force-recreate
 
-            echo "=== 4. Durum Kontrolü ==="
+            echo "=== 5. Son Durum Kontrolü ==="
             sleep 10
             docker compose ps

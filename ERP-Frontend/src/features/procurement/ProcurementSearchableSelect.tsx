@@ -32,7 +32,11 @@ type ProcurementSearchableSelectProps = {
   disabled?: boolean;
   loading?: boolean;
   className?: string;
-  /** Liste yüksekliği (CSS), örn. min(22rem, 50vh) */
+  /**
+   * Sadece seçenek listesine uygulanır (üst arama hariç). Varsayılan yaklaşık **5** satırlık
+   * görünür yükseklik; kalanı panel içinde dikey kaydırma ile. Uzun (100+) listeler aynı kutu
+   * içinde kalır.
+   */
   listMaxHeight?: string;
   id?: string;
   'aria-label'?: string;
@@ -70,7 +74,7 @@ export function ProcurementSearchableSelect({
   disabled,
   loading,
   className,
-  listMaxHeight = 'min(22rem, 50vh)',
+  listMaxHeight = 'min(14rem, 50vh)',
   id,
   'aria-label': ariaLabel,
   allowEmpty,
@@ -267,9 +271,9 @@ export function ProcurementSearchableSelect({
           isModalUi ? 'px-0.5' : 'px-0.5',
         )}
       >
-        <p className="text-[9px] font-semibold tabular-nums tracking-wide text-[var(--pr-ink-2)]">{resultSummary}</p>
+        <p className="text-[10px] font-semibold tabular-nums tracking-wide text-[var(--pr-ink-2)]">{resultSummary}</p>
         {searchHelp ? (
-          <p className="max-w-full text-[9px] leading-snug text-[var(--pr-ink-3)]">{searchHelp}</p>
+          <p className="max-w-full text-[11px] leading-normal text-[var(--pr-ink-3)]">{searchHelp}</p>
         ) : null}
         {isModalUi ? (
           <span className="ml-auto inline-flex items-center gap-1 text-[9px] text-[var(--pr-ink-4)]">
@@ -349,9 +353,9 @@ export function ProcurementSearchableSelect({
                     ? 'border-[var(--pr-blue)]/30 bg-[var(--pr-blue-bg)] ring-2 ring-[var(--pr-blue)]/15'
                     : 'border-[var(--pr-line)]/70 bg-[var(--pr-white)] hover:border-[var(--pr-line-2)] hover:bg-[var(--pr-paper)]',
                 )
-              : cn(
-                  'px-3 py-2.5',
-                  active
+            : cn(
+                'px-3 py-2',
+                active
                     ? 'bg-[var(--pr-blue-bg)] ring-1 ring-inset ring-[var(--pr-blue)]/12'
                     : 'hover:bg-[var(--pr-paper)]',
                 ),
@@ -372,9 +376,7 @@ export function ProcurementSearchableSelect({
                 {o.prefix}
               </span>
             ) : null}
-            <span className={cn('block font-semibold text-[var(--pr-ink)]', isModalUi ? 'text-[13px]' : 'text-xs')}>
-              {o.title}
-            </span>
+            <span className="block text-[13px] font-semibold leading-snug text-[var(--pr-ink)]">{o.title}</span>
             {o.subtitle ? (
               <span className="mt-0.5 block line-clamp-2 text-[11px] leading-snug text-[var(--pr-ink-3)]">
                 {o.subtitle}
@@ -456,10 +458,13 @@ export function ProcurementSearchableSelect({
           });
         }}
         className={cn(
-          'flex w-full min-h-[2.25rem] items-center justify-between gap-2 rounded-lg border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2 text-left text-xs shadow-sm transition',
-          'hover:border-[var(--pr-line-2)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pr-blue)]/25',
+          'pr-select-trigger',
+          'flex w-full min-h-9 items-center justify-between gap-2 rounded-xl border border-[var(--pr-line-2)]/80 bg-gradient-to-b from-white to-[var(--pr-paper)]/20 px-3 py-1.5 text-left text-[13px] text-[var(--pr-ink)]',
+          'shadow-[var(--pr-shadow-sm)] transition',
+          'hover:border-[var(--pr-blue)]/20 hover:shadow-sm',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pr-blue)]/28',
           (disabled || loading) && 'cursor-not-allowed opacity-60',
-          open && 'border-[var(--pr-blue)]/40 ring-2 ring-[var(--pr-blue)]/15',
+          open && 'border-[var(--pr-blue)]/50 bg-white shadow-md ring-2 ring-[var(--pr-blue)]/12',
         )}
       >
         <span
@@ -529,7 +534,7 @@ export function ProcurementSearchableSelect({
                   </div>
                   {searchHeader}
                   <div
-                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--pr-paper)]/35 [touch-action:pan-y] sm:px-1 sm:pb-2"
+                    className="pr-select-list-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--pr-paper)]/35 [touch-action:pan-y] sm:px-1 sm:pb-2"
                     role="listbox"
                   >
                     <div className="py-1.5 sm:py-2">{optionRows}</div>
@@ -541,7 +546,9 @@ export function ProcurementSearchableSelect({
                 ref={panelRef}
                 className={cn(
                   panelShellClass,
-                  'fixed z-[10000] isolate flex max-h-[calc(100vh-12px)] flex-col overflow-hidden rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)] shadow-[0_20px_50px_-14px_rgba(12,15,26,0.32),0_0_0_1px_rgba(12,15,26,0.04)]',
+                  'pr-select-panel',
+                  'fixed z-[10000] isolate flex max-h-[calc(100vh-12px)] flex-col overflow-hidden rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)]',
+                  'shadow-[0_22px_56px_-16px_rgba(12,15,26,0.36),0_0_0_1px_rgba(12,15,26,0.05)]',
                 )}
                 style={{
                   top: panelPos.top,
@@ -551,7 +558,7 @@ export function ProcurementSearchableSelect({
               >
                 <div className="shrink-0">{searchHeader}</div>
                 <div
-                  className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [touch-action:pan-y] [scrollbar-gutter:stable]"
+                  className="pr-select-list-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [touch-action:pan-y] [scrollbar-gutter:stable]"
                   style={{
                     maxHeight: `min(${listMaxHeight}, ${panelPos.listMaxPx}px)`,
                   }}

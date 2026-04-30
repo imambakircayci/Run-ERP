@@ -280,6 +280,38 @@ class StockService:
         )
         return await self._post_movement_internal(body, user_id=user_id)
 
+    async def reverse_goods_receipt_101(
+        self,
+        *,
+        original_movement_101_id: uuid.UUID,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """101 mal giriş hareketini 102 ile iptal eder — yalnızca PurchaseReceiptService (mal kabul iptali)."""
+        orig = await self._mov_repo.get_by_id(original_movement_101_id)
+        if not orig:
+            raise ERPException(status_code=404, detail="Stok hareketi (101) bulunamadı.")
+        if orig.movement_type != "101":
+            raise ERPException(status_code=400, detail="Yalnızca 101 türü satınalma giriş hareketi tersine çevrilebilir.")
+        dup = await self._mov_repo.find_102_reversing(original_movement_101_id)
+        if dup is not None:
+            raise ERPException(
+                status_code=409,
+                detail="Bu mal girişi için ters (102) hareket zaten mevcut.",
+            )
+        body = StockMovementCreate(
+            movement_type="102",
+            material_id=orig.material_id,
+            quantity=orig.quantity,
+            unit_of_measure_id=orig.unit_of_measure_id,
+            warehouse_id=orig.warehouse_id,
+            reference_type=orig.reference_type,
+            reference_id=orig.reference_id,
+            bom_header_id=None,
+            reversed_movement_id=orig.id,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
     async def post_warehouse_transfer(
         self,
         *,

@@ -29,6 +29,10 @@ class PurchaseReceiptHeader(TenantBase):
     receipt_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Tedarikçi fatura / satınalma faturası kaydı oluştuğunda doldurulur (listelerde ayrıştırma).
+    supplier_purchase_invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Sistem satınalma faturası belge no (tedarikçi faturasındaki resmi no ile karışmaz): SAF-YYYY-NNNNNN
+    purchase_invoice_document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
     warehouse_id: Mapped[uuid.UUID | None] = mapped_column(

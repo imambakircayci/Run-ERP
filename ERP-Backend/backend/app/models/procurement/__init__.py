@@ -4,7 +4,6 @@ from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
-from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
 
 __all__ = [
     "PurchaseOrderHeader",
@@ -13,5 +12,4 @@ __all__ = [
     "PurchaseReceiptLine",
     "PurchaseRequisitionHeader",
     "PurchaseRequisitionLine",
-    "SupplierPurchaseInvoiceHeader",
 ]

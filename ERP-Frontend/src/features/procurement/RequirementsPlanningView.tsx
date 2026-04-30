@@ -152,14 +152,14 @@ export function RequirementsPlanningView() {
           </button>
           <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-outline pr-btn-sm gap-1">
             <ClipboardList className="h-3.5 w-3.5" />
-            Yeni talep
+            Yeni satın alma talebi
           </Link>
           <Link
             href={PROCUREMENT_SIPARIS_YENI_HREF}
             className="pr-btn pr-btn-primary pr-btn-sm gap-1 shadow-md shadow-[var(--pr-blue)]/20"
           >
             <ShoppingCart className="h-3.5 w-3.5" />
-            Sipariş oluştur
+            Yeni satın alma siparişi
           </Link>
         </div>
       </div>

@@ -1,7 +1,5 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import MalKabulHubView from '@/features/procurement/MalKabulHubView';
-
-export default function ProcurementMalKabulPage() {
-  return <MalKabulHubView />;
+export default function ProcurementMalKabulHubRedirectPage() {
+  redirect('/dashboard/procurement/mal-kabul/yeni');
 }

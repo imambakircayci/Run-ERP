@@ -701,17 +701,37 @@
   flex-shrink: 0;
 }
 
+/* Liste tabloları: asıl belge no (mor) / önceki adım (teal) — `pr-blue` eylem linklerinden ayrı */
+.pr-visual-root .pr-belge-no {
+  color: var(--pr-purple);
+  font-weight: 600;
+}
+.pr-visual-root a.pr-prev-belge,
+.pr-visual-root a.pr-prev-belge.pr-title-main {
+  color: var(--pr-teal);
+  text-decoration: none;
+  font-weight: 600;
+}
+.pr-visual-root a.pr-prev-belge:hover,
+.pr-visual-root a.pr-prev-belge.pr-title-main:hover {
+  color: #087a94;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .pr-visual-root .pr-p-draft {
   background: var(--pr-paper);
-  color: var(--pr-ink-3);
+  color: var(--pr-ink-2);
+  border: 1px solid var(--pr-line-2);
 }
 .pr-visual-root .pr-p-draft .pr-pill-dot {
-  background: var(--pr-ink-4);
+  background: var(--pr-ink-3);
 }
 
 .pr-visual-root .pr-p-pend {
   background: var(--pr-amber-bg);
-  color: var(--pr-amber);
+  color: #9a5f09;
+  border: 1px solid color-mix(in srgb, var(--pr-amber) 42%, transparent);
 }
 .pr-visual-root .pr-p-pend .pr-pill-dot {
   background: var(--pr-amber);
@@ -719,7 +739,8 @@
 
 .pr-visual-root .pr-p-ok {
   background: var(--pr-green-bg);
-  color: var(--pr-green);
+  color: #0d7d48;
+  border: 1px solid color-mix(in srgb, var(--pr-green) 38%, transparent);
 }
 .pr-visual-root .pr-p-ok .pr-pill-dot {
   background: var(--pr-green);
@@ -728,9 +749,44 @@
 .pr-visual-root .pr-p-neu {
   background: var(--pr-blue-bg);
   color: var(--pr-blue);
+  border: 1px solid color-mix(in srgb, var(--pr-blue) 32%, transparent);
 }
 .pr-visual-root .pr-p-neu .pr-pill-dot {
   background: var(--pr-blue);
+}
+
+/* SAS (sipariş) durum kapsülleri */
+.pr-visual-root .pr-p-sas-open {
+  background: var(--pr-blue-bg);
+  color: var(--pr-blue-dk);
+  border: 1px solid color-mix(in srgb, var(--pr-blue) 35%, transparent);
+}
+.pr-visual-root .pr-p-sas-open .pr-pill-dot {
+  background: var(--pr-blue);
+}
+.pr-visual-root .pr-p-sas-partial {
+  background: var(--pr-amber-bg);
+  color: #9a5f09;
+  border: 1px solid color-mix(in srgb, var(--pr-amber) 42%, transparent);
+}
+.pr-visual-root .pr-p-sas-partial .pr-pill-dot {
+  background: var(--pr-amber);
+}
+.pr-visual-root .pr-p-sas-closed {
+  background: var(--pr-green-bg);
+  color: #0d7d48;
+  border: 1px solid color-mix(in srgb, var(--pr-green) 38%, transparent);
+}
+.pr-visual-root .pr-p-sas-closed .pr-pill-dot {
+  background: var(--pr-green);
+}
+.pr-visual-root .pr-p-sas-cancelled {
+  background: var(--pr-red-bg);
+  color: #b32822;
+  border: 1px solid color-mix(in srgb, var(--pr-red) 40%, transparent);
+}
+.pr-visual-root .pr-p-sas-cancelled .pr-pill-dot {
+  background: var(--pr-red);
 }
 
 .pr-visual-root .pr-act-btn {
@@ -885,13 +941,14 @@
 .pr-visual-root .pr-stepper {
   display: flex;
   align-items: center;
-  background: var(--pr-white);
+  background: linear-gradient(180deg, var(--pr-white) 0%, rgba(247, 248, 252, 0.96) 100%);
   border: 1px solid var(--pr-line);
   border-radius: var(--pr-r);
   padding: 0 16px;
   margin-bottom: 24px;
   min-height: 64px;
   overflow-x: auto;
+  box-shadow: var(--pr-shadow-sm);
 }
 
 .pr-visual-root .pr-step-item {
@@ -961,9 +1018,10 @@
 
 .pr-visual-root .pr-form-layout {
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   gap: 20px;
   align-items: start;
+  min-width: 0;
   padding-bottom: 100px;
 }
 
@@ -979,6 +1037,7 @@
   border-radius: var(--pr-r);
   overflow: hidden;
   margin-bottom: 16px;
+  box-shadow: var(--pr-shadow-sm);
 }
 
 .pr-visual-root .pr-card-hd {
@@ -988,6 +1047,7 @@
   justify-content: space-between;
   gap: 8px;
   border-bottom: 1px solid var(--pr-line);
+  background: linear-gradient(180deg, var(--pr-white) 0%, var(--pr-paper) 100%);
   flex-wrap: wrap;
 }
 
@@ -1059,6 +1119,19 @@
   resize: vertical;
   min-height: 84px;
   line-height: 1.6;
+}
+
+/* Yükseltilmiş girdi — belge formlarında aranabilir select trigger ile aynı çizgi */
+.pr-visual-root .pr-inp.pr-inp-elevate {
+  min-height: 2.25rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--pr-line-2) 80%, var(--pr-white));
+  box-shadow: var(--pr-shadow-sm);
+}
+.pr-visual-root .pr-tarea.pr-tarea-elevate {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--pr-line-2) 80%, var(--pr-white));
+  box-shadow: var(--pr-shadow-sm);
 }
 
 .pr-visual-root .pr-grid-2 {
@@ -1328,12 +1401,14 @@
 
 .pr-visual-root .pr-talep-filter-field--personnel {
   flex: 1 1 200px;
-  max-width: min(100%, 320px);
+  max-width: min(100%, 380px);
 }
 
+/* Dar metin araması; durum + sıra aynı satırda */
 .pr-visual-root .pr-talep-filter-field--search {
-  flex: 1 1 240px;
-  min-width: min(100%, 220px);
+  flex: 0 1 15rem;
+  max-width: 15rem;
+  min-width: min(100%, 8.5rem);
 }
 
 .pr-visual-root .pr-talep-filter-field--sort {
@@ -1447,9 +1522,14 @@
   outline: none;
 }
 
+.pr-visual-root .pr-talep-search-wrap--compact {
+  border-radius: 10px;
+  min-height: 2.125rem;
+}
+
 .pr-visual-root .pr-talep-sort-select {
   border: 1px solid var(--pr-line-2);
-  border-radius: var(--pr-r-sm);
+  border-radius: 10px;
   padding: 0.42rem 2rem 0.42rem 0.6rem;
   font-size: 12.5px;
   font-weight: 600;
@@ -1462,6 +1542,10 @@
   cursor: pointer;
   appearance: none;
   max-width: 15rem;
+  width: 100%;
+}
+.pr-visual-root .pr-talep-filter-field--sort .pr-talep-sort-select {
+  max-width: 100%;
 }
 
 .pr-visual-root .pr-talep-sort-select:focus {
@@ -1543,4 +1627,349 @@
   line-height: 1.45;
   color: var(--pr-ink-3);
   margin: 0;
+}
+
+/* —— /procurement/listeler: dış + iç .pr-page alt boşluk (sayfalama viewport’ta kalsın) —— */
+.pr-visual-root .pr-page.pr-listeler-compact {
+  padding-bottom: 0.75rem;
+}
+.pr-visual-root .pr-listeler-list-slot > .pr-page {
+  padding-bottom: 0.4rem;
+}
+
+/* —— /procurement/listeler: kompakt filtre yüksekliği —— */
+.pr-visual-root .pr-listeler-compact .pr-talep-filters-main {
+  padding: 0.5rem 0.35rem 0.5rem;
+  gap: 0.45rem 0.75rem;
+  align-items: flex-end;
+}
+/* Durum + sıra aynı şeritte; üst etiket hizası */
+.pr-visual-root .pr-listeler-compact .pr-talep-filters-main .pr-talep-filter-field--sort {
+  align-self: flex-end;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-filter-field {
+  gap: 0.32rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-filter-label-row {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  line-height: 1.4;
+  min-height: 1.15em;
+  padding-top: 0.05em;
+  padding-bottom: 0.02em;
+  overflow: visible;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-filter-label-row span {
+  /* uppercase + letter-spacing: satır yüksekliğinin dışında taşmayı önler */
+  display: inline-block;
+  line-height: inherit;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-date-input {
+  padding: 0.28rem 0.4rem;
+  font-size: 12px;
+  max-width: 10.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-search-wrap {
+  min-height: 2rem;
+  padding: 0 0.4rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-search-wrap input {
+  font-size: 12px;
+  padding: 0.28rem 0;
+}
+.pr-visual-root .pr-listeler-compact .pr-talep-filter-field--personnel > div.relative > button {
+  min-height: 2rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+/* —— /procurement/listeler: belge tabloları —— sütun oranı + tek tip gövde metni (font + boyut) */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl {
+  min-width: 1200px;
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-synthesis: none;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+/* Sütun başlıkları: mevcut küçük-hero stili (gövdeden ayrı) */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl thead th {
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  vertical-align: bottom;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+/* Veri hücreleri: genel .pr-tbl’deki overflow: hidden’ı baskıla; kesilme aşağıda sütun bazlı kapatıldı */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  vertical-align: middle;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td {
+  min-height: 44px;
+}
+/* Sayı / kod sütunları: tek satır, taşmada yatay kaydırma bölgesine bırak */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td:not(.pr-cell-title) {
+  max-width: none;
+}
+/* Güncelleme, tarih, durum, işlem: zorunlu satır, kesintisiz; taşmada tablo min-width yatay scroll ile çözülsün */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-c-updated,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-c-date,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-c-stat,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-c-no,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-c-act {
+  white-space: nowrap;
+  overflow: visible;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl tbody td.pr-cell-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+/* Başlık: tek tip (tablo dışı hero’yu etkilemez) */
+.pr-visual-root .pr-listeler-compact .pr-c-title.pr-cell-title {
+  max-width: none;
+  font-size: 13px;
+  line-height: 1.4;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  vertical-align: middle;
+}
+/* İki satırlık hücre: aynı puntoda sans */
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-title-main,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-title-sub {
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-title-sub {
+  font-weight: 400;
+  color: var(--pr-ink-3);
+  margin-top: 2px;
+}
+/* Belge / tutar: monospace ama 13px */
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-ref,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-mono,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-amt,
+.pr-visual-root .pr-listeler-compact .pr-tbl .tabular-nums {
+  font-size: 13px;
+  font-weight: 500;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-ref,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-mono,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-amt {
+  font-family: var(--pr-font-mono), ui-monospace, monospace;
+  letter-spacing: 0;
+}
+/* Durum kapsülleri: aynı gövde puntosu */
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-pill,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-stat .pr-pill {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+  padding: 4px 10px;
+  gap: 5px;
+}
+/* Güncelleme sütunu */
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-updated,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-updated-cell {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+/* Satırda link / aksiyon metinleri (Eşleştir vb.); hücre içi ikincil düğmeler (Onayla) */
+.pr-visual-root .pr-listeler-compact .pr-tbl tbody td a:not(.pr-act-btn) {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-row-approve {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-family: var(--pr-font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+/* Oran + min genişlik; talep tablosu (10+ sütun) gibi yoğun düzenlerde güncelleme / durum sığsın */
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-date {
+  width: 6.5%;
+  min-width: 4.5rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-no {
+  width: 7.5%;
+  min-width: 6.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-title {
+  width: 20%;
+  min-width: 10.5rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-depot {
+  width: 5.5%;
+  min-width: 3.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-stat {
+  width: 10.5%;
+  min-width: 8.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-branch {
+  width: 3.5%;
+  min-width: 3rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-lines {
+  width: 2.5%;
+  min-width: 2.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-amt,
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-amt {
+  width: 6.5%;
+  min-width: 5.25rem;
+  font-weight: 600;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-updated {
+  width: 13%;
+  min-width: 10.5rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-act {
+  width: 9.5%;
+  min-width: 8.5rem;
+  white-space: nowrap;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl thead th.pr-c-updated {
+  min-width: 10.5rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl thead th.pr-c-stat {
+  min-width: 8.25rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-pagination {
+  padding: 8px 10px 9px;
+}
+
+/* Liste (4 sekme) gömülü: boş metin + Tailwind text-sm, tablo gövdesi ile aynı puntoda */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-empty p {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl .text-sm {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/*
+ * Tüm satınalma listeleri (Talep / Sipariş / Mal kabul / Fatura, gömülü veya ayrı sayfa):
+ * Tablo dışında .pr-ref 11.5px ve .pr-amt 12.5px; tabloda tüm hücre metnini 13px’te topla.
+ */
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td .pr-ref,
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td .pr-mono {
+  font-size: 13px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-family: var(--pr-font-mono), ui-monospace, monospace;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td .pr-belge-no {
+  font-weight: 600;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td a.pr-ref.pr-prev-belge {
+  color: var(--pr-teal);
+  font-weight: 600;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td a.pr-ref.pr-prev-belge:hover {
+  color: #087a94;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td .pr-amt,
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td.pr-amt {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 500;
+  font-family: var(--pr-font-mono), ui-monospace, monospace;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td.pr-c-amt {
+  font-size: 13px;
+  font-weight: 500;
+}
+/* Güncelleme sütunu — tabloda 11px yerine liste ile aynı */
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td.pr-c-updated-cell {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl .pr-title-main {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl .pr-title-sub {
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 400;
+}
+/* Satır linkleri (Eşleştir, talep, sipariş); göz/çöp ikonları ayrı */
+.pr-visual-root .pr-tbl-wrap .pr-tbl tbody td a:not(.pr-act-btn) {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* —— Talep üst bilgiler: şube / tarih eşit sütun, taşmayı keser —— */
+.pr-visual-root .pr-talep-ust-bilgi-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem 1.25rem;
+  align-items: end;
+  min-width: 0;
+  width: 100%;
+}
+@media (min-width: 600px) {
+  .pr-visual-root .pr-talep-ust-bilgi-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 1.5rem;
+  }
+}
+/* —— Aranabilir select: kaydırma çubuğu (uzun listeler) —— */
+.pr-visual-root .pr-select-list-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(42, 91, 218, 0.35) var(--pr-paper);
+}
+.pr-visual-root .pr-select-list-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.pr-visual-root .pr-select-list-scroll::-webkit-scrollbar-track {
+  background: var(--pr-paper);
+  border-radius: 8px;
+  margin: 4px 0;
+}
+.pr-visual-root .pr-select-list-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(42, 91, 218, 0.45), rgba(42, 91, 218, 0.25));
+  border-radius: 8px;
+  border: 2px solid var(--pr-paper);
+}
+.pr-visual-root .pr-select-list-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(42, 91, 218, 0.6), rgba(42, 91, 218, 0.4));
 }

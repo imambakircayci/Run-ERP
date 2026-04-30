@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class PurchaseReceiptLineCreate(BaseModel):
@@ -50,6 +50,8 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     receipt_date: date
     document_no: str | None
     reference_no: str | None
+    supplier_purchase_invoice_no: str | None = None
+    purchase_invoice_document_no: str | None = None
     status: str
     currency_code: str
     warehouse_id: uuid.UUID | None
@@ -58,8 +60,43 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     created_at: object
     updated_at: object
     lines: list[PurchaseReceiptLineResponse] = Field(default_factory=list)
+    purchase_order_id: uuid.UUID | None = Field(
+        default=None, description="İlk satırdaki sipariş bağlantısının başlık id (görüntüleme)."
+    )
+    purchase_order_document_no: str | None = None
+    purchase_requisition_id: uuid.UUID | None = None
+    purchase_requisition_document_no: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class RegisterSupplierPurchaseInvoice(BaseModel):
+    """Kesinleşmiş mal kabul üzerinden tedarikçi fatura no + cari (PARTNER_CREDIT) fişi."""
+
+    supplier_purchase_invoice_no: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        description="Tedarikçi faturasındaki resmi seri/sıra veya fatura no.",
+    )
+    invoice_date: date = Field(
+        ...,
+        description="Cari fişi belge tarihi ve mali yıl (KOBİ fiş girişi).",
+    )
+    fx_rate: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        description="Döviz belgeleri için: belge para biriminden YTL'ye çarpan (1 USD = X TRY gibi). "
+        "Verilmezse, genel kurlar tablosundan fatura tarihine göre aranır.",
+    )
+
+    @field_validator("supplier_purchase_invoice_no", mode="before")
+    @classmethod
+    def _strip_inv_no(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s:
+            raise ValueError("Fatura numarası zorunludur.")
+        return s
 
 
 class PurchaseOrderLineCreate(BaseModel):
@@ -106,6 +143,10 @@ class PurchaseOrderHeaderResponse(BaseModel):
     document_no: str | None
     reference_no: str | None
     purchase_requisition_id: uuid.UUID | None = None
+    purchase_requisition_document_no: str | None = Field(
+        None,
+        description="Bağlı satın alma talebinin belge numarası (görüntüleme).",
+    )
     branch_id: uuid.UUID | None = None
     warehouse_id: uuid.UUID | None = None
     status: str
@@ -164,6 +205,7 @@ class PurchaseRequisitionLineResponse(BaseModel):
 
 class PurchaseRequisitionHeaderResponse(BaseModel):
     id: uuid.UUID
+    document_no: str | None = None
     request_date: date
     status: str
     notes: str | None

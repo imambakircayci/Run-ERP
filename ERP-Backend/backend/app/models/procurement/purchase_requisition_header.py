@@ -21,6 +21,7 @@ class PurchaseRequisitionHeader(TenantBase):
         default=uuid.uuid4,
     )
     request_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

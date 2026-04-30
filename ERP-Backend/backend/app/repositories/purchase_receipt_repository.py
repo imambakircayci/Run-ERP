@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,6 +28,8 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         skip: int = 0,
         limit: int = 100,
         partner_id: uuid.UUID | None = None,
+        status: str | None = None,
+        has_supplier_purchase_invoice: bool | None = None,
     ) -> list[PurchaseReceiptHeader]:
         stmt = (
             select(PurchaseReceiptHeader)
@@ -36,6 +38,16 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         )
         if partner_id is not None:
             stmt = stmt.where(PurchaseReceiptHeader.partner_id == partner_id)
+        if status is not None:
+            stmt = stmt.where(PurchaseReceiptHeader.status == status)
+        if has_supplier_purchase_invoice is True:
+            sp = PurchaseReceiptHeader.supplier_purchase_invoice_no
+            stmt = stmt.where(
+                and_(
+                    sp.isnot(None),
+                    func.length(func.btrim(sp)) > 0,
+                ),
+            )
         stmt = stmt.offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().unique().all())

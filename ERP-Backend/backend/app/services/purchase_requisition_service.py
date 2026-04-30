@@ -5,16 +5,18 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from sqlalchemy import delete as sa_delete
+from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import PR_STATUS_APPROVED, PR_STATUS_DRAFT, PR_STATUS_SUBMITTED
 from app.models.finance.branch import Branch
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
+from app.repositories.purchase_order_repository import PurchaseOrderRepository
 from app.repositories.purchase_requisition_repository import PurchaseRequisitionRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
@@ -25,6 +27,7 @@ class PurchaseRequisitionService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self._repo = PurchaseRequisitionRepository(session)
+        self._po_repo = PurchaseOrderRepository(session)
         self._mat_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
         self._wh_repo = WarehouseRepository(session)
@@ -65,6 +68,37 @@ class PurchaseRequisitionService:
             contact = None
         return br_id, wh_id, pr_id, contact
 
+    async def _assign_new_document_number(self, header: PurchaseRequisitionHeader) -> None:
+        """İlk taslak: aynı yıl ``SAT-YYYY-NNNNNN`` serisinde sonraki sıra."""
+        if (header.document_no or "").strip():
+            return
+        y = int(header.request_date.year)
+        prefix = f"SAT-{y}-"
+        stmt = select(PurchaseRequisitionHeader.document_no).where(
+            PurchaseRequisitionHeader.document_no.isnot(None),
+            PurchaseRequisitionHeader.document_no.like(f"{prefix}%"),
+        )
+        res = await self._session.execute(stmt)
+        max_n = max_numeric_suffix([d[0] for d in res.all()], prefix)
+        header.document_no = procurement_doc_number("SAT", y, max_n + 1)
+        await self._session.flush()
+
+    async def ensure_header_document_number(self, header: PurchaseRequisitionHeader) -> bool:
+        """Boş belge no için mevcut ``SAT-YYYY-NNNNNN`` serisine göre yeni numara; doluysa değişmez."""
+        if (header.document_no or "").strip():
+            return False
+        y = int(header.request_date.year)
+        prefix = f"SAT-{y}-"
+        stmt = select(PurchaseRequisitionHeader.document_no).where(
+            PurchaseRequisitionHeader.document_no.isnot(None),
+            PurchaseRequisitionHeader.document_no.like(f"{prefix}%"),
+        )
+        res = await self._session.execute(stmt)
+        next_n = max_numeric_suffix([d[0] for d in res.all()], prefix) + 1
+        header.document_no = procurement_doc_number("SAT", y, next_n)
+        await self._session.flush()
+        return True
+
     async def create_draft(
         self,
         data: PurchaseRequisitionCreate,
@@ -88,6 +122,7 @@ class PurchaseRequisitionService:
         )
         self._session.add(header)
         await self._session.flush()
+        await self._assign_new_document_number(header)
 
         for i, line_in in enumerate(data.lines, start=1):
             mat = await self._mat_repo.get_by_id(line_in.material_id)
@@ -115,7 +150,10 @@ class PurchaseRequisitionService:
         return row or header
 
     async def get(self, header_id: uuid.UUID) -> PurchaseRequisitionHeader | None:
-        return await self._repo.get_with_lines(header_id)
+        row = await self._repo.get_with_lines(header_id)
+        if row is not None:
+            await self.ensure_header_document_number(row)
+        return row
 
     async def list_recent(self, *, skip: int = 0, limit: int = 100) -> list[PurchaseRequisitionHeader]:
         return await self._repo.list_recent(skip=skip, limit=limit)
@@ -153,6 +191,9 @@ class PurchaseRequisitionService:
             eligible_for_po=eligible_for_po,
             partner_id=partner_id,
         )
+        for h in rows:
+            if not (h.document_no or "").strip():
+                await self.ensure_header_document_number(h)
         return rows, total
 
     async def update_draft(
@@ -208,16 +249,26 @@ class PurchaseRequisitionService:
             self._session.add(line)
 
         await self._session.flush()
+        await self.ensure_header_document_number(row)
         out = await self._repo.get_with_lines(row.id)
         return out or row
 
     async def delete_requisition(self, header_id: uuid.UUID) -> None:
-        """Onaylanmamış satınalma talebini siler (hazırlanıyor veya onay bekliyor)."""
+        """Talebi siler: taslak / onay bekleyen; onaylı yalnızca bağlı satınalma siparişi yoksa."""
         row = await self._repo.get_with_lines(header_id)
         if not row:
             raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
-        if row.status not in (PR_STATUS_DRAFT, PR_STATUS_SUBMITTED):
-            raise ERPException(status_code=409, detail="Onaylanmış satınalma talebi silinemez.")
+        if row.status in (PR_STATUS_DRAFT, PR_STATUS_SUBMITTED):
+            pass
+        elif row.status == PR_STATUS_APPROVED:
+            n_po = await self._po_repo.count_by_purchase_requisition_id(row.id)
+            if n_po > 0:
+                raise ERPException(
+                    status_code=409,
+                    detail="Bu talebe bağlı satınalma siparişi (SAS) varken talep silinemez.",
+                )
+        else:
+            raise ERPException(status_code=409, detail="Bu durumdaki satınalma talebi silinemez.")
         await self._session.delete(row)
         await self._session.flush()
 
@@ -226,6 +277,7 @@ class PurchaseRequisitionService:
         header = await self._repo.get_with_lines(header_id)
         if not header:
             raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
+        await self.ensure_header_document_number(header)
         if header.status != PR_STATUS_DRAFT:
             raise ERPException(status_code=409, detail="Yalnızca hazırlanmakta olan talepler onaya iletilebilir.")
         if not header.lines:
@@ -240,6 +292,7 @@ class PurchaseRequisitionService:
         header = await self._repo.get_with_lines(header_id)
         if not header:
             raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
+        await self.ensure_header_document_number(header)
         if header.status != PR_STATUS_SUBMITTED:
             raise ERPException(status_code=409, detail="Yalnızca onay bekleyen talepler onaylanabilir.")
         header.status = PR_STATUS_APPROVED

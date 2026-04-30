@@ -1,3 +1,4 @@
+import type { FocusEvent, KeyboardEvent } from 'react';
 import type { BomTreeNode } from '@/types';
 import type { PurchaseRequisitionHeaderResponse } from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
@@ -26,20 +27,96 @@ export type BundleComponentPricing = {
   revised_sales_price: string;
 };
 
+/**
+ * Girdi metnini (TR: 1.234,56 / 1.000,50 veya 10,5) JS sayısına dönüştürebilecek kanonik metne çevirir.
+ * Tek noktada: ondalık ayracı; birden çok noktada: binlik; sağdaki 3 hane 1,000/10.000 biçimindeyse ondalık değil binlik sayılır.
+ */
+function normalizeDecimalString(raw: string): string | null {
+  const s0 = raw.trim();
+  if (!s0) return null;
+  const neg = s0[0] === '−' || s0[0] === '-';
+  const s = s0
+    .replace(/^[−-]/, '')
+    .replace(/\s/g, '')
+    .replace(/，/g, ',');
+  if (s === '' || s === '.' || s === ',') return null;
+  const hasComma = s.includes(',');
+  const hasDot = s.includes('.');
+
+  if (hasComma && hasDot) {
+    // TR: 1.234,56
+    return (neg ? '-' : '') + s.replace(/\./g, '').replace(',', '.');
+  }
+  if (hasComma) {
+    if ((s.match(/,/g) || []).length > 1) {
+      const i = s.lastIndexOf(',');
+      return (neg ? '-' : '') + s.slice(0, i).replace(/,/g, '') + '.' + s.slice(i + 1).replace(/[^\d]/g, '');
+    }
+    return (neg ? '-' : '') + s.replace(',', '.');
+  }
+  if (hasDot) {
+    const parts = s.split('.');
+    if (parts.length > 2) {
+      // 1.234.567
+      return (neg ? '-' : '') + parts.join('');
+    }
+    if (parts.length === 2) {
+      const a = parts[0] ?? '';
+      const b = parts[1] ?? '';
+      if (b.length === 0) return (neg ? '-' : '') + a + '.';
+      if (b.length === 3 && a.length > 0 && a !== '0' && /^\d+$/.test(a) && /^\d{3}$/.test(b)) {
+        // 1.000, 10.000 (bin ayracı) — 0,5 ve 0.000 ayrı dal
+        return (neg ? '-' : '') + a + b;
+      }
+      return (neg ? '-' : '') + a + '.' + b;
+    }
+  }
+  return (neg ? '-' : '') + s;
+}
+
 export function parseNum(value: string): number | null {
   const raw = value.trim();
   if (!raw) return null;
-  const stripped = raw.replace(/\s/g, '');
-  const hasComma = stripped.includes(',');
-  const hasDot = stripped.includes('.');
-  let normalized = stripped;
-  if (hasComma && hasDot) {
-    normalized = stripped.replace(/\./g, '').replace(',', '.');
-  } else if (hasComma) {
-    normalized = stripped.replace(',', '.');
-  }
-  const n = Number(normalized);
+  const n = Number(normalizeDecimalString(raw) ?? 'nan');
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Görüntülenen değer sayısal olarak 0 iken tüm metni seçer; yeni basılan rakam 0'ın yanına eklenmez
+ * (örn. "0" üzerine "5" -> "5"). Önce aynı tick’te `select` (rAF yalnız yedek; gecikmede 0233 oluşabiliyor).
+ */
+export function selectAllIfNumericZero(e: FocusEvent<HTMLInputElement>, raw: string): void {
+  if (e.currentTarget.disabled || e.currentTarget.readOnly) return;
+  if (parseNum(raw) !== 0) return;
+  const el = e.currentTarget;
+  el.select();
+  requestAnimationFrame(() => {
+    if (document.activeElement === el) {
+      el.select();
+    }
+  });
+}
+
+const LONE_ZERO_RE = /^0$/;
+
+/**
+ * Odak/selection cihazda yine de tutmazsa: yalnız alan "0" iken 1–9 basıldığında 0'ı bırakıp tek rakam yazar; "0233" engellenir.
+ * Ondalık/virgül (0,5) için 0, virgül vb. ayrıca aşağıda bırakılır.
+ */
+export function onLoneZeroDigitKeyDown(
+  e: KeyboardEvent<HTMLInputElement>,
+  raw: string,
+  sanitize: (s: string) => string,
+  onNext: (next: string) => void,
+): void {
+  if (e.currentTarget.disabled || e.currentTarget.readOnly) return;
+  if (e.nativeEvent.isComposing) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length !== 1 || e.key < '1' || e.key > '9') return;
+  const t = (raw || '').replace(/\s/g, '').trim();
+  if (!LONE_ZERO_RE.test(t)) return;
+  e.preventDefault();
+  onNext(sanitize(e.key));
 }
 
 export function sanitizeDecimalInput(value: string): string {
@@ -58,6 +135,22 @@ export function sanitizeDecimalInput(value: string): string {
     }
   }
   return out;
+}
+
+/**
+ * Mal kabul gibi büyük fiyat alanlarında TR biçiminde (1.234,56) yazmaya ve yapıştırmaya izin verir; blur’da `parseNum`+`formatDecimal` ile toparlanır.
+ */
+export function sanitizeTrDecimalInput(s: string): string {
+  let t = s.replace(/[^\d.,\-\s\u00a0，]/g, '').replace(/，/g, ',');
+  t = t.replace(/[\s\u00a0]+/g, '');
+  if (t === '' || t === '-' || t === '−') return t;
+  const neg = t[0] === '-' || t[0] === '−';
+  if (neg) t = t.slice(1);
+  if ((t.match(/,/g) || []).length > 1) {
+    const i = t.lastIndexOf(',');
+    t = t.slice(0, i).replace(/,/g, '') + ',' + t.slice(i + 1);
+  }
+  return (neg ? '-' : '') + t;
 }
 
 export function formatDecimal(value: string, maxFractionDigits = 4): string {

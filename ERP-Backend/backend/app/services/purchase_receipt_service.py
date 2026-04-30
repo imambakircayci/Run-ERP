@@ -4,22 +4,31 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import PURCHASE_RECEIPT_LINE_REF
+from app.models.inventory.material_master import MaterialMaster
+from app.models.inventory.material_price_history import MaterialPriceHistory
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
+from app.models.finance.voucher_entry import VoucherEntryHeader
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
 from app.repositories.purchase_order_repository import PurchaseOrderLineRepository
 from app.repositories.purchase_receipt_repository import PurchaseReceiptRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
-from app.schemas.procurement import PurchaseReceiptCreate
+from app.schemas.procurement import PurchaseReceiptCreate, RegisterSupplierPurchaseInvoice
+from app.schemas.voucher_entry import TotalMoneyIn, VoucherEntryCreate
+from app.services.accounting_setup_service import AccountingSetupService
+from app.services.tcmb_exchange_rate_service import TcmbExchangeRateService
+from app.services.voucher_entry_service import VoucherEntryService
 from app.services.material_price_history_writer import record_purchase_receipt_line
 from app.services.purchase_order_service import PurchaseOrderService
 from app.services.stock_service import StockService
@@ -35,6 +44,53 @@ class PurchaseReceiptService:
         self._wh_repo = WarehouseRepository(session)
         self._partner_repo = PartnerRepository(session)
         self._stock = StockService(session, tenant_id=tenant_id)
+
+    async def _assign_mak_document_number(self, header: PurchaseReceiptHeader) -> None:
+        """Taslak / yeni: ``MAK-YYYY-NNNNNN`` (mevcut koda eş: ``ensure_mak``)."""
+        await self.ensure_mak_document_number(header)
+
+    async def ensure_mak_document_number(self, header: PurchaseReceiptHeader) -> bool:
+        """Boş ``document_no`` için ``MAK-YYYY-NNNNNN``."""
+        if (header.document_no or "").strip():
+            return False
+        y = int(header.receipt_date.year)
+        prefix = f"MAK-{y}-"
+        stmt = select(PurchaseReceiptHeader.document_no).where(
+            PurchaseReceiptHeader.document_no.isnot(None),
+            PurchaseReceiptHeader.document_no.like(f"{prefix}%"),
+        )
+        res = await self._session.execute(stmt)
+        next_n = max_numeric_suffix([d[0] for d in res.all()], prefix) + 1
+        header.document_no = procurement_doc_number("MAK", y, next_n)
+        await self._session.flush()
+        return True
+
+    async def _assign_saf_document_number(self, header: PurchaseReceiptHeader) -> None:
+        """Kesinleşmiş belge: ``SAF-`` (``ensure_saf``)."""
+        await self.ensure_saf_document_number(header)
+
+    async def ensure_saf_document_number(self, header: PurchaseReceiptHeader) -> bool:
+        """Boş satınalma fatura belge no için ``SAF-`` (yalnızca ``posted``)."""
+        if (header.purchase_invoice_document_no or "").strip():
+            return False
+        if (header.status or "").lower() != "posted":
+            return False
+        y = int(header.receipt_date.year)
+        prefix = f"SAF-{y}-"
+        stmt = select(PurchaseReceiptHeader.purchase_invoice_document_no).where(
+            PurchaseReceiptHeader.purchase_invoice_document_no.isnot(None),
+            PurchaseReceiptHeader.purchase_invoice_document_no.like(f"{prefix}%"),
+        )
+        res = await self._session.execute(stmt)
+        next_n = max_numeric_suffix([d[0] for d in res.all() if d[0]], prefix) + 1
+        header.purchase_invoice_document_no = procurement_doc_number("SAF", y, next_n)
+        await self._session.flush()
+        return True
+
+    async def ensure_header_document_numbers(self, header: PurchaseReceiptHeader) -> None:
+        """Listeden / GET: eksik ``MAK-`` / ``SAF-`` (geçmiş kayıtlar için)."""
+        await self.ensure_mak_document_number(header)
+        await self.ensure_saf_document_number(header)
 
     async def create_draft(
         self,
@@ -73,6 +129,7 @@ class PurchaseReceiptService:
         )
         self._session.add(header)
         await self._session.flush()
+        await self._assign_mak_document_number(header)
 
         for i, line_in in enumerate(data.lines, start=1):
             mat_line = await self._mat_repo.get_by_id(line_in.material_id)
@@ -111,7 +168,10 @@ class PurchaseReceiptService:
         return await self._header_repo.get_with_lines(header.id) or header
 
     async def get(self, header_id: uuid.UUID) -> PurchaseReceiptHeader | None:
-        return await self._header_repo.get_with_lines(header_id)
+        row = await self._header_repo.get_with_lines(header_id)
+        if row is not None:
+            await self.ensure_header_document_numbers(row)
+        return row
 
     async def list_recent(
         self,
@@ -119,11 +179,15 @@ class PurchaseReceiptService:
         skip: int = 0,
         limit: int = 100,
         partner_id: uuid.UUID | None = None,
+        status: str | None = None,
+        has_supplier_purchase_invoice: bool | None = None,
     ) -> list[PurchaseReceiptHeader]:
         return await self._header_repo.list_recent(
             skip=skip,
             limit=limit,
             partner_id=partner_id,
+            status=status,
+            has_supplier_purchase_invoice=has_supplier_purchase_invoice,
         )
 
     async def create_and_post(
@@ -147,6 +211,8 @@ class PurchaseReceiptService:
             raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
         if header.status != "draft":
             raise ERPException(status_code=409, detail="Bu belge zaten post edilmiş veya iptal durumunda.")
+
+        await self.ensure_mak_document_number(header)
 
         lines = sorted(header.lines, key=lambda x: x.line_no)
         if not lines:
@@ -268,11 +334,324 @@ class PurchaseReceiptService:
         header.status = "posted"
         header.posted_at = posted_at
         await self._session.flush()
+        await self._assign_saf_document_number(header)
 
         if affected_po_headers:
             po_sync = PurchaseOrderService(self._session)
             for hid in affected_po_headers:
                 await po_sync.sync_header_status_from_lines(hid)
 
+        out = await self._header_repo.get_with_lines(header.id)
+        return out or header
+
+    @staticmethod
+    def _receipt_gross_for_supplier_voucher(lines: list[PurchaseReceiptLine]) -> Decimal:
+        """Mal kabul satırlarından KDV/ÖTV dahil brüt; frontend `makTaxTotals.gross` ile aynı."""
+        gross = Decimal("0")
+        for line in lines:
+            n = Decimal(str(line.line_amount or 0))
+            vp = Decimal(str(line.vat_rate_percent or 0)) / Decimal("100")
+            ep = Decimal(str(line.additional_tax_rate_percent or 0)) / Decimal("100")
+            gross += n + (n * vp) + (n * ep)
+        return gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    async def _resolve_fx_for_receipt(
+        self,
+        *,
+        currency_code: str,
+        invoice_date: date,
+        body_fx: Decimal | None,
+    ) -> tuple[Decimal, str]:
+        cur = (currency_code or "TRY").strip().upper()[:3]
+        if len(cur) != 3:
+            cur = "TRY"
+        if cur == "TRY":
+            return Decimal("1"), cur
+        if body_fx is not None and body_fx > 0:
+            return Decimal(str(body_fx)).quantize(Decimal("0.0001")), cur
+        try:
+            res = await TcmbExchangeRateService(self._session).get_rates_by_date(
+                requested_date=invoice_date,
+                currency_code=cur,
+                max_fallback_days=7,
+            )
+        except ERPException as exc:
+            raise ERPException(
+                status_code=400,
+                detail="Döviz belgeleri için genel kurlar bulunamadı; `fx_rate` alanını gönderin veya kurları güncelleyin. "
+                + (str(exc.detail) if exc.detail else ""),
+            ) from exc
+        if not res.rates:
+            raise ERPException(
+                status_code=400,
+                detail=f"{cur} için fatura tarihine uygun kur yok; istekte `fx_rate` belirtin.",
+            )
+        r = res.rates[0]
+        unit = int(r.unit) if r.unit else 1
+        if unit <= 0:
+            unit = 1
+        fx = (Decimal(str(r.value)) / Decimal(unit)).quantize(Decimal("0.0001"))
+        if fx <= 0:
+            raise ERPException(status_code=400, detail="Geçersiz kur değeri.")
+        return fx, cur
+
+    async def register_supplier_purchase_invoice(
+        self,
+        header_id: uuid.UUID,
+        body: RegisterSupplierPurchaseInvoice,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> PurchaseReceiptHeader:
+        """Tedarikçi fatura no + PARTNER_CREDIT cari fişi (satış faturasındaki PARTNER_DEBIT ile simetrik)."""
+        inv_no = body.supplier_purchase_invoice_no.strip()
+        if not inv_no:
+            raise ERPException(status_code=400, detail="Fatura numarası zorunludur.")
+
+        header = await self._header_repo.get_with_lines(header_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+        if (header.status or "").lower() != "posted":
+            raise ERPException(status_code=400, detail="Yalnızca post edilmiş mal kabul belgeleri için tedarikçi faturası girilebilir.")
+
+        if header.partner_id is None:
+            raise ERPException(status_code=400, detail="Mal kabulde tedarikçi (cari) tanımlı değil.")
+
+        partner = await self._partner_repo.get_by_id(header.partner_id)
+        if not partner:
+            raise ERPException(status_code=400, detail="Tedarikçi cari kaydı bulunamadı.")
+        if not partner.is_supplier:
+            raise ERPException(
+                status_code=400,
+                detail="Cari kartında tedarikçi rolü yok; tedarikçi faturası kaydı açılamaz.",
+            )
+
+        marker = self._supplier_purchase_invoice_marker(header.id)
+        existing_stmt = (
+            select(VoucherEntryHeader.id)
+            .where(
+                VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                VoucherEntryHeader.header_text == marker,
+            )
+            .limit(1)
+        )
+        if (await self._session.execute(existing_stmt)).scalar_one_or_none() is not None:
+            if not (header.supplier_purchase_invoice_no or "").strip():
+                header.supplier_purchase_invoice_no = inv_no
+                await self._session.flush()
+            out = await self._header_repo.get_with_lines(header_id)
+            return out or header
+
+        if (header.supplier_purchase_invoice_no or "").strip():
+            out = await self._header_repo.get_with_lines(header_id)
+            return out or header
+
+        lines = sorted(header.lines, key=lambda x: x.line_no)
+        if not lines:
+            raise ERPException(status_code=400, detail="Mal kabulde satır yok.")
+
+        gross = self._receipt_gross_for_supplier_voucher(lines)
+        if gross <= Decimal("0"):
+            raise ERPException(
+                status_code=400,
+                detail="Cari fişi için toplam tutar sıfır veya negatif; mal kabul satırlarını kontrol edin.",
+            )
+
+        branch = await AccountingSetupService(self._session).get_default_branch()
+        if not branch:
+            raise ERPException(
+                status_code=400,
+                detail="Varsayılan şube bulunamadı; tedarikçi cari fişi oluşturulamadı.",
+            )
+
+        fx, cur = await self._resolve_fx_for_receipt(
+            currency_code=header.currency_code,
+            invoice_date=body.invoice_date,
+            body_fx=body.fx_rate,
+        )
+
+        voucher_body = VoucherEntryCreate(
+            branch_id=branch.id,
+            voucher_type="PARTNER_CREDIT",
+            series_code="CARI",
+            fiscal_year=body.invoice_date.year,
+            document_date=body.invoice_date,
+            total_money=TotalMoneyIn(
+                currency_code=cur,
+                fx_rate=fx,
+                amount_local=gross,
+            ),
+            partner_id=header.partner_id,
+            header_text=marker,
+        )
+        try:
+            await VoucherEntryService(self._session).create_posted(voucher_body, user_id=user_id)
+        except ValueError as exc:
+            raise ERPException(status_code=400, detail=f"Tedarikçi cari fişi oluşturulamadı: {exc}") from exc
+
+        header.supplier_purchase_invoice_no = inv_no
+        await self._session.flush()
+        out = await self._header_repo.get_with_lines(header.id)
+        return out or header
+
+    @staticmethod
+    def _supplier_purchase_invoice_marker(receipt_id: uuid.UUID) -> str:
+        return f"AUTO_SUPPLIER_PURCHASE_INVOICE:{receipt_id}"
+
+    async def _voucher_id_for_supplier_purchase_invoice(self, receipt_id: uuid.UUID) -> uuid.UUID | None:
+        marker = self._supplier_purchase_invoice_marker(receipt_id)
+        result = await self._session.execute(
+            select(VoucherEntryHeader.id)
+            .where(
+                VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                VoucherEntryHeader.header_text == marker,
+            )
+            .limit(1),
+        )
+        return result.scalar_one_or_none()
+
+    async def _has_supplier_purchase_invoice_lock(self, header: PurchaseReceiptHeader) -> bool:
+        if (header.supplier_purchase_invoice_no or "").strip():
+            return True
+        vid = await self._voucher_id_for_supplier_purchase_invoice(header.id)
+        return vid is not None
+
+    async def _refresh_material_purchase_aggregates(self, material_ids: set[uuid.UUID]) -> None:
+        for mid in material_ids:
+            mat = await self._session.get(MaterialMaster, mid)
+            if not mat:
+                continue
+            last_stmt = (
+                select(MaterialPriceHistory)
+                .where(
+                    MaterialPriceHistory.material_id == mid,
+                    MaterialPriceHistory.source == "PURCHASE_RECEIPT",
+                    MaterialPriceHistory.entry_kind == "purchase_receipt_line",
+                )
+                .order_by(
+                    MaterialPriceHistory.effective_date.desc(),
+                    MaterialPriceHistory.created_at.desc(),
+                )
+                .limit(1)
+            )
+            r = (await self._session.execute(last_stmt)).scalars().first()
+            if r is not None:
+                mx = r.moving_average_unit_price
+                uu = r.unit_price
+                mat.average_purchase_unit_price = float(mx) if mx is not None else float(uu)
+                mat.last_purchase_unit_price = float(uu)
+                mat.last_purchase_at = r.created_at
+            else:
+                if mat.purchase_price is not None:
+                    mat.average_purchase_unit_price = float(mat.purchase_price)
+                else:
+                    mat.average_purchase_unit_price = None
+                mat.last_purchase_unit_price = None
+                mat.last_purchase_at = None
+        await self._session.flush()
+
+    async def delete_draft(self, header_id: uuid.UUID) -> None:
+        row = await self._header_repo.get_with_lines(header_id)
+        if not row:
+            raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+        if (row.status or "").lower() != "draft":
+            raise ERPException(
+                status_code=409,
+                detail="Yalnızca taslak mal kabul belgeleri silinebilir (post edilmiş belge için silme/iptal kullanın).",
+            )
+        await self._session.delete(row)
+        await self._session.flush()
+
+    async def delete_posted(
+        self,
+        header_id: uuid.UUID,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> None:
+        """Post edilmiş mal kabulü: 102, SAS geri al, fiyat geçmişi, malzeme MAP; belge silinir (tedarikçi faturası yoksa)."""
+        header = await self._header_repo.get_with_lines(header_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+        if (header.status or "").lower() != "posted":
+            raise ERPException(status_code=409, detail="Yalnızca post edilmiş (stok işlenmiş) belgeler bu yolla kaldırılır.")
+        if await self._has_supplier_purchase_invoice_lock(header):
+            raise ERPException(
+                status_code=409,
+                detail="Tedarikçi faturası / cari fişi kaydı varken mal kabul silinemez; önce tedarikçi faturası kaydını kaldırın.",
+            )
+
+        lines = sorted(header.lines, key=lambda x: x.line_no)
+        if not lines:
+            raise ERPException(status_code=400, detail="Belgede satır yok.")
+        line_ids = [ln.id for ln in lines]
+        material_ids: set[uuid.UUID] = {ln.material_id for ln in lines}
+        affected_po: set[uuid.UUID] = set()
+
+        for line in lines:
+            if line.stock_movement_id is None:
+                raise ERPException(
+                    status_code=409,
+                    detail="Belge satırlarında stok hareketi eksik; manuel müdahale gerekir.",
+                )
+            await self._stock.reverse_goods_receipt_101(
+                original_movement_101_id=line.stock_movement_id,
+                user_id=user_id,
+            )
+            if line.purchase_order_line_id is not None:
+                po_line = await self._po_line_repo.get_by_id(line.purchase_order_line_id)
+                if not po_line:
+                    raise ERPException(status_code=400, detail="SAS satırı bulunamadı.")
+                new_r = Decimal(po_line.received_quantity) - Decimal(line.quantity)
+                if new_r < 0:
+                    raise ERPException(
+                        status_code=409,
+                        detail="Sipariş teslim miktarı tutarsız; mal kabul iptali yapılamıyor.",
+                    )
+                po_line.received_quantity = new_r
+                affected_po.add(po_line.header_id)
+
+        await self._session.execute(
+            delete(MaterialPriceHistory).where(
+                MaterialPriceHistory.entry_kind == "purchase_receipt_line",
+                MaterialPriceHistory.reference_id.in_(line_ids),
+            ),
+        )
+        await self._refresh_material_purchase_aggregates(material_ids)
+        if affected_po:
+            po_sync = PurchaseOrderService(self._session)
+            for hid in affected_po:
+                await po_sync.sync_header_status_from_lines(hid)
+
+        await self._session.delete(header)
+        await self._session.flush()
+
+    async def delete_supplier_purchase_invoice(
+        self,
+        header_id: uuid.UUID,
+    ) -> PurchaseReceiptHeader:
+        """Tedarikçi fatura no + PARTNER_CREDIT fişini kaldırır (önce iptal, sonra sil)."""
+        header = await self._header_repo.get_with_lines(header_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+        if (header.status or "").lower() != "posted":
+            raise ERPException(
+                status_code=400,
+                detail="Tedarikçi faturası yalnızca post edilmiş mal kabul belgelerinde kaldırılabilir.",
+            )
+
+        vid = await self._voucher_id_for_supplier_purchase_invoice(header_id)
+        if vid is None and not (header.supplier_purchase_invoice_no or "").strip():
+            raise ERPException(
+                status_code=400,
+                detail="Bu belgede kaldırılacak tedarikçi faturası / cari fişi kaydı yok.",
+            )
+        vsvc = VoucherEntryService(self._session)
+        if vid is not None:
+            try:
+                await vsvc.cancel(vid)
+                await vsvc.delete_voucher(vid)
+            except ValueError as exc:
+                raise ERPException(status_code=400, detail=str(exc)) from exc
+        header.supplier_purchase_invoice_no = None
+        await self._session.flush()
         out = await self._header_repo.get_with_lines(header.id)
         return out or header

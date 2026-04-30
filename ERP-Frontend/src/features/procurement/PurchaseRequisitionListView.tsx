@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Calendar, Download, Eye, Info, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import {
+  PROCUREMENT_LISTELER_HREF,
   PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
@@ -30,10 +31,13 @@ import {
   procurementDefaultDateRange,
   procurementNormalizeDateRange,
 } from '@/features/procurement/procurementListDateRange';
+import type { ListelerSira } from '@/features/procurement/procurementListelerQuery';
+import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
+import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
 
 type StatusFilter = 'all' | 'draft' | 'submitted' | 'approved';
 
-type SortKey = 'date-desc' | 'date-asc' | 'updated-desc' | 'updated-asc';
+type SortKey = ListelerSira;
 
 /** Tablo hücresi için tek satır, kısa tarih+saat (sığdırma). */
 function formatDtTable(iso: string) {
@@ -62,8 +66,11 @@ function formatDateShort(iso: string) {
   }
 }
 
-function refNo(id: string) {
-  return `Talep ${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+/** Sunucu SAT-YYYY-NNNN verir; eski kayıtta yoksa kısa UUID (listede/ GET'te doldurulur). */
+function belgeNoDisplay(r: PurchaseRequisitionHeaderResponse): string {
+  const d = r.document_no?.trim();
+  if (d) return d;
+  return r.id.replace(/-/g, '').slice(0, 8).toUpperCase();
 }
 
 function csvEscapeCell(value: string): string {
@@ -102,11 +109,32 @@ type PurchaseRequisitionListViewProps = {
   initialStatusFilter?: StatusFilter;
   /** Birleşik liste ekranı: üst sayfa başlığı gizlenir; durum URL ile senkronlanabilir. */
   embedded?: boolean;
+  filterShell?: boolean;
+  shellDateFrom?: string;
+  shellDateTo?: string;
+  shellPartnerFilter?: string;
+  shellDebouncedQ?: string;
+  /**
+   * Belge listesi (`/listeler`) üst kabuğunda durum + sıralama verildiğinde;
+   * ikinci şeritte yalnız dışa aktar + sayı kalır.
+   */
+  talepShellFromListelerPage?: {
+    statusFilter: StatusFilter;
+    sortKey: SortKey;
+    onStatusFilterChange: (s: StatusFilter) => void;
+    onSortKeyChange: (k: SortKey) => void;
+  } | null;
 };
 
 export default function PurchaseRequisitionListView({
   initialStatusFilter = 'all',
   embedded = false,
+  filterShell = false,
+  shellDateFrom,
+  shellDateTo,
+  shellPartnerFilter,
+  shellDebouncedQ,
+  talepShellFromListelerPage = null,
 }: PurchaseRequisitionListViewProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -117,14 +145,17 @@ export default function PurchaseRequisitionListView({
   const [items, setItems] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [listTotal, setListTotal] = useState(0);
   const [listPage, setListPage] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatusFilter);
+  const [statusFilterInternal, setStatusFilterInternal] = useState<StatusFilter>(initialStatusFilter);
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
   const [dateTo, setDateTo] = useState(defDr.dateTo);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('date-desc');
-  const pageSize = 10;
+  const [sortKeyInternal, setSortKeyInternal] = useState<SortKey>('date-desc');
+  const fromListeler = filterShell && talepShellFromListelerPage;
+  const statusFilter = fromListeler ? talepShellFromListelerPage.statusFilter : statusFilterInternal;
+  const sortKey = fromListeler ? talepShellFromListelerPage.sortKey : sortKeyInternal;
+  const pageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -138,9 +169,14 @@ export default function PurchaseRequisitionListView({
   const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
+  const effDateFrom = filterShell ? (shellDateFrom ?? defDr.dateFrom) : dateFrom;
+  const effDateTo = filterShell ? (shellDateTo ?? defDr.dateTo) : dateTo;
+  const effPartnerFilter = filterShell ? (shellPartnerFilter ?? '') : partnerFilter;
+  const effDebouncedQ = filterShell ? (shellDebouncedQ ?? '') : debouncedQ;
+
   const { dateFrom: requestDateFrom, dateTo: requestDateTo } = useMemo(
-    () => procurementNormalizeDateRange(dateFrom, dateTo),
-    [dateFrom, dateTo],
+    () => procurementNormalizeDateRange(effDateFrom, effDateTo),
+    [effDateFrom, effDateTo],
   );
 
   const personnelSelectOptions = useMemo(
@@ -157,13 +193,14 @@ export default function PurchaseRequisitionListView({
   );
 
   useEffect(() => {
-    setStatusFilter(initialStatusFilter);
-  }, [initialStatusFilter]);
+    if (!fromListeler) setStatusFilterInternal(initialStatusFilter);
+  }, [fromListeler, initialStatusFilter]);
 
   useEffect(() => {
+    if (filterShell) return;
     const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
-  }, [searchInput]);
+  }, [searchInput, filterShell]);
 
   useEffect(() => {
     void Promise.all([
@@ -188,8 +225,8 @@ export default function PurchaseRequisitionListView({
         request_date_from: requestDateFrom,
         request_date_to: requestDateTo,
         ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
-        ...(debouncedQ ? { q: debouncedQ } : {}),
-        ...(partnerFilter ? { partner_id: partnerFilter } : {}),
+        ...(effDebouncedQ ? { q: effDebouncedQ } : {}),
+        ...(effPartnerFilter ? { partner_id: effPartnerFilter } : {}),
       });
       setItems(res.items);
       setListTotal(res.total);
@@ -199,7 +236,7 @@ export default function PurchaseRequisitionListView({
     } finally {
       setLoading(false);
     }
-  }, [listPage, pageSize, statusFilter, debouncedQ, requestDateFrom, requestDateTo, partnerFilter]);
+  }, [listPage, pageSize, statusFilter, effDebouncedQ, requestDateFrom, requestDateTo, effPartnerFilter]);
 
   useEffect(() => {
     void getProcurementWorkspaceSummary()
@@ -214,7 +251,7 @@ export default function PurchaseRequisitionListView({
 
   useEffect(() => {
     setListPage(0);
-  }, [statusFilter, debouncedQ, requestDateFrom, requestDateTo, partnerFilter]);
+  }, [statusFilter, effDebouncedQ, requestDateFrom, requestDateTo, effPartnerFilter]);
 
   useEffect(() => {
     const maxIdx = Math.max(0, listTotalPages - 1);
@@ -297,8 +334,8 @@ export default function PurchaseRequisitionListView({
           request_date_from: requestDateFrom,
           request_date_to: requestDateTo,
           ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
-          ...(debouncedQ ? { q: debouncedQ } : {}),
-          ...(partnerFilter ? { partner_id: partnerFilter } : {}),
+          ...(effDebouncedQ ? { q: effDebouncedQ } : {}),
+          ...(effPartnerFilter ? { partner_id: effPartnerFilter } : {}),
         });
         total = res.total;
         rows.push(...res.items);
@@ -306,7 +343,7 @@ export default function PurchaseRequisitionListView({
         skip += batch;
       }
       const header = [
-        'Talep referansı',
+        'Belge no',
         'Açıklama',
         'Durum',
         'Şube kodu',
@@ -322,7 +359,7 @@ export default function PurchaseRequisitionListView({
         const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
         const amt = headerTotalFromApi(r);
         return [
-          refNo(r.id),
+          belgeNoDisplay(r),
           r.notes?.trim() || '',
           purchaseRequisitionStatusLabel(r.status),
           br?.code ?? '',
@@ -349,66 +386,32 @@ export default function PurchaseRequisitionListView({
 
   const setStatusFilterAndUrl = useCallback(
     (next: StatusFilter) => {
-      setStatusFilter(next);
-      if (embedded && pathname) {
+      if (fromListeler) {
+        talepShellFromListelerPage.onStatusFilterChange(next);
+        return;
+      }
+      setStatusFilterInternal(next);
+      if (embedded && (filterShell || pathname)) {
         const p = new URLSearchParams();
         p.set('tur', 'sat');
         if (next !== 'all') p.set('durum', next);
-        router.replace(`${pathname}?${p.toString()}`, { scroll: false });
+        const base = filterShell ? PROCUREMENT_LISTELER_HREF : pathname;
+        router.replace(`${base}?${p.toString()}`, { scroll: false });
       }
     },
-    [embedded, pathname, router],
+    [embedded, filterShell, fromListeler, pathname, router, talepShellFromListelerPage],
   );
 
-  const renderPagination = () => {
-    if (listTotalPages <= 1) return null;
-    const start = listPage * pageSize + 1;
-    const end = Math.min((listPage + 1) * pageSize, listTotal);
-    const windowSize = 5;
-    let from = Math.max(0, listPage - Math.floor(windowSize / 2));
-    let to = Math.min(listTotalPages - 1, from + windowSize - 1);
-    from = Math.max(0, to - windowSize + 1);
-    const pageIndices: number[] = [];
-    for (let i = from; i <= to; i++) pageIndices.push(i);
-
-    return (
-      <div className="pr-pagination">
-        <span className="pr-pg-info">
-          {start}–{end} / {listTotal} kayıt · sayfa {listPage + 1}/{listTotalPages}
-        </span>
-        <div className="pr-pg-btns">
-          <button
-            type="button"
-            className="pr-pg-btn"
-            disabled={listPage <= 0}
-            onClick={() => setListPage((p) => Math.max(0, p - 1))}
-            aria-label="Önceki sayfa"
-          >
-            ‹
-          </button>
-          {pageIndices.map((p) => (
-            <button
-              key={`pg-${p}`}
-              type="button"
-              className={cn('pr-pg-btn', p === listPage && 'pr-pg-btn-active')}
-              onClick={() => setListPage(p)}
-            >
-              {p + 1}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="pr-pg-btn"
-            disabled={listPage >= listTotalPages - 1}
-            onClick={() => setListPage((p) => p + 1)}
-            aria-label="Sonraki sayfa"
-          >
-            ›
-          </button>
-        </div>
-      </div>
-    );
-  };
+  const setSortKeyAnd = useCallback(
+    (next: SortKey) => {
+      if (fromListeler) {
+        talepShellFromListelerPage.onSortKeyChange(next);
+        return;
+      }
+      setSortKeyInternal(next);
+    },
+    [fromListeler, talepShellFromListelerPage],
+  );
 
   return (
     <div className="pr-page max-w-full">
@@ -427,7 +430,7 @@ export default function PurchaseRequisitionListView({
           <div className="pr-hd-actions">
             <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary">
               <Plus strokeWidth={2.2} />
-              Yeni talep oluştur
+              Yeni satın alma talebi
             </Link>
           </div>
         </div>
@@ -439,6 +442,83 @@ export default function PurchaseRequisitionListView({
         </div>
       ) : null}
 
+      {filterShell && fromListeler ? (
+        <div className="mb-1.5 flex flex-wrap items-center justify-end gap-2 sm:mb-2">
+          <button
+            type="button"
+            className="pr-talep-export-btn"
+            disabled={exporting || listTotal === 0}
+            onClick={() => void onExportCsv()}
+          >
+            {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+            {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+          </button>
+          <span className="pr-talep-count-pill" aria-live="polite">
+            {listTotal} kayıt
+          </span>
+        </div>
+      ) : filterShell ? (
+        <div className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200/85 bg-white/95 p-3 shadow-sm ring-1 ring-slate-200/50">
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort min-w-[10rem]">
+            <div className="pr-talep-filter-label-row">
+              <span className="inline-block h-1 w-1 rounded-full bg-indigo-500/80" aria-hidden />
+              <span>Durum</span>
+            </div>
+            <select
+              className="pr-talep-sort-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilterAndUrl(e.target.value as StatusFilter)}
+              disabled={loading}
+              aria-label="Talep durumu"
+            >
+              <option value="all">
+                Tüm kayıtlar ({workspaceLoading ? '…' : tabCounts.all != null ? tabCounts.all : '—'})
+              </option>
+              <option value="draft">
+                Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
+              </option>
+              <option value="submitted">
+                Onay bekliyor ({workspaceLoading ? '…' : tabCounts.submitted != null ? tabCounts.submitted : '—'})
+              </option>
+              <option value="approved">
+                Onaylandı ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
+              </option>
+            </select>
+          </div>
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort min-w-[12rem]">
+            <div className="pr-talep-filter-label-row">
+              <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-ink-4)]" aria-hidden />
+              <span>Sıralama</span>
+            </div>
+            <select
+              className="pr-talep-sort-select"
+              value={sortKey}
+              onChange={(e) => setSortKeyAnd(e.target.value as SortKey)}
+              disabled={loading}
+              aria-label="Listeleme sırası"
+            >
+              <option value="date-desc">Talep tarihi — önce yeniler</option>
+              <option value="date-asc">Talep tarihi — önce eskiler</option>
+              <option value="updated-desc">Güncellenme — önce yeniler</option>
+              <option value="updated-asc">Güncellenme — önce eskiler</option>
+            </select>
+          </div>
+          <div className="pr-talep-toolbar-meta ml-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="pr-talep-export-btn"
+              disabled={exporting || listTotal === 0}
+              onClick={() => void onExportCsv()}
+            >
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+              {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+            </button>
+            <span className="pr-talep-count-pill" aria-live="polite">
+              {listTotal} kayıt
+            </span>
+          </div>
+        </div>
+      ) : (
       <div className="pr-talep-filters-shell">
         <div className="pr-talep-filters-main">
           <div className="pr-talep-filter-field pr-talep-filter-field--dates">
@@ -553,7 +633,7 @@ export default function PurchaseRequisitionListView({
             <select
               className="pr-talep-sort-select"
               value={sortKey}
-              onChange={(e) => setSortKey(e.target.value as SortKey)}
+              onChange={(e) => setSortKeyAnd(e.target.value as SortKey)}
               disabled={loading}
               aria-label="Listeleme sırası"
             >
@@ -590,13 +670,14 @@ export default function PurchaseRequisitionListView({
           </p>
         </div>
       </div>
+      )}
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
         <table className="pr-tbl">
           <thead>
             <tr>
-              <th className="pr-c-no">Referans</th>
+              <th className="pr-c-no">Belge no</th>
               <th className="pr-c-title pr-th-wrap">Açıklama / bağlam</th>
               <th className="pr-c-branch">Şube</th>
               <th className="pr-c-depot">Depo</th>
@@ -630,7 +711,7 @@ export default function PurchaseRequisitionListView({
                     </p>
                     <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary mt-4 inline-flex">
                       <Plus />
-                      Yeni talep oluştur
+                      Yeni satın alma talebi
                     </Link>
                   </div>
                 </td>
@@ -646,16 +727,16 @@ export default function PurchaseRequisitionListView({
                 return (
                   <tr key={r.id}>
                     <td className="pr-c-no">
-                      <span className="pr-ref pr-mono">{refNo(r.id)}</span>
+                      <span className="pr-ref pr-mono pr-belge-no">{belgeNoDisplay(r)}</span>
                     </td>
                     <td className="pr-c-title pr-cell-title">
                       <div className="pr-title-main">{title}</div>
                       <div className="pr-title-sub">{sub}</div>
                     </td>
-                    <td className="pr-c-branch text-[var(--pr-ink-2)]" style={{ fontSize: '12.5px' }}>
+                    <td className="pr-c-branch text-[var(--pr-ink-2)]">
                       {br ? br.code : '—'}
                     </td>
-                    <td className="pr-c-depot text-[var(--pr-ink-2)]" style={{ fontSize: '12.5px' }}>
+                    <td className="pr-c-depot text-[var(--pr-ink-2)]">
                       {wh ? `${wh.code}` : '—'}
                     </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
@@ -663,7 +744,7 @@ export default function PurchaseRequisitionListView({
                       ₺{headerTotalFromApi(r).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}
                     </td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatDtTable(r.updated_at)}</td>
-                    <td className="pr-c-date text-[var(--pr-ink-3)]" style={{ fontSize: '12px' }}>
+                    <td className="pr-c-date text-[var(--pr-ink-3)]">
                       {formatDateShort(r.request_date)}
                     </td>
                     <td className="pr-c-stat">
@@ -725,7 +806,14 @@ export default function PurchaseRequisitionListView({
           </tbody>
         </table>
         </div>
-        {!loading && listTotal > 0 ? renderPagination() : null}
+        {!loading && listTotal > 0 ? (
+          <ProcurementListelerPagination
+            page={listPage}
+            total={listTotal}
+            pageSize={pageSize}
+            onPageChange={setListPage}
+          />
+        ) : null}
       </div>
 
     </div>

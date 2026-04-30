@@ -2,27 +2,38 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
-  PROCUREMENT_MAK_HREF,
+  PROCUREMENT_LISTELER_HREF,
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_LISTE_HREF,
+  PROCUREMENT_SIPARIS_YENI_HREF,
+  procurementLinkedPoLabelFromReceipt,
   procurementMakGoruntuleHref,
 } from '@/features/procurement/procurementUi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
+  deletePurchaseReceipt,
   listPurchaseReceipts,
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { getAxiosErrorMessage } from '@/utils/apiError';
+import type { AxiosError } from 'axios';
 import type { PartnerResponse } from '@/types';
 import {
   procurementDefaultDateRange,
   procurementIsoDateInRange,
   procurementNormalizeDateRange,
 } from '@/features/procurement/procurementListDateRange';
+import {
+  type ListelerSira,
+  compareListelerSiraDates,
+} from '@/features/procurement/procurementListelerQuery';
+import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
+import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
 
 const SEARCH_DEBOUNCE_MS = 320;
 
@@ -88,11 +99,30 @@ function faturaOlusturHref(r: PurchaseReceiptHeaderResponse): string {
   return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
 }
 
+function canDeletePostedMak(r: PurchaseReceiptHeaderResponse): boolean {
+  if (String(r.status ?? '').toLowerCase() !== 'posted') return false;
+  return !String(r.supplier_purchase_invoice_no ?? '').trim();
+}
+
 type MalKabulReceiptListViewProps = {
   embedded?: boolean;
+  filterShell?: boolean;
+  shellDateFrom?: string;
+  shellDateTo?: string;
+  shellPartnerFilter?: string;
+  shellDebouncedQ?: string;
+  listelerSiraFromPage?: { sira: ListelerSira; onSiraChange: (k: ListelerSira) => void } | null;
 };
 
-export default function MalKabulReceiptListView({ embedded = false }: MalKabulReceiptListViewProps) {
+export default function MalKabulReceiptListView({
+  embedded = false,
+  filterShell = false,
+  shellDateFrom,
+  shellDateTo,
+  shellPartnerFilter,
+  shellDebouncedQ,
+  listelerSiraFromPage = null,
+}: MalKabulReceiptListViewProps) {
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -103,11 +133,10 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
   const [partnerFilter, setPartnerFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
-
-  const { dateFrom: rangeFrom, dateTo: rangeTo } = useMemo(
-    () => procurementNormalizeDateRange(dateFrom, dateTo),
-    [dateFrom, dateTo],
-  );
+  const [listPage, setListPage] = useState(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
 
   const supplierSelectOptions = useMemo(
     () =>
@@ -141,35 +170,115 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
   }, [load]);
 
   useEffect(() => {
+    if (filterShell) return;
     const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
-  }, [searchInput]);
+  }, [searchInput, filterShell]);
+
+  const effDateFrom = filterShell ? (shellDateFrom ?? defDr.dateFrom) : dateFrom;
+  const effDateTo = filterShell ? (shellDateTo ?? defDr.dateTo) : dateTo;
+  const effPartnerFilter = filterShell ? (shellPartnerFilter ?? '') : partnerFilter;
+  const effDebouncedQ = filterShell ? (shellDebouncedQ ?? '') : debouncedQ;
+
+  const { dateFrom: rangeFrom, dateTo: rangeTo } = useMemo(
+    () => procurementNormalizeDateRange(effDateFrom, effDateTo),
+    [effDateFrom, effDateTo],
+  );
 
   const postedReceipts = useMemo(() => receipts.filter((r) => !isDraftReceipt(r)), [receipts]);
 
   const filtered = useMemo(() => {
     let rows = postedReceipts.filter((r) => procurementIsoDateInRange(r.receipt_date, rangeFrom, rangeTo));
-    if (partnerFilter) rows = rows.filter((r) => r.partner_id === partnerFilter);
-    const q = debouncedQ.toLowerCase();
+    if (effPartnerFilter) rows = rows.filter((r) => r.partner_id === effPartnerFilter);
+    const q = effDebouncedQ.toLowerCase();
     if (!q) return rows;
     return rows.filter((r) => {
       const doc = (r.document_no ?? '').toLowerCase();
       const sup = partnerLabel(r.partner_id, suppliers).toLowerCase();
-      return doc.includes(q) || sup.includes(q) || r.id.toLowerCase().includes(q);
+      const po = (r.purchase_order_document_no ?? '').toLowerCase();
+      return (
+        doc.includes(q) ||
+        sup.includes(q) ||
+        r.id.toLowerCase().includes(q) ||
+        po.includes(q)
+      );
     });
-  }, [postedReceipts, rangeFrom, rangeTo, partnerFilter, debouncedQ, suppliers]);
+  }, [postedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
+
+  const fromListelerMak = filterShell && listelerSiraFromPage;
+  const effMakSira: ListelerSira = fromListelerMak ? listelerSiraFromPage.sira : 'date-desc';
+  const displayRows = useMemo(() => {
+    const rows = [...filtered];
+    rows.sort((a, b) => {
+      if (effMakSira === 'updated-desc' || effMakSira === 'updated-asc') {
+        return compareListelerSiraDates(a.updated_at, b.updated_at, effMakSira === 'updated-desc');
+      }
+      return compareListelerSiraDates(
+        a.receipt_date || a.created_at,
+        b.receipt_date || b.created_at,
+        effMakSira === 'date-desc',
+      );
+    });
+    return rows;
+  }, [filtered, effMakSira]);
+
+  const pagedDisplayRows = useMemo(
+    () => displayRows.slice(listPage * listPageSize, (listPage + 1) * listPageSize),
+    [displayRows, listPage, listPageSize],
+  );
+  const makListTotalPages = Math.max(1, Math.ceil(displayRows.length / listPageSize));
+
+  useEffect(() => {
+    setListPage(0);
+  }, [rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, effMakSira]);
+
+  useEffect(() => {
+    const maxIdx = makListTotalPages - 1;
+    if (listPage > maxIdx) setListPage(Math.max(0, maxIdx));
+  }, [makListTotalPages, listPage]);
+
+  const onDeleteMak = useCallback(
+    async (r: PurchaseReceiptHeaderResponse) => {
+      if (!canDeletePostedMak(r)) return;
+      const msg =
+        'Bu mal kabul belgesi kaldırılacak: stok 102 hareketi, sipariş teslim miktarları ve malzeme fiyat geçmişi geri alınır. Onaylıyor musunuz?';
+      if (typeof window !== 'undefined' && !window.confirm(msg)) return;
+      setDeleteError('');
+      setDeletingId(r.id);
+      try {
+        await deletePurchaseReceipt(r.id);
+        await load();
+      } catch (e) {
+        setDeleteError(getAxiosErrorMessage(e as AxiosError));
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [load],
+  );
 
   const exportCsv = useCallback(() => {
-    if (filtered.length === 0) return;
+    if (displayRows.length === 0) return;
     setExporting(true);
     try {
-      const header = ['Belge no', 'Tarih', 'Tedarikçi', 'Net', 'KDV', 'ÖTV', 'Toplam', 'PB'];
+      const header = [
+        'Belge no',
+        'Tarih',
+        'Sipariş',
+        'Tedarikçi',
+        'Net',
+        'KDV',
+        'ÖTV',
+        'Toplam',
+        'PB',
+      ];
       const rows: string[][] = [header];
-      for (const r of filtered) {
+      for (const r of displayRows) {
         const t = receiptTotalsFromLines(r.lines);
         rows.push([
           r.document_no?.trim() || r.id.slice(0, 8),
           receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '',
+          r.purchase_order_id ? procurementLinkedPoLabelFromReceipt(r) : '',
           partnerLabel(r.partner_id, suppliers),
           fmtMoney(t.net),
           fmtMoney(t.vat),
@@ -183,7 +292,7 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
     } finally {
       setExporting(false);
     }
-  }, [filtered, suppliers]);
+  }, [displayRows, suppliers]);
 
   return (
     <div className="pr-page max-w-full">
@@ -200,8 +309,8 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
                 yeni mal kabul
               </Link>{' '}
               ekranına geçin; özet için{' '}
-              <Link href={PROCUREMENT_MAK_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-                MAK özet
+              <Link href={PROCUREMENT_LISTELER_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                Belge listesi
               </Link>
               . Siparişleri{' '}
               <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
@@ -222,12 +331,28 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
             </button>
             <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary">
               <Plus strokeWidth={2.2} />
-              Yeni mal kabul
+              Yeni mal kabul belgesi
             </Link>
           </div>
         </div>
       ) : (
-        <div className="mb-3 flex flex-wrap justify-end gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          {filterShell ? (
+            <>
+              <span className="pr-talep-count-pill" aria-live="polite">
+                {displayRows.length} kayıt
+              </span>
+              <button
+                type="button"
+                className="pr-talep-export-btn pr-btn-sm shrink-0"
+                disabled={exporting || loading || displayRows.length === 0}
+                onClick={exportCsv}
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+                CSV
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="pr-btn pr-btn-outline pr-btn-sm"
@@ -240,6 +365,7 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
         </div>
       )}
 
+      {!filterShell ? (
       <div className="pr-talep-filters-shell">
         <div className="pr-talep-filters-main">
           <div className="pr-talep-filter-field pr-talep-filter-field--dates">
@@ -328,14 +454,14 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
             <button
               type="button"
               className="pr-talep-export-btn"
-              disabled={exporting || loading || filtered.length === 0}
+              disabled={exporting || loading || displayRows.length === 0}
               onClick={exportCsv}
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
               {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
             </button>
             <span className="pr-talep-count-pill" aria-live="polite">
-              {filtered.length} kayıt
+              {displayRows.length} kayıt
             </span>
           </div>
         </div>
@@ -350,6 +476,16 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
           </p>
         </div>
       </div>
+      ) : null}
+
+      {deleteError ? (
+        <div
+          className="mb-3 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-900"
+          role="alert"
+        >
+          {deleteError}
+        </div>
+      ) : null}
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
@@ -358,6 +494,9 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
               <tr>
                 <th className="pr-c-date">Tarih</th>
                 <th className="pr-c-no">Belge</th>
+                <th className="pr-c-title pr-th-wrap" title="Bir önceki adım: sipariş (SAS)">
+                  Sipariş
+                </th>
                 <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
                 <th className="pr-c-amt">Net</th>
                 <th className="pr-c-amt">KDV</th>
@@ -374,16 +513,16 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={9}>
+                  <td colSpan={10}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
                     </div>
                   </td>
                 </tr>
-              ) : filtered.length === 0 ? (
+              ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9}>
+                  <td colSpan={10}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {postedReceipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -396,32 +535,44 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
                       {postedReceipts.length === 0 ? (
                         <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary mt-4 inline-flex">
                           <Plus className="h-4 w-4" strokeWidth={2} />
-                          Yeni mal kabul
+                          Yeni mal kabul belgesi
                         </Link>
                       ) : null}
                     </div>
                   </td>
                 </tr>
               ) : (
-                filtered.map((r) => {
+                pagedDisplayRows.map((r) => {
                   const t = receiptTotalsFromLines(r.lines);
                   const docLabel = r.document_no?.trim() || r.id.slice(0, 8);
                   const dKey = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '—';
                   return (
                     <tr key={r.id}>
-                      <td className="pr-c-date text-[var(--pr-ink-3)]" style={{ fontSize: '12px' }}>
+                      <td className="pr-c-date text-[var(--pr-ink-3)]">
                         {dKey}
                       </td>
                       <td className="pr-c-no">
-                        <span className="pr-ref pr-mono text-[12px] font-medium text-[var(--pr-blue)]">{docLabel}</span>
+                        <span className="pr-ref pr-mono pr-belge-no">{docLabel}</span>
                       </td>
-                      <td className="pr-c-title pr-cell-title text-[12.5px] text-[var(--pr-ink-2)]">
+                      <td className="pr-c-title pr-cell-title">
+                        {r.purchase_order_id ? (
+                          <Link
+                            href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(r.purchase_order_id)}`}
+                            className="pr-title-main pr-prev-belge font-medium underline-offset-2"
+                          >
+                            {procurementLinkedPoLabelFromReceipt(r)}
+                          </Link>
+                        ) : (
+                          <span className="pr-title-sub text-[var(--pr-ink-3)]">—</span>
+                        )}
+                      </td>
+                      <td className="pr-c-title pr-cell-title text-[var(--pr-ink-2)]">
                         {partnerLabel(r.partner_id, suppliers)}
                       </td>
-                      <td className="pr-c-amt text-[12.5px] font-semibold text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
-                      <td className="pr-c-amt text-[12.5px] text-[var(--pr-ink-3)]">{fmtMoney(t.vat)}</td>
-                      <td className="pr-c-amt text-[12.5px] font-semibold text-[var(--pr-blue)]">{fmtMoney(t.gross)}</td>
-                      <td className="pr-c-branch tabular-nums text-[12.5px] text-[var(--pr-ink-2)]">
+                      <td className="pr-c-amt text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
+                      <td className="pr-c-amt text-[var(--pr-ink-3)]">{fmtMoney(t.vat)}</td>
+                      <td className="pr-c-amt font-medium text-[var(--pr-blue)]">{fmtMoney(t.gross)}</td>
+                      <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
                       <td className="pr-c-act">
@@ -434,13 +585,29 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
                           >
                             <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                           </Link>
+                          {canDeletePostedMak(r) ? (
+                            <button
+                              type="button"
+                              className="pr-act-btn pr-act-btn-view text-rose-600 hover:text-rose-800"
+                              title="Mal kabulü kaldır (tedarikçi faturası yokken)"
+                              aria-label="Mal kabul belgesini kaldır"
+                              disabled={deletingId === r.id}
+                              onClick={() => void onDeleteMak(r)}
+                            >
+                              {deletingId === r.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                              ) : (
+                                <Trash2 className="h-4 w-4" strokeWidth={2} aria-hidden />
+                              )}
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                       <td className="pr-c-act">
                         <div className="flex justify-end">
                           <Link
                             href={faturaOlusturHref(r)}
-                            className="text-[11px] font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline"
+                            className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
                           >
                             Eşleştir
                           </Link>
@@ -453,6 +620,14 @@ export default function MalKabulReceiptListView({ embedded = false }: MalKabulRe
             </tbody>
           </table>
         </div>
+        {!loading && displayRows.length > 0 ? (
+          <ProcurementListelerPagination
+            page={listPage}
+            total={displayRows.length}
+            pageSize={listPageSize}
+            onPageChange={setListPage}
+          />
+        ) : null}
       </div>
     </div>
   );

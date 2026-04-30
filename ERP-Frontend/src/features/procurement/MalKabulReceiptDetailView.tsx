@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Loader2, Trash2 } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
@@ -10,6 +11,7 @@ import {
   PROCUREMENT_MAK_YENI_HREF,
 } from '@/features/procurement/procurementUi';
 import {
+  deletePurchaseReceipt,
   getPurchaseReceipt,
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
@@ -64,11 +66,18 @@ function faturaOlusturHref(receiptId: string): string {
   return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
 }
 
+function canDeletePostedMak(r: PurchaseReceiptHeaderResponse): boolean {
+  if (String(r.status ?? '').toLowerCase() !== 'posted') return false;
+  return !String(r.supplier_purchase_invoice_no ?? '').trim();
+}
+
 export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<PurchaseReceiptHeaderResponse | null>(null);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,6 +97,23 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const onDeleteMak = useCallback(async () => {
+    if (!receipt || !canDeletePostedMak(receipt)) return;
+    const msg =
+      'Bu mal kabul belgesi kaldırılacak: stok 102, sipariş ve fiyat geçmişi geri alınır. Onaylıyor musunuz?';
+    if (typeof window !== 'undefined' && !window.confirm(msg)) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await deletePurchaseReceipt(receipt.id);
+      router.push(PROCUREMENT_MAK_LISTE_HREF);
+    } catch (e) {
+      setError(getAxiosErrorMessage(e as AxiosError));
+    } finally {
+      setDeleting(false);
+    }
+  }, [receipt, router]);
 
   if (loading) {
     return (
@@ -130,6 +156,17 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
           <Link href={faturaOlusturHref(receipt.id)} className="pr-btn pr-btn-outline pr-btn-sm">
             Fatura eşleştir
           </Link>
+          {canDeletePostedMak(receipt) ? (
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm border-rose-200 text-rose-800 hover:border-rose-300 hover:bg-rose-50"
+              onClick={() => void onDeleteMak()}
+              disabled={deleting}
+            >
+              {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              Belgeyi kaldır
+            </button>
+          ) : null}
           <Link href={PROCUREMENT_MAK_LISTE_HREF} className="pr-btn pr-btn-ghost pr-btn-sm gap-1">
             <ArrowLeft className="h-3.5 w-3.5" />
             Listeye dön

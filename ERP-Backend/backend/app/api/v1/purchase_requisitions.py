@@ -50,6 +50,7 @@ def _header_to_response(
         created_by_name = creator_names.get(h.created_by)
     payload = PurchaseRequisitionHeaderResponse(
         id=h.id,
+        document_no=h.document_no,
         request_date=h.request_date,
         status=h.status,
         notes=h.notes,
@@ -82,7 +83,7 @@ async def list_purchase_requisitions(
     q: str | None = Query(
         None,
         max_length=200,
-        description="Açıklama, talep no (UUID parçası) veya talep tarihi (YYYY-AA-GG / GG.AA.YYYY)",
+        description="Açıklama, belge no (SAT-…), talep no (UUID parçası) veya talep tarihi (YYYY-AA-GG / GG.AA.YYYY)",
     ),
     request_date_from: date | None = Query(
         None,

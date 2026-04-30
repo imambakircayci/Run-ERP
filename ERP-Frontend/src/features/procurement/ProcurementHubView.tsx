@@ -54,7 +54,7 @@ const TIP_LIBRARY: TipItem[] = [
   },
   {
     key: 'doc',
-    title: 'Tedarikçi faturası',
+    title: 'Satınalma faturası',
     body:
       'Alış faturalarınızı mal kabul kayıtlarıyla eşleştirerek düzenli muhasebe ve dönem kapanışı sağlarsınız.',
     Icon: BookOpen,
@@ -254,7 +254,7 @@ export default function ProcurementHubView({ summary, sumLoading, candidates }: 
         <SectionShortcutGrid
           sectionKey="/dashboard/procurement"
           heading="İşlem ekranları"
-          description="Talep, sipariş, mal kabul ve fatura adımlarına hızlı geçiş."
+          description="Talep, sipariş, mal kabul ve satınalma faturası adımlarına hızlı geçiş."
           candidates={candidates}
           variant="showcase"
           className="max-w-full"

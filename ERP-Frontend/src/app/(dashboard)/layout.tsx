@@ -124,8 +124,9 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const pathNorm = (pathname.replace(/\/$/, '') || '/').toLowerCase();
-  /** Satınalma hub’unda üst geri şeridi kalsın; alt süreç sayfalarında (talep, SAS, MAK…) kaldırılır. */
-  const hideProcurementChildTopBar = pathNorm.startsWith('/dashboard/procurement/');
+  /** Satınalma: kök ve alt süreçlerde üst geri şeridi gizlenir (tam genişlik çalışma alanı). */
+  const hideProcurementChildTopBar =
+    pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
   /** Malzeme yönetimi: sidebar sonrası gerçek workspace alanı. */
   const materialsWorkspace =
     pathNorm === '/dashboard/materials' ||
@@ -137,8 +138,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     pathNorm === '/dashboard/cari/fis-kayitlari' || pathNorm.startsWith('/dashboard/cari/fis-kayitlari/');
   const fisGirisWorkspace =
     pathNorm === '/dashboard/fis-giris' || pathNorm.startsWith('/dashboard/fis-giris/');
+  /** Satın alma süreçleri: ana alan padding’siz tam genişlik (iç layout kendi gutter’ını verir). */
+  const procurementWorkspace =
+    pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
   const fullWidthWorkspace =
-    materialsWorkspace || salesWorkspace || cariFisListWorkspace || fisGirisWorkspace;
+    materialsWorkspace ||
+    salesWorkspace ||
+    cariFisListWorkspace ||
+    fisGirisWorkspace ||
+    procurementWorkspace;
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
@@ -776,7 +784,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'min-h-0 flex-1 overflow-y-auto',
+            'flex-1 overflow-y-auto min-h-0',
             fullWidthWorkspace
               ? 'p-0'
               : 'p-4 sm:p-6 lg:p-8',

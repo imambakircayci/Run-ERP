@@ -32,14 +32,24 @@ import {
   type PurchaseOrderHeaderResponse,
 } from '@/features/procurement/services/procurementApi';
 import {
-  PROCUREMENT_MAK_HREF,
+  PROCUREMENT_HUB_HREF,
   PROCUREMENT_MAK_LISTE_HREF,
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_LISTE_HREF,
 } from '@/features/procurement/procurementUi';
 import { materialTypeLabel } from '@/features/materials/materialLabels';
+import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
+import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
-import { inputClass, selectClass as prSelectClass } from '@/features/procurement/purchaseRequisitionFormUtils';
+import {
+  formatDecimal,
+  inputClass,
+  onLoneZeroDigitKeyDown,
+  parseNum,
+  sanitizeTrDecimalInput,
+  selectAllIfNumericZero,
+  selectClass as prSelectClass,
+} from '@/features/procurement/purchaseRequisitionFormUtils';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getTenantStockSettings } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -93,24 +103,17 @@ function buildVatSelectOptions(catalog: TurkeyVatRateOption[], currentPercent: s
   return [...base, { rate_percent: k, label: `%${k} — Malzeme / elle` }];
 }
 
-function formatAmount(raw: string): string {
-  if (raw === '' || raw === '-' || raw === '.') return '';
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return '';
-  return n.toLocaleString('tr-TR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-  });
+/** Tabloda dar KDV sütunu için; açık/kapalı görünür metin. Tam açıklama `title` + `label`. */
+function vatOptionListDisplayText(o: { rate_percent: string; label: string }): string {
+  const k = canonicalVatRateKey(o.rate_percent);
+  if ((o.label || '').includes('elle') || (o.label || '').includes('Malzeme')) {
+    return `%${k} · özel`;
+  }
+  return `%${k}`;
 }
 
-function parseAmount(input: string): string {
-  const cleaned = input.replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
-  if (cleaned === '' || cleaned === '-') return '';
-  if (!/^-?\d*(?:\.\d*)?$/.test(cleaned)) return '';
-  return cleaned;
-}
-
-function LineUnitPriceInput({
+/** TR para/miktar girişi: `sanitize` yazarken, `formatDecimal` blur’da. Para birimi ayrı hücrede; `.pr-inp` padding’i mutlak etiketle çakışmaz. */
+function LineUnitPriceField({
   value,
   onChange,
   disabled,
@@ -123,54 +126,50 @@ function LineUnitPriceInput({
   currency: string;
   procurementVisual?: boolean;
 }) {
-  const [focused, setFocused] = useState(false);
-  const [draft, setDraft] = useState('');
-  const display = focused ? draft : formatAmount(value);
+  const n = parseNum(value);
+  const isPositive = n != null && n > 0;
   return (
-    <div className="relative min-w-[6.5rem]">
+    <div
+      className={cn(
+        'flex w-full min-w-0 max-w-full items-stretch gap-1.5',
+        procurementVisual ? 'min-w-[7.5rem] sm:min-w-[8.5rem]' : 'min-w-[8.5rem]',
+      )}
+    >
       <input
         type="text"
         inputMode="decimal"
-        value={display}
+        value={value}
         disabled={disabled}
-        onFocus={() => {
-          const n = Number(value);
-          setDraft(value && Number.isFinite(n) ? String(n).replace('.', ',') : '');
-          setFocused(true);
-        }}
-        onChange={(e) => {
-          const next = e.target.value;
-          setDraft(next);
-          const parsed = parseAmount(next);
-          if (parsed !== '' || next === '') onChange(parsed);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          const parsed = parseAmount(draft);
-          onChange(parsed);
-        }}
-        placeholder="0,00"
+        onChange={(e) => onChange(sanitizeTrDecimalInput(e.target.value))}
+        onFocus={(e) => selectAllIfNumericZero(e, value)}
+        onKeyDown={(e) =>
+          onLoneZeroDigitKeyDown(e, value, sanitizeTrDecimalInput, (next) => onChange(next))
+        }
+        onBlur={() => onChange(formatDecimal(value, 4))}
+        placeholder="0"
+        aria-label="Birim fiyat (vergisi hariç)"
         className={cn(
           procurementVisual
             ? cn(
-                inputClass,
-                'pr-inp h-9 w-full min-w-0 pr-10 text-right text-xs font-semibold tabular-nums',
-                Number(value) > 0 && 'border-[var(--pr-blue)]/35 bg-[var(--pr-blue-bg)]/50',
-              )
+              inputClass,
+              'pr-inp h-9 min-w-0 flex-1 !px-2.5 text-right text-xs font-semibold tabular-nums',
+              isPositive && 'border-[var(--pr-blue)]/35 bg-[var(--pr-blue-bg)]/50',
+            )
             : cn(
-                tdInputClass,
-                'h-9 pr-10 text-right text-[13px] font-semibold tabular-nums',
-                Number(value) > 0 && 'border-primary/40 bg-primary-soft/30',
-              ),
+              tdInputClass,
+              'h-9 min-w-0 flex-1 !px-2 text-right text-[13px] font-semibold tabular-nums',
+              isPositive && 'border-primary/40 bg-primary-soft/30',
+            ),
         )}
       />
       <span
         className={cn(
-          'pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 py-px text-[9px] font-extrabold uppercase tracking-wide',
+          'inline-flex h-9 shrink-0 select-none items-center justify-center self-center rounded-md px-1.5 text-[10px] font-extrabold uppercase leading-none tracking-wide',
           procurementVisual
-            ? 'bg-[var(--pr-paper)] text-[var(--pr-ink-3)]'
-            : 'bg-muted text-text-muted',
+            ? 'border border-[var(--pr-line)]/80 bg-[var(--pr-paper)] text-[var(--pr-ink-2)]'
+            : 'border border-border/80 bg-muted/60 text-text-muted',
         )}
+        title="Para birimi"
       >
         {currency || 'TRY'}
       </span>
@@ -196,8 +195,8 @@ type LineDraft = {
 };
 
 function lineMoney(line: LineDraft): { net: number; vat: number; extra: number; gross: number } {
-  const qty = Number(line.quantity) || 0;
-  const price = Number(line.unit_price) || 0;
+  const qty = parseNum(line.quantity) ?? 0;
+  const price = parseNum(line.unit_price) ?? 0;
   const vatPct = Number(line.vat_rate_percent) || 0;
   const extraPct = Number(line.additional_tax_rate_percent) || 0;
   const net = qty * price;
@@ -297,11 +296,17 @@ export default function MalKabulScreen({
   const canCreate = true;
   const canDirectPost = canCreate && canPost;
 
-  const defaultMode: ReceiptMode = entryContext === 'procurement' ? 'sas' : 'free';
-  const [receiptMode, setReceiptMode] = useState<ReceiptMode>(defaultMode);
+  const [receiptMode, setReceiptMode] = useState<ReceiptMode>(() => {
+    if (entryContext !== 'procurement') return 'free';
+    const pr = (initialPurchaseReceiptId ?? '').trim();
+    const pl = (initialPurchaseOrderLineId ?? '').trim();
+    if (pl && !pr) return 'sas';
+    if (pr) return 'sas';
+    return 'free';
+  });
   const [notesLocal, setNotesLocal] = useState('');
 
-  const backHref = entryContext === 'materials' ? '/dashboard/materials' : '/dashboard/procurement';
+  const backHref = entryContext === 'materials' ? '/dashboard/materials' : PROCUREMENT_HUB_HREF;
   const procShell = entryContext === 'procurement' || useProcurementChrome;
 
   const urlPolAppliedRef = useRef(false);
@@ -319,6 +324,7 @@ export default function MalKabulScreen({
   const [receiptDate, setReceiptDate] = useState(todayIsoDate);
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
+  const [referenceNo, setReferenceNo] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
   /** SAS modunda tüm satırlara uygulanır (API satır bazında aynı UUID gönderilir). */
   const [headerPurchaseOrderLineId, setHeaderPurchaseOrderLineId] = useState('');
@@ -326,7 +332,10 @@ export default function MalKabulScreen({
   const [loadingPoForSas, setLoadingPoForSas] = useState(false);
 
   const [formError, setFormError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [makDocSuccess, setMakDocSuccess] = useState<{
+    documentNo: string;
+    extraLines: { label: string; value: string }[];
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [postConfirmOpen, setPostConfirmOpen] = useState(false);
 
@@ -465,8 +474,10 @@ export default function MalKabulScreen({
   const sasLineOptions = useMemo(() => {
     const out: SasLineOption[] = [];
     const stOk = new Set(['open', 'partial']);
+    const polTrim = headerPurchaseOrderLineId.trim();
     for (const h of poForSas) {
-      if (!stOk.has(String(h.status ?? '').toLowerCase())) continue;
+      const hStatus = String(h.status ?? '').toLowerCase();
+      if (!stOk.has(hStatus) && !h.lines?.some((l) => l.id === polTrim)) continue;
       const doc = (h.document_no?.trim() || h.id.slice(0, 8)).toUpperCase();
       const cur = String(h.currency_code ?? 'TRY')
         .trim()
@@ -475,12 +486,16 @@ export default function MalKabulScreen({
         const ord = Number(l.ordered_quantity);
         const rec = Number(l.received_quantity);
         const rem = ord - rec;
-        if (!(rem > 1e-9)) continue;
+        const keepForView = Boolean(polTrim) && l.id === polTrim;
+        if (!(rem > 1e-9) && !keepForView) continue;
         const mat = materials.find((m) => m.id === l.material_id);
         const matBit = mat
           ? `${mat.material_number} · ${mat.name}`.slice(0, 72)
           : l.material_id.slice(0, 8);
-        const remStr = rem.toLocaleString('tr-TR', { maximumFractionDigits: 4 });
+        const remStr =
+          keepForView && !(rem > 1e-9)
+            ? '0 (tamamlandı)'
+            : rem.toLocaleString('tr-TR', { maximumFractionDigits: 4 });
         const upRaw = l.unit_price != null && String(l.unit_price).trim() !== '' ? String(l.unit_price) : '';
         const upNum = Number(upRaw);
         const unitPriceStr =
@@ -503,7 +518,7 @@ export default function MalKabulScreen({
     }
     out.sort((a, b) => a.label.localeCompare(b.label, 'tr'));
     return out;
-  }, [poForSas, materials]);
+  }, [poForSas, materials, headerPurchaseOrderLineId]);
 
   const sasSelectValue = useMemo(() => {
     if (!headerPurchaseOrderLineId.trim()) return '';
@@ -602,8 +617,8 @@ export default function MalKabulScreen({
           key: crypto.randomUUID(),
           material_id: opt.material_id,
           unit_of_measure_id: opt.unit_of_measure_id,
-          quantity: qtyStr,
-          unit_price: opt.unitPriceStr,
+          quantity: formatDecimal(qtyStr, 4),
+          unit_price: formatDecimal(String(opt.unitPriceStr), 4),
           ...tax,
         },
       ]);
@@ -710,65 +725,81 @@ export default function MalKabulScreen({
     }
     if (loadingRefs) return;
 
-    const applyWarehouseToState = (warehouseId: string) => {
-      if (!warehouseId) return;
-      const wh = warehouses.find((w) => w.id === warehouseId);
-      if (wh?.branch_id) {
-        setReceiptBranchId(String(wh.branch_id));
-      }
-      setReceiptWarehouseId(warehouseId);
-    };
-
     let cancelled = false;
     void (async () => {
-      if (receiptHydrateIdRef.current !== raw) {
-        try {
-          const receipt = await getPurchaseReceipt(raw);
-          if (cancelled) return;
+      try {
+        const receipt = await getPurchaseReceipt(raw);
+        if (cancelled) return;
+        if (raw !== (initialPurchaseReceiptId ?? '').trim()) return;
+        const linePolIds = (receipt.lines ?? [])
+          .map((ln) => ln.purchase_order_line_id?.trim())
+          .filter((x): x is string => Boolean(x));
+        const uniquePol = [...new Set(linePolIds)];
+        const linkedPol = uniquePol.length ? uniquePol[0]! : null;
+        if (linkedPol) {
+          setReceiptMode('sas');
+          setHeaderPurchaseOrderLineId(linkedPol);
+          try {
+            const header = await getPurchaseOrderByLine(linkedPol);
+            if (!cancelled && raw === (initialPurchaseReceiptId ?? '').trim()) {
+              setPoForSas((prev) => (prev.some((h) => h.id === header.id) ? prev : [header, ...prev]));
+            }
+          } catch {
+            /* satır yok / yetki: mod yine de sas kalır, seçenek sınırlı olabilir */
+          }
+        } else {
           setReceiptMode('free');
           setHeaderPurchaseOrderLineId('');
-          setPartnerId(receipt.partner_id ? String(receipt.partner_id) : '');
-          const rd = receipt.receipt_date?.slice(0, 10);
-          setReceiptDate(rd && /^\d{4}-\d{2}-\d{2}$/.test(rd) ? rd : todayIsoDate());
-          const cur = String(receipt.currency_code || 'TRY')
-            .trim()
-            .toUpperCase()
-            .slice(0, 3);
-          setCurrency(/^[A-Z]{3}$/.test(cur) ? cur : 'TRY');
-          setDocumentNo(receipt.document_no?.trim() ?? '');
-          hydrateWarehouseIdRef.current = receipt.warehouse_id ? String(receipt.warehouse_id) : '';
-          const newLines = (receipt.lines ?? []).map((ln) => ({
-            key: crypto.randomUUID(),
-            material_id: String(ln.material_id),
-            unit_of_measure_id: String(ln.unit_of_measure_id),
-            quantity: String(Number(ln.quantity)),
-            unit_price: String(Number(ln.unit_price)),
-            vat_rate_percent: String(Number(ln.vat_rate_percent)),
-            additional_tax_rate_percent: String(Number(ln.additional_tax_rate_percent)),
-          }));
-          setLines(newLines.length > 0 ? newLines : [emptyLine()]);
-          const st = String(receipt.status ?? '').toLowerCase();
-          setPostedViewReadOnly(st === 'posted');
-          receiptHydrateIdRef.current = raw;
-          setFormError('');
-          setSuccess('');
-        } catch (err) {
-          if (!cancelled) {
-            setFormError(getAxiosErrorMessage(err as AxiosError));
-            receiptHydrateIdRef.current = raw;
-            hydrateWarehouseIdRef.current = '';
-          }
         }
-      }
-      if (!cancelled && hydrateWarehouseIdRef.current) {
-        applyWarehouseToState(hydrateWarehouseIdRef.current);
+        setPartnerId(receipt.partner_id ? String(receipt.partner_id) : '');
+        const rd = receipt.receipt_date?.slice(0, 10);
+        setReceiptDate(rd && /^\d{4}-\d{2}-\d{2}$/.test(rd) ? rd : todayIsoDate());
+        const cur = String(receipt.currency_code || 'TRY')
+          .trim()
+          .toUpperCase()
+          .slice(0, 3);
+        setCurrency(/^[A-Z]{3}$/.test(cur) ? cur : 'TRY');
+        setDocumentNo(receipt.document_no?.trim() ?? '');
+        setReferenceNo(receipt.reference_no?.trim() ?? '');
+        hydrateWarehouseIdRef.current = receipt.warehouse_id ? String(receipt.warehouse_id) : '';
+        const newLines = (receipt.lines ?? []).map((ln) => ({
+          key: crypto.randomUUID(),
+          material_id: String(ln.material_id),
+          unit_of_measure_id: String(ln.unit_of_measure_id),
+          quantity: formatDecimal(String(ln.quantity), 4),
+          unit_price: formatDecimal(String(ln.unit_price), 4),
+          vat_rate_percent: String(Number(ln.vat_rate_percent)),
+          additional_tax_rate_percent: formatDecimal(String(ln.additional_tax_rate_percent), 2),
+        }));
+        setLines(newLines.length > 0 ? newLines : [emptyLine()]);
+        const st = String(receipt.status ?? '').toLowerCase();
+        setPostedViewReadOnly(st === 'posted');
+        receiptHydrateIdRef.current = raw;
+        setFormError('');
+        setMakDocSuccess(null);
+      } catch (err) {
+        if (!cancelled) {
+          setFormError(getAxiosErrorMessage(err as AxiosError));
+          receiptHydrateIdRef.current = raw;
+          hydrateWarehouseIdRef.current = '';
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [initialPurchaseReceiptId, loadingRefs, warehouses]);
+  }, [initialPurchaseReceiptId, loadingRefs]);
+
+  useEffect(() => {
+    if (!initialPurchaseReceiptId?.trim() || !hydrateWarehouseIdRef.current) return;
+    const wid = hydrateWarehouseIdRef.current;
+    const wh = warehouses.find((w) => w.id === wid);
+    if (wh?.branch_id) {
+      setReceiptBranchId(String(wh.branch_id));
+    }
+    setReceiptWarehouseId(wid);
+  }, [warehouses, initialPurchaseReceiptId]);
 
   const addLine = () => {
     if (postedViewReadOnly) return;
@@ -820,10 +851,10 @@ export default function MalKabulScreen({
       .map((l) => ({
         material_id: l.material_id,
         unit_of_measure_id: l.unit_of_measure_id,
-        quantity: Number(l.quantity),
-        unit_price: Number(l.unit_price),
-        vat_rate_percent: Number(l.vat_rate_percent),
-        additional_tax_rate_percent: Number(l.additional_tax_rate_percent),
+        quantity: parseNum(l.quantity) ?? NaN,
+        unit_price: parseNum(l.unit_price) ?? NaN,
+        vat_rate_percent: parseNum(l.vat_rate_percent) ?? NaN,
+        additional_tax_rate_percent: parseNum(l.additional_tax_rate_percent) ?? NaN,
         purchase_order_line_id: sasId,
       }));
   }
@@ -885,7 +916,7 @@ export default function MalKabulScreen({
 
   const requestDirectPost = () => {
     setFormError('');
-    setSuccess('');
+    setMakDocSuccess(null);
     if (postedViewReadOnly) return;
     if (!canDirectPost) return;
     const payloadLines = buildPayloadLines();
@@ -911,15 +942,21 @@ export default function MalKabulScreen({
         partner_id: partnerId.trim(),
         receipt_date: receiptDate.trim(),
         currency_code: cur,
-        document_no: documentNo.trim() || null,
+        document_no: null,
+        reference_no: referenceNo.trim() || null,
         warehouse_id: receiptWarehouseId.trim(),
         lines: payloadLines,
       });
-      const ref = created.document_no?.trim() || created.id.slice(0, 8);
-      setSuccess(`Mal kabul belgesi stok ve maliyetlendirme işlemleri tamamlanmıştır. Referans: ${ref}`);
+      const mak = (created.document_no && created.document_no.trim()) || '—';
+      const saf = (created as { purchase_invoice_document_no?: string | null }).purchase_invoice_document_no?.trim() || '';
+      setMakDocSuccess({
+        documentNo: mak,
+        extraLines: saf ? [{ label: 'Sistem fatura (SAF)', value: saf }] : [],
+      });
       setLines([emptyLine()]);
       setPartnerId('');
       setDocumentNo('');
+      setReferenceNo('');
       setHeaderPurchaseOrderLineId('');
       setNotesLocal('');
       setReceiptDate(todayIsoDate());
@@ -974,7 +1011,7 @@ export default function MalKabulScreen({
   }
 
   const fldLbl = procShell ? 'pr-field-label' : fieldLabelClass;
-  const inpCls = procShell ? cn(inputClass, 'pr-inp w-full') : legacySelectClass;
+  const inpCls = procShell ? cn(inputClass, 'pr-inp pr-inp-elevate w-full') : legacySelectClass;
   const selCls = procShell ? cn(prSelectClass, 'pr-sel w-full') : legacySelectClass;
 
   const tblHeadRow = procShell
@@ -1000,6 +1037,7 @@ export default function MalKabulScreen({
   const cellStrong = procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading';
   const cellAmt = procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-muted';
   const cellGross = procShell ? 'text-[var(--pr-blue)]' : 'text-text-heading';
+  const sasMaterialLocked = receiptMode === 'sas' && headerPurchaseOrderLineId.trim() !== '';
 
   return (
     <div
@@ -1014,33 +1052,32 @@ export default function MalKabulScreen({
             <div className="min-w-0 flex-1">
               <div className="pr-page-eyebrow">Satın alma</div>
               <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-                {postedViewReadOnly ? 'Mal kabul — belge görüntüleme' : 'Mal kabul girişi'}
+                {postedViewReadOnly
+                  ? 'Mal kabul belgesi — görüntüleme'
+                  : 'Yeni mal kabul belgesi'}
               </h1>
               <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
                 Tedarikçi stok girişi bu ekranda kayıt altına alınır; siparişe bağlı modda kapanış satın alma sipariş
-                satırı üzerinden izlenir.{' '}
+                satırı üzerinden izlenir. Yeni form boş; listeden açtığınız kesinleşmiş belgelerde alanlar salt
+                okunur.{' '}
                 <Link
                   href={PROCUREMENT_SIPARIS_LISTE_HREF}
                   className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
                 >
-                  Sipariş belgeleri
+                  Sipariş listesi
                 </Link>
                 {' · '}
                 <Link
                   href={PROCUREMENT_MAK_LISTE_HREF}
                   className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
                 >
-                  Mal kabul belge listesi
-                </Link>
-                {' · '}
-                <Link
-                  href={PROCUREMENT_MAK_HREF}
-                  className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                >
-                  Özet
+                  Mal kabul belgeleri
                 </Link>
                 .
               </p>
+            </div>
+            <div className="rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-1.5 text-xs font-semibold tracking-wide text-[var(--pr-ink-2)]">
+              Mal kabul
             </div>
           </div>
           {postedViewReadOnly ? (
@@ -1151,278 +1188,291 @@ export default function MalKabulScreen({
           procShell ? 'max-w-full px-0 pb-6 pt-1' : cn('px-5 pb-6 pt-4', contentMaxClass(entryContext)),
         )}
       >
-        {(formError || success) && (
+        {formError ? (
           <div
             className={cn(
               'mb-4 rounded-xl border px-3 py-2.5 text-sm',
-              formError
-                ? procShell
-                  ? 'border-rose-200 bg-rose-50/90 text-rose-800'
-                  : 'border-error/25 bg-error/8 text-error'
-                : procShell
-                  ? 'border-emerald-200 bg-emerald-50/90 text-emerald-900'
-                  : 'border-primary/25 bg-primary-soft/50 text-primary',
+              procShell
+                ? 'border-rose-200 bg-rose-50/90 text-rose-800'
+                : 'border-error/25 bg-error/8 text-error',
             )}
             role="alert"
           >
-            {formError || success}
+            {formError}
           </div>
-        )}
+        ) : null}
 
         <div className={cn(procShell ? 'pr-form-layout' : 'flex flex-col gap-3.5')}>
           <div className={cn(procShell ? 'flex min-w-0 flex-col gap-5' : 'contents')}>
             {canCreate && (
               <>
                 {procShell ? (
-                  <div className="pr-card">
-                    <div className="pr-card-hd">
-                      <div className="pr-card-title">
-                        <span className="pr-card-num">1</span>
-                        Belge bilgileri
-                      </div>
-                      <span className="pr-card-hint">
-                        {receiptMode === 'sas'
-                          ? 'Sipariş satırı; tedarikçi ve para birimi siparişten gelir'
-                          : 'Tedarikçi cari · belge tarihi · referans'}
-                      </span>
-                    </div>
-                    <div className="pr-card-body">
-                      <div
-                        className={cn(
-                          'grid grid-cols-1 gap-x-4 gap-y-3',
-                          receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
-                        )}
-                      >
-                        {receiptMode === 'sas' ? (
-                          <div className="space-y-2 lg:col-span-3">
-                            <label className={fldLbl}>Satın alma siparişi satırı</label>
-                            <ProcurementSearchableSelect
-                              value={sasSelectValue}
-                              onChange={applySasLinePick}
-                              options={sasLineProcurementOptions}
-                              placeholder={
-                                loadingPoForSas
-                                  ? 'Sipariş satırları yüklenmektedir…'
-                                  : 'Sipariş satırı seçiniz (zorunlu)'
-                              }
-                              searchPlaceholder="Belge numarası, satır veya malzeme…"
-                              disabled={loadingRefs || loadingPoForSas || postedViewReadOnly}
-                              loading={loadingPoForSas}
-                              allowEmpty
-                              emptyLabel="Satır seçilmedi"
-                              emptyDescription="Açık siparişte kalan miktarı bulunan satırı seçiniz."
-                              debounceMs={120}
-                              searchHelp="Sipariş belge numarası, satır numarası veya malzeme bilgisi ile arayınız."
-                              aria-label="Satın alma siparişi satırı seçimi"
-                              className="w-full"
-                            />
-                            {sasLineOptions.length === 0 && !loadingPoForSas ? (
-                              <p className="text-xs text-[var(--pr-amber)]">
-                                Açık sipariş satırı bulunmamaktadır. Durumu{' '}
-                                <Link
-                                  href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                                  className="font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                                >
-                                  sipariş belgeleri
-                                </Link>{' '}
-                                üzerinden kontrol ediniz.
-                              </p>
-                            ) : null}
-                            <p className={hintMuted}>
-                              Tedarikçi ve para birimi seçilen sipariş satırından aktarılır; kalem malzemeleri ilgili
-                              sipariş ile uyumlu olmalıdır.
-                            </p>
-                          </div>
-                        ) : null}
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
-                          <label className={fldLbl}>Tedarikçi cari</label>
-                          <ProcurementSearchableSelect
-                            value={partnerId}
-                            onChange={setPartnerId}
-                            options={supplierProcurementOptions}
-                            placeholder={
-                              receiptMode === 'sas'
-                                ? 'Önce sipariş satırı seçiniz'
-                                : 'Tedarikçi seçiniz (zorunlu)'
-                            }
-                            searchPlaceholder="Cari kodu, unvan veya ticari ad…"
-                            disabled={loadingRefs || receiptMode === 'sas' || postedViewReadOnly}
-                            loading={loadingRefs && suppliers.length === 0}
-                            debounceMs={120}
-                            searchHelp="Cari kodu veya unvan ile daraltınız."
-                            aria-label="Tedarikçi cari seçimi"
-                            className="w-full"
-                          />
-                          {receiptMode === 'sas' ? (
-                            <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş satırı üzerinden otomatik doldurulur.</p>
-                          ) : null}
+                  <>
+                    <div className="pr-card">
+                      <div className="pr-card-hd">
+                        <div className="pr-card-title">
+                          <span className="pr-card-num">1</span>
+                          Belge bilgileri
                         </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Belge tarihi</label>
-                          <input
-                            type="date"
-                            className={inpCls}
-                            value={receiptDate}
-                            onChange={(e) => setReceiptDate(e.target.value)}
-                            readOnly={postedViewReadOnly}
-                            disabled={postedViewReadOnly}
-                          />
-                        </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Para birimi</label>
-                          <input
-                            className={inpCls}
-                            value={currency}
-                            onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                            maxLength={3}
-                            placeholder="TRY"
-                            disabled={receiptMode === 'sas' || postedViewReadOnly}
-                            title={receiptMode === 'sas' ? 'Sipariş satırındaki para birimi kullanılır' : undefined}
-                          />
-                          {receiptMode === 'sas' ? (
-                            <p className={hintMuted}>Para birimi sipariş satırı ile aynıdır.</p>
-                          ) : null}
-                        </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Referans belge numarası</label>
-                          <input
-                            className={inpCls}
-                            value={documentNo}
-                            onChange={(e) => setDocumentNo(e.target.value)}
-                            maxLength={64}
-                            placeholder="İrsaliye veya tedarikçi fatura no."
-                            readOnly={postedViewReadOnly}
-                            disabled={postedViewReadOnly}
-                          />
-                          <p className={hintMuted}>Tedarikçi sevk irsaliyesi veya fatura numarası (isteğe bağlı)</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <Card className={cn(cardMockClass, 'p-0')}>
-                    <div className={cardHeaderRow}>
-                      <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
-                        <FileText className="h-[15px] w-[15px]" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-bold text-text-heading">Belge bilgileri</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2 text-right">
-                        <span className="text-[11px] text-text-muted">Belge no</span>
-                        <span className="rounded-md bg-primary-soft px-2 py-0.5 font-mono text-xs font-bold text-primary">
-                          —
+                        <span className="pr-card-hint">
+                          {receiptMode === 'sas'
+                            ? 'Sipariş satırı; tedarikçi ve para birimi siparişten gelir'
+                            : 'Tedarikçi cari · belge tarihi · referans'}
                         </span>
                       </div>
-                    </div>
-                    <div className="p-4">
-                      <div
-                        className={cn(
-                          'grid grid-cols-1 gap-x-4 gap-y-3',
-                          receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
-                        )}
-                      >
-                        {receiptMode === 'sas' ? (
-                          <div className="space-y-2 lg:col-span-3">
-                            <label className={fldLbl}>Satın alma siparişi satırı</label>
+                      <div className="pr-card-body">
+                        <div
+                          className={cn(
+                            'grid grid-cols-1 gap-x-4 gap-y-3',
+                            receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
+                          )}
+                        >
+                          {receiptMode === 'sas' ? (
+                            <div className="space-y-2 lg:col-span-3">
+                              <label className={fldLbl}>Satın alma siparişi satırı</label>
+                              <ProcurementSearchableSelect
+                                value={sasSelectValue}
+                                onChange={applySasLinePick}
+                                options={sasLineProcurementOptions}
+                                placeholder={
+                                  loadingPoForSas
+                                    ? 'Sipariş satırları yüklenmektedir…'
+                                    : 'Sipariş satırı seçiniz (zorunlu)'
+                                }
+                                searchPlaceholder="Belge numarası, satır veya malzeme…"
+                                disabled={loadingRefs || loadingPoForSas || postedViewReadOnly}
+                                loading={loadingPoForSas}
+                                allowEmpty
+                                emptyLabel="Satır seçilmedi"
+                                emptyDescription="Açık siparişte kalan miktarı bulunan satırı seçiniz."
+                                debounceMs={120}
+                                searchHelp="Sipariş belge numarası, satır numarası veya malzeme bilgisi ile arayınız."
+                                aria-label="Satın alma siparişi satırı seçimi"
+                                className="w-full"
+                              />
+                              {sasLineOptions.length === 0 && !loadingPoForSas ? (
+                                <p className="text-xs text-[var(--pr-amber)]">
+                                  Açık sipariş satırı bulunmamaktadır. Durumu{' '}
+                                  <Link
+                                    href={PROCUREMENT_SIPARIS_LISTE_HREF}
+                                    className="font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline"
+                                  >
+                                    sipariş belgeleri
+                                  </Link>{' '}
+                                  üzerinden kontrol ediniz.
+                                </p>
+                              ) : null}
+                              <p className={hintMuted}>
+                                Tedarikçi ve para birimi seçilen sipariş satırından aktarılır; kalem malzemeleri ilgili
+                                sipariş ile uyumlu olmalıdır.
+                              </p>
+                            </div>
+                          ) : null}
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
+                            <label className={fldLbl}>Tedarikçi cari</label>
                             <ProcurementSearchableSelect
-                              value={sasSelectValue}
-                              onChange={applySasLinePick}
-                              options={sasLineProcurementOptions}
+                              value={partnerId}
+                              onChange={setPartnerId}
+                              options={supplierProcurementOptions}
                               placeholder={
-                                loadingPoForSas
-                                  ? 'Sipariş satırları yüklenmektedir…'
-                                  : 'Sipariş satırı seçiniz (zorunlu)'
+                                receiptMode === 'sas'
+                                  ? 'Önce sipariş satırı seçiniz'
+                                  : 'Tedarikçi seçiniz (zorunlu)'
                               }
-                              searchPlaceholder="Belge numarası, satır veya malzeme…"
-                              disabled={loadingRefs || loadingPoForSas}
-                              loading={loadingPoForSas}
-                              allowEmpty
-                              emptyLabel="Satır seçilmedi"
-                              emptyDescription="Açık siparişte kalan miktarı bulunan satırı seçiniz."
+                              searchPlaceholder="Cari kodu, unvan veya ticari ad…"
+                              disabled={loadingRefs || receiptMode === 'sas' || postedViewReadOnly}
+                              loading={loadingRefs && suppliers.length === 0}
                               debounceMs={120}
-                              searchHelp="Sipariş belge numarası, satır numarası veya malzeme bilgisi ile arayınız."
-                              aria-label="Satın alma siparişi satırı seçimi"
+                              searchHelp="Cari kodu veya unvan ile daraltınız."
+                              aria-label="Tedarikçi cari seçimi"
                               className="w-full"
                             />
-                            {sasLineOptions.length === 0 && !loadingPoForSas ? (
-                              <p className="text-xs text-amber-800">
-                                Açık sipariş satırı bulunmamaktadır. Durumu{' '}
-                                <Link
-                                  href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                                  className="font-semibold text-primary underline-offset-2 hover:underline"
-                                >
-                                  sipariş belgeleri
-                                </Link>{' '}
-                                üzerinden kontrol ediniz.
-                              </p>
+                            {receiptMode === 'sas' ? (
+                              <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş satırı üzerinden otomatik doldurulur.</p>
                             ) : null}
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Belge tarihi</label>
+                            <input
+                              type="date"
+                              className={inpCls}
+                              value={receiptDate}
+                              onChange={(e) => setReceiptDate(e.target.value)}
+                              readOnly={postedViewReadOnly}
+                              disabled={postedViewReadOnly}
+                            />
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Para birimi</label>
+                            <input
+                              className={inpCls}
+                              value={currency}
+                              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                              maxLength={3}
+                              placeholder="TRY"
+                              disabled={receiptMode === 'sas' || postedViewReadOnly}
+                              title={receiptMode === 'sas' ? 'Sipariş satırındaki para birimi kullanılır' : undefined}
+                            />
+                            {receiptMode === 'sas' ? (
+                              <p className={hintMuted}>Para birimi sipariş satırı ile aynıdır.</p>
+                            ) : null}
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Dış referans (sevk / irsaliye no.)</label>
+                            <input
+                              className={inpCls}
+                              value={referenceNo}
+                              onChange={(e) => setReferenceNo(e.target.value)}
+                              maxLength={128}
+                              placeholder="İrsaliye veya tedarikçi fatura no."
+                              readOnly={postedViewReadOnly}
+                              disabled={postedViewReadOnly}
+                            />
                             <p className={hintMuted}>
-                              Tedarikçi ve para birimi seçilen sipariş satırından aktarılır; kalem malzemeleri ilgili
-                              sipariş ile uyumlu olmalıdır.
+                              Sistem mal kabul numarası yukarıdadır; bu alan dış belge (isteğe bağlı)
                             </p>
                           </div>
-                        ) : null}
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
-                          <label className={fldLbl}>Tedarikçi cari</label>
-                          <ProcurementSearchableSelect
-                            value={partnerId}
-                            onChange={setPartnerId}
-                            options={supplierProcurementOptions}
-                            placeholder={
-                              receiptMode === 'sas'
-                                ? 'Önce sipariş satırı seçiniz'
-                                : 'Tedarikçi seçiniz (zorunlu)'
-                            }
-                            searchPlaceholder="Cari kodu, unvan veya ticari ad…"
-                            disabled={loadingRefs || receiptMode === 'sas'}
-                            loading={loadingRefs && suppliers.length === 0}
-                            debounceMs={120}
-                            searchHelp="Cari kodu veya unvan ile daraltınız."
-                            aria-label="Tedarikçi cari seçimi"
-                            className="w-full"
-                          />
-                          {receiptMode === 'sas' ? (
-                            <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş satırı üzerinden otomatik doldurulur.</p>
-                          ) : null}
-                        </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Belge tarihi</label>
-                          <input
-                            type="date"
-                            className={inpCls}
-                            value={receiptDate}
-                            onChange={(e) => setReceiptDate(e.target.value)}
-                          />
-                        </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Para birimi</label>
-                          <input
-                            className={inpCls}
-                            value={currency}
-                            onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                            maxLength={3}
-                            placeholder="TRY"
-                            disabled={receiptMode === 'sas'}
-                          />
-                          {receiptMode === 'sas' ? (
-                            <p className={hintMuted}>Para birimi sipariş satırı ile aynıdır.</p>
-                          ) : null}
-                        </div>
-                        <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                          <label className={fldLbl}>Referans belge numarası</label>
-                          <input
-                            className={inpCls}
-                            value={documentNo}
-                            onChange={(e) => setDocumentNo(e.target.value)}
-                            maxLength={64}
-                            placeholder="İrsaliye veya tedarikçi fatura no."
-                          />
-                          <p className={hintMuted}>Tedarikçi sevk irsaliyesi veya fatura numarası (isteğe bağlı)</p>
                         </div>
                       </div>
                     </div>
-                  </Card>
+                  </>
+                ) : (
+                  <>
+                    <ProcurementBelgeFiscalBlock
+                      belgeValue={documentNo}
+                      isUnassigned={!documentNo.trim()}
+                      layout="page"
+                      className="max-w-md"
+                    />
+                    <Card className={cn(cardMockClass, 'p-0')}>
+                      <div className={cardHeaderRow}>
+                        <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
+                          <FileText className="h-[15px] w-[15px]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-text-heading">Belge bilgileri</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 text-right">
+                          <span className="text-[11px] text-text-muted">Belge no</span>
+                          <span
+                            className="max-w-[8rem] truncate rounded-md bg-primary-soft px-2 py-0.5 font-mono text-xs font-bold text-primary"
+                            title={documentNo || undefined}
+                          >
+                            {documentNo.trim() ? documentNo : '—'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-4">
+                        <div
+                          className={cn(
+                            'grid grid-cols-1 gap-x-4 gap-y-3',
+                            receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
+                          )}
+                        >
+                          {receiptMode === 'sas' ? (
+                            <div className="space-y-2 lg:col-span-3">
+                              <label className={fldLbl}>Satın alma siparişi satırı</label>
+                              <ProcurementSearchableSelect
+                                value={sasSelectValue}
+                                onChange={applySasLinePick}
+                                options={sasLineProcurementOptions}
+                                placeholder={
+                                  loadingPoForSas
+                                    ? 'Sipariş satırları yüklenmektedir…'
+                                    : 'Sipariş satırı seçiniz (zorunlu)'
+                                }
+                                searchPlaceholder="Belge numarası, satır veya malzeme…"
+                                disabled={loadingRefs || loadingPoForSas}
+                                loading={loadingPoForSas}
+                                allowEmpty
+                                emptyLabel="Satır seçilmedi"
+                                emptyDescription="Açık siparişte kalan miktarı bulunan satırı seçiniz."
+                                debounceMs={120}
+                                searchHelp="Sipariş belge numarası, satır numarası veya malzeme bilgisi ile arayınız."
+                                aria-label="Satın alma siparişi satırı seçimi"
+                                className="w-full"
+                              />
+                              {sasLineOptions.length === 0 && !loadingPoForSas ? (
+                                <p className="text-xs text-amber-800">
+                                  Açık sipariş satırı bulunmamaktadır. Durumu{' '}
+                                  <Link
+                                    href={PROCUREMENT_SIPARIS_LISTE_HREF}
+                                    className="font-semibold text-primary underline-offset-2 hover:underline"
+                                  >
+                                    sipariş belgeleri
+                                  </Link>{' '}
+                                  üzerinden kontrol ediniz.
+                                </p>
+                              ) : null}
+                              <p className={hintMuted}>
+                                Tedarikçi ve para birimi seçilen sipariş satırından aktarılır; kalem malzemeleri ilgili
+                                sipariş ile uyumlu olmalıdır.
+                              </p>
+                            </div>
+                          ) : null}
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
+                            <label className={fldLbl}>Tedarikçi cari</label>
+                            <ProcurementSearchableSelect
+                              value={partnerId}
+                              onChange={setPartnerId}
+                              options={supplierProcurementOptions}
+                              placeholder={
+                                receiptMode === 'sas'
+                                  ? 'Önce sipariş satırı seçiniz'
+                                  : 'Tedarikçi seçiniz (zorunlu)'
+                              }
+                              searchPlaceholder="Cari kodu, unvan veya ticari ad…"
+                              disabled={loadingRefs || receiptMode === 'sas'}
+                              loading={loadingRefs && suppliers.length === 0}
+                              debounceMs={120}
+                              searchHelp="Cari kodu veya unvan ile daraltınız."
+                              aria-label="Tedarikçi cari seçimi"
+                              className="w-full"
+                            />
+                            {receiptMode === 'sas' ? (
+                              <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş satırı üzerinden otomatik doldurulur.</p>
+                            ) : null}
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Belge tarihi</label>
+                            <input
+                              type="date"
+                              className={inpCls}
+                              value={receiptDate}
+                              onChange={(e) => setReceiptDate(e.target.value)}
+                            />
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Para birimi</label>
+                            <input
+                              className={inpCls}
+                              value={currency}
+                              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                              maxLength={3}
+                              placeholder="TRY"
+                              disabled={receiptMode === 'sas'}
+                            />
+                            {receiptMode === 'sas' ? (
+                              <p className={hintMuted}>Para birimi sipariş satırı ile aynıdır.</p>
+                            ) : null}
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Dış referans (sevk / irsaliye no.)</label>
+                            <input
+                              className={inpCls}
+                              value={referenceNo}
+                              onChange={(e) => setReferenceNo(e.target.value)}
+                              maxLength={128}
+                              placeholder="İrsaliye veya tedarikçi fatura no."
+                            />
+                            <p className={hintMuted}>
+                              Sistem mal kabul numarası yukarıdadır; bu alan dış belge (isteğe bağlı)
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </Card>
+                  </>
                 )}
 
                 {procShell ? (
@@ -1447,61 +1497,59 @@ export default function MalKabulScreen({
                           kalem olarak eklenemez.
                         </p>
                       </div>
-                      <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-paper)]/60 p-3">
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                          {loadingRefs ? (
-                            <p className="text-xs text-[var(--pr-ink-3)]">Şube ve depo tanımları yüklenmektedir…</p>
-                          ) : warehouses.length === 0 ? (
-                            <p className="text-xs text-[var(--pr-amber)]">Depo tanımları getirilememiştir.</p>
-                          ) : (
-                            <>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-x-6">
+                        {loadingRefs ? (
+                          <p className="text-xs text-[var(--pr-ink-3)]">Şube ve depo tanımları yüklenmektedir…</p>
+                        ) : warehouses.length === 0 ? (
+                          <p className="text-xs text-[var(--pr-amber)]">Depo tanımları getirilememiştir.</p>
+                        ) : (
+                          <>
+                            <div>
+                              <label className={fldLbl}>Şube</label>
+                              <ProcurementSearchableSelect
+                                value={receiptBranchId}
+                                onChange={setReceiptBranchId}
+                                options={branchProcurementOptions}
+                                placeholder={
+                                  branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
+                                }
+                                searchPlaceholder="Şube kodu veya adı…"
+                                disabled={loadingRefs || branchCatalog.length === 0 || postedViewReadOnly}
+                                debounceMs={120}
+                                searchHelp="Şube kodu veya adı ile daraltınız."
+                                aria-label="Şube seçimi"
+                                className="w-full"
+                              />
+                            </div>
+                            {warehousesForBranch.length === 0 ? (
+                              <p className="text-xs text-[var(--pr-amber)] sm:col-span-2">
+                                Seçilen şubeye bağlı depo tanımı bulunmamaktadır.
+                              </p>
+                            ) : (
                               <div>
-                                <label className={fldLbl}>Şube</label>
+                                <label className={fldLbl}>Stok giriş deposu</label>
                                 <ProcurementSearchableSelect
-                                  value={receiptBranchId}
-                                  onChange={setReceiptBranchId}
-                                  options={branchProcurementOptions}
+                                  value={receiptWarehouseId}
+                                  onChange={setReceiptWarehouseId}
+                                  options={warehouseProcurementOptions}
                                   placeholder={
-                                    branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
+                                    warehousesForBranch.length === 0
+                                      ? 'Depo tanımı yok'
+                                      : multiWh
+                                        ? 'Giriş deposu seçiniz (zorunlu)'
+                                        : 'Varsayılan depo uygulanır'
                                   }
-                                  searchPlaceholder="Şube kodu veya adı…"
-                                  disabled={loadingRefs || branchCatalog.length === 0 || postedViewReadOnly}
+                                  searchPlaceholder="Depo kodu veya adı…"
+                                  disabled={loadingRefs || !multiWh || postedViewReadOnly}
                                   debounceMs={120}
-                                  searchHelp="Şube kodu veya adı ile daraltınız."
-                                  aria-label="Şube seçimi"
+                                  searchHelp="Depo kodu veya adı ile daraltınız."
+                                  aria-label="Stok giriş deposu"
                                   className="w-full"
                                 />
                               </div>
-                              {warehousesForBranch.length === 0 ? (
-                                <p className="text-xs text-[var(--pr-amber)] sm:col-span-2">
-                                  Seçilen şubeye bağlı depo tanımı bulunmamaktadır.
-                                </p>
-                              ) : (
-                                <div>
-                                  <label className={fldLbl}>Stok giriş deposu</label>
-                                  <ProcurementSearchableSelect
-                                    value={receiptWarehouseId}
-                                    onChange={setReceiptWarehouseId}
-                                    options={warehouseProcurementOptions}
-                                    placeholder={
-                                      warehousesForBranch.length === 0
-                                        ? 'Depo tanımı yok'
-                                        : multiWh
-                                          ? 'Giriş deposu seçiniz (zorunlu)'
-                                          : 'Varsayılan depo uygulanır'
-                                    }
-                                    searchPlaceholder="Depo kodu veya adı…"
-                                    disabled={loadingRefs || !multiWh || postedViewReadOnly}
-                                    debounceMs={120}
-                                    searchHelp="Depo kodu veya adı ile daraltınız."
-                                    aria-label="Stok giriş deposu"
-                                    className="w-full"
-                                  />
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1529,59 +1577,57 @@ export default function MalKabulScreen({
                           eklenmez.
                         </p>
                       </div>
-                      <div className="rounded-lg border border-primary/20 bg-primary-soft/30 p-3">
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                          {loadingRefs ? (
-                            <p className="text-xs text-text-muted">Şube ve depolar yükleniyor…</p>
-                          ) : warehouses.length === 0 ? (
-                            <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
-                          ) : (
-                            <>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-x-6">
+                        {loadingRefs ? (
+                          <p className="text-xs text-text-muted">Şube ve depolar yükleniyor…</p>
+                        ) : warehouses.length === 0 ? (
+                          <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
+                        ) : (
+                          <>
+                            <div>
+                              <label className={fldLbl}>Şube</label>
+                              <ProcurementSearchableSelect
+                                value={receiptBranchId}
+                                onChange={setReceiptBranchId}
+                                options={branchProcurementOptions}
+                                placeholder={
+                                  branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
+                                }
+                                searchPlaceholder="Şube kodu veya adı…"
+                                disabled={loadingRefs || branchCatalog.length === 0}
+                                debounceMs={120}
+                                searchHelp="Şube kodu veya adı ile daraltınız."
+                                aria-label="Şube seçimi"
+                                className="w-full"
+                              />
+                            </div>
+                            {warehousesForBranch.length === 0 ? (
+                              <p className="text-xs text-amber-800 sm:col-span-2">Bu şubede tanımlı depo yok.</p>
+                            ) : (
                               <div>
-                                <label className={fldLbl}>Şube</label>
+                                <label className={fldLbl}>Stok giriş deposu</label>
                                 <ProcurementSearchableSelect
-                                  value={receiptBranchId}
-                                  onChange={setReceiptBranchId}
-                                  options={branchProcurementOptions}
+                                  value={receiptWarehouseId}
+                                  onChange={setReceiptWarehouseId}
+                                  options={warehouseProcurementOptions}
                                   placeholder={
-                                    branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
+                                    warehousesForBranch.length === 0
+                                      ? 'Depo tanımı yok'
+                                      : multiWh
+                                        ? 'Giriş deposu seçiniz (zorunlu)'
+                                        : 'Varsayılan depo uygulanır'
                                   }
-                                  searchPlaceholder="Şube kodu veya adı…"
-                                  disabled={loadingRefs || branchCatalog.length === 0}
+                                  searchPlaceholder="Depo kodu veya adı…"
+                                  disabled={loadingRefs || !multiWh}
                                   debounceMs={120}
-                                  searchHelp="Şube kodu veya adı ile daraltınız."
-                                  aria-label="Şube seçimi"
+                                  searchHelp="Depo kodu veya adı ile daraltınız."
+                                  aria-label="Stok giriş deposu"
                                   className="w-full"
                                 />
                               </div>
-                              {warehousesForBranch.length === 0 ? (
-                                <p className="text-xs text-amber-800 sm:col-span-2">Bu şubede tanımlı depo yok.</p>
-                              ) : (
-                                <div>
-                                  <label className={fldLbl}>Stok giriş deposu</label>
-                                  <ProcurementSearchableSelect
-                                    value={receiptWarehouseId}
-                                    onChange={setReceiptWarehouseId}
-                                    options={warehouseProcurementOptions}
-                                    placeholder={
-                                      warehousesForBranch.length === 0
-                                        ? 'Depo tanımı yok'
-                                        : multiWh
-                                          ? 'Giriş deposu seçiniz (zorunlu)'
-                                          : 'Varsayılan depo uygulanır'
-                                    }
-                                    searchPlaceholder="Depo kodu veya adı…"
-                                    disabled={loadingRefs || !multiWh}
-                                    debounceMs={120}
-                                    searchHelp="Depo kodu veya adı ile daraltınız."
-                                    aria-label="Stok giriş deposu"
-                                    className="w-full"
-                                  />
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </Card>
@@ -1590,7 +1636,7 @@ export default function MalKabulScreen({
                 <Card
                   className={cn(
                     procShell
-                      ? 'overflow-hidden rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] shadow-[var(--pr-shadow-sm)]'
+                      ? 'min-w-0 max-w-full rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] shadow-[var(--pr-shadow-sm)]'
                       : cardMockClass,
                     'p-0',
                   )}
@@ -1646,30 +1692,110 @@ export default function MalKabulScreen({
                           : 'border-violet-200 bg-violet-50 text-violet-800',
                       )}
                     >
-                      Sipariş satırına bağlı mod: Satın alma siparişi satırı{' '}
-                      <strong className="font-bold">üst belge bilgileri</strong> bölümünden seçilmelidir; tedarikçi ve
-                      para birimi siparişe göre sabitlenir (tabloda ayrı sipariş alanı bulunmaz).
+                      <p>
+                        Sipariş satırına bağlı mod: Satın alma siparişi satırı{' '}
+                        <strong className="font-bold">üst belge bilgileri</strong> bölümünden seçilmelidir; tedarikçi
+                        ve para birimi siparişe göre sabitlenir (tabloda ayrı sipariş alanı bulunmaz).
+                      </p>
+                      {headerPurchaseOrderLineId.trim() ? (
+                        <p className="mt-1.5 text-[0.8rem] font-medium leading-snug sm:text-xs">
+                          Sipariş değerleri sadece ön doldurur. Miktar (açık kalan içinde) ve vergisiz net birim fiyatı
+                          farklı girilebilir; stok hareketi ve MAP bu satırda girilen net fiyatı kullanır.
+                        </p>
+                      ) : null}
                     </div>
                   )}
-                  <div className="overflow-x-auto">
+                  <div className="w-full min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-gutter:stable]">
                     <table
                       className={cn(
-                        'w-full min-w-[880px] border-collapse text-[13px]',
+                        'w-full border-collapse text-[13px]',
+                        procShell
+                          ? 'min-w-[860px] table-fixed sm:min-w-[900px]'
+                          : 'min-w-[1120px] table-auto',
                         procShell && 'text-[var(--pr-ink)]',
                       )}
                     >
                       <thead>
                         <tr className={tblHeadRow}>
-                          <th className="w-8 px-1 py-3 pl-2 align-middle">#</th>
-                          <th className="min-w-[200px] px-2 py-3 align-middle">Malzeme</th>
-                          <th className="w-20 px-2 py-3 align-middle">Ölçü birimi</th>
-                          <th className="w-24 px-2 py-3 text-right align-middle">Miktar</th>
-                          <th className="min-w-[7.5rem] px-2 py-3 text-right align-middle">Birim fiyat (VH)</th>
-                          <th className="min-w-[11rem] px-2 py-3 align-middle">KDV oranı</th>
-                          <th className="w-24 px-2 py-3 text-right align-middle">KDV tutarı</th>
-                          <th className="w-20 px-2 py-3 text-right align-middle">ÖTV %</th>
-                          <th className="w-28 px-2 py-3 text-right align-middle">Satır brüt</th>
-                          <th className="w-10 px-1 py-3 align-middle" />
+                          <th className="w-7 px-1 py-2.5 pl-1.5 align-middle sm:w-8 sm:pl-2">#</th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-left align-middle sm:px-2',
+                              procShell ? 'w-[26%] min-w-[7.5rem]' : 'min-w-[12rem]',
+                            )}
+                          >
+                            Malzeme
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 align-middle sm:px-2',
+                              procShell ? 'w-10 sm:w-12' : 'w-20 min-w-[5rem]',
+                            )}
+                            title="Ölçü birimi"
+                          >
+                            <span className="max-sm:hidden">Ölçü birimi</span>
+                            <span className="sm:hidden" title="Ölçü birimi" aria-label="Ölçü birimi">
+                              ÖB
+                            </span>
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
+                              procShell ? 'w-16' : 'w-24 min-w-[5.5rem]',
+                            )}
+                          >
+                            Miktar
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
+                              procShell ? 'w-28' : 'min-w-[12rem]',
+                            )}
+                            title={procShell ? 'Birim fiyat (vergisi hariç)' : undefined}
+                          >
+                            {procShell ? 'B. fiyat (VH)' : 'Birim fiyat (VH)'}
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-left align-middle sm:px-2',
+                              procShell ? 'w-16' : 'min-w-[12rem]',
+                            )}
+                          >
+                            {procShell ? 'KDV %' : 'KDV oranı'}
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
+                              procShell ? 'w-20' : 'min-w-[6.5rem]',
+                            )}
+                            title={procShell ? 'KDV tutarı' : undefined}
+                          >
+                            {procShell ? 'KDV t.' : 'KDV tutarı'}
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
+                              procShell ? 'w-14' : 'w-20 min-w-[4.5rem]',
+                            )}
+                          >
+                            ÖTV %
+                          </th>
+                          <th
+                            className={cn(
+                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
+                              procShell ? 'w-24' : 'min-w-[7.5rem]',
+                            )}
+                            title={procShell ? 'Satır brüt' : undefined}
+                          >
+                            {procShell ? 'Brüt' : 'Satır brüt'}
+                          </th>
+                          <th
+                            className={cn(
+                              'w-7 px-0.5 py-2.5 text-center align-middle sm:w-9',
+                              !procShell && 'w-10 min-w-[2.25rem] px-1',
+                            )}
+                            aria-label="Satır kaldır"
+                          />
                         </tr>
                       </thead>
                       <tbody>
@@ -1685,7 +1811,11 @@ export default function MalKabulScreen({
                             const invalid =
                               line.material_id &&
                               line.unit_of_measure_id &&
-                              (Number(line.quantity) <= 0 || Number(line.unit_price) < 0);
+                              ((parseNum(line.quantity) ?? 0) <= 0 || (parseNum(line.unit_price) ?? 0) < 0);
+                            const vatOpts = buildVatSelectOptions(vatRateOptions, line.vat_rate_percent);
+                            const vatKeySel = canonicalVatRateKey(line.vat_rate_percent);
+                            const vatRowTitle =
+                              vatOpts.find((o) => canonicalVatRateKey(o.rate_percent) === vatKeySel)?.label ?? '';
                             return (
                               <tr
                                 key={line.key}
@@ -1694,7 +1824,7 @@ export default function MalKabulScreen({
                                   invalid && (procShell ? 'bg-rose-50/65' : 'bg-red-50/60'),
                                 )}
                               >
-                                <td className="px-1 py-1.5 pl-2 align-middle">
+                                <td className="w-7 px-1 py-1.5 pl-1.5 align-middle sm:w-8 sm:pl-2">
                                   <span
                                     className={cn(
                                       'inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[11px] font-bold',
@@ -1706,24 +1836,28 @@ export default function MalKabulScreen({
                                     {idx + 1}
                                   </span>
                                 </td>
-                                <td className="min-w-[220px] px-2 py-1.5 align-middle">
+                                <td
+                                  className={cn(
+                                    'px-1.5 py-1.5 align-middle sm:px-2',
+                                    procShell && 'min-w-0',
+                                  )}
+                                >
                                   <ProcurementSearchableSelect
                                     value={line.material_id}
                                     onChange={(v) => updateLine(line.key, { material_id: v })}
                                     options={materialProcurementOptions}
                                     placeholder="Malzeme seçiniz"
                                     searchPlaceholder="Malzeme numarası, adı veya türü…"
-                                    disabled={loadingRefs || postedViewReadOnly}
+                                    disabled={loadingRefs || postedViewReadOnly || sasMaterialLocked}
                                     allowEmpty
                                     emptyLabel="Malzeme atanmadı"
                                     debounceMs={120}
                                     searchHelp="Malzeme numarası, adı veya türü ile arayınız."
-                                    listMaxHeight="min(22rem, 50vh)"
                                     aria-label={`Satır ${idx + 1} malzeme`}
-                                    className={cn('w-full', procShell ? 'min-w-[12rem]' : 'min-w-[12rem]')}
+                                    className={cn('w-full min-w-0', !procShell && 'min-w-[12rem]')}
                                   />
                                 </td>
-                                <td className="px-2 py-1.5 align-middle">
+                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
                                   <span
                                     className={cn(
                                       tdSelectClass,
@@ -1740,20 +1874,35 @@ export default function MalKabulScreen({
                                       : '—'}
                                   </span>
                                 </td>
-                                <td className="px-2 py-1.5 align-middle">
+                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
                                   <input
-                                    type="number"
-                                    step="0.0001"
-                                    min="0"
+                                    type="text"
+                                    inputMode="decimal"
                                     className={tdQtyCls}
                                     value={line.quantity}
-                                    onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                                    onChange={(e) =>
+                                      updateLine(line.key, { quantity: sanitizeTrDecimalInput(e.target.value) })
+                                    }
+                                    onFocus={(e) => selectAllIfNumericZero(e, line.quantity)}
+                                    onKeyDown={(e) =>
+                                      onLoneZeroDigitKeyDown(
+                                        e,
+                                        line.quantity,
+                                        sanitizeTrDecimalInput,
+                                        (next) => updateLine(line.key, { quantity: next }),
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      updateLine(line.key, { quantity: formatDecimal(line.quantity, 4) })
+                                    }
                                     readOnly={postedViewReadOnly}
                                     disabled={postedViewReadOnly}
+                                    placeholder="0"
+                                    aria-label={`Satır ${idx + 1} miktar`}
                                   />
                                 </td>
-                                <td className="px-2 py-1.5 align-middle">
-                                  <LineUnitPriceInput
+                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
+                                  <LineUnitPriceField
                                     value={line.unit_price}
                                     onChange={(v) => updateLine(line.key, { unit_price: v })}
                                     disabled={loadingRefs || postedViewReadOnly}
@@ -1761,54 +1910,85 @@ export default function MalKabulScreen({
                                     procurementVisual={procShell}
                                   />
                                 </td>
-                                <td className="px-2 py-1.5 align-middle">
+                                <td className="px-1 py-1.5 align-middle sm:px-1.5">
                                   <select
-                                    className={tdVatSelCls}
-                                    value={canonicalVatRateKey(line.vat_rate_percent)}
-                                    onChange={(e) =>
-                                      updateLine(line.key, { vat_rate_percent: e.target.value })
-                                    }
+                                    className={cn(
+                                      tdVatSelCls,
+                                      procShell && 'w-full min-w-0 max-w-full',
+                                    )}
+                                    value={vatKeySel}
+                                    onChange={(e) => updateLine(line.key, { vat_rate_percent: e.target.value })}
                                     disabled={loadingRefs || postedViewReadOnly}
+                                    title={procShell ? vatRowTitle : undefined}
+                                    aria-label="KDV oranı"
                                   >
-                                    {buildVatSelectOptions(vatRateOptions, line.vat_rate_percent).map((o) => (
-                                      <option key={canonicalVatRateKey(o.rate_percent)} value={o.rate_percent}>
-                                        {o.label}
+                                    {vatOpts.map((o) => (
+                                      <option
+                                        key={canonicalVatRateKey(o.rate_percent)}
+                                        value={o.rate_percent}
+                                        title={o.label}
+                                      >
+                                        {procShell ? vatOptionListDisplayText(o) : o.label}
                                       </option>
                                     ))}
                                   </select>
                                 </td>
                                 <td
                                   className={cn(
-                                    'px-2 py-1.5 text-right align-middle text-xs font-semibold tabular-nums',
+                                    'px-1.5 py-1.5 text-right align-middle text-xs font-semibold tabular-nums',
                                     cellStrong,
+                                    'sm:px-2',
                                   )}
                                 >
                                   {mat ? `${fmtMoney(mat.vat)} ${currency}` : '—'}
                                 </td>
-                                <td className="px-2 py-1.5 align-middle">
+                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
                                   <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    max="100"
+                                    type="text"
+                                    inputMode="decimal"
                                     className={tdQtyCls}
                                     value={line.additional_tax_rate_percent}
                                     onChange={(e) =>
-                                      updateLine(line.key, { additional_tax_rate_percent: e.target.value })
+                                      updateLine(line.key, {
+                                        additional_tax_rate_percent: sanitizeTrDecimalInput(e.target.value),
+                                      })
+                                    }
+                                    onFocus={(e) =>
+                                      selectAllIfNumericZero(e, line.additional_tax_rate_percent)
+                                    }
+                                    onKeyDown={(e) =>
+                                      onLoneZeroDigitKeyDown(
+                                        e,
+                                        line.additional_tax_rate_percent,
+                                        sanitizeTrDecimalInput,
+                                        (next) =>
+                                          updateLine(line.key, { additional_tax_rate_percent: next }),
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      updateLine(line.key, {
+                                        additional_tax_rate_percent: formatDecimal(
+                                          line.additional_tax_rate_percent,
+                                          2,
+                                        ),
+                                      })
                                     }
                                     readOnly={postedViewReadOnly}
                                     disabled={postedViewReadOnly}
+                                    placeholder="0"
+                                    aria-label={`Satır ${idx + 1} özel tüketim oranı (%)`}
                                   />
                                 </td>
                                 <td
                                   className={cn(
-                                    'px-2 py-1.5 text-right align-middle text-sm font-semibold tabular-nums',
+                                    'px-1.5 py-1.5 text-right align-middle text-sm font-semibold tabular-nums',
                                     cellGross,
+                                    'sm:px-2',
                                   )}
                                 >
                                   {mat ? `${fmtMoney(mat.gross)} ${currency}` : '—'}
                                 </td>
-                                <td className="px-1 py-1.5 align-middle text-center">
+                                <td className="px-0.5 py-1.5 text-center align-middle sm:px-1">
                                   <button
                                     type="button"
                                     title="Kalemi kaldır"
@@ -1864,7 +2044,7 @@ export default function MalKabulScreen({
                     <div className="pr-card-body">
                       <textarea
                         rows={3}
-                        className={cn(inputClass, 'pr-tarea min-h-[5.5rem] w-full resize-y')}
+                        className={cn(inputClass, 'pr-tarea pr-tarea-elevate min-h-[5.5rem] w-full resize-y')}
                         placeholder="İrsaliye / sevk notu, özel şartlar, teslimat bilgisi (isteğe bağlı)"
                         value={notesLocal}
                         onChange={(e) => setNotesLocal(e.target.value)}
@@ -1958,6 +2138,7 @@ export default function MalKabulScreen({
 
           {procShell ? (
             <aside className="pr-side-panel" aria-label="Mal kabul özeti">
+              <ProcurementBelgeFiscalBlock belgeValue={documentNo} isUnassigned={!documentNo.trim()} />
               <div className="pr-mini-card">
                 <div className="pr-mini-card-title">
                   <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
@@ -2003,13 +2184,7 @@ export default function MalKabulScreen({
                   <div className="flex justify-between gap-2">
                     <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
                     <span className="font-semibold text-[var(--pr-ink-3)]">
-                      {postedViewReadOnly
-                        ? 'Kesinleşmiş'
-                        : success
-                          ? 'Kaydedildi'
-                          : submitting
-                            ? 'İşlemde'
-                            : 'Yeni'}
+                      {postedViewReadOnly ? 'Kesinleşmiş' : submitting ? 'İşlemde' : 'Yeni'}
                     </span>
                   </div>
                 </div>
@@ -2042,7 +2217,7 @@ export default function MalKabulScreen({
               {postedViewReadOnly ? (
                 <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm gap-2 shadow-md shadow-[var(--pr-blue)]/20">
                   <Plus className="h-4 w-4" strokeWidth={2} />
-                  Yeni mal kabul
+                  Yeni mal kabul belgesi
                 </Link>
               ) : (
                 <button
@@ -2123,6 +2298,17 @@ export default function MalKabulScreen({
         onClose={() => !submitting && setPostConfirmOpen(false)}
         onConfirm={() => void runCreateAndPost()}
         loading={submitting}
+      />
+
+      <ProcurementDocumentSuccessDialog
+        open={!!makDocSuccess}
+        onClose={() => setMakDocSuccess(null)}
+        title="Belge oluşturuldu"
+        badge="Mal kabul"
+        message="Mal kabul belgesi kaydedildi; stok girişi (101) ve ortalama maliyet güncellemesi tamamlandı. Aşağıdaki numaraları listelerde ve tedarikçi faturası eşleştirmesinde kullanabilirsiniz."
+        documentNo={makDocSuccess?.documentNo ?? '—'}
+        documentNoLabel="Mal kabul (MAK)"
+        extraLines={makDocSuccess?.extraLines}
       />
     </div>
   );

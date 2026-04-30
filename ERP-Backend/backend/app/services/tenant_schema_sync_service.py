@@ -57,6 +57,17 @@ class TenantSchemaSyncService:
             await connection.run_sync(
                 lambda sync_conn: TenantBase.metadata.create_all(sync_conn, checkfirst=True),
             )
+            # Eski taslak: başlık/satır tabloları modele alınmamıştı; satırlar FK ile başlığa bağlı.
+            await connection.execute(
+                text(
+                    f'DROP TABLE IF EXISTS "{schema_name}".supplier_purchase_invoice_lines',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'DROP TABLE IF EXISTS "{schema_name}".supplier_purchase_invoice_headers',
+                ),
+            )
             await ensure_system_units_of_measure(connection, schema_name)
             await TenantSchemaSyncService._migrate_tenant_warehouse_stock(connection, schema_name)
             await connection.execute(text("SET search_path TO public"))
@@ -769,6 +780,30 @@ class TenantSchemaSyncService:
                 f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
             ),
         )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_receipt_headers '
+                f"ADD COLUMN IF NOT EXISTS supplier_purchase_invoice_no VARCHAR(64)",
+            ),
+        )
+        await connection.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS idx_purchase_receipt_headers_supplier_purchase_invoice_no "
+                f'ON "{sn}".purchase_receipt_headers (supplier_purchase_invoice_no)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_receipt_headers '
+                f"ADD COLUMN IF NOT EXISTS purchase_invoice_document_no VARCHAR(64)",
+            ),
+        )
+        await connection.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS idx_purchase_receipt_headers_purchase_invoice_document_no "
+                f'ON "{sn}".purchase_receipt_headers (purchase_invoice_document_no)',
+            ),
+        )
 
         await connection.execute(
             text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
@@ -783,6 +818,18 @@ class TenantSchemaSyncService:
             text(
                 f'ALTER TABLE "{sn}".purchase_requisition_headers '
                 f'ADD COLUMN IF NOT EXISTS contact_person VARCHAR(255)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_requisition_headers '
+                f'ADD COLUMN IF NOT EXISTS document_no VARCHAR(64)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'CREATE INDEX IF NOT EXISTS idx_purchase_requisition_headers_document_no '
+                f'ON "{sn}".purchase_requisition_headers (document_no)',
             ),
         )
         await connection.execute(

@@ -1,13 +1,14 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { Fragment } from 'react';
-import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { Check, ChevronRight, Plus, ShoppingCart, Sparkles, Zap } from 'lucide-react';
+import { ShoppingCart, Sparkles, Zap } from 'lucide-react';
 import { cn } from '@/utils/cn';
 
-/** Tüm `/dashboard/procurement/*` sayfalarında içerik bu genişlikte ortalanır (tam genişlikten bir kademe dar). */
-/** Satın alma süreçleri; ihtiyaç planlaması tablosu için biraz daha geniş. */
-export const PROCUREMENT_SECTION_MAX_CLASS = 'mx-auto w-full max-w-7xl';
+/**
+ * Satın alma süreçleri: çalışma alanı tam genişlik (sidebar sonrası), üst layout `p-0` olduğu için
+ * yatay gutter burada; çok geniş ekranlarda okunabilirlik için üst sınır.
+ */
+export const PROCUREMENT_SECTION_MAX_CLASS =
+  'mx-auto w-full max-w-[1920px] px-4 pb-6 pt-2 sm:px-5 sm:pb-8 sm:pt-3 lg:px-8';
 
 /** Satınalma talepleri (SAT) hub ve alt rotalar. */
 export const PROCUREMENT_TALEP_HUB_HREF = '/dashboard/procurement/talep';
@@ -43,96 +44,13 @@ export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=f
 export const PROCUREMENT_FATURA_YENI_HREF = `${PROCUREMENT_FATURA_HREF}/yeni`;
 /** Eski yol; sunucu yönlendirmesi `fatura/yeni` adresine taşır. */
 export const PROCUREMENT_FATURA_OLUSTUR_HREF = `${PROCUREMENT_FATURA_HREF}/olustur`;
+/** Satın alma süreçleri özeti (mavi hero + KPI + kısayollar). */
 export const PROCUREMENT_HUB_HREF = '/dashboard/procurement';
 /** Stok / SAS / talep projeksiyonu ile satın alma önerileri. */
 export const PROCUREMENT_IHTIYAC_PLANLAMA_HREF = '/dashboard/procurement/ihtiyac-planlamasi';
 
 /** Satınalma talebi oluştur — liste hero ve boş durumda aynı şık beyaz CTA. */
 export const PROCUREMENT_TALEP_OLUSTUR_HREF = PROCUREMENT_TALEP_YENI_HREF;
-
-export function ProcurementNewRequisitionCtaLink({
-  className,
-  variant = 'default',
-}: {
-  className?: string;
-  /** `compact`: liste başlığı / boş durum — küçük, şık; `prominent`: geniş CTA */
-  variant?: 'default' | 'compact' | 'prominent';
-}) {
-  const prominent = variant === 'prominent';
-  const compact = variant === 'compact';
-
-  return (
-    <Link
-      href={PROCUREMENT_TALEP_OLUSTUR_HREF}
-      className={cn(
-        'group relative flex items-center justify-center overflow-hidden font-semibold transition-all duration-200 active:scale-[0.99]',
-        compact
-          ? 'inline-flex w-auto shrink-0 gap-1.5 rounded-lg border border-slate-200/95 bg-white px-3 py-1.5 text-sm text-slate-800 shadow-sm ring-1 ring-slate-900/[0.04] hover:-translate-y-px hover:border-slate-300 hover:bg-slate-50/90 hover:shadow-md'
-          : cn(
-              'gap-2 rounded-xl',
-              prominent
-                ? 'w-full px-4 py-2.5 sm:min-w-[16rem] sm:px-5 sm:py-3'
-                : 'w-full px-3.5 py-2 sm:min-w-[14rem]',
-              'border border-slate-200/90 bg-gradient-to-b from-white via-white to-slate-50/35 text-slate-800',
-              'shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_22px_-12px_rgba(15,23,42,0.14)]',
-              'ring-1 ring-inset ring-white/90',
-              'hover:-translate-y-px hover:border-slate-300/90 hover:shadow-[0_10px_28px_-14px_rgba(15,23,42,0.18)]',
-            ),
-        !compact &&
-          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400/70',
-        compact &&
-          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400/50',
-        className,
-      )}
-    >
-      {!compact ? (
-        <span
-          className="pointer-events-none absolute inset-0 opacity-0 transition duration-500 group-hover:opacity-100"
-          aria-hidden
-          style={{
-            background:
-              'linear-gradient(105deg, transparent 0%, rgba(248,250,252,0.9) 35%, rgba(241,245,249,0.5) 70%, transparent 100%)',
-          }}
-        />
-      ) : null}
-      <span
-        className={cn(
-          'relative flex shrink-0 items-center justify-center rounded-md bg-white shadow-[inset_0_1px_0_rgba(255,255,255,1),0_1px_2px_rgba(15,23,42,0.06)]',
-          compact
-            ? 'h-6 w-6 text-slate-600 ring-1 ring-slate-200/90'
-            : 'rounded-lg text-slate-700 ring-1 ring-slate-200/85',
-          prominent ? 'h-8 w-8 sm:h-9 sm:w-9' : !compact && 'h-7 w-7',
-        )}
-      >
-        <Plus
-          className={cn(
-            compact ? 'h-3.5 w-3.5' : prominent ? 'h-4 w-4 sm:h-[18px] sm:w-[18px]' : 'h-3.5 w-3.5',
-          )}
-          strokeWidth={2.35}
-          aria-hidden
-        />
-      </span>
-      <span
-        className={cn(
-          'relative min-w-0 leading-snug tracking-tight',
-          compact ? 'text-sm font-semibold text-slate-800' : 'flex-1 text-left text-slate-800',
-          !compact && (prominent ? 'text-sm sm:text-base' : 'text-xs'),
-        )}
-      >
-        Yeni talep
-      </span>
-      <ChevronRight
-        className={cn(
-          'relative shrink-0 transition group-hover:translate-x-0.5',
-          compact ? 'h-3.5 w-3.5 text-slate-400 group-hover:text-slate-600' : 'text-slate-400 group-hover:text-slate-600',
-          !compact && (prominent ? 'h-4 w-4 sm:h-[18px] sm:w-[18px]' : 'h-3.5 w-3.5'),
-        )}
-        strokeWidth={2.25}
-        aria-hidden
-      />
-    </Link>
-  );
-}
 
 /** Yalnızca satınalma hub (/dashboard/procurement) — üst çerçeve / toolbar görünümü. Alt sayfalarda kullanılmaz. */
 export function ProcurementDashboardShell({ children }: { children: ReactNode }) {
@@ -157,6 +75,16 @@ export function sasStatusLabel(status: string): string {
   return status || '—';
 }
 
+/** Tablo satırı: `pr-pill` sınıfı; `sasStatusLabel` ile aynı API. */
+export function sasStatusPillClass(status: string): string {
+  const s = (status || '').toLowerCase();
+  if (s === 'open') return 'pr-p-sas-open';
+  if (s === 'partial') return 'pr-p-sas-partial';
+  if (s === 'closed') return 'pr-p-sas-closed';
+  if (s === 'cancelled') return 'pr-p-sas-cancelled';
+  return 'pr-p-neu';
+}
+
 /** SAT talep durumu — kurumsal etiketler. */
 export function purchaseRequisitionStatusLabel(status: string): string {
   const s = (status || '').toLowerCase();
@@ -164,6 +92,30 @@ export function purchaseRequisitionStatusLabel(status: string): string {
   if (s === 'submitted') return 'Onay bekliyor';
   if (s === 'approved') return 'Onaylandı';
   return status || '—';
+}
+
+const shortId8 = (id: string | null | undefined) => (id?.trim() ? id.replace(/-/g, '').slice(0, 8).toUpperCase() : '');
+
+/**
+ * Belge listeleri (MAK / fatura): siparişe bağlı satırlar için gösterim metni; numara yoksa kısa SAS etiketi.
+ */
+export function procurementLinkedPoLabelFromReceipt(r: {
+  purchase_order_id?: string | null;
+  purchase_order_document_no?: string | null;
+}): string {
+  if (!r.purchase_order_id?.trim()) return '—';
+  const d = r.purchase_order_document_no?.trim();
+  return d || `SAS-${shortId8(r.purchase_order_id)}`;
+}
+
+/** MAK / fatura: sipariş üzerinden gelen talep (SAT) belge no veya kısa etiket */
+export function procurementLinkedTalepLabelFromReceipt(r: {
+  purchase_requisition_id?: string | null;
+  purchase_requisition_document_no?: string | null;
+}): string {
+  if (!r.purchase_requisition_id?.trim()) return '—';
+  const d = r.purchase_requisition_document_no?.trim();
+  return d || `SAT-${shortId8(r.purchase_requisition_id)}`;
 }
 
 /** Form alanları — yumuşak radius, net odak halkası. */
@@ -567,59 +519,5 @@ export function BtnProcurement({
     <button type={type ?? 'button'} className={cn(base, v, className)} {...btnRest}>
       {children}
     </button>
-  );
-}
-
-/** Sipariş → mal kabul → fatura → ödeme adımları. */
-export function ProcurementStepBar({ current }: { current: 1 | 2 | 3 | 4 }) {
-  const items: { id: 1 | 2 | 3 | 4; label: string }[] = [
-    { id: 1, label: 'Sipariş' },
-    { id: 2, label: 'Mal kabul' },
-    { id: 3, label: 'Fatura girişi' },
-    { id: 4, label: 'Ödeme' },
-  ];
-  return (
-    <div className="mb-4 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2.5 shadow-sm ring-1 ring-slate-900/[0.03] sm:px-4">
-      <div className="flex flex-wrap items-center gap-y-2">
-        {items.map((step, idx) => {
-          const state = current > step.id ? 'done' : current === step.id ? 'active' : 'wait';
-          return (
-            <Fragment key={step.id}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div
-                  className={cn(
-                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-colors',
-                    state === 'done' && 'bg-indigo-600 text-white shadow-md shadow-indigo-900/25',
-                    state === 'active' &&
-                      'border-2 border-indigo-600 bg-white text-indigo-600 shadow-sm',
-                    state === 'wait' &&
-                      'border border-slate-200 bg-white text-slate-400 shadow-sm',
-                  )}
-                >
-                  {state === 'done' ? <Check className="h-3 w-3" strokeWidth={2.75} /> : step.id}
-                </div>
-                <span
-                  className={cn(
-                    'whitespace-nowrap text-xs font-semibold',
-                    (state === 'done' || state === 'active') && 'text-slate-900',
-                    state === 'wait' && 'text-slate-400',
-                  )}
-                >
-                  {step.label}
-                </span>
-              </div>
-              {idx < items.length - 1 ? (
-                <div
-                  className={cn(
-                    'mx-1 h-px min-w-[1.5rem] flex-1 sm:mx-2',
-                    current > step.id ? 'bg-indigo-400' : 'bg-slate-200',
-                  )}
-                />
-              ) : null}
-            </Fragment>
-          );
-        })}
-      </div>
-    </div>
   );
 }

@@ -174,9 +174,10 @@ export function getSectionNavBranches(
   for (const [, arr] of childrenByParent) {
     arr.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'));
   }
+  const isProcurement = sectionRootHref === '/dashboard/procurement';
   return sortRoutes(roots).map((r) => ({
     route: mapRoute(r),
-    children: (childrenByParent.get(r.href) ?? []).map(mapRoute),
+    children: isProcurement ? [] : (childrenByParent.get(r.href) ?? []).map(mapRoute),
   }));
 }
 

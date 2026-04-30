@@ -44,6 +44,10 @@ export type PurchaseReceiptHeaderResponse = {
   receipt_date: string;
   document_no: string | null;
   reference_no: string | null;
+  /** Sistemde satınalma (tedarikçi) faturası girişi kaydı oluştuğunda dolu */
+  supplier_purchase_invoice_no?: string | null;
+  /** Sistem fatura belge no: SAF-YYYY-NNNNNN (kesinleşmiş belgede) */
+  purchase_invoice_document_no?: string | null;
   status: string;
   currency_code: string;
   warehouse_id: string | null;
@@ -52,6 +56,11 @@ export type PurchaseReceiptHeaderResponse = {
   created_at: string;
   updated_at: string;
   lines: PurchaseReceiptLineResponse[];
+  /** İlk satırdan türetilen sipariş bağlantısı (liste) */
+  purchase_order_id?: string | null;
+  purchase_order_document_no?: string | null;
+  purchase_requisition_id?: string | null;
+  purchase_requisition_document_no?: string | null;
 };
 
 export type PurchaseOrderLineInput = {
@@ -95,6 +104,8 @@ export type PurchaseOrderHeaderResponse = {
   document_no: string | null;
   reference_no: string | null;
   purchase_requisition_id: string | null;
+  /** Bağlı SAT belge no (görüntüleme) */
+  purchase_requisition_document_no?: string | null;
   branch_id?: string | null;
   warehouse_id?: string | null;
   status: string;
@@ -115,6 +126,9 @@ export async function listPurchaseReceipts(params?: {
   skip?: number;
   limit?: number;
   partner_id?: string;
+  status?: string;
+  /** true: yalnızca satınalma faturası (tedarikçi) kaydı atılmış belgeler */
+  has_supplier_purchase_invoice?: boolean;
 }): Promise<PurchaseReceiptHeaderResponse[]> {
   const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse[]>>('/api/v1/purchase-receipts', {
     params,
@@ -125,6 +139,25 @@ export async function listPurchaseReceipts(params?: {
 export async function getPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
   const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse>>(
     `/api/v1/purchase-receipts/${receiptId}`,
+  );
+  return data.data!;
+}
+
+/** Kesinleşmiş mal kabul: tedarikçi fatura no + tedarikçi cari (PARTNER_CREDIT) fişi. */
+export type RegisterSupplierPurchaseInvoicePayload = {
+  supplier_purchase_invoice_no: string;
+  invoice_date: string;
+  /** TRY dışı: belge para biriminden TRY çarpanı; verilmezse sunucu genel kurlardan dener. */
+  fx_rate?: number | null;
+};
+
+export async function registerSupplierPurchaseInvoice(
+  receiptId: string,
+  body: RegisterSupplierPurchaseInvoicePayload,
+): Promise<PurchaseReceiptHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
+    `/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}/supplier-purchase-invoice`,
+    body,
   );
   return data.data!;
 }
@@ -142,7 +175,19 @@ export async function createAndPostPurchaseReceipt(
 
 export async function postPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
   const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
-    `/api/v1/purchase-receipts/${receiptId}/post`,
+    `/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}/post`,
+  );
+  return data.data!;
+}
+
+/** Taslak: yalnız belge kalkar. Post: stok 102, SAS ve fiyat geçerliği (tedarikçi faturası yoksa). */
+export async function deletePurchaseReceipt(receiptId: string): Promise<void> {
+  await api.delete(`/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}`);
+}
+
+export async function deleteSupplierPurchaseInvoice(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
+  const { data } = await api.delete<APIResponse<PurchaseReceiptHeaderResponse>>(
+    `/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}/supplier-purchase-invoice`,
   );
   return data.data!;
 }
@@ -214,6 +259,7 @@ export type PurchaseRequisitionLineResponse = {
 
 export type PurchaseRequisitionHeaderResponse = {
   id: string;
+  document_no: string | null;
   request_date: string;
   status: string;
   notes: string | null;
