@@ -6,10 +6,13 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
 from app.models.inventory.warehouse import Warehouse
+from app.models.sales.sales_delivery_header import SalesDeliveryHeader
+from app.models.sales.sales_invoice_header import SalesInvoiceHeader
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
@@ -18,7 +21,13 @@ from app.repositories.partner_repository import PartnerRepository
 from app.repositories.sales_order_repository import SalesOrderRepository
 from app.repositories.sales_stock_reservation_repository import SalesStockReservationRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
-from app.schemas.sales import SalesOrderCreate, SalesOrderCreateFromQuote, SalesOrderFlowSummaryItem
+from app.schemas.sales import (
+    FlowPostedDocumentRef,
+    SalesOrderCreate,
+    SalesOrderCreateFromQuote,
+    SalesOrderFlowSummaryItem,
+    SalesOrderUpdate,
+)
 from app.services.bom_service import BomService
 from app.services.sales_order_money import header_grand_total_inc_vat
 from app.services.sales_settings_service import SalesSettingsService
@@ -60,6 +69,20 @@ class SalesOrderService:
         self._stock = StockService(session, tenant_id=tenant_id)
         self._bom = BomService(session, tenant_id=tenant_id)
         self._settings = SalesSettingsService(session)
+
+    @staticmethod
+    def header_hard_delete_allowed(header: SalesOrderHeader) -> bool:
+        """`delete_uninvoiced` ile aynı önkoşullar (kalıcı silme yapılmadan)."""
+        invoices = getattr(header, "invoices", None) or []
+        if len(invoices) > 0:
+            return False
+        for line in header.lines:
+            if _money_decimal(line.delivered_quantity) > 0 or _money_decimal(line.invoiced_quantity) > 0:
+                return False
+        for d in getattr(header, "deliveries", None) or []:
+            if (d.status or "").strip().upper() == "POSTED":
+                return False
+        return True
 
     def _vat_for_line(self, mat, override: Decimal | None) -> Decimal:
         if override is not None:
@@ -263,6 +286,204 @@ class SalesOrderService:
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
 
+    async def update(
+        self,
+        order_id: uuid.UUID,
+        data: SalesOrderUpdate,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> SalesOrderHeader:
+        header = await self._order_repo.get_with_lines(order_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
+        if header.status not in ("DRAFT", "CONFIRMED"):
+            raise ERPException(status_code=400, detail="Yalnızca taslak veya fatura oluşmamış onaylı sipariş güncellenebilir.")
+        if header.status == "CONFIRMED":
+            any_invoiced = any((_money_decimal(ln.invoiced_quantity) > 0) for ln in header.lines)
+            if any_invoiced:
+                raise ERPException(status_code=400, detail="Fatura oluşmuş onaylı sipariş güncellenemez.")
+        any_delivered = any(_money_decimal(ln.delivered_quantity) > 0 for ln in header.lines)
+        if any_delivered:
+            raise ERPException(
+                status_code=400,
+                detail="Teslimat (irsaliye) ile kapatılmış miktar olan sipariş güncellenemez.",
+            )
+        if not data.lines:
+            raise ERPException(status_code=400, detail="En az bir satır girilmelidir.")
+
+        partner = await self._partner_repo.get_by_id(data.partner_id)
+        if not partner:
+            raise ERPException(status_code=400, detail="İş ortağı bulunamadı.")
+        if data.warehouse_id is not None:
+            wh = await self._session.get(Warehouse, data.warehouse_id)
+            if wh is None:
+                raise ERPException(status_code=400, detail="Depo bulunamadı.")
+            if not wh.is_active:
+                raise ERPException(status_code=400, detail="Depo pasif; siparişte kullanılamaz.")
+
+        cc = data.currency_code.strip().upper()[:3]
+        if cc != "TRY":
+            if data.exchange_rate is None or Decimal(str(data.exchange_rate)) <= 0:
+                raise ERPException(
+                    status_code=400,
+                    detail="TRY dışı para biriminde kur (1 birim döviz = ? TRY) ve kur tarihi zorunludur.",
+                )
+            if data.exchange_rate_date is None:
+                raise ERPException(status_code=400, detail="Kur tarihi zorunludur.")
+
+        # Eski açık rezervleri serbest bırak ve eski satırları temizle.
+        wh_id = await self._resolve_warehouse_id(header)
+        for res in list(header.reservations):
+            open_q = _money_decimal(res.quantity_open)
+            if open_q > 0:
+                await self._stock.apply_reservation_delta(
+                    material_id=res.material_id,
+                    warehouse_id=wh_id,
+                    delta=-open_q,
+                )
+            await self._session.delete(res)
+        for ln in list(header.lines):
+            await self._session.delete(ln)
+        await self._session.flush()
+
+        header.partner_id = data.partner_id
+        header.order_date = data.order_date
+        header.due_date = data.due_date
+        header.document_no = _optional_header_str(data.document_no, max_len=64, label="Belge numarası")
+        header.reference_no = _optional_header_str(data.reference_no, max_len=128, label="Referans")
+        header.currency_code = cc
+        header.exchange_rate = Decimal(str(data.exchange_rate)) if data.exchange_rate is not None else None
+        header.exchange_rate_date = data.exchange_rate_date
+        header.delivery_note_policy = data.delivery_note_policy
+        header.warehouse_id = data.warehouse_id
+        header.header_discount_type = data.header_discount_type
+        header.header_discount_value = Decimal(str(data.header_discount_value)) if data.header_discount_value is not None else None
+        header.notes = data.notes.strip() if data.notes else None
+        if user_id is not None:
+            header.created_by = user_id
+
+        line_no = 1
+        for line_in in data.lines:
+            mat = await self._mat_repo.get_by_id(line_in.material_id)
+            if not mat:
+                raise ERPException(status_code=400, detail="Malzeme bulunamadı.")
+            u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
+            if not u:
+                raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
+
+            vat = self._vat_for_line(mat, line_in.vat_rate)
+            otv = self._otv_for_line(mat, line_in.otv_rate)
+
+            if getattr(mat, "bundle_type", None) == "DYNAMIC":
+                _bom_id, leaves = await self._bom.compute_dynamic_bundle_leaf_needs(
+                    material_id=mat.id,
+                    quantity=line_in.quantity,
+                )
+                root = SalesOrderLine(
+                    header_id=header.id,
+                    line_no=line_no,
+                    parent_line_id=None,
+                    line_kind="PACKAGE_ROOT",
+                    material_id=mat.id,
+                    material_number_snapshot=mat.material_number,
+                    material_name_snapshot=mat.name,
+                    material_type_snapshot=mat.material_type,
+                    unit_of_measure_id=line_in.unit_of_measure_id,
+                    quantity=line_in.quantity,
+                    unit_price=None,
+                    line_discount_percent=line_in.line_discount_percent,
+                    line_discount_amount=Decimal(str(line_in.line_discount_amount))
+                    if line_in.line_discount_amount is not None
+                    else None,
+                    vat_rate=vat,
+                    otv_rate=otv,
+                    bom_header_id_snapshot=_bom_id,
+                    description_snapshot=None,
+                )
+                self._session.add(root)
+                await self._session.flush()
+                line_no += 1
+
+                child_total = Decimal("0")
+                for leaf_id, leaf_qty in sorted(leaves.items(), key=lambda x: str(x[0])):
+                    if leaf_qty <= 0:
+                        continue
+                    leaf_mat = await self._mat_repo.get_by_id(leaf_id)
+                    if not leaf_mat:
+                        continue
+                    leaf_uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
+                    if leaf_uom is None:
+                        raise ERPException(
+                            status_code=400,
+                            detail=(
+                                f"Paket bileşeni için ölçü birimi tanımlı değil: "
+                                f"{leaf_mat.material_number or leaf_mat.id}"
+                            ),
+                        )
+                    cup = _money_decimal(getattr(leaf_mat, "sales_price", None))
+                    child_total += leaf_qty * cup
+                    comp = SalesOrderLine(
+                        header_id=header.id,
+                        line_no=line_no,
+                        parent_line_id=root.id,
+                        line_kind="PACKAGE_COMPONENT",
+                        material_id=leaf_id,
+                        material_number_snapshot=leaf_mat.material_number,
+                        material_name_snapshot=leaf_mat.name,
+                        material_type_snapshot=leaf_mat.material_type,
+                        unit_of_measure_id=leaf_uom,
+                        quantity=leaf_qty,
+                        unit_price=cup,
+                        line_discount_percent=None,
+                        line_discount_amount=None,
+                        vat_rate=self._vat_for_line(leaf_mat, None),
+                        otv_rate=self._otv_for_line(leaf_mat, None),
+                        bom_header_id_snapshot=None,
+                        description_snapshot=None,
+                    )
+                    self._session.add(comp)
+                    line_no += 1
+
+                if line_in.unit_price is not None:
+                    root.unit_price = Decimal(str(line_in.unit_price))
+                else:
+                    root.unit_price = (child_total / line_in.quantity) if line_in.quantity else Decimal("0")
+            else:
+                up = (
+                    Decimal(str(line_in.unit_price))
+                    if line_in.unit_price is not None
+                    else _money_decimal(getattr(mat, "sales_price", None))
+                )
+                ln = SalesOrderLine(
+                    header_id=header.id,
+                    line_no=line_no,
+                    parent_line_id=None,
+                    line_kind="NORMAL",
+                    material_id=mat.id,
+                    material_number_snapshot=mat.material_number,
+                    material_name_snapshot=mat.name,
+                    material_type_snapshot=mat.material_type,
+                    unit_of_measure_id=line_in.unit_of_measure_id,
+                    quantity=line_in.quantity,
+                    unit_price=up,
+                    line_discount_percent=line_in.line_discount_percent,
+                    line_discount_amount=Decimal(str(line_in.line_discount_amount))
+                    if line_in.line_discount_amount is not None
+                    else None,
+                    vat_rate=vat,
+                    otv_rate=otv,
+                    bom_header_id_snapshot=None,
+                    description_snapshot=None,
+                )
+                self._session.add(ln)
+                line_no += 1
+
+        await self._session.flush()
+        await self._ensure_order_reservations(header, enforce_available=False)
+        await self._session.flush()
+        out = await self._order_repo.get_with_lines(header.id)
+        return out or header
+
     async def _check_credit_limit(self, header: SalesOrderHeader) -> None:
         partner = await self._partner_repo.get_by_id(header.partner_id)
         if not partner:
@@ -316,11 +537,15 @@ class SalesOrderService:
             if res.status != "open" or res.quantity_open <= 0:
                 continue
             open_by_line[res.sales_order_line_id] = open_by_line.get(res.sales_order_line_id, Decimal("0")) + res.quantity_open
-        # Async SQLAlchemy'de lazy-load MissingGreenlet üretebildiği için satırları explicit yükle.
-        loaded = await self._order_repo.get_with_lines(header.id)
-        lines = loaded.lines if loaded else []
+        # Güncelleme akışında ilişki cache'i eski/silinmiş satırları tutabildiğinden satırları tablodan doğrudan oku.
+        line_stmt = (
+            select(SalesOrderLine)
+            .where(SalesOrderLine.header_id == header.id)
+            .order_by(SalesOrderLine.line_no.asc())
+        )
+        lines = (await self._session.execute(line_stmt)).scalars().all()
 
-        for line in sorted(lines, key=lambda x: x.line_no):
+        for line in lines:
             if not self._line_needs_reservation(line):
                 continue
             mat = await self._mat_repo.get_by_id(line.material_id)
@@ -395,6 +620,52 @@ class SalesOrderService:
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
 
+    async def delete_uninvoiced(self, order_id: uuid.UUID) -> None:
+        """Satış faturası yok; teslimat ve sipariş satırlarında fiili miktar yoksa siparişi kalıcı siler.
+
+        Taslak irsaliyeler silinir. Açık stok rezervasyonları serbest bırakılır (onaylı sipariş).
+        """
+        header = await self._order_repo.get_for_hard_delete(order_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
+
+        inv_cnt = await self._session.scalar(
+            select(func.count()).select_from(SalesInvoiceHeader).where(SalesInvoiceHeader.sales_order_id == order_id),
+        )
+        if int(inv_cnt or 0) > 0:
+            raise ERPException(status_code=409, detail="Bu siparişe bağlı satış faturası bulunduğundan silinemez.")
+
+        for line in header.lines:
+            if _money_decimal(line.delivered_quantity) > 0 or _money_decimal(line.invoiced_quantity) > 0:
+                raise ERPException(
+                    status_code=409,
+                    detail="Teslimat veya fatura miktarı oluşmuş sipariş silinemez.",
+                )
+
+        for d in header.deliveries:
+            if (d.status or "").strip().upper() == "POSTED":
+                raise ERPException(
+                    status_code=409,
+                    detail="Post edilmiş teslimat irsaliyesi bulunduğundan sipariş silinemez.",
+                )
+
+        for d in list(header.deliveries):
+            await self._session.delete(d)
+        await self._session.flush()
+
+        wh_id = await self._resolve_warehouse_id(header)
+        for res in list(header.reservations):
+            open_q = _money_decimal(res.quantity_open)
+            if open_q > 0:
+                await self._stock.apply_reservation_delta(
+                    material_id=res.material_id,
+                    warehouse_id=wh_id,
+                    delta=-open_q,
+                )
+
+        await self._session.delete(header)
+        await self._session.flush()
+
     async def get(self, order_id: uuid.UUID) -> SalesOrderHeader | None:
         return await self._order_repo.get_with_lines(order_id)
 
@@ -426,6 +697,49 @@ class SalesOrderService:
         return [ln for ln in header.lines if ln.line_kind in ("NORMAL", "PACKAGE_ROOT")]
 
     @staticmethod
+    def _flow_package_equivalent_sum(
+        header: SalesOrderHeader,
+        *,
+        quantity_attr: str,
+    ) -> Decimal:
+        """NORMAL + paket kökü (birim: sipariş satırı). Bileşen miktarları kök birimine çevrilir (min oran)."""
+        s = Decimal("0")
+        for ln in header.lines:
+            if ln.line_kind == "NORMAL":
+                s += _money_decimal(getattr(ln, quantity_attr))
+            elif ln.line_kind == "PACKAGE_ROOT":
+                children = [
+                    c
+                    for c in header.lines
+                    if c.parent_line_id == ln.id and c.line_kind == "PACKAGE_COMPONENT"
+                ]
+                rq = _money_decimal(ln.quantity)
+                if rq <= 0:
+                    continue
+                if not children:
+                    s += _money_decimal(getattr(ln, quantity_attr))
+                else:
+                    m: Decimal | None = None
+                    for ch in children:
+                        cq = _money_decimal(ch.quantity)
+                        if cq <= 0:
+                            continue
+                        part = _money_decimal(getattr(ch, quantity_attr))
+                        val = part * rq / cq
+                        m = val if m is None else min(m, val)
+                    if m is not None:
+                        s += m
+        return s
+
+    @staticmethod
+    def _flow_delivered_effective_sum(header: SalesOrderHeader) -> Decimal:
+        return SalesOrderService._flow_package_equivalent_sum(header, quantity_attr="delivered_quantity")
+
+    @staticmethod
+    def _flow_invoiced_effective_sum(header: SalesOrderHeader) -> Decimal:
+        return SalesOrderService._flow_package_equivalent_sum(header, quantity_attr="invoiced_quantity")
+
+    @staticmethod
     def _decimal_ratio(numerator: Decimal, denominator: Decimal) -> float:
         if denominator <= 0:
             return 0.0
@@ -436,11 +750,40 @@ class SalesOrderService:
             return 1.0
         return float(q)
 
+    @staticmethod
+    def _invoice_delivery_document_nos(
+        inv: SalesInvoiceHeader,
+        order_deliveries: list[SalesDeliveryHeader],
+    ) -> list[str]:
+        """Faturaya bağlı irsaliye belge no'ları (çoklu link sırası; legacy tek teslimat sipariş teslimatlarından)."""
+        delivery_by_id = {d.id: d for d in order_deliveries}
+        ordered: list[str] = []
+        seen: set[str] = set()
+        links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
+        linked_ids: set[uuid.UUID] = set()
+        for ln in links:
+            linked_ids.add(ln.sales_delivery_id)
+            d = ln.delivery
+            if d is None:
+                continue
+            raw = (d.document_no or "").strip()
+            if raw and raw not in seen:
+                seen.add(raw)
+                ordered.append(raw)
+        if inv.sales_delivery_id is not None and inv.sales_delivery_id not in linked_ids:
+            d = delivery_by_id.get(inv.sales_delivery_id)
+            if d is not None:
+                raw = (d.document_no or "").strip()
+                if raw and raw not in seen:
+                    seen.add(raw)
+                    ordered.append(raw)
+        return ordered
+
     def _order_to_flow_summary(self, header: SalesOrderHeader) -> SalesOrderFlowSummaryItem:
         lines = self._flow_quantity_lines(header)
         total_qty = sum((ln.quantity for ln in lines), start=Decimal("0"))
-        delivered_sum = sum((ln.delivered_quantity for ln in lines), start=Decimal("0"))
-        invoiced_sum = sum((ln.invoiced_quantity for ln in lines), start=Decimal("0"))
+        delivered_sum = self._flow_delivered_effective_sum(header)
+        invoiced_sum = self._flow_invoiced_effective_sum(header)
 
         delivery_ratio = self._decimal_ratio(delivered_sum, total_qty)
         invoice_ratio = self._decimal_ratio(invoiced_sum, total_qty)
@@ -485,10 +828,17 @@ class SalesOrderService:
         e_invoice_sent_at = None
         e_invoice_uuid: str | None = None
         latest_posted_invoice_id: uuid.UUID | None = None
+        latest_posted_invoice_document_no: str | None = None
+        latest_posted_invoice_delivery_document_nos: list[str] = []
 
         if header.status != "CANCELLED" and posted_invoices:
             latest = max(posted_invoices, key=lambda inv: (inv.invoice_date, inv.updated_at))
             latest_posted_invoice_id = latest.id
+            latest_posted_invoice_document_no = (latest.document_no or "").strip() or None
+            latest_posted_invoice_delivery_document_nos = self._invoice_delivery_document_nos(
+                latest,
+                header.deliveries or [],
+            )
             raw_st = (latest.e_invoice_status or "").strip()
             e_invoice_status = raw_st or None
             e_invoice_sent_at = latest.e_invoice_sent_at
@@ -509,6 +859,42 @@ class SalesOrderService:
         elif header.status == "CANCELLED":
             efatura_step = "not_applicable"
 
+        pol_raw = (header.delivery_note_policy or "REQUIRED").strip().upper()
+        delivery_note_policy = pol_raw if pol_raw in ("REQUIRED", "NOT_USED") else "REQUIRED"
+
+        posted_deliveries_sorted = sorted(
+            posted_deliveries,
+            key=lambda d: (d.delivery_date, d.created_at),
+            reverse=True,
+        )
+        posted_delivery_refs = [
+            FlowPostedDocumentRef(
+                id=d.id,
+                document_no=(d.document_no or "").strip() or None,
+                document_date=d.delivery_date,
+                reference_no=(d.reference_no or "").strip() or None,
+                transport_method=(d.transport_method or "").strip() or None,
+            )
+            for d in posted_deliveries_sorted
+        ]
+        posted_invoices_sorted = sorted(
+            posted_invoices,
+            key=lambda inv: (inv.invoice_date, inv.updated_at),
+            reverse=True,
+        )
+        posted_invoice_refs = [
+            FlowPostedDocumentRef(
+                id=inv.id,
+                document_no=(inv.document_no or "").strip() or None,
+                document_date=inv.invoice_date,
+                e_invoice_status=(inv.e_invoice_status or "").strip() or None,
+                e_invoice_uuid=(inv.e_invoice_uuid or "").strip() or None,
+                e_invoice_sent_at=inv.e_invoice_sent_at,
+                linked_delivery_document_nos=self._invoice_delivery_document_nos(inv, header.deliveries or []),
+            )
+            for inv in posted_invoices_sorted
+        ]
+
         return SalesOrderFlowSummaryItem(
             id=header.id,
             partner_id=header.partner_id,
@@ -522,6 +908,7 @@ class SalesOrderService:
             quote_date=header.quote_date,
             created_at=header.created_at,
             updated_at=header.updated_at,
+            delivery_note_policy=delivery_note_policy,
             delivery_ratio=delivery_ratio,
             invoice_ratio=invoice_ratio,
             posted_delivery_count=len(posted_deliveries),
@@ -535,6 +922,10 @@ class SalesOrderService:
             e_invoice_sent_at=e_invoice_sent_at,
             e_invoice_uuid=e_invoice_uuid,
             latest_posted_invoice_id=latest_posted_invoice_id,
+            latest_posted_invoice_document_no=latest_posted_invoice_document_no,
+            latest_posted_invoice_delivery_document_nos=latest_posted_invoice_delivery_document_nos,
+            posted_deliveries=posted_delivery_refs,
+            posted_invoices=posted_invoice_refs,
         )
 
     async def list_orders_flow_summary(

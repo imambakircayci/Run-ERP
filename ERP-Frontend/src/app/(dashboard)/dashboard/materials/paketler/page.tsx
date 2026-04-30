@@ -50,8 +50,8 @@ export default function PaketlerPage() {
       : materials.filter((m) => m.bundle_type === filter);
 
   return (
-    <MaterialsWorkspaceShell>
-      <MaterialsWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+    <MaterialsWorkspaceShell className="min-h-0 flex-1">
+      <MaterialsWorkspaceBody className="min-h-0 flex-1 overflow-y-auto py-3 sm:py-4">
         <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -115,6 +115,8 @@ export default function PaketlerPage() {
               <th className="px-4 py-3 font-semibold">Ad</th>
               <th className="px-4 py-3 font-semibold">Paket Tipi</th>
               <th className="px-4 py-3 font-semibold">Tür</th>
+              <th className="px-4 py-3 font-semibold text-center">Stok</th>
+              <th className="px-4 py-3 font-semibold text-right">Satış (net)</th>
               <th className="px-4 py-3 font-semibold text-right">BOM Sayısı</th>
               <th className="px-4 py-3 font-semibold">Durum</th>
               <th className="px-4 py-3 font-semibold w-32">İşlem</th>
@@ -123,13 +125,13 @@ export default function PaketlerPage() {
           <tbody className="divide-y divide-border">
             {loading ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
                   Yükleniyor…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                <td colSpan={9} className="px-4 py-8 text-center text-text-muted">
                   {filter
                     ? `${BUNDLE_TYPE_LABEL[filter]} tipinde paket bulunamadı.`
                     : 'Henüz paket/set malzeme tanımlanmamış.'}
@@ -158,6 +160,20 @@ export default function PaketlerPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-text-body text-xs">{m.material_type}</td>
+                  <td className="px-4 py-3 text-center text-xs">
+                    {m.stock_management_enabled ? (
+                      <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                        Açık
+                      </span>
+                    ) : (
+                      <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-900">
+                        Kapalı
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 tabular-nums text-right text-text-body text-xs">
+                    {m.sales_price} {m.currency}
+                  </td>
                   <td className="px-4 py-3 tabular-nums text-right text-text-body">
                     {m.bom_count ?? 0}
                   </td>

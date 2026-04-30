@@ -499,6 +499,12 @@ export default function MaterialForm({
   const [leadTimeDays, setLeadTimeDays] = useState('');
   const [isActive, setIsActive] = useState(true);
 
+  const [materialBundleType, setMaterialBundleType] = useState<'STATIC' | 'DYNAMIC' | null>(null);
+  const [salesDiscountRateForm, setSalesDiscountRateForm] = useState('0');
+  const [internalNoteForm, setInternalNoteForm] = useState('');
+  const [assemblyDurationForm, setAssemblyDurationForm] = useState('');
+  const [assemblyUnitForm, setAssemblyUnitForm] = useState<'HOUR' | 'MINUTE' | 'DAY'>('HOUR');
+
   const [legacyNumber, setLegacyNumber] = useState('');
   const [sourceSystem, setSourceSystem] = useState('');
   const [migrationNotes, setMigrationNotes] = useState('');
@@ -672,6 +678,25 @@ export default function MaterialForm({
     setReorderQty(m.reorder_quantity != null ? numFromApi(m.reorder_quantity, '') : '');
     setLeadTimeDays(m.lead_time_days != null ? String(m.lead_time_days) : '');
     setIsActive(m.is_active);
+    setMaterialBundleType(
+      m.bundle_type === 'STATIC' || m.bundle_type === 'DYNAMIC' ? m.bundle_type : null,
+    );
+    setSalesDiscountRateForm(
+      m.sales_discount_rate != null && m.sales_discount_rate !== ''
+        ? numFromApi(m.sales_discount_rate, '0')
+        : '0',
+    );
+    setInternalNoteForm(m.internal_note ?? '');
+    setAssemblyDurationForm(
+      m.assembly_duration != null && m.assembly_duration !== ''
+        ? numFromApi(m.assembly_duration, '')
+        : '',
+    );
+    setAssemblyUnitForm(
+      m.assembly_duration_unit === 'MINUTE' || m.assembly_duration_unit === 'DAY'
+        ? m.assembly_duration_unit
+        : 'HOUR',
+    );
     setLegacyNumber(m.legacy_material_number ?? '');
     setSourceSystem(m.source_system ?? '');
     setMigrationNotes(m.migration_notes ?? '');
@@ -1343,6 +1368,20 @@ export default function MaterialForm({
           all_branches: allBranchesMaterial,
           branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
           default_warehouse_id: isService ? null : defaultWarehouseId || null,
+          ...(materialBundleType
+            ? {
+                sales_discount_rate: Math.min(100, Math.max(0, Number(salesDiscountRateForm) || 0)),
+                internal_note: internalNoteForm.trim() || null,
+                assembly_duration:
+                  materialBundleType === 'STATIC' && assemblyDurationForm.trim() !== ''
+                    ? Math.max(0, Number(assemblyDurationForm) || 0)
+                    : null,
+                assembly_duration_unit:
+                  materialBundleType === 'STATIC' && assemblyDurationForm.trim() !== ''
+                    ? assemblyUnitForm
+                    : null,
+              }
+            : {}),
           ...extendedPatch,
         } as import('@/types').MaterialPatchPayload);
         savedMaterialId = materialId;
@@ -1581,6 +1620,72 @@ export default function MaterialForm({
                 isActive={isActive}
                 setIsActive={setIsActive}
               />
+              {mode === 'edit' && materialBundleType && (
+                <SectionCard title="Paket / set alanları" icon={Package}>
+                  <div className="space-y-4">
+                    <p className="text-xs text-text-muted">
+                      Paket tipi:{' '}
+                      <strong>
+                        {materialBundleType === 'STATIC' ? 'Statik (rafa üretim)' : 'Dinamik'}
+                      </strong>
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Satış iskontosu %">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.01"
+                          value={salesDiscountRateForm}
+                          onChange={(e) => setSalesDiscountRateForm(e.target.value)}
+                          disabled={isReadOnly}
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-2">
+                        <Field label="İç not">
+                          <textarea
+                            value={internalNoteForm}
+                            onChange={(e) => setInternalNoteForm(e.target.value)}
+                            disabled={isReadOnly}
+                            className={inputClass}
+                            rows={3}
+                          />
+                        </Field>
+                      </div>
+                      {materialBundleType === 'STATIC' && (
+                        <>
+                          <Field label="Montaj süresi">
+                            <input
+                              type="number"
+                              step="0.5"
+                              min={0}
+                              value={assemblyDurationForm}
+                              onChange={(e) => setAssemblyDurationForm(e.target.value)}
+                              disabled={isReadOnly}
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Süre birimi">
+                            <select
+                              value={assemblyUnitForm}
+                              onChange={(e) =>
+                                setAssemblyUnitForm(e.target.value as 'HOUR' | 'MINUTE' | 'DAY')
+                              }
+                              disabled={isReadOnly}
+                              className={selectCls(true)}
+                            >
+                              <option value="HOUR">Saat</option>
+                              <option value="MINUTE">Dakika</option>
+                              <option value="DAY">Gün</option>
+                            </select>
+                          </Field>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </SectionCard>
+              )}
               <AccordionPanel
                 title="İşlem blokları ve sınıflandırma"
                 icon={Monitor}

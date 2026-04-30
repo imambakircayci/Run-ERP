@@ -18,7 +18,13 @@ from app.services.purchase_order_service import PurchaseOrderService
 router = APIRouter()
 
 
-def _header_to_response(h: PurchaseOrderHeader, *, has_purchase_receipt: bool = False) -> dict:
+def _header_to_response(
+    h: PurchaseOrderHeader,
+    *,
+    has_purchase_receipt: bool = False,
+    has_posted_purchase_receipt: bool = False,
+    has_supplier_purchase_invoice: bool = False,
+) -> dict:
     lines = sorted(h.lines, key=lambda x: x.line_no)
     payload = PurchaseOrderHeaderResponse(
         id=h.id,
@@ -36,8 +42,26 @@ def _header_to_response(h: PurchaseOrderHeader, *, has_purchase_receipt: bool = 
         updated_at=h.updated_at,
         lines=[PurchaseOrderLineResponse.model_validate(x) for x in lines],
         has_purchase_receipt=has_purchase_receipt,
+        has_posted_purchase_receipt=has_posted_purchase_receipt,
+        has_supplier_purchase_invoice=has_supplier_purchase_invoice,
     )
     return payload.model_dump(mode="json")
+
+
+async def _header_to_response_with_receipt_flags(
+    service: PurchaseOrderService,
+    row: PurchaseOrderHeader,
+) -> dict:
+    header_ids = [row.id]
+    linked = await service.header_ids_with_purchase_receipt_links(header_ids)
+    posted = await service.header_ids_with_posted_purchase_receipt_links(header_ids)
+    invoiced = await service.header_ids_with_supplier_purchase_invoice_for_po(header_ids)
+    return _header_to_response(
+        row,
+        has_purchase_receipt=(row.id in linked),
+        has_posted_purchase_receipt=(row.id in posted),
+        has_supplier_purchase_invoice=(row.id in invoiced),
+    )
 
 
 @router.get("", response_model=APIResponse)
@@ -56,8 +80,18 @@ async def list_purchase_orders(
     )
     header_ids = [r.id for r in rows]
     linked = await service.header_ids_with_purchase_receipt_links(header_ids)
+    posted = await service.header_ids_with_posted_purchase_receipt_links(header_ids)
+    invoiced = await service.header_ids_with_supplier_purchase_invoice_for_po(header_ids)
     return APIResponse(
-        data=[_header_to_response(r, has_purchase_receipt=(r.id in linked)) for r in rows],
+        data=[
+            _header_to_response(
+                r,
+                has_purchase_receipt=(r.id in linked),
+                has_posted_purchase_receipt=(r.id in posted),
+                has_supplier_purchase_invoice=(r.id in invoiced),
+            )
+            for r in rows
+        ],
     )
 
 
@@ -72,8 +106,7 @@ async def get_purchase_order_by_line(
     row = await service.get_by_line_id(line_id)
     if not row:
         raise ERPException(status_code=404, detail="Bu sipariş satırı bulunamadı.")
-    linked = await service.header_ids_with_purchase_receipt_links([row.id])
-    return APIResponse(data=_header_to_response(row, has_purchase_receipt=(row.id in linked)))
+    return APIResponse(data=await _header_to_response_with_receipt_flags(service, row))
 
 
 @router.get("/{order_id}", response_model=APIResponse)
@@ -86,8 +119,7 @@ async def get_purchase_order(
     row = await service.get(order_id)
     if not row:
         raise ERPException(status_code=404, detail="Satınalma siparişi bulunamadı.")
-    linked = await service.header_ids_with_purchase_receipt_links([row.id])
-    return APIResponse(data=_header_to_response(row, has_purchase_receipt=(row.id in linked)))
+    return APIResponse(data=await _header_to_response_with_receipt_flags(service, row))
 
 
 @router.post("", response_model=APIResponse)

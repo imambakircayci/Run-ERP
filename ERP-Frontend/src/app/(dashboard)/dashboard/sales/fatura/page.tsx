@@ -2,25 +2,43 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
+  BarChart3,
   Check,
   ChevronDown,
+  ChevronRight,
+  List,
   Loader2,
+  Pencil,
   Printer,
   RefreshCw,
+  Save,
+  Search,
   TriangleAlert,
   Truck,
   ReceiptText,
+  Trash2,
+  X,
+  Zap,
 } from 'lucide-react';
 
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { getPartner } from '@/features/partners/services/partnerApi';
 import {
+  deleteSalesInvoice,
+  getSalesDelivery,
   getSalesOrder,
+  getSalesInvoice,
   getGeneralExchangeRatesByDate,
+  listSalesDeliveries,
   listSalesOrders,
   postSalesInvoice,
+  sendSalesInvoiceEInvoice,
+  type SalesDeliveryListItem,
   type SalesInvoiceHeaderResponse,
   type SalesOrderHeaderResponse,
   type SalesOrderLineResponse,
@@ -32,10 +50,21 @@ import {
   lineOtvAmount,
   lineVatAmount,
 } from '@/features/sales/utils/salesTotals';
+import {
+  canSendSalesInvoiceEInvoice,
+  isSalesInvoiceEInvoiceLocked,
+} from '@/features/sales/utils/salesInvoiceEInvoice';
+import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/features/sales/utils/salesOrderLineTree';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { ExchangeRateDatePayload, PartnerAddressDto, PartnerResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { cn } from '@/utils/cn';
 import type { AxiosError } from 'axios';
+import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
+import {
+  SALES_FOOTER_LIST_LINK,
+  SALES_FOOTER_PRIMARY_LINK,
+} from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
 
 type ToastTone = 'brand' | 'success' | 'gray';
@@ -85,8 +114,137 @@ function todayIsoDate(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Paket kökü satırı fatura gönderiminde bileşenlere dağıtılıyorsa true (aksi halde normal satır gibi faturalanır). */
+function packageRootHasInvoiceExpansionChildren(order: SalesOrderHeaderResponse, rootId: string): boolean {
+  return order.lines.some((c) => c.parent_line_id === rootId && c.line_kind === 'PACKAGE_COMPONENT');
+}
+
 function invoiceableLines(order: SalesOrderHeaderResponse): SalesOrderLineResponse[] {
-  return order.lines.filter((l) => l.line_kind !== 'PACKAGE_ROOT');
+  return order.lines.filter((l) => {
+    if (l.line_kind !== 'PACKAGE_ROOT') return true;
+    return !packageRootHasInvoiceExpansionChildren(order, l.id);
+  });
+}
+
+function isPackageComponentOfRoot(ln: SalesOrderLineResponse, order: SalesOrderHeaderResponse): boolean {
+  if (ln.line_kind !== 'PACKAGE_COMPONENT' || !ln.parent_line_id) return false;
+  const p = order.lines.find((x) => x.id === ln.parent_line_id);
+  return p?.line_kind === 'PACKAGE_ROOT';
+}
+
+/** Paket biriminde teslim edilmiş adet (bileşenlerden min oran). */
+function rootPackageDeliveredEquivalent(root: SalesOrderLineResponse, order: SalesOrderHeaderResponse): number {
+  const rq = Math.max(Number(root.quantity), 0);
+  if (rq <= 0) return 0;
+  const children = order.lines.filter((l) => l.parent_line_id === root.id && l.line_kind === 'PACKAGE_COMPONENT');
+  if (!children.length) return 0;
+  let m = Infinity;
+  for (const ch of children) {
+    const cq = Math.max(Number(ch.quantity), 0);
+    if (cq <= 0) continue;
+    const del = Math.max(Number(ch.delivered_quantity), 0);
+    m = Math.min(m, (del * rq) / cq);
+  }
+  return m === Infinity ? 0 : m;
+}
+
+/** Paket biriminde faturalanan adet (bileşenlerden min oran). */
+function rootPackageInvoicedEquivalent(root: SalesOrderLineResponse, order: SalesOrderHeaderResponse): number {
+  const rq = Math.max(Number(root.quantity), 0);
+  if (rq <= 0) return 0;
+  const children = order.lines.filter((l) => l.parent_line_id === root.id && l.line_kind === 'PACKAGE_COMPONENT');
+  if (!children.length) return 0;
+  let m = Infinity;
+  for (const ch of children) {
+    const cq = Math.max(Number(ch.quantity), 0);
+    if (cq <= 0) continue;
+    m = Math.min(m, (Number(ch.invoiced_quantity) * rq) / cq);
+  }
+  return m === Infinity ? 0 : m;
+}
+
+/**
+ * Fatura için paket üst biriminde kalan açık adet (teslimat / irsaliye tavanı ile uyumlu).
+ * Backend `_package_root_open_invoice_qty` ile aynı fikir: min_bileşen(açık_bileşen * rq / cq).
+ */
+function rootPackageOpenInvoicePkgUnits(
+  order: SalesOrderHeaderResponse,
+  root: SalesOrderLineResponse,
+  deliveryLineCaps: Record<string, number>,
+  selectedDeliveryIds: string[],
+): number {
+  const rq = Math.max(Number(root.quantity), 0);
+  if (rq <= 0) return 0;
+  const children = order.lines.filter((l) => l.parent_line_id === root.id && l.line_kind === 'PACKAGE_COMPONENT');
+  if (!children.length) return 0;
+  let m = Infinity;
+  for (const ch of children) {
+    const cq = Math.max(Number(ch.quantity), 0);
+    if (cq <= 0) continue;
+    const openCh = openQtyForInvoiceCapped(order, ch, deliveryLineCaps, selectedDeliveryIds);
+    m = Math.min(m, (openCh * rq) / cq);
+  }
+  return m === Infinity ? 0 : Math.max(0, m);
+}
+
+function expandRootInvoiceToComponents(
+  order: SalesOrderHeaderResponse,
+  root: SalesOrderLineResponse,
+  pkgQty: number,
+  deliveryLineCaps: Record<string, number>,
+  selectedDeliveryIds: string[],
+): { sales_order_line_id: string; quantity: number }[] {
+  const rq = Math.max(Number(root.quantity), 0);
+  if (rq <= 0 || pkgQty <= 0) return [];
+  const children = order.lines.filter((l) => l.parent_line_id === root.id && l.line_kind === 'PACKAGE_COMPONENT');
+  const out: { sales_order_line_id: string; quantity: number }[] = [];
+  for (const ch of children) {
+    const cq = Math.max(Number(ch.quantity), 0);
+    if (cq <= 0) continue;
+    const raw = (pkgQty * cq) / rq;
+    const rounded = Math.round(raw * 10000) / 10000;
+    const openCap = openQtyForInvoiceCapped(order, ch, deliveryLineCaps, selectedDeliveryIds);
+    const q = Math.min(Math.max(0, rounded), openCap);
+    if (q > 0) out.push({ sales_order_line_id: ch.id, quantity: q });
+  }
+  return out;
+}
+
+function mergeInvoiceSubmitQuantities(
+  detail: SalesOrderHeaderResponse,
+  qtyByLine: Record<string, string>,
+  deliveryLineCaps: Record<string, number>,
+  selectedDeliveryIds: string[],
+): Map<string, number> {
+  const byId = new Map<string, number>();
+  const rootsWithPkg = new Set<string>();
+
+  for (const ln of detail.lines) {
+    if (ln.line_kind !== 'PACKAGE_ROOT') continue;
+    const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+    if (!hasCh) continue;
+    const openPkg = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+    const pkgQ = Math.min(parseQty(qtyByLine[ln.id] ?? ''), openPkg);
+    if (pkgQ <= 0) continue;
+    rootsWithPkg.add(ln.id);
+    for (const row of expandRootInvoiceToComponents(detail, ln, pkgQ, deliveryLineCaps, selectedDeliveryIds)) {
+      byId.set(row.sales_order_line_id, (byId.get(row.sales_order_line_id) ?? 0) + row.quantity);
+    }
+  }
+
+  const lines = invoiceableLines(detail);
+  for (const ln of lines) {
+    if (ln.parent_line_id && rootsWithPkg.has(ln.parent_line_id)) continue;
+    if (isPackageComponentOfRoot(ln, detail)) continue;
+    const q = parseQty(qtyByLine[ln.id] ?? '');
+    if (q <= 0) continue;
+    const open = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+    const c = Math.min(q, open);
+    if (c <= 0) continue;
+    byId.set(ln.id, (byId.get(ln.id) ?? 0) + c);
+  }
+
+  return byId;
 }
 
 function openQtyForInvoice(order: SalesOrderHeaderResponse, line: SalesOrderLineResponse): number {
@@ -98,6 +256,74 @@ function openQtyForInvoice(order: SalesOrderHeaderResponse, line: SalesOrderLine
   }
   return Math.max(0, ordered - invoiced);
 }
+
+/** Seçili irsaliyeler varsa satır bazlı üst sınır: teslimat satırlarının toplamı. */
+function openQtyForInvoiceCapped(
+  order: SalesOrderHeaderResponse,
+  line: SalesOrderLineResponse,
+  deliveryLineCaps: Record<string, number>,
+  selectedDeliveryIds: string[],
+): number {
+  const base = openQtyForInvoice(order, line);
+  if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) return base;
+  const cap = deliveryLineCaps[line.id] ?? 0;
+  return Math.max(0, Math.min(base, cap));
+}
+
+function hasInvoiceableOpenQuantity(order: SalesOrderHeaderResponse): boolean {
+  for (const ln of order.lines) {
+    if (ln.line_kind !== 'PACKAGE_ROOT') continue;
+    const hasChildren = order.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+    if (!hasChildren) continue;
+    if (rootPackageOpenInvoicePkgUnits(order, ln, {}, []) > 0) return true;
+  }
+  return invoiceableLines(order).some((line) => openQtyForInvoice(order, line) > 0);
+}
+
+function deliveryListUninvoicedQty(r: SalesDeliveryListItem): number {
+  const n = Number(String(r.uninvoiced_open_total_qty ?? '0').replace(',', '.'));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e-6 ? 0 : n;
+}
+
+function formatDeliveryRemainingInvoiceQty(r: SalesDeliveryListItem): string {
+  const n = deliveryListUninvoicedQty(r);
+  if (n <= 0) return '0';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: 4 });
+}
+
+/** İrsaliye satırlarından satır tavanı — paket kökü satırı bileşenlere yayılır (backend ile aynı mantık). */
+function mergeDeliveryDetailIntoLineCaps(
+  order: SalesOrderHeaderResponse,
+  delivery: { lines: { sales_order_line_id: string; quantity: string }[] },
+  caps: Record<string, number>,
+): void {
+  const lineMap = new Map(order.lines.map((l) => [l.id, l]));
+  for (const dl of delivery.lines) {
+    const ol = lineMap.get(dl.sales_order_line_id);
+    if (!ol) continue;
+    const q = Number(String(dl.quantity).replace(',', '.'));
+    if (!Number.isFinite(q) || q <= 0) continue;
+    if (ol.line_kind === 'PACKAGE_ROOT') {
+      const rq = Math.max(Number(ol.quantity), 0);
+      if (rq <= 0) continue;
+      const children = order.lines.filter((l) => l.parent_line_id === ol.id && l.line_kind === 'PACKAGE_COMPONENT');
+      if (children.length === 0) {
+        caps[ol.id] = (caps[ol.id] ?? 0) + q;
+      } else {
+        for (const ch of children) {
+          const cq = Math.max(Number(ch.quantity), 0);
+          const share = Math.round((cq / rq) * q * 10000) / 10000;
+          if (share > 0) caps[ch.id] = (caps[ch.id] ?? 0) + share;
+        }
+      }
+    } else {
+      caps[ol.id] = (caps[ol.id] ?? 0) + q;
+    }
+  }
+}
+
+const INVOICE_ORDER_STATUS_FILTER = 'CONFIRMED,PARTIALLY_DELIVERED,PARTIALLY_INVOICED,DELIVERED';
 
 function toTrDate(raw: string | null | undefined): string {
   if (!raw) return '—';
@@ -157,11 +383,16 @@ function partnerDisplayName(p: PartnerResponse): string {
 export default function SalesInvoicePage() {
   const canView = true;
   const canPost = true;
+  const router = useRouter();
   const searchParams = useSearchParams();
+  /** URL parçaları (string). `searchParams` nesne referansı render'lar arasında değişebildiği için callback bağımlılığında kullanılmaz. */
+  const queryOrderId = searchParams.get('orderId')?.trim() ?? '';
+  const queryInvoiceId = searchParams.get('invoiceId')?.trim() ?? '';
+  const queryDeliveryIdsRaw = searchParams.get('deliveryIds')?.trim() ?? '';
+  const returnTo = searchParams.get('returnTo')?.trim() ?? '';
 
   const [orders, setOrders] = useState<SalesOrderHeaderResponse[]>([]);
   const [allPartners, setAllPartners] = useState<PartnerResponse[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
   const [orderId, setOrderId] = useState('');
   const [detail, setDetail] = useState<SalesOrderHeaderResponse | null>(null);
   const [partner, setPartner] = useState<PartnerResponse | null>(null);
@@ -177,19 +408,53 @@ export default function SalesInvoicePage() {
   const [billExtra, setBillExtra] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
-  const [isOrderDropOpen, setIsOrderDropOpen] = useState(false);
+  const [belgeSearchOpen, setBelgeSearchOpen] = useState(false);
+  const [belgeSearchQ, setBelgeSearchQ] = useState('');
+  const [belgeSearchLoading, setBelgeSearchLoading] = useState(false);
+  const [belgeSearchOrders, setBelgeSearchOrders] = useState<SalesOrderHeaderResponse[]>([]);
+  const [belgeSearchDeliveries, setBelgeSearchDeliveries] = useState<SalesDeliveryListItem[]>([]);
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [savedInvoice, setSavedInvoice] = useState<SalesInvoiceHeaderResponse | null>(null);
+  const [selectedDeliveryIds, setSelectedDeliveryIds] = useState<string[]>([]);
+  const [orderDeliveries, setOrderDeliveries] = useState<SalesDeliveryListItem[]>([]);
+  const [deliveryLineCaps, setDeliveryLineCaps] = useState<Record<string, number>>({});
+  /** İrsaliye satır tavanı API'den gelene kadar miktarları eff=0 ile kilitleme (sonra boş kalma) */
+  const [deliveryCapsReady, setDeliveryCapsReady] = useState(true);
+  const [expandedPackages, setExpandedPackages] = useState<Record<string, boolean>>({});
+  const [invoiceDeleteOpen, setInvoiceDeleteOpen] = useState(false);
+  const [invoiceDeleteLoading, setInvoiceDeleteLoading] = useState(false);
+  const [eInvoiceSendBusy, setEInvoiceSendBusy] = useState(false);
   const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
-  const orderWrapRef = useRef<HTMLDivElement | null>(null);
-  const queryPrefilledRef = useRef(false);
-  const queryOrderId = useMemo(() => searchParams.get('orderId')?.trim() ?? '', [searchParams]);
+  const lastUrlPrefillKeyRef = useRef('');
+  /** Modal seçiminde URL güncellemesi gecikirse teslimat seçimini koru */
+  const preserveDeliverySelectionRef = useRef<{ orderId: string; deliveryIds: string[] } | null>(null);
+  const backHref = useMemo(() => returnTo || '/dashboard/sales/teklif-listesi?tab=invoice', [returnTo]);
+  const invoiceViewMode = Boolean(queryInvoiceId);
+  const leaveInvoiceViewHref = useMemo(() => {
+    if (!invoiceViewMode || !orderId.trim()) return null;
+    const q = new URLSearchParams({ orderId: orderId.trim() });
+    if (returnTo) q.set('returnTo', returnTo);
+    return `/dashboard/sales/fatura?${q.toString()}`;
+  }, [invoiceViewMode, orderId, returnTo]);
+
+  const prevHadInvoiceQueryRef = useRef(false);
+  useEffect(() => {
+    const had = prevHadInvoiceQueryRef.current;
+    const now = Boolean(queryInvoiceId);
+    if (had && !now) {
+      setSavedInvoice(null);
+    }
+    prevHadInvoiceQueryRef.current = now;
+  }, [queryInvoiceId]);
 
   const partnerById = useMemo(() => new Map(allPartners.map((p) => [p.id, p])), [allPartners]);
-  const selectedOrder = useMemo(() => orders.find((o) => o.id === orderId) ?? null, [orders, orderId]);
+  const selectedOrder = useMemo(() => {
+    if (detail && detail.id === orderId) return detail;
+    return orders.find((o) => o.id === orderId) ?? null;
+  }, [orders, orderId, detail]);
   const selectedOrderPartnerLabel = useMemo(() => {
     if (!selectedOrder) return '—';
     const p = partnerById.get(selectedOrder.partner_id);
@@ -200,6 +465,116 @@ export default function SalesInvoicePage() {
     setToast({ message, tone });
   }, []);
 
+  const buildInvoiceHref = useCallback(
+    (opts: { orderId: string; deliveryIds?: string[] }) => {
+      const q = new URLSearchParams();
+      q.set('orderId', opts.orderId);
+      if (opts.deliveryIds?.length) q.set('deliveryIds', opts.deliveryIds.join(','));
+      if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+      return `/dashboard/sales/fatura?${q.toString()}`;
+    },
+    [returnTo],
+  );
+
+  const runBelgeSearch = useCallback(
+    async (q: string) => {
+      setBelgeSearchLoading(true);
+      try {
+        const qq = q.trim();
+        const docParam = qq.length >= 2 ? qq : undefined;
+        const [orows, drows] = await Promise.all([
+          listSalesOrders({
+            limit: 80,
+            status: INVOICE_ORDER_STATUS_FILTER,
+            ...(docParam ? { document_no: docParam } : {}),
+          }),
+          listSalesDeliveries({
+            limit: 80,
+            status: 'POSTED',
+            ...(docParam ? { document_no: docParam } : {}),
+          }),
+        ]);
+        let ordersF = orows.filter(
+          (o) => o.status !== 'DRAFT' && o.status !== 'CANCELLED' && hasInvoiceableOpenQuantity(o),
+        );
+        let delF = drows.filter((d) => deliveryListUninvoicedQty(d) > 0);
+        if (qq.length >= 2) {
+          const qx = qq.toLocaleLowerCase('tr-TR');
+          ordersF = ordersF.filter((o) => {
+            const p = partnerById.get(o.partner_id);
+            const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
+              p ? partnerDisplayName(p) : ''
+            }`.toLocaleLowerCase('tr-TR');
+            return hay.includes(qx);
+          });
+          delF = delF.filter((d) => {
+            const p = partnerById.get(d.partner_id);
+            const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
+              p?.code ?? ''
+            } ${p ? partnerDisplayName(p) : ''}`.toLocaleLowerCase('tr-TR');
+            return hay.includes(qx);
+          });
+        } else {
+          ordersF = ordersF.slice(0, 35);
+          delF = delF.slice(0, 35);
+        }
+        setBelgeSearchOrders(ordersF);
+        setBelgeSearchDeliveries(delF);
+      } catch {
+        setBelgeSearchOrders([]);
+        setBelgeSearchDeliveries([]);
+      } finally {
+        setBelgeSearchLoading(false);
+      }
+    },
+    [partnerById],
+  );
+
+  useEffect(() => {
+    if (!belgeSearchOpen) return;
+    const delay = belgeSearchQ.trim().length === 0 ? 0 : 380;
+    const t = window.setTimeout(() => {
+      void runBelgeSearch(belgeSearchQ);
+    }, delay);
+    return () => window.clearTimeout(t);
+  }, [belgeSearchOpen, belgeSearchQ, runBelgeSearch]);
+
+  const onBelgePickOrder = useCallback(
+    (o: SalesOrderHeaderResponse) => {
+      preserveDeliverySelectionRef.current = { orderId: o.id, deliveryIds: [] };
+      lastUrlPrefillKeyRef.current = `${o.id}|`;
+      setOrderId(o.id);
+      const p = partnerById.get(o.partner_id);
+      setOrderSearch(
+        `${o.document_no ?? o.id.slice(0, 8)} — ${p ? `${p.code} ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}`,
+      );
+      setBelgeSearchOpen(false);
+      setSavedInvoice(null);
+      setMsg('');
+      router.replace(buildInvoiceHref({ orderId: o.id }));
+    },
+    [partnerById, router, buildInvoiceHref],
+  );
+
+  const onBelgePickDelivery = useCallback(
+    (d: SalesDeliveryListItem) => {
+      preserveDeliverySelectionRef.current = { orderId: d.sales_order_id, deliveryIds: [d.id] };
+      lastUrlPrefillKeyRef.current = `${d.sales_order_id}|${d.id}`;
+      setOrderId(d.sales_order_id);
+      const p = partnerById.get(d.partner_id);
+      setOrderSearch(
+        `${d.order_document_no ?? d.sales_order_id.slice(0, 8)} — İrs: ${d.document_no ?? d.id.slice(0, 8)}${
+          p ? ` · ${p.code}` : ''
+        }`,
+      );
+      setBelgeSearchOpen(false);
+      setSavedInvoice(null);
+      setMsg('');
+      router.replace(buildInvoiceHref({ orderId: d.sales_order_id, deliveryIds: [d.id] }));
+    },
+    [partnerById, router, buildInvoiceHref],
+  );
+
   useEffect(() => {
     if (!toast) return undefined;
     const timer = window.setTimeout(() => setToast(null), 3000);
@@ -208,14 +583,16 @@ export default function SalesInvoicePage() {
 
   const loadList = useCallback(async () => {
     if (!canView) return;
-    setLoadingList(true);
     try {
-      const rows = await listSalesOrders({ limit: 100 });
-      setOrders(rows.filter((o) => o.status !== 'DRAFT' && o.status !== 'CANCELLED'));
+      const rows = await listSalesOrders({ limit: 150, status: INVOICE_ORDER_STATUS_FILTER });
+      setOrders(
+        rows.filter((o) => {
+          if (o.status === 'DRAFT' || o.status === 'CANCELLED') return false;
+          return hasInvoiceableOpenQuantity(o);
+        }),
+      );
     } catch {
       setOrders([]);
-    } finally {
-      setLoadingList(false);
     }
   }, [canView]);
 
@@ -224,19 +601,49 @@ export default function SalesInvoicePage() {
   }, [loadList]);
 
   useEffect(() => {
-    if (queryPrefilledRef.current) return;
-    if (!queryOrderId || loadingList) return;
-    const order = orders.find((o) => o.id === queryOrderId);
-    if (!order) return;
-    const part = partnerById.get(order.partner_id);
-    queryPrefilledRef.current = true;
-    setOrderId(order.id);
-    setOrderSearch(
-      part ? `${order.document_no ?? order.id.slice(0, 8)} — ${part.code} ${partnerDisplayName(part)}` : defaultOrderLabel(order),
-    );
-    setSavedInvoice(null);
-    setMsg('');
-  }, [loadingList, orders, queryOrderId, partnerById]);
+    if (queryInvoiceId) return;
+    const qid = queryOrderId.trim();
+    if (!qid) {
+      lastUrlPrefillKeyRef.current = '';
+      return;
+    }
+    const key = `${qid}|${queryDeliveryIdsRaw}`;
+    if (lastUrlPrefillKeyRef.current === key) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const o = await getSalesOrder(qid);
+        if (cancelled) return;
+        lastUrlPrefillKeyRef.current = key;
+        setOrderId(o.id);
+        const parsedDel = queryDeliveryIdsRaw
+          ? queryDeliveryIdsRaw.split(',').map((x) => x.trim()).filter(Boolean)
+          : [];
+        if (o.delivery_note_policy === 'REQUIRED' && parsedDel.length > 0) {
+          setSelectedDeliveryIds(parsedDel);
+        } else {
+          setSelectedDeliveryIds([]);
+        }
+        try {
+          const p = await getPartner(o.partner_id);
+          if (cancelled) return;
+          setOrderSearch(`${o.document_no ?? o.id.slice(0, 8)} — ${p.code} ${partnerDisplayName(p)}`);
+        } catch {
+          if (!cancelled) setOrderSearch(defaultOrderLabel(o));
+        }
+        setSavedInvoice(null);
+        setMsg('');
+      } catch {
+        if (!cancelled) {
+          lastUrlPrefillKeyRef.current = '';
+          setError('Belgeye ait sipariş yüklenemedi; no veya bağlantıyı kontrol edin.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryOrderId, queryInvoiceId, queryDeliveryIdsRaw]);
 
   useEffect(() => {
     void listWarehouses(true).then(setWarehouses).catch(() => setWarehouses([]));
@@ -266,17 +673,11 @@ export default function SalesInvoicePage() {
     };
   }, [invoiceDate]);
 
-  useEffect(() => {
-    const onDocClick = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
-      if (target && orderWrapRef.current?.contains(target)) return;
-      setIsOrderDropOpen(false);
-    };
-    document.addEventListener('click', onDocClick);
-    return () => document.removeEventListener('click', onDocClick);
-  }, []);
-
   const loadDetail = useCallback(async (id: string) => {
+    const parsedDel = queryDeliveryIdsRaw
+      ? queryDeliveryIdsRaw.split(',').map((x) => x.trim()).filter(Boolean)
+      : [];
+
     if (!id) {
       setDetail(null);
       setPartner(null);
@@ -286,6 +687,9 @@ export default function SalesInvoicePage() {
       setShipExtra('');
       setBillExtra('');
       setQtyByLine({});
+      setSelectedDeliveryIds([]);
+      setOrderDeliveries([]);
+      setDeliveryLineCaps({});
       return;
     }
 
@@ -295,12 +699,16 @@ export default function SalesInvoicePage() {
       setWarehouseId(o.warehouse_id ?? '');
       setShipExtra('');
       setBillExtra('');
-      const next: Record<string, string> = {};
-      for (const ln of invoiceableLines(o)) {
-        const open = openQtyForInvoice(o, ln);
-        next[ln.id] = open > 0 ? String(open) : '';
+      const preserved = preserveDeliverySelectionRef.current;
+      if (preserved && preserved.orderId === o.id) {
+        setSelectedDeliveryIds(preserved.deliveryIds);
+        preserveDeliverySelectionRef.current = null;
+      } else if (o.delivery_note_policy === 'REQUIRED' && queryOrderId === o.id && parsedDel.length > 0) {
+        setSelectedDeliveryIds(parsedDel);
+      } else {
+        setSelectedDeliveryIds([]);
       }
-      setQtyByLine(next);
+      setQtyByLine({});
 
       try {
         const p = await getPartner(o.partner_id);
@@ -325,12 +733,205 @@ export default function SalesInvoicePage() {
     } catch {
       setDetail(null);
       setPartner(null);
+      setSelectedDeliveryIds([]);
+      setOrderDeliveries([]);
+      setDeliveryLineCaps({});
     }
-  }, []);
+  }, [queryOrderId, queryDeliveryIdsRaw]);
 
   useEffect(() => {
+    if (queryInvoiceId) return;
     void loadDetail(orderId);
-  }, [loadDetail, orderId]);
+  }, [loadDetail, orderId, queryInvoiceId]);
+
+  useEffect(() => {
+    if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED') {
+      setOrderDeliveries([]);
+      return;
+    }
+    let cancelled = false;
+    void listSalesDeliveries({ sales_order_id: detail.id, status: 'POSTED', limit: 200 })
+      .then((rows) => {
+        if (!cancelled) setOrderDeliveries(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setOrderDeliveries([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.delivery_note_policy]);
+
+  /** Tam faturalanmış irsaliyeler seçimden düşürülür (açık bakiye yok). */
+  useEffect(() => {
+    if (invoiceViewMode || !detail?.id) return;
+    setSelectedDeliveryIds((prev) => {
+      const next = prev.filter((id) => {
+        const row = orderDeliveries.find((d) => d.id === id);
+        if (!row) return true;
+        return deliveryListUninvoicedQty(row) > 0;
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [orderDeliveries, detail?.id, invoiceViewMode]);
+
+  useEffect(() => {
+    if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) {
+      setDeliveryLineCaps({});
+      setDeliveryCapsReady(true);
+      return;
+    }
+    setDeliveryCapsReady(false);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const details = await Promise.all(selectedDeliveryIds.map((did) => getSalesDelivery(did)));
+        if (cancelled) return;
+        const caps: Record<string, number> = {};
+        for (const d of details) {
+          if (d.sales_order_id !== detail.id) continue;
+          mergeDeliveryDetailIntoLineCaps(detail, d, caps);
+        }
+        setDeliveryLineCaps(caps);
+      } catch {
+        if (!cancelled) setDeliveryLineCaps({});
+      } finally {
+        if (!cancelled) setDeliveryCapsReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detail, selectedDeliveryIds]);
+
+  useEffect(() => {
+    if (invoiceViewMode) return;
+    if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED') return;
+    if (selectedDeliveryIds.length === 0) return;
+    const firstId = selectedDeliveryIds[0];
+    let cancelled = false;
+    void getSalesDelivery(firstId).then((d) => {
+      if (cancelled) return;
+      if (d.sales_order_id !== detail.id) return;
+      const label = [d.document_no, d.reference_no].filter(Boolean).join(' · ');
+      setIrsaliyeRef((prev) => (prev.trim() ? prev : label || d.document_no || ''));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.delivery_note_policy, selectedDeliveryIds, invoiceViewMode]);
+
+  /**
+   * Yeni fatura: satır prev'de yoksa tam faturalanabilir miktar (eff); varsa tavana göre kısılır.
+   * Böylece irsaliye tavanı async geldikçe kullanıcı girdisi sıfırlanmaz; ilk açılışta Tümünü doldur gerekmez.
+   */
+  useEffect(() => {
+    if (!detail || invoiceViewMode) return;
+    const needAsyncCaps =
+      detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0;
+    if (needAsyncCaps && !deliveryCapsReady) return;
+    setQtyByLine((prev) => {
+      const next: Record<string, string> = {};
+      const valueFor = (lineId: string, eff: number) => {
+        const hasKey = Object.prototype.hasOwnProperty.call(prev, lineId);
+        const prevQty = parseQty(String(prev[lineId] ?? ''));
+        const v =
+          !hasKey ? eff : prevQty <= 0 ? eff : Math.min(prevQty, eff);
+        return v > 0 ? String(v) : '';
+      };
+      for (const ln of detail.lines) {
+        if (ln.line_kind !== 'PACKAGE_ROOT') continue;
+        const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+        if (!hasCh) continue;
+        const eff = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        next[ln.id] = valueFor(ln.id, eff);
+      }
+      for (const ln of invoiceableLines(detail)) {
+        if (isPackageComponentOfRoot(ln, detail)) {
+          next[ln.id] = '';
+          continue;
+        }
+        const eff = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        next[ln.id] = valueFor(ln.id, eff);
+      }
+      return next;
+    });
+  }, [detail, deliveryLineCaps, selectedDeliveryIds, invoiceViewMode, deliveryCapsReady]);
+
+  useEffect(() => {
+    if (!queryInvoiceId) return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const inv = await getSalesInvoice(queryInvoiceId);
+        if (cancelled) return;
+        const ord = await getSalesOrder(inv.sales_order_id);
+        if (cancelled) return;
+        setSavedInvoice(inv);
+        setOrderId(ord.id);
+        setDetail(ord);
+        const invDel =
+          inv.sales_delivery_ids && inv.sales_delivery_ids.length > 0
+            ? inv.sales_delivery_ids
+            : inv.sales_delivery_id
+              ? [inv.sales_delivery_id]
+              : [];
+        setSelectedDeliveryIds(invDel);
+        setInvoiceDate(inv.invoice_date);
+        setDocumentNo(inv.document_no ?? '');
+        setNote(inv.note ?? '');
+        setShipIdx('');
+        setBillIdx('');
+        setShipExtra(inv.ship_to_address_snapshot ?? '');
+        setBillExtra(inv.billing_address_snapshot ?? '');
+        setWarehouseId(inv.warehouse_id ?? ord.warehouse_id ?? '');
+        const invoiceQtyByLine = new Map(
+          inv.lines.map((l) => [l.sales_order_line_id, String(l.quantity ?? '').replace(',', '.')]),
+        );
+        const qtyNext: Record<string, string> = {};
+        for (const ln of ord.lines) {
+          if (ln.line_kind !== 'PACKAGE_ROOT') continue;
+          const hasCh = ord.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+          if (!hasCh) continue;
+          const rq = Math.max(Number(ln.quantity), 0);
+          if (rq <= 0) {
+            qtyNext[ln.id] = '';
+            continue;
+          }
+          const children = ord.lines.filter((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+          let m = Infinity;
+          for (const ch of children) {
+            const cq = Math.max(Number(ch.quantity), 0);
+            if (cq <= 0) continue;
+            const iq = parseQty(invoiceQtyByLine.get(ch.id) ?? '');
+            m = Math.min(m, (iq * rq) / cq);
+          }
+          qtyNext[ln.id] = m !== Infinity && m > 0 ? String(Math.round(m * 10000) / 10000) : '';
+        }
+        for (const ln of invoiceableLines(ord)) {
+          qtyNext[ln.id] = invoiceQtyByLine.get(ln.id) ?? '';
+        }
+        setQtyByLine(qtyNext);
+        try {
+          const p = await getPartner(ord.partner_id);
+          if (cancelled) return;
+          setPartner(p);
+          setOrderSearch(`${ord.document_no ?? ord.id.slice(0, 8)} — ${p.code} ${partnerDisplayName(p)}`);
+        } catch {
+          if (cancelled) return;
+          setPartner(null);
+          setOrderSearch(defaultOrderLabel(ord));
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setError(getAxiosErrorMessage(err as AxiosError));
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryInvoiceId]);
 
   const shipSnapshot = useMemo(() => {
     const extra = shipExtra.trim();
@@ -351,6 +952,41 @@ export default function SalesInvoicePage() {
   }, [partner, billIdx, billExtra]);
 
   const lines = useMemo(() => (detail ? invoiceableLines(detail) : []), [detail]);
+  const displayRows = useMemo(() => (detail ? salesOrderLinesDisplayTree(detail) : []), [detail]);
+  const visibleDisplayRows = useMemo(
+    () => visibleSalesOrderTreeRows(displayRows, expandedPackages),
+    [displayRows, expandedPackages],
+  );
+
+  useEffect(() => {
+    setExpandedPackages({});
+  }, [detail?.id]);
+
+  const lineOpenQty = useCallback(
+    (ln: SalesOrderLineResponse) => {
+      if (!detail) return 0;
+      return openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+    },
+    [detail, deliveryLineCaps, selectedDeliveryIds],
+  );
+
+  const invoiceQtyMap = useMemo(() => {
+    if (!detail) return new Map<string, number>();
+    if (invoiceViewMode && savedInvoice) {
+      const m = new Map<string, number>();
+      for (const il of savedInvoice.lines ?? []) {
+        const q = parseQty(String(il.quantity ?? '').replace(',', '.'));
+        if (q > 0) m.set(il.sales_order_line_id, q);
+      }
+      if (m.size > 0) return m;
+    }
+    return mergeInvoiceSubmitQuantities(detail, qtyByLine, deliveryLineCaps, selectedDeliveryIds);
+  }, [detail, qtyByLine, deliveryLineCaps, selectedDeliveryIds, invoiceViewMode, savedInvoice]);
+
+  const linesForSubmit = useMemo(() => {
+    if (!detail) return [] as { sales_order_line_id: string; quantity: number }[];
+    return [...invoiceQtyMap.entries()].map(([sales_order_line_id, quantity]) => ({ sales_order_line_id, quantity }));
+  }, [detail, invoiceQtyMap]);
 
   const totals: Totals = useMemo(() => {
     if (!detail) {
@@ -365,13 +1001,8 @@ export default function SalesInvoicePage() {
     let filledCount = 0;
     let validLines = 0;
 
-    for (const ln of lines) {
-      const open = openQtyForInvoice(detail, ln);
-      if (open <= 0) continue;
-      validLines += 1;
-      const q = parseQty(qtyByLine[ln.id] ?? '');
-      if (q <= 0) continue;
-      filledCount += 1;
+    const addLineTotals = (q: number, ln: SalesOrderLineResponse) => {
+      if (q <= 0) return;
       const unitPrice = Number(ln.unit_price ?? 0);
       const gross = lineGrossExVat(q, unitPrice);
       const lineDiscount = applyLineDiscounts(gross, Number(ln.line_discount_percent ?? 0), Number(ln.line_discount_amount ?? 0));
@@ -382,6 +1013,36 @@ export default function SalesInvoicePage() {
       net += lineDiscount;
       otv += otvAmt;
       vat += vatAmt;
+    };
+
+    if (invoiceViewMode && savedInvoice) {
+      filledCount = [...invoiceQtyMap.values()].filter((q) => q > 0).length;
+      validLines = filledCount;
+    } else {
+      for (const ln of detail.lines) {
+        if (ln.line_kind !== 'PACKAGE_ROOT') continue;
+        const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+        if (!hasCh) continue;
+        const openPkg = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        if (openPkg <= 0) continue;
+        validLines += 1;
+        const q = Math.min(parseQty(qtyByLine[ln.id] ?? ''), openPkg);
+        if (q > 0) filledCount += 1;
+      }
+
+      for (const ln of lines) {
+        if (isPackageComponentOfRoot(ln, detail)) continue;
+        const open = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        if (open <= 0) continue;
+        validLines += 1;
+        const q = parseQty(qtyByLine[ln.id] ?? '');
+        if (q > 0) filledCount += 1;
+      }
+    }
+
+    for (const [id, q] of invoiceQtyMap.entries()) {
+      const ln = detail.lines.find((l) => l.id === id);
+      if (ln) addLineTotals(q, ln);
     }
 
     return {
@@ -394,7 +1055,7 @@ export default function SalesInvoicePage() {
       filledCount,
       validLines,
     };
-  }, [detail, lines, qtyByLine]);
+  }, [detail, lines, qtyByLine, deliveryLineCaps, selectedDeliveryIds, invoiceQtyMap, invoiceViewMode, savedInvoice]);
 
   const orderGrandTotal = useMemo(() => {
     if (!detail) return 0;
@@ -407,14 +1068,6 @@ export default function SalesInvoicePage() {
       return sum + lineDiscount + otvAmt + vatAmt;
     }, 0);
   }, [detail, lines]);
-
-  const linesForSubmit = useMemo(() => {
-    if (!detail) return [] as { sales_order_line_id: string; quantity: number }[];
-    return lines
-      .map((ln) => ({ ln, q: parseQty(qtyByLine[ln.id] ?? '') }))
-      .filter(({ q }) => q > 0)
-      .map(({ ln, q }) => ({ sales_order_line_id: ln.id, quantity: q }));
-  }, [detail, lines, qtyByLine]);
 
   const selectedCurrencyCode = useMemo(() => (detail?.currency_code ?? 'TRY').trim().toUpperCase(), [detail?.currency_code]);
   const generalRatesByCurrency = useMemo(() => {
@@ -442,35 +1095,52 @@ export default function SalesInvoicePage() {
     return totalTry / usdRateToTry;
   }, [selectedCurrencyCode, sourceRateToTry, totals.grand, usdRateToTry]);
 
-  const filteredOrders = useMemo(() => {
-    const query = orderSearch.trim().toLocaleLowerCase('tr-TR');
-    if (!query) return orders;
-    return orders.filter((o) => {
-      const partnerLabel = partnerById.get(o.partner_id);
-      const label = `${o.document_no ?? ''} ${o.id} ${o.partner_id} ${partnerLabel?.code ?? ''} ${
-        partnerLabel ? partnerDisplayName(partnerLabel) : ''
-      }`.toLocaleLowerCase('tr-TR');
-      return label.includes(query);
-    });
-  }, [orderSearch, orders, partnerById]);
-
   const isPosted = Boolean(savedInvoice);
-  const isSubmitDisabled = busy || !canPost || !detail || totals.filledCount === 0;
+  const savedInvoiceEInvoiceLocked = useMemo(() => isSalesInvoiceEInvoiceLocked(savedInvoice), [savedInvoice]);
+  const canDeleteSavedInvoice = useMemo(() => {
+    if (!savedInvoice || savedInvoiceEInvoiceLocked) return false;
+    if (String(savedInvoice.status).toUpperCase() !== 'POSTED') return false;
+    return true;
+  }, [savedInvoice, savedInvoiceEInvoiceLocked]);
+  const canSendEInvoiceFromDetail = useMemo(
+    () => invoiceViewMode && canSendSalesInvoiceEInvoice(savedInvoice),
+    [invoiceViewMode, savedInvoice],
+  );
+  const isSubmitDisabled = invoiceViewMode || busy || !canPost || !detail || totals.filledCount === 0;
+
+  const onSendEInvoice = async () => {
+    if (!savedInvoice || !canSendSalesInvoiceEInvoice(savedInvoice)) return;
+    setEInvoiceSendBusy(true);
+    setError('');
+    try {
+      const inv = await sendSalesInvoiceEInvoice(savedInvoice.id);
+      setSavedInvoice(inv);
+      setMsg('e-Fatura gönderim kaydı oluşturuldu.');
+      showToast('e-Fatura gönderildi.', 'success');
+    } catch (err) {
+      setError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setEInvoiceSendBusy(false);
+    }
+  };
 
   const setLineQty = (lineId: string, value: string) => {
     const normalized = value.replace(/[^\d,.-]/g, '');
     setQtyByLine((prev) => ({ ...prev, [lineId]: normalized }));
   };
 
-  const fillAll = () => {
-    if (!detail) return;
-    const next = { ...qtyByLine };
-    for (const ln of lines) {
-      const open = openQtyForInvoice(detail, ln);
-      if (open > 0) next[ln.id] = String(open);
-    }
-    setQtyByLine(next);
-    showToast('Tüm açık miktarlar dolduruldu.', 'brand');
+  const togglePackageExpanded = (packageLineId: string) => {
+    setExpandedPackages((prev) => ({ ...prev, [packageLineId]: !(prev[packageLineId] ?? false) }));
+  };
+
+  const toggleDeliveryId = (id: string) => {
+    const row = orderDeliveries.find((d) => d.id === id);
+    const openDel = row ? deliveryListUninvoicedQty(row) : 0;
+    setSelectedDeliveryIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (openDel <= 0) return prev;
+      return [...prev, id];
+    });
   };
 
   const resetForm = () => {
@@ -478,6 +1148,9 @@ export default function SalesInvoicePage() {
     setOrderSearch('');
     setDetail(null);
     setPartner(null);
+    setSelectedDeliveryIds([]);
+    setOrderDeliveries([]);
+    setDeliveryLineCaps({});
     setQtyByLine({});
     setDocumentNo('');
     setIrsaliyeRef('');
@@ -500,9 +1173,10 @@ export default function SalesInvoicePage() {
     }
 
     const overOpen = linesForSubmit.find((line) => {
-      const source = lines.find((ln) => ln.id === line.sales_order_line_id);
+      const source = detail.lines.find((ln) => ln.id === line.sales_order_line_id);
       if (!source) return false;
-      return line.quantity > openQtyForInvoice(detail, source);
+      const cap = openQtyForInvoiceCapped(detail, source, deliveryLineCaps, selectedDeliveryIds);
+      return line.quantity > cap;
     });
     if (overOpen) {
       setError('Girilen miktar, satırın açık miktarını aşamaz.');
@@ -513,6 +1187,8 @@ export default function SalesInvoicePage() {
     try {
       const inv = await postSalesInvoice({
         sales_order_id: detail.id,
+        sales_delivery_ids:
+          detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0 ? selectedDeliveryIds : undefined,
         invoice_date: invoiceDate,
         document_no: documentNo.trim() || null,
         note: note.trim() || null,
@@ -543,7 +1219,7 @@ export default function SalesInvoicePage() {
   const selectedBill = partner && billIdx !== '' ? partner.addresses[Number(billIdx)] : null;
 
   const checklist = [
-    { label: 'Sipariş seçildi', ok: Boolean(detail) },
+    { label: 'Belge / sipariş seçildi', ok: Boolean(detail) },
     { label: 'Fatura tarihi girildi', ok: Boolean(invoiceDate) },
     { label: 'Fatura adresi seçildi', ok: Boolean(selectedBill || billExtra.trim()) },
     { label: 'Sevk adresi seçildi', ok: Boolean(selectedShip || shipExtra.trim()) },
@@ -563,11 +1239,13 @@ export default function SalesInvoicePage() {
   }
 
   return (
-    <SalesWorkspaceShell style={pageVars} className="bg-[var(--bg)] text-[var(--text)]">
-      <SalesWorkspaceBody className="overflow-y-auto pb-20 pt-2 sm:pt-3">
+    <SalesWorkspaceShell style={pageVars} className="min-h-0 bg-[var(--bg)] text-[var(--text)]">
+      <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
+        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
         <div className="sticky top-2 z-[60] mb-3 flex h-[52px] items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
         <Link
-          href="/dashboard/sales"
+          href={backHref}
           aria-label="Satış menüsüne dön"
           className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
         >
@@ -582,8 +1260,16 @@ export default function SalesInvoicePage() {
           }`}
         >
           <span className="h-1.5 w-1.5 rounded-full bg-current" />
-          {isPosted ? 'Kaydedildi' : 'Taslak'}
+          {invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak'}
         </span>
+        {invoiceViewMode && savedInvoice && detail ? (
+          <div className="mr-3 hidden text-right sm:block">
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
+            <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
+              {fmt(totals.grand)} {(detail.currency_code ?? 'TRY').toUpperCase()}
+            </p>
+          </div>
+        ) : null}
         <span className="flex-1" />
         <button
           type="button"
@@ -593,6 +1279,18 @@ export default function SalesInvoicePage() {
           <Printer className="h-3.5 w-3.5" />
           Yazdır
         </button>
+        {canSendEInvoiceFromDetail ? (
+          <button
+            type="button"
+            onClick={() => void onSendEInvoice()}
+            disabled={eInvoiceSendBusy}
+            className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:opacity-60"
+            title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
+          >
+            {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+            e-Fatura gönder
+          </button>
+        ) : null}
         <span className="h-5 w-px bg-[var(--border)]" />
         <button
           type="button"
@@ -619,74 +1317,48 @@ export default function SalesInvoicePage() {
             {error}
           </div>
         ) : null}
+        {invoiceViewMode && savedInvoiceEInvoiceLocked ? (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-[var(--text-sm)]">
+            <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--text-xs)]" />
+            Bu fatura e-Fatura kapsamında işlendi veya gönderim kaydı var; belge üzerinde değişiklik yapılamaz.
+          </div>
+        ) : null}
 
-        <form onSubmit={onSubmit} className="space-y-3">
           <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
             <div className="space-y-3">
               <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="flex items-center justify-between border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
-                  <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Sipariş Seçimi</span>
-                  <span className="text-[10px] text-[var(--text-xxs)]">Onaylanmış siparişler</span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Belge seçimi</span>
+                  <span className="text-[10px] text-[var(--text-xxs)]">Sipariş veya irsaliye</span>
                 </div>
                 <div className="space-y-3 p-4">
                   <div className="space-y-1">
                     <label className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xs)]">
-                      Satış siparişi *
+                      Seçili kaynak *
                     </label>
-                    <div className="relative" ref={orderWrapRef}>
+                    <div className="flex gap-2">
                       <input
-                        type="search"
+                        type="text"
+                        readOnly
                         value={orderSearch}
-                        disabled={loadingList}
-                        placeholder="Sipariş no veya müşteri adı ile ara…"
-                        onFocus={() => setIsOrderDropOpen(true)}
-                        onChange={(e) => {
-                          setOrderSearch(e.target.value);
-                          setIsOrderDropOpen(true);
-                        }}
-                        className="h-10 w-full rounded-xl border border-[var(--border)] bg-white px-3 pr-10 text-sm outline-none transition focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        disabled={invoiceViewMode}
+                        placeholder="Belge ara ile sipariş veya teslimat seçin…"
+                        className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-slate-50 px-3 text-sm outline-none"
                       />
                       <button
                         type="button"
-                        onClick={() => setIsOrderDropOpen((v) => !v)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-xs)]"
-                        aria-label="Sipariş listesini aç"
+                        disabled={invoiceViewMode}
+                        onClick={() => setBelgeSearchOpen(true)}
+                        className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-[var(--brand-mid)] bg-[var(--brand)] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[var(--brand-dk)] disabled:opacity-50"
                       >
-                        <ChevronDown className="h-4 w-4" />
+                        <Search className="h-4 w-4" strokeWidth={2} />
+                        Belge ara
                       </button>
-                      {isOrderDropOpen ? (
-                        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 max-h-64 overflow-y-auto rounded-xl border border-[var(--border)] bg-white p-1 shadow-md">
-                          {filteredOrders.length === 0 ? (
-                            <div className="px-3 py-2 text-xs text-[var(--text-xs)]">Sonuç bulunamadı.</div>
-                          ) : (
-                            filteredOrders.map((o) => {
-                              const p = partnerById.get(o.partner_id);
-                              const partnerText = p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8);
-                              return (
-                                <button
-                                  type="button"
-                                  key={o.id}
-                                  onClick={() => {
-                                    setOrderId(o.id);
-                                    setOrderSearch(`${o.document_no ?? o.id.slice(0, 8)} — ${partnerText}`);
-                                    setIsOrderDropOpen(false);
-                                    setSavedInvoice(null);
-                                    setMsg('');
-                                  }}
-                                  className="mb-0.5 block w-full rounded-md px-3 py-2 text-left transition hover:bg-[var(--brand-lt)]"
-                                >
-                                  <div className="font-mono text-xs font-bold text-[var(--brand)]">{o.document_no ?? o.id.slice(0, 8)}</div>
-                                  <div className="line-clamp-1 text-[11px] text-[var(--text-xs)]">
-                                    {partnerText} · {toTrDate(o.order_date)} ·{' '}
-                                    {o.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile' : 'Doğrudan fatura'}
-                                  </div>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      ) : null}
                     </div>
+                    <p className="text-[10px] text-[var(--text-xxs)]">
+                      Açılır pencerede sipariş ve teslimat (irsaliye) birlikte aranır; teslimat seçildiğinde sipariş ve irsaliye bağlantısı faturaya
+                      işlenir.
+                    </p>
                   </div>
 
                   <div className="grid gap-2 rounded-xl border border-[var(--brand-mid)] bg-gradient-to-br from-[var(--brand-lt)] to-[#eeedf8] p-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -736,6 +1408,7 @@ export default function SalesInvoicePage() {
                         type="date"
                         value={invoiceDate}
                         onChange={(e) => setInvoiceDate(e.target.value)}
+                        disabled={invoiceViewMode}
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
                     </div>
@@ -744,6 +1417,7 @@ export default function SalesInvoicePage() {
                       <input
                         value={documentNo}
                         onChange={(e) => setDocumentNo(e.target.value)}
+                        disabled={invoiceViewMode}
                         placeholder="Otomatik veya manuel"
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
@@ -753,6 +1427,7 @@ export default function SalesInvoicePage() {
                       <input
                         value={irsaliyeRef}
                         onChange={(e) => setIrsaliyeRef(e.target.value)}
+                        disabled={invoiceViewMode}
                         placeholder="IRŞ-2026-0210"
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
@@ -764,6 +1439,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={warehouseId}
                         onChange={(e) => setWarehouseId(e.target.value)}
+                        disabled={invoiceViewMode}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       >
                         <option value="">Sipariş deposu (varsayılan)</option>
@@ -779,6 +1455,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
+                        disabled={invoiceViewMode}
                         placeholder="Fatura notu, ödeme koşulları…"
                         className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
@@ -804,6 +1481,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={shipIdx}
                         onChange={(e) => setShipIdx(e.target.value)}
+                        disabled={invoiceViewMode}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       >
                         <option value="">Adres seçin</option>
@@ -816,6 +1494,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={shipExtra}
                         onChange={(e) => setShipExtra(e.target.value)}
+                        disabled={invoiceViewMode}
                         placeholder={selectedShip ? formatAddressLine(selectedShip) : 'Sevk adres detayı'}
                         className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
@@ -833,6 +1512,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={billIdx}
                         onChange={(e) => setBillIdx(e.target.value)}
+                        disabled={invoiceViewMode}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       >
                         <option value="">Adres seçin</option>
@@ -845,6 +1525,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={billExtra}
                         onChange={(e) => setBillExtra(e.target.value)}
+                        disabled={invoiceViewMode}
                         placeholder={selectedBill ? formatAddressLine(selectedBill) : 'Fatura adres detayı'}
                         className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
                       />
@@ -896,8 +1577,8 @@ export default function SalesInvoicePage() {
               ) : null}
             </div>
 
-            <div className="space-y-3">
-              <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+            <div className="flex flex-col gap-3">
+              <section className="order-2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Müşteri</span>
                 </div>
@@ -940,7 +1621,7 @@ export default function SalesInvoicePage() {
                 </div>
               </section>
 
-              <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+              <section className="order-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Fatura Özeti</span>
                 </div>
@@ -1007,7 +1688,7 @@ export default function SalesInvoicePage() {
                 </div>
               </section>
 
-              <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+              <section className="order-1 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Hazırlık Kontrol</span>
                 </div>
@@ -1034,19 +1715,99 @@ export default function SalesInvoicePage() {
             </div>
           </div>
 
+          {detail?.delivery_note_policy === 'REQUIRED' ? (
+            <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">
+                  İrsaliye bağlantısı
+                </span>
+                <span className="text-[10px] text-[var(--text-xxs)]">
+                  {invoiceViewMode ? 'Kayıtlı fatura' : 'Aynı siparişe ait birden fazla teslimat seçilebilir'}
+                </span>
+              </div>
+              <div className="p-4">
+                {invoiceViewMode && savedInvoice?.linked_deliveries && savedInvoice.linked_deliveries.length > 0 ? (
+                  <ul className="space-y-1.5 text-xs text-[var(--text-sm)]">
+                    {savedInvoice.linked_deliveries.map((d) => (
+                      <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-lt)] bg-slate-50/80 px-3 py-2">
+                        <span className="font-mono text-[11px] font-semibold text-[var(--brand)]">
+                          {d.document_no ?? d.id.slice(0, 8)}
+                        </span>
+                        <span className="text-[var(--text-xxs)]">{d.delivery_date}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : !invoiceViewMode ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] leading-relaxed text-[var(--text-xxs)]">
+                      Seçim yoksa tüm teslim edilmiş açık miktar faturalanabilir. Seçim yaparsanız miktarlar yalnızca işaretli
+                      irsaliye satırlarıyla sınırlanır.
+                    </p>
+                    {orderDeliveries.length === 0 ? (
+                      <p className="text-xs text-[var(--text-xxs)]">Bu sipariş için kayıtlı irsaliye bulunamadı.</p>
+                    ) : (
+                      <div className="flex max-h-48 flex-col gap-2 overflow-y-auto pr-1">
+                        {orderDeliveries.map((d) => {
+                          const delOpen = deliveryListUninvoicedQty(d);
+                          const delSelectable = delOpen > 0;
+                          return (
+                            <label
+                              key={d.id}
+                              className={cn(
+                                'flex items-start gap-3 rounded-lg border border-[var(--border-lt)] bg-white px-3 py-2 transition',
+                                delSelectable
+                                  ? 'cursor-pointer hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40'
+                                  : 'cursor-not-allowed opacity-55',
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 rounded border-[var(--border)] text-[var(--brand)] disabled:cursor-not-allowed"
+                                disabled={!delSelectable}
+                                checked={selectedDeliveryIds.includes(d.id)}
+                                onChange={() => toggleDeliveryId(d.id)}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-xs font-bold text-[var(--brand)]">
+                                    {d.document_no ?? d.id.slice(0, 8)}
+                                  </span>
+                                  <span className="text-[10px] text-[var(--text-xxs)]">{d.delivery_date}</span>
+                                </div>
+                                <div className="mt-0.5 text-[10px] text-[var(--text-xxs)]">
+                                  Teslim: {d.delivered_total_qty} · Bağlı fatura: {d.linked_invoice_count}
+                                </div>
+                                <div
+                                  className={cn(
+                                    'mt-1 text-[11px] font-semibold tabular-nums',
+                                    delSelectable ? 'text-emerald-900' : 'text-[var(--text-xxs)]',
+                                  )}
+                                >
+                                  Kalan (faturalanabilir): {formatDeliveryRemainingInvoiceQty(d)}
+                                  {!delSelectable ? (
+                                    <span className="ml-1.5 font-medium text-amber-800">— seçilemez</span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--text-xxs)]">Bu faturada irsaliye bağlantısı yok.</p>
+                )}
+              </div>
+            </section>
+          ) : null}
+
           <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
               <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Faturalanacak Kalemler</span>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-[var(--text-xxs)]">Açık miktarları otomatik doldur:</span>
-                <button
-                  type="button"
-                  onClick={fillAll}
-                  className="rounded-md border border-dashed border-[var(--brand-mid)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--brand)] transition hover:border-solid hover:bg-[var(--brand-lt)]"
-                >
-                  Tümünü doldur
-                </button>
-              </div>
+              <span className="text-[10px] text-[var(--text-xxs)]">
+                {invoiceViewMode ? 'Kayıtlı miktarlar' : 'Miktarlar, faturalanabilir üst sınıra kadar otomatik doldurulur'}
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -1096,12 +1857,40 @@ export default function SalesInvoicePage() {
                 </thead>
                 <tbody>
                   {detail ? (
-                    lines.map((ln, idx) => {
-                      const open = openQtyForInvoice(detail, ln);
-                      const q = parseQty(qtyByLine[ln.id] ?? '');
-                      const lineDisabled = open <= 0;
+                    visibleDisplayRows.map((row, idx) => {
+                      const ln = row.line;
+                      const childN = row.packageChildCount ?? 0;
+                      const isPkgRoot = row.isPackageRoot && childN > 0;
+                      const isPkgChild = isPackageComponentOfRoot(ln, detail);
+
+                      let open: number;
+                      let sipMi: number;
+                      let tesMi: number;
+                      let fatMi: number;
+                      let deliveredRatio: number;
+
+                      if (isPkgRoot) {
+                        open = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+                        sipMi = Math.max(Number(ln.quantity), 0);
+                        tesMi = rootPackageDeliveredEquivalent(ln, detail);
+                        fatMi = rootPackageInvoicedEquivalent(ln, detail);
+                        deliveredRatio = sipMi > 0 ? Math.min(100, (tesMi / sipMi) * 100) : 0;
+                      } else {
+                        open = lineOpenQty(ln);
+                        sipMi = Number(ln.quantity);
+                        tesMi = Number(ln.delivered_quantity);
+                        fatMi = Number(ln.invoiced_quantity);
+                        deliveredRatio = sipMi > 0 ? Math.min(100, (tesMi / sipMi) * 100) : 0;
+                      }
+
+                      const qRoot = isPkgRoot ? parseQty(qtyByLine[ln.id] ?? '') : 0;
+                      const qLeaf = !isPkgRoot && !isPkgChild ? parseQty(qtyByLine[ln.id] ?? '') : 0;
+                      const qChildPosted = isPkgChild ? invoiceQtyMap.get(ln.id) ?? 0 : 0;
+                      const q = isPkgRoot ? qRoot : isPkgChild ? qChildPosted : qLeaf;
+
+                      const qtyForMoney = isPkgRoot ? 0 : q;
                       const unitPrice = Number(ln.unit_price ?? 0);
-                      const gross = lineGrossExVat(q, unitPrice);
+                      const gross = lineGrossExVat(qtyForMoney, unitPrice);
                       const afterLineDiscount = applyLineDiscounts(
                         gross,
                         Number(ln.line_discount_percent ?? 0),
@@ -1111,16 +1900,54 @@ export default function SalesInvoicePage() {
                       const vatAmt = lineVatAmount(afterLineDiscount + otvAmt, Number(ln.vat_rate ?? 0));
                       const total = afterLineDiscount + otvAmt + vatAmt;
                       const typeView = lineTypeView(ln);
-                      const deliveredRatio = Number(ln.quantity) > 0 ? Math.min(100, (Number(ln.delivered_quantity) / Number(ln.quantity)) * 100) : 0;
+
+                      const lineDisabled = isPkgChild || (!isPkgRoot && open <= 0);
+                      const inactiveRow = !isPkgRoot && !isPkgChild && open <= 0;
+                      const expandToggle =
+                        row.isPackageRoot && childN > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => togglePackageExpanded(ln.id)}
+                            className="mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-white text-[var(--brand)] transition hover:bg-[var(--brand-lt)]"
+                            title={expandedPackages[ln.id] ? 'Alt kalemleri gizle' : 'Alt kalemleri göster'}
+                            aria-expanded={Boolean(expandedPackages[ln.id])}
+                          >
+                            {expandedPackages[ln.id] ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
+                          </button>
+                        ) : null;
                       return (
-                        <tr key={ln.id} className={`border-b border-[var(--border-lt)] ${lineDisabled ? 'opacity-45' : 'hover:bg-[#faf9ff]'}`}>
+                        <tr
+                          key={ln.id}
+                          className={`border-b border-[var(--border-lt)] ${
+                            row.isPackageRoot
+                              ? 'bg-[var(--brand-lt)]/60'
+                              : isPkgChild
+                                ? 'bg-slate-50/70'
+                                : inactiveRow
+                                  ? 'opacity-45'
+                                  : 'hover:bg-[#faf9ff]'
+                          }`}
+                        >
                           <td className="px-2 py-2 text-center">
                             <span className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md bg-[var(--border-lt)] text-[10.5px] font-bold text-[var(--text-xs)]">
                               {idx + 1}
                             </span>
                           </td>
                           <td className="px-2 py-2">
-                            <div className="text-xs font-semibold text-[var(--text)]">{ln.material_name_snapshot ?? 'Malzeme'}</div>
+                            <div className={`flex items-start gap-0 ${row.depth > 0 ? 'pl-5' : ''}`}>
+                              {row.depth > 0 ? <span className="mr-1 shrink-0 text-[10px] text-[var(--text-xxs)]">↳</span> : null}
+                              {row.depth === 0 ? expandToggle : null}
+                              <div className="min-w-0 flex-1">
+                                <span className="text-xs font-semibold text-[var(--text)]">{ln.material_name_snapshot ?? 'Malzeme'}</span>
+                                {row.isPackageRoot && childN > 0 ? (
+                                  <span className="ml-1.5 text-[9px] font-bold text-[var(--text-xxs)]">({childN} alt kalem)</span>
+                                ) : null}
+                              </div>
+                            </div>
                             <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-xxs)]">
                               {ln.material_number_snapshot ?? ln.material_id.slice(0, 8)}
                             </div>
@@ -1129,11 +1956,17 @@ export default function SalesInvoicePage() {
                             </div>
                           </td>
                           <td className="px-2 py-2">
-                            <span className={`inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold ${typeView.tone}`}>{typeView.badge}</span>
+                            {row.isPackageRoot ? (
+                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold bg-[var(--brand)] text-white">
+                                Paket üst kalem
+                              </span>
+                            ) : (
+                              <span className={`inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold ${typeView.tone}`}>{typeView.badge}</span>
+                            )}
                           </td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(Number(ln.quantity), 0)}</td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(Number(ln.delivered_quantity), 0)}</td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmt(Number(ln.invoiced_quantity), 0)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(sipMi, 0)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(tesMi, 0)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmt(fatMi, 0)}</td>
                           <td
                             className={`px-2 py-2 text-right font-semibold tabular-nums ${
                               open <= 0 ? 'text-[var(--text-xxs)]' : 'text-[var(--green)]'
@@ -1149,20 +1982,54 @@ export default function SalesInvoicePage() {
                           <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
                             {Number(ln.line_discount_percent ?? 0) > 0 ? `%${Number(ln.line_discount_percent)}` : '—'}
                           </td>
-                          <td className={`px-2 py-2 text-right tabular-nums ${q > 0 ? 'font-bold text-[var(--brand-dk)]' : 'text-[11px] text-[var(--text-xxs)]'}`}>
-                            {q > 0 ? `${fmt(total)} ₺` : '—'}
+                          <td
+                            className={`px-2 py-2 text-right tabular-nums ${
+                              qtyForMoney > 0 ? 'font-bold text-[var(--brand-dk)]' : 'text-[11px] text-[var(--text-xxs)]'
+                            }`}
+                          >
+                            {isPkgRoot ? (
+                              <span className="text-[9px] font-semibold text-[var(--text-xxs)]">Alt satırlar (stok / tutar)</span>
+                            ) : qtyForMoney > 0 ? (
+                              `${fmt(total)} ₺`
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="px-2 py-2 text-right">
-                            <input
-                              value={qtyByLine[ln.id] ?? ''}
-                              onChange={(e) => setLineQty(ln.id, e.target.value)}
-                              disabled={lineDisabled}
-                              placeholder={open > 0 ? fmt(open, 0) : '0'}
-                              className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(83,74,183,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
-                            />
-                            {open > 0 ? (
-                              <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div>
-                            ) : null}
+                            {isPkgRoot ? (
+                              <>
+                                <input
+                                  value={qtyByLine[ln.id] ?? ''}
+                                  onChange={(e) => setLineQty(ln.id, e.target.value)}
+                                  disabled={invoiceViewMode || open <= 0}
+                                  placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(83,74,183,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
+                                />
+                                {open > 0 ? (
+                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">paket · maks: {fmt(open, 0)}</div>
+                                ) : null}
+                              </>
+                            ) : isPkgChild ? (
+                              <div>
+                                <span className="tabular-nums text-xs font-semibold text-[var(--text-sm)]">
+                                  {q > 0 ? fmt(q, 4) : '—'}
+                                </span>
+                                <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">paket üstünden</div>
+                              </div>
+                            ) : (
+                              <>
+                                <input
+                                  value={qtyByLine[ln.id] ?? ''}
+                                  onChange={(e) => setLineQty(ln.id, e.target.value)}
+                                  disabled={lineDisabled || invoiceViewMode}
+                                  placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(83,74,183,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
+                                />
+                                {open > 0 ? (
+                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div>
+                                ) : null}
+                              </>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1179,7 +2046,9 @@ export default function SalesInvoicePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-lt)] bg-[#fafbfc] px-4 py-2 text-[11px] text-[var(--text-xs)]">
-              <span className="rounded-full bg-[var(--border-lt)] px-2.5 py-1 font-bold">{lines.length} kalem</span>
+              <span className="rounded-full bg-[var(--border-lt)] px-2.5 py-1 font-bold">
+                {visibleDisplayRows.length} görünen satır · {displayRows.length} ağaç · {lines.length} faturalanabilir kalem
+              </span>
               <span className="rounded-full bg-[var(--brand-lt)] px-2.5 py-1 font-bold text-[var(--brand)]">
                 {totals.validLines} faturalanacak
               </span>
@@ -1188,46 +2057,258 @@ export default function SalesInvoicePage() {
               </span>
             </div>
           </section>
-
-          <div className="sticky bottom-2 z-30 mt-3 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 py-2.5 shadow-[0_-4px_24px_rgba(0,0,0,.07)] backdrop-blur-md">
-            <div className="flex flex-1 flex-wrap items-center">
-              <div className="border-r border-[var(--border-lt)] pr-4">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.07em] text-[var(--text-xxs)]">Net</p>
-                <p className="text-[13px] font-bold tabular-nums">{fmt(totals.net)} ₺</p>
-              </div>
-              <div className="border-r border-[var(--border-lt)] px-4">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.07em] text-[var(--text-xxs)]">ÖTV</p>
-                <p className="text-[13px] font-bold tabular-nums">{fmt(totals.otv)} ₺</p>
-              </div>
-              <div className="border-r border-[var(--border-lt)] px-4">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.07em] text-[var(--text-xxs)]">KDV</p>
-                <p className="text-[13px] font-bold tabular-nums">{fmt(totals.vat)} ₺</p>
-              </div>
-              <div className="px-4">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-[0.07em] text-[var(--text-xxs)]">Fatura Tutarı</p>
-                <p className="text-base font-extrabold tabular-nums tracking-tight text-[var(--brand-dk)]">{fmt(totals.grand)} ₺</p>
-              </div>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => showToast('İşlem iptal edildi.', 'gray')}
-                className="rounded-md border border-[var(--border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--text-sm)] transition hover:border-[var(--brand-mid)] hover:text-[var(--brand)]"
-              >
-                İptal
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitDisabled}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--green)] px-5 py-2 text-[13px] font-semibold text-white shadow-[0_1px_3px_rgba(22,163,74,.3)] transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-                {busy ? 'Kaydediliyor…' : 'Faturayı Kaydet'}
-              </button>
-            </div>
           </div>
+
+          <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[#666]">
+                <span>
+                  Net: <strong className="tabular-nums text-[#111]">{fmt(totals.net)} ₺</strong>
+                </span>
+                <span>
+                  ÖTV: <strong className="tabular-nums text-[#111]">{fmt(totals.otv)} ₺</strong>
+                </span>
+                <span>
+                  KDV: <strong className="tabular-nums text-[#111]">{fmt(totals.vat)} ₺</strong>
+                </span>
+                <span className="font-semibold text-[#534AB7]">
+                  Genel:{' '}
+                  <strong className="tabular-nums text-[#26215C]">{fmt(totals.grand)} ₺</strong>{' '}
+                  {(detail?.currency_code ?? 'TRY').toUpperCase()}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled
+                className="opacity-45"
+                title="Kârlılık teklif ve sipariş ekranlarında kullanılabilir"
+              >
+                <BarChart3 className="h-4 w-4" />
+                Karlılık
+              </Button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
+                >
+                  <Printer className="h-4 w-4" />
+                  Yazdır / PDF
+                </Button>
+                <Link href={backHref} className={SALES_FOOTER_LIST_LINK}>
+                  <List className="h-4 w-4" />
+                  Fatura listesi
+                </Link>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {leaveInvoiceViewHref && !savedInvoiceEInvoiceLocked ? (
+                  <Link href={leaveInvoiceViewHref} className={SALES_FOOTER_PRIMARY_LINK}>
+                    <Pencil className="h-4 w-4" />
+                    Değiştir
+                  </Link>
+                ) : null}
+                {canDeleteSavedInvoice ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-red-700"
+                    disabled={invoiceDeleteLoading || busy}
+                    onClick={() => setInvoiceDeleteOpen(true)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Sil
+                  </Button>
+                ) : null}
+                <Button type="button" variant="secondary" size="sm" onClick={() => showToast('İşlem iptal edildi.', 'gray')}>
+                  <X className="h-4 w-4" />
+                  İptal
+                </Button>
+                <Button type="submit" variant="primary" size="sm" disabled={isSubmitDisabled}>
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : invoiceViewMode ? <ReceiptText className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+                  {invoiceViewMode ? 'Görüntüleme' : busy ? 'Kaydediliyor…' : 'Kaydet'}
+                </Button>
+              </div>
+            </div>
+          </WorkspaceFooter>
         </form>
       </SalesWorkspaceBody>
+
+      {belgeSearchOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Belge ara"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
+          onClick={() => setBelgeSearchOpen(false)}
+        >
+          <Card
+            noPadding
+            className="max-h-[90vh] w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text)]">Belge ara</h2>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-xs)]">
+                    İrsaliye veya sipariş numarası; müşteri kodu / adı için en az 2 karakter yazın.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-lg p-1.5 text-[var(--text-xs)] hover:bg-slate-200"
+                  onClick={() => setBelgeSearchOpen(false)}
+                  aria-label="Kapat"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <input
+                type="search"
+                autoFocus
+                value={belgeSearchQ}
+                onChange={(e) => setBelgeSearchQ(e.target.value)}
+                placeholder="Örn. irsaliye / sipariş no veya cari"
+                className="mt-3 h-10 w-full rounded-xl border border-[var(--border)] bg-white px-3 text-sm outline-none focus:border-[var(--brand)]"
+              />
+            </div>
+            <div className="max-h-[min(60vh,480px)] overflow-y-auto p-3">
+              {belgeSearchLoading ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-8 w-8 animate-spin text-[var(--brand)]" />
+                </div>
+              ) : (
+                <>
+                  <p className="mb-1 px-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">
+                    Teslimat (irsaliye)
+                  </p>
+                  {belgeSearchDeliveries.length === 0 ? (
+                    <p className="mb-4 px-1 text-xs text-[var(--text-xxs)]">Uygun teslimat yok.</p>
+                  ) : (
+                    <ul className="mb-4 space-y-1.5">
+                      {belgeSearchDeliveries.map((d) => {
+                        const p = partnerById.get(d.partner_id);
+                        return (
+                          <li key={`d-${d.id}`}>
+                            <button
+                              type="button"
+                              onClick={() => onBelgePickDelivery(d)}
+                              className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-3 py-2.5 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-teal-900">
+                                  Teslimat
+                                </span>
+                                <span className="font-mono text-xs font-bold text-[var(--brand)]">
+                                  {d.document_no ?? d.id.slice(0, 8)}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[11px] text-[var(--text-xs)]">
+                                Sipariş:{' '}
+                                <span className="font-mono font-semibold">{d.order_document_no ?? '—'}</span>
+                                {' · '}
+                                {toTrDate(d.delivery_date)}
+                                {' · '}
+                                Açık (üst sınır):{' '}
+                                <span className="font-semibold text-amber-800">{d.uninvoiced_open_total_qty}</span>
+                              </div>
+                              {d.reference_no ? (
+                                <div className="mt-0.5 text-[10px] text-[var(--text-xxs)]">Ref: {d.reference_no}</div>
+                              ) : null}
+                              <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
+                                {p ? `${p.code} — ${partnerDisplayName(p)}` : d.partner_id.slice(0, 8)}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  <p className="mb-1 px-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">Sipariş</p>
+                  {belgeSearchOrders.length === 0 ? (
+                    <p className="px-1 text-xs text-[var(--text-xxs)]">Uygun sipariş yok.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {belgeSearchOrders.map((o) => {
+                        const p = partnerById.get(o.partner_id);
+                        return (
+                          <li key={`o-${o.id}`}>
+                            <button
+                              type="button"
+                              onClick={() => onBelgePickOrder(o)}
+                              className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-3 py-2.5 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-md bg-[var(--brand-lt)] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-[var(--brand-text)]">
+                                  Sipariş
+                                </span>
+                                <span className="font-mono text-xs font-bold text-[var(--brand)]">
+                                  {o.document_no ?? o.id.slice(0, 8)}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[11px] text-[var(--text-xs)]">
+                                {toTrDate(o.order_date)}
+                                {' · '}
+                                {o.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile sevk' : 'Doğrudan fatura'}
+                              </div>
+                              <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
+                                {p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
+            </div>
+          </Card>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={invoiceDeleteOpen}
+        title="Faturayı sil"
+        description="Seçilen fatura silinecek, fatura ile oluşan stok hareketleri geri alınacak ve bağlı cari fiş kaydı kaldırılacak. Emin misiniz?"
+        confirmLabel="Faturayı sil"
+        cancelLabel="Vazgeç"
+        tone="danger"
+        loading={invoiceDeleteLoading}
+        onConfirm={() => {
+          if (!savedInvoice) return;
+          const id = savedInvoice.id;
+          setInvoiceDeleteLoading(true);
+          setError('');
+          void deleteSalesInvoice(id)
+            .then(async () => {
+              setInvoiceDeleteOpen(false);
+              setSavedInvoice(null);
+              setMsg('');
+              showToast('Fatura silindi.', 'success');
+              await loadList();
+              if (queryInvoiceId) {
+                router.replace(backHref);
+              }
+            })
+            .catch((e) => {
+              setError(getAxiosErrorMessage(e as AxiosError));
+            })
+            .finally(() => setInvoiceDeleteLoading(false));
+        }}
+        onClose={() => {
+          if (invoiceDeleteLoading) return;
+          setInvoiceDeleteOpen(false);
+        }}
+      />
 
       {toast ? (
         <div

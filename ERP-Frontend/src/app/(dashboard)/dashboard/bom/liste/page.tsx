@@ -7,6 +7,7 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 
 import { listBoms } from '@/features/bom/services/bomApi';
+import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import type { BomHeaderResponse, MaterialResponse } from '@/types';
 
@@ -45,6 +46,8 @@ export default function BomListePage() {
   }
 
   return (
+    <MaterialsWorkspaceShell className="min-h-0 flex-1">
+      <MaterialsWorkspaceBody className="min-h-0 flex-1 overflow-y-auto py-3 sm:py-4">
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -154,5 +157,7 @@ export default function BomListePage() {
         </div>
       </Card>
     </div>
+      </MaterialsWorkspaceBody>
+    </MaterialsWorkspaceShell>
   );
 }

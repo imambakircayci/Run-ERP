@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   Building2,
@@ -29,6 +29,7 @@ import {
   PROCUREMENT_SIPARIS_YENI_HREF,
   PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
+  procurementSiparisGoruntuleHref,
 } from '@/features/procurement/procurementUi';
 import {
   createPurchaseOrder,
@@ -90,6 +91,7 @@ function sumOrderedByPrLine(orders: PurchaseOrderHeaderResponse[]): Map<string, 
 
 /** Yalnızca sipariş oluşturma formu; liste ayrı ekranda (`PurchaseOrderListView`). */
 export function PurchaseOrderCreateScreen() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const urlPrId = searchParams.get('pr')?.trim() || '';
   /** Liste / detaydan: kayıtlı siparişi aynı formda salt okunur göster. */
@@ -638,7 +640,7 @@ export function PurchaseOrderCreateScreen() {
     }));
     setSubmitting(true);
     try {
-      await createPurchaseOrder({
+      const created = await createPurchaseOrder({
         partner_id: partnerId,
         order_date: orderDate,
         currency_code: cur,
@@ -649,24 +651,7 @@ export function PurchaseOrderCreateScreen() {
         warehouse_id: warehouseId.trim(),
         lines: orderLines,
       });
-      setSuccess('Satın alma siparişi oluşturuldu.');
-      if (selectedReqId) {
-        void (async () => {
-          try {
-            const poRows = await listPurchaseOrders({ purchase_requisition_id: selectedReqId, limit: 200 });
-            const orderedMap = sumOrderedByPrLine(poRows);
-            setLines((prev) =>
-              prev.map((l) => {
-                if (!l.purchase_requisition_line_id) return l;
-                const already = orderedMap.get(l.purchase_requisition_line_id) ?? l.already_ordered ?? 0;
-                return { ...l, already_ordered: already };
-              }),
-            );
-          } catch {
-            /* ignore */
-          }
-        })();
-      }
+      router.push(procurementSiparisGoruntuleHref(created.id));
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -688,26 +673,31 @@ export function PurchaseOrderCreateScreen() {
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
             {poViewOnly ? (
               <>
-                Bu sayfa kayıtlı siparişi salt okunur gösterir. Yeni belge oluşturmak için{' '}
+                Bu sayfa kayıtlı siparişi salt okunur gösterir (liste üzerinden göz ile açılan kayıtlar). Silme yalnızca{' '}
+                <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+                  sipariş listesinde
+                </Link>
+                , alış faturası ilişkisi olmayan kayıtlar için mümkündür. Yeni belge:{' '}
                 <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
                   yeni sipariş formu
-                </Link>{' '}
-                bağlantısını kullanın.
+                </Link>
+                .
               </>
             ) : (
               <>
-                Onaylı talepten kalemleri aktarabilir veya doğrudan malzeme seçerek tedarikçiye sipariş verebilirsiniz.{' '}
+                Onaylı talepten kalemleri aktarabilir veya doğrudan malzeme seçerek tedarikçiye sipariş verebilirsiniz.
+                Kayıttan sonra belge otomatik olarak görüntüleme sayfasına açılır. Mevcut siparişi{' '}
                 <Link
                   href={PROCUREMENT_SIPARIS_LISTE_HREF}
                   className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
                 >
-                  Sipariş listesinden
+                  sipariş listesinden
                 </Link>{' '}
-                göz simgesiyle mevcut siparişi burada açabilir; yeni kayıt için aynı formu boş bırakın. Mal kabul için{' '}
+                göz simgesiyle bu formda açabilirsiniz. Mal kabul:{' '}
                 <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
                   yeni mal kabul
-                </Link>{' '}
-                ekranına geçebilirsiniz.
+                </Link>
+                .
               </>
             )}
           </p>

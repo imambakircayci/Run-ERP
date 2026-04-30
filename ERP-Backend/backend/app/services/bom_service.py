@@ -130,6 +130,7 @@ class BomService:
                 scrap_rate=li.scrap_rate,
                 is_critical=li.is_critical,
                 note=li.note,
+                unit_price_snapshot=li.unit_price_snapshot,
             )
             await self._line_repo.create(line)
         await self._session.flush()
@@ -183,6 +184,7 @@ class BomService:
                     scrap_rate=li.scrap_rate,
                     is_critical=li.is_critical,
                     note=li.note,
+                    unit_price_snapshot=li.unit_price_snapshot,
                 )
                 await self._line_repo.create(line)
             await self._session.flush()

@@ -381,10 +381,21 @@ class TenantSchemaSyncService:
                 "ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(500)",
                 "ADD COLUMN IF NOT EXISTS document_urls JSONB",
                 "ADD COLUMN IF NOT EXISTS gl_accounts JSONB",
+                "ADD COLUMN IF NOT EXISTS sales_discount_rate NUMERIC(5,2) NOT NULL DEFAULT 0",
+                "ADD COLUMN IF NOT EXISTS assembly_duration NUMERIC(10,2)",
+                "ADD COLUMN IF NOT EXISTS assembly_duration_unit VARCHAR(20)",
+                "ADD COLUMN IF NOT EXISTS internal_note TEXT",
             ):
                 await connection.execute(
                     text(f'ALTER TABLE "{schema_name}".material_master {mm_ddl}'),
                 )
+
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".bom_lines '
+                    "ADD COLUMN IF NOT EXISTS unit_price_snapshot NUMERIC(18,4)",
+                ),
+            )
 
             s = schema_name
             await connection.execute(

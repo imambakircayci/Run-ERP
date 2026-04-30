@@ -71,7 +71,11 @@ export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
             Sipariş görüntüleme
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-[var(--pr-ink-3)]">
-            Belge salt okunurdur; değişiklik için yeni sipariş veya ilgili modül akışlarını kullanın.
+            Belge salt okunurdur. Silmek veya yeni kayıt için{' '}
+            <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+              sipariş listesi
+            </Link>
+            üzerinden işlem yapın.
           </p>
         </div>
         <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="pr-btn pr-btn-ghost pr-btn-sm gap-1">

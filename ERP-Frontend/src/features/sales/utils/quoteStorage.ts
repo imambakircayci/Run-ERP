@@ -13,6 +13,8 @@ export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
 };
 
 export type QuoteLinePersist = {
+  /** Satır kimliği (paket alt satırlarında parent_key ile eşleşme için). */
+  key?: string;
   material_id: string;
   unit_of_measure_id: string;
   quantity: string;
@@ -22,6 +24,8 @@ export type QuoteLinePersist = {
   vat_rate: string;
   /** ÖTV % — eski kayıtlarda yok */
   otv_rate?: string;
+  line_kind?: string;
+  parent_key?: string | null;
 };
 
 export type QuoteSnapshot = {

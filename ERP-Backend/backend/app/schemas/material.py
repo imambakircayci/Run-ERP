@@ -49,6 +49,11 @@ class MaterialCreate(BaseModel):
 
     bundle_type: str | None = None
 
+    sales_discount_rate: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)] = Decimal("0")
+    assembly_duration: Annotated[Decimal | None, Field(None, ge=0)] = None
+    assembly_duration_unit: str | None = Field(None, max_length=20)
+    internal_note: str | None = None
+
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
@@ -103,6 +108,17 @@ class MaterialCreate(BaseModel):
         if v.upper() not in allowed:
             raise ValueError(f"bundle_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
         return v.upper()
+
+    @field_validator("assembly_duration_unit")
+    @classmethod
+    def validate_assembly_duration_unit_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"HOUR", "MINUTE", "DAY"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"assembly_duration_unit şu değerlerden biri olmalı: {', '.join(sorted(allowed))}")
+        return u
 
     @field_validator("material_type")
     @classmethod
@@ -245,6 +261,10 @@ class MaterialPatch(BaseModel):
     gl_account_code: str | None = Field(None, max_length=20)
     is_active: bool | None = None
     bundle_type: str | None = None
+    sales_discount_rate: Annotated[Decimal | None, Field(None, ge=0, le=100)] = None
+    assembly_duration: Annotated[Decimal | None, Field(None, ge=0)] = None
+    assembly_duration_unit: str | None = Field(None, max_length=20)
+    internal_note: str | None = None
     legacy_material_number: str | None = Field(None, max_length=50)
     source_system: str | None = Field(None, max_length=50)
     migration_notes: str | None = None
@@ -298,6 +318,17 @@ class MaterialPatch(BaseModel):
         if v.upper() not in allowed:
             raise ValueError(f"bundle_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
         return v.upper()
+
+    @field_validator("assembly_duration_unit")
+    @classmethod
+    def validate_assembly_duration_unit_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        allowed = {"HOUR", "MINUTE", "DAY"}
+        u = v.strip().upper()
+        if u not in allowed:
+            raise ValueError(f"assembly_duration_unit şu değerlerden biri olmalı: {', '.join(sorted(allowed))}")
+        return u
 
     @field_validator("procurement_type")
     @classmethod
@@ -439,6 +470,10 @@ class MaterialResponse(BaseModel):
     gl_account_code: str | None
     is_active: bool
     bundle_type: str | None
+    sales_discount_rate: Decimal
+    assembly_duration: Decimal | None = None
+    assembly_duration_unit: str | None = None
+    internal_note: str | None = None
     legacy_material_number: str | None
     source_system: str | None
     migration_notes: str | None

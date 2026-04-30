@@ -589,7 +589,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     CatalogRouteItem(
         id="dashboard-sales-quote-list",
         href="/dashboard/sales/teklif-listesi",
-        label="Teklif-Sipariş listesi",
+        label="Belge Listesi",
         kind="tab",
         required=(),
         icon="list-ordered",

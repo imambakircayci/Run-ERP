@@ -776,7 +776,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'flex-1 overflow-y-auto',
+            'min-h-0 flex-1 overflow-y-auto',
             fullWidthWorkspace
               ? 'p-0'
               : 'p-4 sm:p-6 lg:p-8',

@@ -11,7 +11,15 @@ export type QuoteWorkspaceLineDraft = {
   line_discount_amount: string;
   vat_rate: string;
   otv_rate: string;
+  /** Sunucu / yerel paket yapısı; alt bileşen satırları API’ye gönderilmez. */
+  line_kind?: string;
+  parent_key?: string | null;
 };
+
+/** Sipariş API’sine giden üst kalemler (NORMAL / PACKAGE_ROOT). */
+export function isWorkspaceLinePayloadRow(l: QuoteWorkspaceLineDraft): boolean {
+  return l.line_kind !== 'PACKAGE_COMPONENT';
+}
 
 export function todayIsoDate(): string {
   const d = new Date();
@@ -29,6 +37,8 @@ export function emptyQuoteLine(): QuoteWorkspaceLineDraft {
     line_discount_amount: '',
     vat_rate: '',
     otv_rate: '',
+    line_kind: 'NORMAL',
+    parent_key: null,
   };
 }
 
@@ -98,6 +108,7 @@ export function snapshotFromState(args: {
     address_selection_index: args.addressSelectionIndex,
     address_detail_text: args.addressDetailText,
     lines: args.lines.map((l) => ({
+      key: l.key,
       material_id: l.material_id,
       unit_of_measure_id: l.unit_of_measure_id,
       quantity: l.quantity,
@@ -106,6 +117,8 @@ export function snapshotFromState(args: {
       line_discount_amount: l.line_discount_amount,
       vat_rate: l.vat_rate,
       otv_rate: l.otv_rate,
+      ...(l.line_kind && l.line_kind !== 'NORMAL' ? { line_kind: l.line_kind } : {}),
+      ...(l.parent_key != null && l.parent_key !== '' ? { parent_key: l.parent_key } : {}),
     })),
   };
 }
@@ -133,7 +146,7 @@ export function applyQuoteSnapshot(s: QuoteSnapshot, setters: QuoteSnapshotApply
   setters.setLines(
     s.lines?.length
       ? s.lines.map((l) => ({
-          key: crypto.randomUUID(),
+          key: l.key?.trim() || crypto.randomUUID(),
           material_id: l.material_id,
           unit_of_measure_id: l.unit_of_measure_id,
           quantity: l.quantity,
@@ -142,6 +155,8 @@ export function applyQuoteSnapshot(s: QuoteSnapshot, setters: QuoteSnapshotApply
           line_discount_amount: l.line_discount_amount,
           vat_rate: l.vat_rate,
           otv_rate: l.otv_rate ?? '',
+          line_kind: l.line_kind ?? 'NORMAL',
+          parent_key: l.parent_key ?? null,
         }))
       : [emptyQuoteLine()],
   );
