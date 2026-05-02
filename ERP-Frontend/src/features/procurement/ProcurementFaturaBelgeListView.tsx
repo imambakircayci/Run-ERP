@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Info, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
@@ -30,13 +30,41 @@ import { ProcurementListelerPagination } from '@/features/procurement/Procuremen
 
 const SEARCH_DEBOUNCE_MS = 320;
 
-function receiptTotalsFromLines(lines: PurchaseReceiptLineResponse[] | undefined): { net: number; gross: number } {
+function csvEscapeCell(value: string): string {
+  if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function downloadTextFile(filename: string, text: string, mime: string) {
+  const blob = new Blob([`\uFEFF${text}`], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function receiptTotalsFromLines(lines: PurchaseReceiptLineResponse[] | undefined): {
+  net: number;
+  vat: number;
+  otv: number;
+  gross: number;
+} {
   let net = 0;
+  let vat = 0;
+  let otv = 0;
   for (const line of lines ?? []) {
-    const v = Number(line.line_amount);
-    if (Number.isFinite(v)) net += v;
+    const qty = Number(line.quantity) || 0;
+    const price = Number(line.unit_price) || 0;
+    const vatPct = Number(line.vat_rate_percent) || 0;
+    const extPct = Number(line.additional_tax_rate_percent) || 0;
+    const n = qty * price;
+    net += n;
+    vat += n * (vatPct / 100);
+    otv += n * (extPct / 100);
   }
-  return { net, gross: net };
+  return { net, vat, otv, gross: net + vat + otv };
 }
 
 function receiptDateKey(iso: string | undefined): string {
@@ -91,6 +119,7 @@ export default function ProcurementFaturaBelgeListView({
   const [partnerFilter, setPartnerFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [listPage, setListPage] = useState(0);
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
 
@@ -156,6 +185,7 @@ export default function ProcurementFaturaBelgeListView({
       const blob = [
         r.id,
         r.document_no ?? '',
+        r.purchase_invoice_document_no ?? '',
         inv,
         r.partner_id ?? '',
         partnerLabel(r.partner_id, suppliers),
@@ -205,6 +235,51 @@ export default function ProcurementFaturaBelgeListView({
     return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
   };
 
+  const onExportCsv = useCallback(() => {
+    if (displayRows.length === 0) return;
+    setExporting(true);
+    try {
+      const header = [
+        'Belge',
+        'Belge tarihi',
+        'Fatura numarasi',
+        'Bagli mal kabul',
+        'Tedarikci',
+        'Net',
+        'KDV',
+        'Toplam',
+        'PB',
+        'Kayit id',
+      ];
+      const lines = displayRows.map((r) => {
+        const t = receiptTotalsFromLines(r.lines);
+        const makNo = r.document_no?.trim() || '';
+        const safNo = r.purchase_invoice_document_no?.trim() || '';
+        const dateLabel = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '';
+        const invNo = (r.supplier_purchase_invoice_no ?? '').trim();
+        return [
+          safNo,
+          dateLabel,
+          invNo,
+          makNo,
+          partnerLabel(r.partner_id, suppliers),
+          fmtMoney(t.net),
+          fmtMoney(t.vat),
+          fmtMoney(t.gross),
+          r.currency_code ?? '',
+          r.id,
+        ]
+          .map((c) => csvEscapeCell(String(c)))
+          .join(';');
+      });
+      const body = [header.join(';'), ...lines].join('\r\n');
+      const fname = `satinalma-fatura-belgeleri-${rangeFrom}_${rangeTo}-${new Date().toISOString().slice(0, 10)}.csv`;
+      downloadTextFile(fname, body, 'text/csv;charset=utf-8');
+    } finally {
+      setExporting(false);
+    }
+  }, [displayRows, suppliers, rangeFrom, rangeTo]);
+
   return (
     <div className="pr-page max-w-full">
       {!embedded ? (
@@ -242,20 +317,31 @@ export default function ProcurementFaturaBelgeListView({
         </div>
       ) : (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-          {filterShell ? (
-            <span className="pr-talep-count-pill" aria-live="polite">
-              {displayRows.length} kayıt
-            </span>
-          ) : null}
           <button
             type="button"
-            className="pr-btn pr-btn-outline pr-btn-sm"
+            className="pr-talep-export-btn pr-btn-sm shrink-0"
             onClick={() => void load()}
             disabled={loading}
           >
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Verileri yenile
           </button>
+          {filterShell ? (
+            <>
+              <button
+                type="button"
+                className="pr-talep-export-btn pr-btn-sm shrink-0"
+                disabled={exporting || loading || displayRows.length === 0}
+                onClick={onExportCsv}
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+                {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+              </button>
+              <span className="pr-talep-count-pill" aria-live="polite">
+                {displayRows.length} kayıt
+              </span>
+            </>
+          ) : null}
         </div>
       )}
 
@@ -345,6 +431,24 @@ export default function ProcurementFaturaBelgeListView({
           </div>
 
           <div className="pr-talep-toolbar-meta">
+            <button
+              type="button"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <button
+              type="button"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
+              disabled={exporting || loading || displayRows.length === 0}
+              onClick={onExportCsv}
+            >
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+              {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+            </button>
             <span className="pr-talep-count-pill" aria-live="polite">
               {displayRows.length} kayıt
             </span>
@@ -356,10 +460,12 @@ export default function ProcurementFaturaBelgeListView({
           <p>
             Bu listede yalnızca <strong className="font-semibold text-[var(--pr-ink-2)]">sistemde satınalma (tedarikçi) faturası
             girişi</strong> oluşturulmuş, kesinleşmiş mal kabul belgeleri yer alır; yalnızca mal kabul (MAK) yapmış
-            tedarikçi faturaları burada görünmez. Belge tarihi, tedarikçi ve arama kutusu (MAK no, tedarikçi fatura no) ile
-            daraltılabilir. <strong className="font-semibold text-[var(--pr-ink-2)]">Net (MAK)</strong> KDV/ÖTV hariç
-            toplam özetidir. Hızlı aç: satır <strong className="font-semibold text-[var(--pr-ink-2)]">Faturayı aç</strong> ile
-            tedarikçi alış faturası ekranına.
+            tedarikçi faturaları burada görünmez. Belge tarihi, tedarikçi ve arama kutusu (SAF, fatura numarası, MAK) ile
+            daraltılabilir. <strong className="font-semibold text-[var(--pr-ink-2)]">Net</strong>,{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">KDV</strong> ve{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Toplam</strong> mal kabul satırlarından hesaplanır.
+            Satırı açmak için sağdaki <strong className="font-semibold text-[var(--pr-ink-2)]">İşlem</strong> sütunundaki
+            görüntüle simgesini kullanın.
           </p>
         </div>
       </div>
@@ -367,30 +473,43 @@ export default function ProcurementFaturaBelgeListView({
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
-          <table className="pr-tbl">
+          <table className="pr-tbl pr-tbl-mak-belgeler pr-tbl-fatura-belgeler">
             <thead>
               <tr>
-                <th className="pr-c-date">Tarih</th>
-                <th className="pr-c-no" title="Bir önceki adım: mal kabul (iç) belge numarası; tıklayarak formda açın">
-                  Mal kabul
+                <th
+                  className="pr-c-no pr-mak-col-belge pr-th-wrap"
+                  title="Sistem fatura belge numarası (SAF)"
+                >
+                  Belge
                 </th>
-                <th className="pr-c-no" title="Tedarikçinin faturasında yazan veya kayda alınan numara">
-                  Tedar. fatura no
+                <th className="pr-c-date pr-th-wrap">Tarih</th>
+                <th
+                  className="pr-c-no pr-fat-col-inv pr-th-wrap"
+                  title="Tedarikçi faturasındaki resmi / kayda girilen numara"
+                >
+                  Fatura numarası
                 </th>
-                <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
-                <th className="pr-c-amt" title="Mal kabul satır tutarları toplamı, KDV ve ÖTV hariç">
-                  Net (MAK)
+                <th className="pr-c-no pr-fat-col-mak pr-th-wrap" title="Bağlı mal kabul belgesi (MAK)">
+                  Bağlı mal kabul
+                </th>
+                <th className="pr-c-title pr-fat-col-supplier pr-th-wrap">Tedarikçi</th>
+                <th className="pr-c-amt" title="Matrah toplamı (KDV ve ÖTV hariç)">
+                  Net
+                </th>
+                <th className="pr-c-amt">KDV</th>
+                <th className="pr-c-amt" title="KDV ve ÖTV dahil">
+                  Toplam
                 </th>
                 <th className="pr-c-branch">PB</th>
                 <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
-                  Aç
+                  İşlem
                 </th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={10}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -399,7 +518,7 @@ export default function ProcurementFaturaBelgeListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={10}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {receipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -420,38 +539,53 @@ export default function ProcurementFaturaBelgeListView({
               ) : (
                 pagedDisplayRows.map((r) => {
                   const t = receiptTotalsFromLines(r.lines);
-                  const docLabel =
-                    r.purchase_invoice_document_no?.trim() || r.document_no?.trim() || r.id.slice(0, 8);
+                  const makDoc = r.document_no?.trim() || r.id.slice(0, 8);
+                  const safNo = r.purchase_invoice_document_no?.trim() || '—';
                   const dKey = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '—';
                   const invNo = (r.supplier_purchase_invoice_no ?? '').trim() || '—';
+                  const supplierTxt = partnerLabel(r.partner_id, suppliers);
                   return (
                     <tr key={r.id}>
-                      <td className="pr-c-date text-[var(--pr-ink-3)]">
-                        {dKey}
+                      <td className="pr-c-no pr-mak-col-belge">
+                        <span className="pr-ref pr-mono pr-belge-no block whitespace-nowrap" title={safNo}>
+                          {safNo}
+                        </span>
                       </td>
-                      <td className="pr-c-no">
+                      <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
+                      <td className="pr-c-no pr-fat-col-inv pr-mono pr-belge-no text-[var(--pr-ink-2)]">
+                        <span className="block truncate" title={invNo}>
+                          {invNo}
+                        </span>
+                      </td>
+                      <td className="pr-c-no pr-fat-col-mak min-w-0">
                         <Link
                           href={procurementMakGoruntuleHref(r.id)}
-                          className="pr-ref pr-mono pr-prev-belge font-medium underline-offset-2"
+                          className="pr-ref pr-mono pr-prev-belge block max-w-full truncate font-medium underline-offset-2"
+                          title={makDoc}
                         >
-                          {docLabel}
+                          {makDoc}
                         </Link>
                       </td>
-                      <td className="pr-c-no pr-mono pr-belge-no">{invNo}</td>
-                      <td className="pr-c-title pr-cell-title text-[var(--pr-ink-2)]">
-                        {partnerLabel(r.partner_id, suppliers)}
+                      <td className="pr-c-title pr-cell-title pr-fat-col-supplier min-w-0 text-[var(--pr-ink-2)]">
+                        <span className="block truncate" title={supplierTxt}>
+                          {supplierTxt}
+                        </span>
                       </td>
-                      <td className="pr-c-amt pr-amt text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
+                      <td className="pr-c-amt text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
+                      <td className="pr-c-amt text-[var(--pr-ink-3)]">{fmtMoney(t.vat)}</td>
+                      <td className="pr-c-amt font-medium text-[var(--pr-blue)]">{fmtMoney(t.gross)}</td>
                       <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
                       <td className="pr-c-act">
-                        <div className="flex justify-end">
+                        <div className="pr-act-cell">
                           <Link
                             href={faturaHrefForReceipt(r)}
-                            className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
+                            className="pr-act-btn pr-act-btn-view"
+                            title="Tedarikçi alış faturası ekranını aç (salt okunur)"
+                            aria-label="Tedarikçi alış faturasını görüntüle"
                           >
-                            Faturayı aç
+                            <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                           </Link>
                         </div>
                       </td>

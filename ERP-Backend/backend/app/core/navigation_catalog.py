@@ -434,7 +434,7 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
     ),
     CatalogRouteItem(
         id="dashboard-procurement-document-lists",
-        href="/dashboard/procurement/listeler",
+        href="/dashboard/procurement/listeler?tur=sat",
         label="Belge listesi",
         kind="tab",
         required=(),

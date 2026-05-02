@@ -162,6 +162,27 @@ export function formatDecimal(value: string, maxFractionDigits = 4): string {
   });
 }
 
+/** Birim fiyat blur: TR, en az 2 en çok 4 ondalık (satır tutarı ile uyumlu para görünümü). */
+export function formatCurrencyLikeInputTr(value: string): string {
+  const raw = value.trim();
+  if (raw === '') return '';
+  const n = parseNum(value);
+  if (n == null) return '';
+  return n.toLocaleString('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
+}
+
+/** Salt okunur tutarlar: daima 2 ondalık (TR). */
+export function formatMoneyDisplayTr(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 export function lineTotal(quantity: string, unitPrice: string): number {
   const q = parseNum(quantity) ?? 0;
   const p = parseNum(unitPrice) ?? 0;

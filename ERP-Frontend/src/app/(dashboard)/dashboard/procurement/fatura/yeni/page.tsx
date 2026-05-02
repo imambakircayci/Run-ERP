@@ -2,7 +2,9 @@
 
 import { Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import ProcurementInvoiceEntryScreen from '@/features/procurement/ProcurementInvoiceEntryScreen';
+import { useProcurementFormRemountKey } from '@/features/procurement/useProcurementFormRemountKey';
 
 function FaturaFormFallback() {
   return (
@@ -13,10 +15,16 @@ function FaturaFormFallback() {
   );
 }
 
+function FaturaYeniInner() {
+  const remountSeq = useProcurementFormRemountKey('/dashboard/procurement/fatura/yeni');
+  const searchParams = useSearchParams();
+  return <ProcurementInvoiceEntryScreen key={`${remountSeq}-${searchParams.toString()}`} />;
+}
+
 export default function ProcurementFaturaYeniPage() {
   return (
     <Suspense fallback={<FaturaFormFallback />}>
-      <ProcurementInvoiceEntryScreen />
+      <FaturaYeniInner />
     </Suspense>
   );
 }

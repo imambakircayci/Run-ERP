@@ -24,6 +24,7 @@ import {
   type RequirementsPlanningResponse,
   type RequirementsPlanningRow,
 } from '@/features/procurement/services/procurementApi';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import {
   PROCUREMENT_SIPARIS_YENI_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
@@ -279,11 +280,11 @@ export function RequirementsPlanningView() {
         </div>
       </div>
 
-      {error ? (
-        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800" role="alert">
-          {error}
-        </div>
-      ) : null}
+      <ProcurementErrorDialog
+        open={Boolean(error)}
+        message={error ?? ''}
+        onClose={() => setError(null)}
+      />
 
       <div className="pr-card">
         <div className="pr-card-hd">

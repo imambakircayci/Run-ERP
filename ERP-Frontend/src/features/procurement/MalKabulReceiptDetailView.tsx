@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, FileText, Loader2, Trash2 } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
@@ -16,6 +16,8 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import type { PartnerResponse } from '@/types';
@@ -56,7 +58,7 @@ function receiptTotalsFromLines(lines: PurchaseReceiptLineResponse[] | undefined
 function receiptStatusLabel(status: string): string {
   const s = (status ?? '').toLowerCase();
   if (s === 'posted') return 'Kesinleşmiş';
-  if (s === 'draft') return 'Taslak';
+  if (s === 'draft') return 'Mal kabul açık';
   return status || '—';
 }
 
@@ -66,28 +68,44 @@ function faturaOlusturHref(receiptId: string): string {
   return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
 }
 
+function supplierPurchaseInvoiceRegistered(r: PurchaseReceiptHeaderResponse): boolean {
+  return Boolean(String(r.supplier_purchase_invoice_no ?? '').trim());
+}
+
+function canShowFaturaEntryLink(r: PurchaseReceiptHeaderResponse): boolean {
+  return String(r.status ?? '').toLowerCase() === 'posted' && !supplierPurchaseInvoiceRegistered(r);
+}
+
 function canDeletePostedMak(r: PurchaseReceiptHeaderResponse): boolean {
   if (String(r.status ?? '').toLowerCase() !== 'posted') return false;
   return !String(r.supplier_purchase_invoice_no ?? '').trim();
 }
 
+const MAK_DELETE_CONFIRM_MESSAGE =
+  'Bu işlem geri alınamaz. Belge kaldırıldığında sistem şunları günceller:\n\n' +
+  '• Stok 102 giriş hareketi geri alınır\n' +
+  '• Sipariş teslim miktarları düzeltilir\n' +
+  '• Malzeme birim fiyat geçmişi ilgili kayıtlarda güncellenir';
+
 export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [receipt, setReceipt] = useState<PurchaseReceiptHeaderResponse | null>(null);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const [row, sup] = await Promise.all([getPurchaseReceipt(receiptId), getSuppliers()]);
       setReceipt(row);
       setSuppliers(sup ?? []);
     } catch (e) {
-      setError(getAxiosErrorMessage(e as AxiosError));
+      setLoadError(getAxiosErrorMessage(e as AxiosError));
       setReceipt(null);
     } finally {
       setLoading(false);
@@ -98,18 +116,16 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
     void load();
   }, [load]);
 
-  const onDeleteMak = useCallback(async () => {
+  const runDeletePostedMak = useCallback(async () => {
     if (!receipt || !canDeletePostedMak(receipt)) return;
-    const msg =
-      'Bu mal kabul belgesi kaldırılacak: stok 102, sipariş ve fiyat geçmişi geri alınır. Onaylıyor musunuz?';
-    if (typeof window !== 'undefined' && !window.confirm(msg)) return;
     setDeleting(true);
-    setError('');
+    setActionError('');
     try {
       await deletePurchaseReceipt(receipt.id);
+      setDeleteDialogOpen(false);
       router.push(PROCUREMENT_MAK_LISTE_HREF);
     } catch (e) {
-      setError(getAxiosErrorMessage(e as AxiosError));
+      setActionError(getAxiosErrorMessage(e as AxiosError));
     } finally {
       setDeleting(false);
     }
@@ -124,12 +140,14 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
     );
   }
 
-  if (error || !receipt) {
+  if (loadError || !receipt) {
     return (
       <div className="pr-page max-w-full pb-6">
-        <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800" role="alert">
-          {error || 'Kayıt bulunamadı.'}
-        </div>
+        <ProcurementErrorDialog
+          open
+          message={loadError || 'Kayıt bulunamadı.'}
+          onClose={() => router.push(PROCUREMENT_MAK_LISTE_HREF)}
+        />
         <Link href={PROCUREMENT_MAK_LISTE_HREF} className="mt-4 inline-flex text-sm font-medium text-[var(--pr-blue)] hover:underline">
           ← Mal kabul listesine dön
         </Link>
@@ -153,15 +171,23 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={faturaOlusturHref(receipt.id)} className="pr-btn pr-btn-outline pr-btn-sm">
-            Fatura eşleştir
-          </Link>
+          {canShowFaturaEntryLink(receipt) ? (
+            <Link
+              href={faturaOlusturHref(receipt.id)}
+              className="pr-row-po-create"
+              title="Satın alma faturası ekranını aç"
+              aria-label="Fatura — satın alma faturası ekranı"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+              Fatura
+            </Link>
+          ) : null}
           {canDeletePostedMak(receipt) ? (
             <button
-              type="button"
-              className="pr-btn pr-btn-outline pr-btn-sm border-rose-200 text-rose-800 hover:border-rose-300 hover:bg-rose-50"
-              onClick={() => void onDeleteMak()}
-              disabled={deleting}
+            type="button"
+            className="pr-btn pr-btn-outline pr-btn-sm border-rose-200 text-rose-800 hover:border-rose-300 hover:bg-rose-50"
+            onClick={() => setDeleteDialogOpen(true)}
+            disabled={deleting}
             >
               {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
               Belgeyi kaldır
@@ -273,6 +299,28 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
           </div>
         </div>
       </div>
+
+      <ProcurementErrorDialog
+        open={Boolean(actionError)}
+        message={actionError}
+        onClose={() => setActionError('')}
+      />
+      <ProcurementConfirmDialog
+        open={deleteDialogOpen}
+        tone="danger"
+        badge="Mal kabul"
+        title={`«${docLabel}» belgesini kaldırın`}
+        message={MAK_DELETE_CONFIRM_MESSAGE}
+        cancelLabel="Vazgeç"
+        confirmLabel="Belgeyi kaldır"
+        closeOnBackdrop={!deleting}
+        confirmLoading={deleting}
+        onCancel={() => {
+          if (deleting) return;
+          setDeleteDialogOpen(false);
+        }}
+        onConfirm={() => void runDeletePostedMak()}
+      />
     </div>
   );
 }

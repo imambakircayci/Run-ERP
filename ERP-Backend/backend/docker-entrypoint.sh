@@ -25,8 +25,8 @@ fi
 if [ "${SKIP_DB_MIGRATE:-0}" = "1" ]; then
   echo "[entrypoint] SKIP_DB_MIGRATE=1 — migration atlandı."
 else
-  echo "[entrypoint] Alembic: upgrade head…"
-  alembic upgrade head
+  echo "[entrypoint] Alembic: upgrade heads…"
+  alembic upgrade heads
 fi
 
 exec "$@"

@@ -1,7 +1,9 @@
 'use client';
 
 import { Suspense } from 'react';
+import { Loader2 } from 'lucide-react';
 import ProcurementProcessListsView from '@/features/procurement/ProcurementProcessListsView';
+import { useProcurementFormRemountKey } from '@/features/procurement/useProcurementFormRemountKey';
 
 function ListelerFallback() {
   return (
@@ -11,10 +13,15 @@ function ListelerFallback() {
   );
 }
 
+function ListelerInner() {
+  const remountSeq = useProcurementFormRemountKey('/dashboard/procurement/listeler');
+  return <ProcurementProcessListsView key={remountSeq} />;
+}
+
 export default function ProcurementListelerPage() {
   return (
     <Suspense fallback={<ListelerFallback />}>
-      <ProcurementProcessListsView />
+      <ListelerInner />
     </Suspense>
   );
 }

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Link2,
@@ -37,15 +38,22 @@ import {
   listPurchaseRequisitions,
   type PurchaseOrderHeaderResponse,
   type PurchaseRequisitionHeaderResponse,
+  type PurchaseRequisitionLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
 import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import { ProcurementSearchableSelect, type ProcurementSelectOption } from '@/features/procurement/ProcurementSearchableSelect';
 import {
+  formatCurrencyLikeInputTr,
+  formatDecimal,
+  formatMoneyDisplayTr,
   inputClass,
   lineTotal,
   onLoneZeroDigitKeyDown,
   parseNum,
+  sanitizeTrDecimalInput,
   selectAllIfNumericZero,
   selectClass,
   todayIsoDate,
@@ -144,8 +152,27 @@ function aggregateFormAmountByPrLine(rows: OrderLineDraft[]): Map<string, number
   return m;
 }
 
+function baselineFromPrLine(
+  prLn: PurchaseRequisitionLineResponse | undefined,
+): { qty: number | null; unitPrice: number | null; material_id: string; uom_id: string } | null {
+  if (!prLn) return null;
+  const qty = Number(prLn.quantity);
+  const qtyOk = Number.isFinite(qty);
+  const upRaw = prLn.unit_price;
+  const upNum =
+    upRaw != null && String(upRaw).trim() !== '' ? Number(upRaw) : null;
+  const upOk = upNum != null && Number.isFinite(upNum);
+  return {
+    qty: qtyOk ? qty : null,
+    unitPrice: upOk ? upNum : null,
+    material_id: prLn.material_id,
+    uom_id: prLn.unit_of_measure_id,
+  };
+}
+
 /** Yalnızca sipariş oluşturma formu; liste ayrı ekranda (`PurchaseOrderListView`). */
 export function PurchaseOrderCreateScreen() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const urlPrId = searchParams.get('pr')?.trim() || '';
   /** Liste / detaydan: kayıtlı siparişi aynı formda salt okunur göster. */
@@ -176,9 +203,16 @@ export function PurchaseOrderCreateScreen() {
   const [formError, setFormError] = useState('');
   const [orderDocSuccess, setOrderDocSuccess] = useState<{ documentNo: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [talepMismatchDialogOpen, setTalepMismatchDialogOpen] = useState(false);
   const prFromUrlApplied = useRef(false);
   const poFromUrlAppliedRef = useRef(false);
+  const skipTalepMismatchGuardRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [viewingSavedPoId, setViewingSavedPoId] = useState<string | null>(null);
+  /** Kayıtlı sipariş + bağlı talep: görüntülemede talep ile satır karşılaştırması */
+  const [comparisonPr, setComparisonPr] = useState<PurchaseRequisitionHeaderResponse | null>(null);
+  const [comparisonPrLoading, setComparisonPrLoading] = useState(false);
+  const [comparisonPrError, setComparisonPrError] = useState('');
 
   const supplierSelectOptions = useMemo<ProcurementSelectOption[]>(() => {
     const rows = suppliers.map((p) => ({
@@ -292,7 +326,6 @@ export function PurchaseOrderCreateScreen() {
       const cy = new Date().getFullYear();
       const res = await listPurchaseRequisitions({
         status: 'approved',
-        eligible_for_po: true,
         limit: 500,
         skip: 0,
         request_date_from: `${cy - 1}-01-01`,
@@ -366,11 +399,17 @@ export function PurchaseOrderCreateScreen() {
     };
   }, [selectedReqId, approvedReqs]);
 
+  /**
+   * Depo seçenekleri `listWarehouses` gelmeden talep yüklemesi bazen daha hızlı biter:
+   * `warehousesForBranch` boş iken doğrulama deposu sıfırlıyordu (şube kalırdı).
+   */
   useEffect(() => {
     if (viewingSavedPoId) return;
     if (!warehouseId) return;
+    if (loadingRefs) return;
+    if (!warehouses.length) return;
     if (!warehousesForBranch.some((w) => w.id === warehouseId)) setWarehouseId('');
-  }, [warehousesForBranch, warehouseId, viewingSavedPoId]);
+  }, [warehousesForBranch, warehouseId, viewingSavedPoId, loadingRefs, warehouses.length]);
 
   useEffect(() => {
     poFromUrlAppliedRef.current = false;
@@ -399,8 +438,11 @@ export function PurchaseOrderCreateScreen() {
           key: crypto.randomUUID(),
           material_id: ln.material_id,
           unit_of_measure_id: ln.unit_of_measure_id,
-          ordered_quantity: String(Number(ln.ordered_quantity)),
-          unit_price: ln.unit_price != null && String(ln.unit_price).trim() !== '' ? String(ln.unit_price) : '',
+          ordered_quantity: formatDecimal(String(ln.ordered_quantity), 4),
+          unit_price:
+            ln.unit_price != null && String(ln.unit_price).trim() !== ''
+              ? formatCurrencyLikeInputTr(String(ln.unit_price))
+              : '',
           purchase_requisition_line_id: ln.purchase_requisition_line_id,
           requisition_qty: null,
           already_ordered: null,
@@ -440,6 +482,38 @@ export function PurchaseOrderCreateScreen() {
     setOrderDocSuccess(null);
   }, [urlPoHeaderId, viewingSavedPoId]);
 
+  /** Salt okunur sipariş: bağlı talebi çekerek satır satır karşılaştırma yapılır */
+  useEffect(() => {
+    if (!viewingSavedPoId || !selectedReqId.trim()) {
+      setComparisonPr(null);
+      setComparisonPrError('');
+      setComparisonPrLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setComparisonPrLoading(true);
+    setComparisonPrError('');
+    setComparisonPr(null);
+    void getPurchaseRequisition(selectedReqId.trim())
+      .then((h) => {
+        if (!cancelled) setComparisonPr(h);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setComparisonPr(null);
+          setComparisonPrError(
+            'Bağlı talep yüklenemedi; miktar/fiyat/talep dışı satır göstergeleri kullanılamıyor.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setComparisonPrLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewingSavedPoId, selectedReqId]);
+
   useEffect(() => {
     if (urlPoHeaderId) return;
     if (prFromUrlApplied.current) return;
@@ -459,12 +533,6 @@ export function PurchaseOrderCreateScreen() {
             setFormError('Bağlantıdaki talep onaylı değil veya bulunamadı.');
             return;
           }
-          if (h.has_open_po_capacity === false) {
-            setFormError(
-              'Bu onaylı talep tamamen siparişlenmiş; siparişe kalan miktar yok (mükerrer sipariş engellendi).',
-            );
-            return;
-          }
           setSelectedReqId(urlPrId);
         } catch {
           setFormError('Talep yüklenemedi veya siparişe uygun değil.');
@@ -472,6 +540,12 @@ export function PurchaseOrderCreateScreen() {
       })();
     }
   }, [urlPrId, urlPoHeaderId, approvedReqs, loadingReqList]);
+
+  /** Adres çubuğunda ?pr= yokken sonraki ziyaretler için URL-talebi tekrar uygulanabilsin */
+  useEffect(() => {
+    if (urlPoHeaderId) return;
+    if (!urlPrId) prFromUrlApplied.current = false;
+  }, [urlPoHeaderId, urlPrId]);
 
   useEffect(() => {
     if (viewingSavedPoId) return;
@@ -501,31 +575,33 @@ export function PurchaseOrderCreateScreen() {
         setWarehouseId(h.warehouse_id ?? '');
         const orderedMap = sumOrderedByPrLine(poRows);
         const amountOrderedMap = sumOrderedAmountByPrLine(poRows);
-        const nextLines: OrderLineDraft[] = (h.lines ?? [])
-          .map((ln) => {
-            const reqQ = Number(ln.quantity);
-            const already = orderedMap.get(ln.id) ?? 0;
-            const remaining = Math.max(0, reqQ - already);
-            const ru =
-              ln.unit_price != null && String(ln.unit_price).trim() !== '' ? Number(ln.unit_price) : null;
-            return {
-              key: crypto.randomUUID(),
-              material_id: ln.material_id,
-              unit_of_measure_id: ln.unit_of_measure_id,
-              ordered_quantity: String(remaining),
-              unit_price: ln.unit_price != null ? String(ln.unit_price) : '',
-              purchase_requisition_line_id: ln.id,
-              requisition_qty: reqQ,
-              already_ordered: already,
-              requisition_unit_price: ru,
-              already_ordered_amount: amountOrderedMap.get(ln.id) ?? 0,
-            };
-          })
-          .filter((row) => (parseNum(row.ordered_quantity) ?? 0) > 0);
+        const rawLines = h.lines ?? [];
+        const nextLines: OrderLineDraft[] = rawLines.map((ln) => {
+          const reqQ = Number(ln.quantity);
+          const already = orderedMap.get(ln.id) ?? 0;
+          const remaining = Math.max(0, reqQ - already);
+          const defaultQty =
+            remaining > 0 ? remaining : reqQ > 0 ? reqQ : 1;
+          const ru =
+            ln.unit_price != null && String(ln.unit_price).trim() !== '' ? Number(ln.unit_price) : null;
+          return {
+            key: crypto.randomUUID(),
+            material_id: ln.material_id,
+            unit_of_measure_id: ln.unit_of_measure_id,
+            ordered_quantity: formatDecimal(String(defaultQty), 4),
+            unit_price:
+              ln.unit_price != null && String(ln.unit_price).trim() !== ''
+                ? formatCurrencyLikeInputTr(String(ln.unit_price))
+                : '',
+            purchase_requisition_line_id: ln.id,
+            requisition_qty: reqQ,
+            already_ordered: already,
+            requisition_unit_price: ru,
+            already_ordered_amount: amountOrderedMap.get(ln.id) ?? 0,
+          };
+        });
         if (!nextLines.length) {
-          setFormError(
-            'Bu talebin siparişe konu kalan miktarı yok (kalemler tamamen siparişlenmiş). Mükerrer sipariş oluşturulamaz.',
-          );
+          setFormError('Bu talepte sipariş satırı yok; önce talebe kalem ekleyin.');
           setLines([emptyLine()]);
           setSelectedReqId('');
           return;
@@ -593,28 +669,12 @@ export function PurchaseOrderCreateScreen() {
     const hasOrderDate = Boolean(orderDate.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim());
     let qtyOk = true;
     let priceOk = true;
-    let prQtyOk = true;
-    let prAmountOk = true;
     for (const l of linesForSubmit) {
       const q = parseNum(l.ordered_quantity);
       if (q == null || q <= 0) qtyOk = false;
       const upRaw = l.unit_price.trim();
       const up = upRaw === '' ? null : parseNum(upRaw);
       if (upRaw === '' || up == null || !Number.isFinite(up) || up < 0) priceOk = false;
-    }
-    const formQtyByPid = aggregateFormQtyByPrLine(linesForSubmit);
-    for (const [pid, fq] of formQtyByPid) {
-      const sample = linesForSubmit.find((x) => x.purchase_requisition_line_id === pid);
-      if (!sample || sample.requisition_qty == null || sample.already_ordered == null) continue;
-      if (sample.already_ordered + fq > sample.requisition_qty + 1e-9) prQtyOk = false;
-    }
-    const formAmtByPid = aggregateFormAmountByPrLine(linesForSubmit);
-    for (const [pid, fa] of formAmtByPid) {
-      const sample = linesForSubmit.find((x) => x.purchase_requisition_line_id === pid);
-      if (!sample || sample.requisition_unit_price == null) continue;
-      if (sample.requisition_qty == null || sample.already_ordered_amount == null) continue;
-      const maxRef = sample.requisition_qty * sample.requisition_unit_price;
-      if (sample.already_ordered_amount + fa > maxRef + 1e-6) prAmountOk = false;
     }
     return {
       hasBranch,
@@ -624,8 +684,6 @@ export function PurchaseOrderCreateScreen() {
       hasOrderDate,
       qtyOk,
       priceOk,
-      prQtyOk,
-      prAmountOk,
       currencyOk,
     };
   }, [branchId, warehouseId, partnerId, linesForSubmit, currencyOk, orderDate]);
@@ -642,9 +700,7 @@ export function PurchaseOrderCreateScreen() {
     if (
       !validationChecks.hasLines ||
       !validationChecks.qtyOk ||
-      !validationChecks.priceOk ||
-      !validationChecks.prQtyOk ||
-      !validationChecks.prAmountOk
+      !validationChecks.priceOk
     )
       return 2;
     return 3;
@@ -704,31 +760,26 @@ export function PurchaseOrderCreateScreen() {
         return;
       }
     }
-    const submitQtyByPid = aggregateFormQtyByPrLine(linesForSubmit);
-    for (const [pid, fq] of submitQtyByPid) {
-      const sample = linesForSubmit.find((x) => x.purchase_requisition_line_id === pid);
-      if (!sample || sample.requisition_qty == null || sample.already_ordered == null) continue;
-      const maxQ = sample.requisition_qty - sample.already_ordered;
-      if (fq > maxQ + 1e-9) {
-        setFormError(
-          `Talep satırı için sipariş toplam miktarı (${fq.toLocaleString('tr-TR')}) kalan miktarı (${maxQ.toLocaleString('tr-TR')}) aşamaz (talep: ${sample.requisition_qty.toLocaleString('tr-TR')}, önceki siparişler: ${sample.already_ordered.toLocaleString('tr-TR')}).`,
-        );
-        return;
-      }
+    const mismatchesReq = linesForSubmit.filter((l) => {
+      if (!l.purchase_requisition_line_id) return false;
+      const q = parseNum(l.ordered_quantity);
+      const up = parseNum(l.unit_price.trim());
+      if (q == null || !Number.isFinite(q) || up == null || !Number.isFinite(up)) return false;
+      const qtyDiffers =
+        l.requisition_qty != null &&
+        Number.isFinite(l.requisition_qty) &&
+        Math.abs(q - l.requisition_qty) > 1e-9;
+      const priceDiffers =
+        l.requisition_unit_price != null &&
+        Number.isFinite(l.requisition_unit_price) &&
+        Math.abs(up - l.requisition_unit_price) > 1e-9;
+      return qtyDiffers || priceDiffers;
+    });
+    if (mismatchesReq.length > 0 && !skipTalepMismatchGuardRef.current) {
+      setTalepMismatchDialogOpen(true);
+      return;
     }
-    const submitAmtByPid = aggregateFormAmountByPrLine(linesForSubmit);
-    for (const [pid, fa] of submitAmtByPid) {
-      const sample = linesForSubmit.find((x) => x.purchase_requisition_line_id === pid);
-      if (!sample || sample.requisition_unit_price == null) continue;
-      if (sample.requisition_qty == null || sample.already_ordered_amount == null) continue;
-      const maxRef = sample.requisition_qty * sample.requisition_unit_price;
-      if (sample.already_ordered_amount + fa > maxRef + 1e-6) {
-        setFormError(
-          `Talep satırı için sipariş toplam tutarı talep referans tutarını (${maxRef.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${cur}) aşamaz. Önceki siparişlerde kullanılan: ${sample.already_ordered_amount.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}, bu belge: ${fa.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}.`,
-        );
-        return;
-      }
-    }
+    skipTalepMismatchGuardRef.current = false;
     const orderLines = payloadLines.map((pl) => ({
       material_id: pl.material_id,
       unit_of_measure_id: pl.unit_of_measure_id,
@@ -775,11 +826,71 @@ export function PurchaseOrderCreateScreen() {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
       setSubmitting(false);
+      skipTalepMismatchGuardRef.current = false;
     }
   };
 
   const displayCurrency = (currency.trim().toUpperCase() || 'TRY').slice(0, 3);
   const poViewOnly = Boolean(viewingSavedPoId);
+
+  const onOrderCreatedDialogClose = useCallback(() => {
+    setOrderDocSuccess(null);
+    if (!urlPoHeaderId && urlPrId) {
+      prFromUrlApplied.current = false;
+      setSelectedReqId('');
+      setOrphanSelectedReq(null);
+      setLines([emptyLine()]);
+      setDocumentNo('');
+      setReferenceNo('');
+    }
+    router.replace(PROCUREMENT_SIPARIS_LISTE_HREF);
+  }, [router, urlPoHeaderId, urlPrId]);
+
+  const prLineById = useMemo(() => {
+    const m = new Map<string, PurchaseRequisitionLineResponse>();
+    for (const ln of comparisonPr?.lines ?? []) {
+      m.set(ln.id, ln);
+    }
+    return m;
+  }, [comparisonPr]);
+
+  const savedPoVersusTalep = useMemo(() => {
+    if (!poViewOnly || !comparisonPr) return null;
+    let talepDisi = 0;
+    let miktarFarki = 0;
+    let fiyatFarki = 0;
+    let malzemeBirimFarki = 0;
+    for (const line of lines) {
+      if (!line.material_id || !line.unit_of_measure_id) continue;
+      if (!line.purchase_requisition_line_id) {
+        talepDisi++;
+        continue;
+      }
+      const prLn = prLineById.get(line.purchase_requisition_line_id);
+      const base = baselineFromPrLine(prLn);
+      if (!prLn || !base) continue;
+      const qPo = parseNum(line.ordered_quantity);
+      const upPo = parseNum(line.unit_price.trim());
+      const qtyDiff =
+        base.qty != null &&
+        qPo != null &&
+        Number.isFinite(qPo) &&
+        Math.abs(qPo - base.qty) > 1e-6;
+      const priceDiff =
+        base.unitPrice != null &&
+        upPo != null &&
+        Number.isFinite(upPo) &&
+        Math.abs(upPo - base.unitPrice) > 1e-6;
+      const matDiff =
+        line.material_id !== base.material_id || line.unit_of_measure_id !== base.uom_id;
+      if (qtyDiff) miktarFarki++;
+      if (priceDiff) fiyatFarki++;
+      if (matDiff) malzemeBirimFarki++;
+    }
+    const uyumsuz =
+      talepDisi > 0 || miktarFarki > 0 || fiyatFarki > 0 || malzemeBirimFarki > 0;
+    return { uyumsuz, talepDisi, miktarFarki, fiyatFarki, malzemeBirimFarki };
+  }, [poViewOnly, comparisonPr, lines, prLineById]);
 
   return (
     <div className="pr-page max-w-full">
@@ -850,19 +961,13 @@ export function PurchaseOrderCreateScreen() {
         ))}
       </div>
 
-      {formError ? (
-        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800" role="alert">
-          {formError}
-        </div>
-      ) : null}
-
       {loadingRefs ? (
         <div className="flex items-center gap-2 py-12 text-sm text-[var(--pr-ink-3)]">
           <Loader2 className="h-5 w-5 animate-spin text-[var(--pr-blue)]" />
           Tanımlar yüklenmektedir…
         </div>
       ) : (
-        <form onSubmit={onSubmit} className="pr-form-layout">
+        <form ref={formRef} onSubmit={onSubmit} className="pr-form-layout">
           <div>
             <div className="pr-card">
               <div className="pr-card-hd">
@@ -929,9 +1034,9 @@ export function PurchaseOrderCreateScreen() {
                   ) : (
                     <p className="mt-1.5 text-[11px] text-[var(--pr-ink-3)]">
                       <span className="font-medium text-[var(--pr-ink-2)]">Talep olmadan:</span> Onaylı talep seçmeden de
-                      sipariş oluşturabilirsiniz. Listede yalnızca siparişe{' '}
-                      <span className="font-medium text-[var(--pr-ink-2)]">açık miktarı kalan</span> onaylı talepler
-                      gösterilir; arama kutusu sonuçları daraltır.
+                      sipariş oluşturabilirsiniz. Açılan listede onaylı talepler tarih aralığına göre yer alır; arama
+                      kutusu sonuçları daraltır. Talebe bağlantılı link ile (`?pr=`) açıldıysanız siparişi kaydedip
+                      pencereyi kapattıktan sonra adres temizlenir ve form yeni sipariş için sıfırlanır.
                     </p>
                   )}
                 </div>
@@ -993,31 +1098,33 @@ export function PurchaseOrderCreateScreen() {
                   />
                 </div>
 
-                <div className="max-w-md">
-                  <label className="pr-field-label">Sipariş tarihi</label>
-                  <input
-                    type="date"
-                    className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
-                    value={orderDate}
-                    onChange={(e) => setOrderDate(e.target.value)}
-                    required
-                    disabled={poViewOnly}
-                  />
-                </div>
+                <div className="pr-grid-2 pr-grid-gap">
+                  <div>
+                    <label className="pr-field-label">Sipariş tarihi</label>
+                    <input
+                      type="date"
+                      className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
+                      value={orderDate}
+                      onChange={(e) => setOrderDate(e.target.value)}
+                      required
+                      disabled={poViewOnly}
+                    />
+                  </div>
 
-                <div className="max-w-md">
-                  <label className="pr-field-label">Para birimi</label>
-                  <input
-                    className={cn(inputClass, 'pr-inp pr-inp-elevate')}
-                    value={currency}
-                    onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                    maxLength={3}
-                    placeholder="TRY"
-                    disabled={poViewOnly}
-                  />
-                  {!currencyOk && currency.trim() ? (
-                    <p className="mt-1 text-[11px] text-[var(--pr-amber)]">Üç harfli kod giriniz (ör. TRY).</p>
-                  ) : null}
+                  <div>
+                    <label className="pr-field-label">Para birimi</label>
+                    <input
+                      className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                      maxLength={3}
+                      placeholder="TRY"
+                      disabled={poViewOnly}
+                    />
+                    {!currencyOk && currency.trim() ? (
+                      <p className="mt-1 text-[11px] text-[var(--pr-amber)]">Üç harfli kod giriniz (ör. TRY).</p>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div>
@@ -1050,6 +1157,58 @@ export function PurchaseOrderCreateScreen() {
                   birim fiyat varsa, tüm siparişlerdeki toplam tutar talep referans tutarını aşamaz.
                 </span>
               </div>
+              {poViewOnly && selectedReqId ? (
+                <div className="border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-4 py-3">
+                  {comparisonPrLoading ? (
+                    <p className="flex items-center gap-2 text-[12px] text-[var(--pr-ink-3)]">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--pr-blue)]" aria-hidden />
+                      Talep belgesi yükleniyor (siparişle karşılaştırılıyor)…
+                    </p>
+                  ) : comparisonPrError ? (
+                    <p className="text-[12px] text-rose-700" role="alert">
+                      {comparisonPrError}
+                    </p>
+                  ) : savedPoVersusTalep?.uyumsuz ? (
+                    <div
+                      className="flex gap-2 rounded-lg border border-amber-200/90 bg-amber-50/90 px-3 py-2.5 text-[12px] leading-snug text-amber-950"
+                      role="status"
+                    >
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--pr-amber)]" aria-hidden />
+                      <div>
+                        <p className="font-semibold text-[var(--pr-ink)]">Talebe göre farklar</p>
+                        <p className="mt-1 text-[var(--pr-ink-2)]">
+                          Kayıtlı sipariş, bağlı talepteki kalemlerle birebir aynı değil:
+                          {savedPoVersusTalep.talepDisi ? (
+                            <span className="ml-1">
+                              {savedPoVersusTalep.talepDisi} talep dışı satır
+                              {savedPoVersusTalep.miktarFarki ||
+                              savedPoVersusTalep.fiyatFarki ||
+                              savedPoVersusTalep.malzemeBirimFarki
+                                ? ';'
+                                : '.'}
+                            </span>
+                          ) : null}
+                          {savedPoVersusTalep.miktarFarki ? (
+                            <span className="ml-1">{savedPoVersusTalep.miktarFarki} satırda miktar farkı;</span>
+                          ) : null}
+                          {savedPoVersusTalep.fiyatFarki ? (
+                            <span className="ml-1">{savedPoVersusTalep.fiyatFarki} satırda birim fiyat farkı;</span>
+                          ) : null}
+                          {savedPoVersusTalep.malzemeBirimFarki ? (
+                            <span className="ml-1">
+                              {savedPoVersusTalep.malzemeBirimFarki} satırda talep ile malzeme veya birim uyuşmazlığı.
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-[var(--pr-ink-2)]">
+                      Sipariş satırları, yüklenen talep ile malzeme, birim, miktar ve birim fiyat açısından eşleşiyor.
+                    </p>
+                  )}
+                </div>
+              ) : null}
               <div className="pr-card-body border-t-0 p-0">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-4 py-2">
                   <p className="text-[11px] font-semibold text-[var(--pr-ink-3)]">Kalemler</p>
@@ -1065,6 +1224,45 @@ export function PurchaseOrderCreateScreen() {
                     const prLineLocked =
                       Boolean(line.purchase_requisition_line_id) && !poViewOnly;
                     const pid = line.purchase_requisition_line_id;
+                    const prLn = pid ? prLineById.get(pid) : undefined;
+                    const prBaseSnap = baselineFromPrLine(prLn);
+                    const qCur = parseNum(line.ordered_quantity);
+                    const upCur = parseNum(line.unit_price.trim());
+                    let baselineQty: number | null = null;
+                    let baselinePrice: number | null = null;
+                    if (poViewOnly && prBaseSnap) {
+                      baselineQty = prBaseSnap.qty;
+                      baselinePrice = prBaseSnap.unitPrice;
+                    } else if (!poViewOnly) {
+                      baselineQty = line.requisition_qty;
+                      baselinePrice = line.requisition_unit_price;
+                    }
+                    const qtyDiffersFromReq =
+                      baselineQty != null &&
+                      Number.isFinite(baselineQty) &&
+                      qCur != null &&
+                      Number.isFinite(qCur) &&
+                      Math.abs(qCur - baselineQty) > 1e-9;
+                    const priceDiffersFromReq =
+                      baselinePrice != null &&
+                      Number.isFinite(baselinePrice) &&
+                      upCur != null &&
+                      Number.isFinite(upCur) &&
+                      Math.abs(upCur - baselinePrice) > 1e-9;
+                    const materialDiffersFromTalep =
+                      poViewOnly &&
+                      prLn != null &&
+                      (line.material_id !== prLn.material_id ||
+                        line.unit_of_measure_id !== prLn.unit_of_measure_id);
+                    const rowSapmaHighlight =
+                      poViewOnly &&
+                      Boolean(selectedReqId) &&
+                      Boolean(line.material_id && line.unit_of_measure_id) &&
+                      ((!pid && !comparisonPrLoading) ||
+                        qtyDiffersFromReq ||
+                        priceDiffersFromReq ||
+                        materialDiffersFromTalep ||
+                        (pid && comparisonPr && !comparisonPrLoading && !prLn));
                     let othersQtySamePr = 0;
                     if (pid) {
                       for (const ol of lines) {
@@ -1100,51 +1298,101 @@ export function PurchaseOrderCreateScreen() {
                       line.requisition_unit_price != null &&
                       line.already_ordered_amount != null &&
                       alreadyAmt + othersAmtSamePr + thisLineAmt > maxRefAmt + 1e-6;
-                    const upCur = parseNum(line.unit_price.trim());
-                    const priceDiffersFromReq =
-                      line.requisition_unit_price != null &&
-                      upCur != null &&
-                      Number.isFinite(upCur) &&
-                      Math.abs(upCur - line.requisition_unit_price) > 1e-9;
                     return (
-                      <div key={line.key} className="pr-line-card overflow-hidden">
+                      <div
+                        key={line.key}
+                        className={cn(
+                          'pr-line-card overflow-hidden',
+                          rowSapmaHighlight &&
+                            'rounded-lg bg-amber-50/65 ring-1 ring-amber-300/65 dark:bg-amber-950/25 dark:ring-amber-600/35',
+                        )}
+                      >
                         <div className="pr-line-card-hd flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold text-[var(--pr-ink-2)]">
                             <ShoppingCart className="h-3.5 w-3.5 text-[var(--pr-blue)] shrink-0" />
                             {line.purchase_requisition_line_id ? (
-                              <span className="text-[11px] tabular-nums text-[var(--pr-ink-3)]">
-                                Talep satırı · bu satır için max miktar:{' '}
-                                {maxRemThisRow != null ? maxRemThisRow.toLocaleString('tr-TR') : '—'}
-                                {maxRefAmt != null ? (
-                                  <>
-                                    {' '}
-                                    · ref. tutar tavanı: {maxRefAmt.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
-                                    {displayCurrency}
-                                    {line.already_ordered_amount != null ? (
-                                      <>
-                                        {' '}
-                                        (önceki sip.:{' '}
-                                        {line.already_ordered_amount.toLocaleString('tr-TR', {
-                                          maximumFractionDigits: 2,
-                                        })}
-                                        )
-                                      </>
-                                    ) : null}
-                                  </>
-                                ) : (
-                                  <span className="font-normal text-[var(--pr-ink-3)]">
-                                    {' '}
-                                    · talep birim fiyatı yok — yalnızca miktar tavanı
-                                  </span>
-                                )}
-                                {priceDiffersFromReq ? (
-                                  <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                    Talep fiyatından farklı
-                                  </span>
-                                ) : null}
-                              </span>
+                              poViewOnly && selectedReqId ? (
+                                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-[var(--pr-ink-2)]">
+                                  {comparisonPrLoading || !comparisonPr ? (
+                                    <span className="font-normal text-[var(--pr-ink-3)]">
+                                      Talep ile karşılaştırılıyor…
+                                    </span>
+                                  ) : !prLn || !prBaseSnap ? (
+                                    <span className="font-normal text-[var(--pr-ink-3)]">
+                                      Talep satırı eşlemesi bulunamadı
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <span className="tabular-nums font-normal text-[var(--pr-ink-3)]">
+                                        Talep satırı {prLn.line_no}: talepte{' '}
+                                        {baselineQty != null ? baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 }) : '—'}{' '}
+                                        miktar
+                                        {baselinePrice != null ? (
+                                          <>
+                                            {' '}
+                                            ·{' '}
+                                            {baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
+                                            {displayCurrency} / birim
+                                          </>
+                                        ) : (
+                                          <span className="text-[var(--pr-ink-3)]"> · talepte birim fiyat yok</span>
+                                        )}
+                                      </span>
+                                      {qtyDiffersFromReq ? (
+                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
+                                          Siparişte miktar farklı
+                                        </span>
+                                      ) : null}
+                                      {priceDiffersFromReq ? (
+                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
+                                          Siparişte birim fiyat farklı
+                                        </span>
+                                      ) : null}
+                                      {materialDiffersFromTalep ? (
+                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
+                                          Malzeme veya birim talepten farklı
+                                        </span>
+                                      ) : null}
+                                    </>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] tabular-nums text-[var(--pr-ink-3)]">
+                                  Talep satırı · bu satır için max miktar:{' '}
+                                  {maxRemThisRow != null ? maxRemThisRow.toLocaleString('tr-TR') : '—'}
+                                  {maxRefAmt != null ? (
+                                    <>
+                                      {' '}
+                                      · ref. tutar tavanı: {maxRefAmt.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
+                                      {displayCurrency}
+                                      {line.already_ordered_amount != null ? (
+                                        <>
+                                          {' '}
+                                          (önceki sip.:{' '}
+                                          {line.already_ordered_amount.toLocaleString('tr-TR', {
+                                            maximumFractionDigits: 2,
+                                          })}
+                                          )
+                                        </>
+                                      ) : null}
+                                    </>
+                                  ) : (
+                                    <span className="font-normal text-[var(--pr-ink-3)]">
+                                      {' '}
+                                      · talep birim fiyatı yok — yalnızca miktar tavanı
+                                    </span>
+                                  )}
+                                  {priceDiffersFromReq ? (
+                                    <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
+                                      Talep fiyatından farklı
+                                    </span>
+                                  ) : null}
+                                </span>
+                              )
                             ) : poViewOnly ? (
-                              <span className="text-[var(--pr-ink-3)]">Kayıtlı sipariş satırı</span>
+                              <span className="rounded bg-[var(--pr-amber)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--pr-amber)]">
+                                Talep dışı ek satır
+                              </span>
                             ) : selectedReqId ? (
                               <span className="rounded bg-[var(--pr-amber)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--pr-amber)]">
                                 Talep dışı satır
@@ -1166,14 +1414,48 @@ export function PurchaseOrderCreateScreen() {
                         </div>
                         {line.purchase_requisition_line_id && !poViewOnly ? (
                           <p className="border-b border-[var(--pr-line)] px-4 pb-2.5 text-[11px] leading-snug text-[var(--pr-ink-3)]">
-                            Malzeme ve birim taleple sabittir. Sipariş miktarı (kalan üst sınırı içinde) ve birim
-                            fiyatı tedarik anlaşmasına göre değiştirilebilir; talep fiyatından farklı olabilir.
+                            Malzeme ve birim taleple sabittir. Sipariş miktarı ve birim fiyatı tedarik anlaşmasına göre
+                            değiştirilebilir; talep değerlerinden farklı olsa da kayda izin verilir.
                           </p>
                         ) : null}
-                        {overRefAmount ? (
-                          <p className="border-b border-[var(--pr-line)] px-4 py-2 text-[11px] font-medium text-[var(--pr-red)]">
-                            Bu ve diğer satırlarla birlikte talep referans tutarı aşılıyor; kayıt sunucu tarafından da
-                            engellenir.
+                        {(qtyDiffersFromReq ||
+                          priceDiffersFromReq ||
+                          materialDiffersFromTalep ||
+                          overRefAmount) ? (
+                          <p className="border-b border-[var(--pr-line)] px-4 py-2 text-[11px] font-medium text-[var(--pr-amber)]">
+                            Dikkat: Bu satır talep ile tam örtüşmüyor.
+                            {qtyDiffersFromReq && baselineQty != null ? (
+                              <>
+                                {' '}
+                                Talepte {baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })} miktar vardı;
+                                siparişte farklı miktar yazılmış.
+                              </>
+                            ) : null}
+                            {priceDiffersFromReq ? (
+                              <>
+                                {' '}
+                                Talepte birim fiyat{' '}
+                                {baselinePrice != null
+                                  ? `${baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${displayCurrency}`
+                                  : 'tanımlı değildi'}
+                                ; siparişte birim fiyat talepten (veya onay sürecinden) farklı.
+                              </>
+                            ) : null}
+                            {materialDiffersFromTalep && prLn ? (
+                              <>
+                                {' '}
+                                Siparişte seçilen malzeme veya birim talep satırı {prLn.line_no} ile uyumsuz.
+                              </>
+                            ) : null}
+                            {qtyDiffersFromReq ||
+                            priceDiffersFromReq ||
+                            materialDiffersFromTalep ? null : overRefAmount ? (
+                              <>
+                                {' '}
+                                Sipariş satır tutarı talep önceki siparişlerle birlikte referans tavanını aşıyor.
+                              </>
+                            ) : null}{' '}
+                            Bilgilendirme amaçlıdır.
                           </p>
                         ) : null}
                         <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
@@ -1210,43 +1492,67 @@ export function PurchaseOrderCreateScreen() {
                             </select>
                           </div>
                           <div>
-                            <label className="pr-field-label">Sipariş miktarı</label>
+                            <label className="pr-field-label">
+                              Sipariş miktarı
+                              {line.material_id && line.unit_of_measure_id ? (
+                                <span className="font-semibold text-[var(--pr-ink-2)]"> · zorunlu</span>
+                              ) : null}
+                            </label>
                             <input
                               type="text"
                               inputMode="decimal"
                               className={cn(inputClass, 'pr-inp tabular-nums')}
                               value={line.ordered_quantity}
-                              onChange={(e) => updateLine(line.key, { ordered_quantity: e.target.value })}
+                              onChange={(e) =>
+                                updateLine(line.key, { ordered_quantity: sanitizeTrDecimalInput(e.target.value) })
+                              }
                               onFocus={(e) => selectAllIfNumericZero(e, line.ordered_quantity)}
                               onKeyDown={(e) =>
                                 onLoneZeroDigitKeyDown(
                                   e,
                                   line.ordered_quantity,
-                                  (s) => s,
+                                  sanitizeTrDecimalInput,
                                   (next) => updateLine(line.key, { ordered_quantity: next }),
                                 )
                               }
+                              onBlur={() =>
+                                updateLine(line.key, {
+                                  ordered_quantity: formatDecimal(line.ordered_quantity, 4),
+                                })
+                              }
+                              aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
                               disabled={poViewOnly}
                             />
                           </div>
                           <div>
-                            <label className="pr-field-label">Birim fiyat</label>
+                            <label className="pr-field-label">
+                              Birim fiyat
+                              {line.material_id && line.unit_of_measure_id ? (
+                                <span className="font-semibold text-[var(--pr-ink-2)]"> · zorunlu</span>
+                              ) : null}
+                            </label>
                             <input
                               type="text"
                               inputMode="decimal"
                               className={cn(inputClass, 'pr-inp tabular-nums')}
                               value={line.unit_price}
-                              onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
+                              onChange={(e) =>
+                                updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })
+                              }
                               onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
                               onKeyDown={(e) =>
                                 onLoneZeroDigitKeyDown(
                                   e,
                                   line.unit_price,
-                                  (s) => s,
+                                  sanitizeTrDecimalInput,
                                   (next) => updateLine(line.key, { unit_price: next }),
                                 )
                               }
-                              placeholder="Opsiyonel"
+                              onBlur={() =>
+                                updateLine(line.key, { unit_price: formatCurrencyLikeInputTr(line.unit_price) })
+                              }
+                              placeholder={line.material_id && line.unit_of_measure_id ? '' : undefined}
+                              aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
                               disabled={poViewOnly}
                             />
                           </div>
@@ -1255,9 +1561,7 @@ export function PurchaseOrderCreateScreen() {
                               <span>
                                 Satır tutarı:{' '}
                                 <span className="font-semibold tabular-nums text-[var(--pr-ink)]">
-                                  {lineTotal(line.ordered_quantity, line.unit_price).toLocaleString('tr-TR', {
-                                    maximumFractionDigits: 2,
-                                  })}{' '}
+                                  {formatMoneyDisplayTr(lineTotal(line.ordered_quantity, line.unit_price))}{' '}
                                   {displayCurrency}
                                 </span>
                               </span>
@@ -1276,8 +1580,8 @@ export function PurchaseOrderCreateScreen() {
                 <div className="text-[12.5px] text-[var(--pr-ink-3)]">Tahmini tutar (KDV hariç)</div>
                 <div className="pr-footer-total-amt pr-mono">
                   {displayCurrency === 'TRY'
-                    ? `₺${estimatedTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                    : `${estimatedTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${displayCurrency}`}
+                    ? `₺${formatMoneyDisplayTr(estimatedTotal)}`
+                    : `${formatMoneyDisplayTr(estimatedTotal)} ${displayCurrency}`}
                 </div>
                 <p className="mt-0.5 text-[11px] text-[var(--pr-ink-3)]">
                   {linesForSubmit.length} geçerli kalem, {lines.length} satır —{' '}
@@ -1315,9 +1619,7 @@ export function PurchaseOrderCreateScreen() {
                       !validationChecks.hasOrderDate ||
                       !validationChecks.hasLines ||
                       !validationChecks.qtyOk ||
-                      !validationChecks.priceOk ||
-                      !validationChecks.prQtyOk ||
-                      !validationChecks.prAmountOk
+                      !validationChecks.priceOk
                     }
                   >
                     {submitting ? (
@@ -1341,8 +1643,8 @@ export function PurchaseOrderCreateScreen() {
               </div>
               <div className="pr-summary-total-val pr-mono">
                 {displayCurrency === 'TRY'
-                  ? `₺${estimatedTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                  : `${estimatedTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${displayCurrency}`}
+                  ? `₺${formatMoneyDisplayTr(estimatedTotal)}`
+                  : `${formatMoneyDisplayTr(estimatedTotal)} ${displayCurrency}`}
               </div>
               <div className="pr-summary-label">
                 Tahmini tutar (KDV hariç; birim fiyat ve miktar üzerinden)
@@ -1396,10 +1698,8 @@ export function PurchaseOrderCreateScreen() {
                   { ok: validationChecks.hasOrderDate, label: 'Sipariş tarihi uygun' },
                   { ok: validationChecks.currencyOk, label: 'Para birimi uygun' },
                   { ok: validationChecks.hasLines, label: 'En az bir kalem var' },
-                  { ok: validationChecks.qtyOk, label: 'Miktarlar sıfırdan büyük' },
-                  { ok: validationChecks.priceOk, label: 'Birim fiyatlar girildi' },
-                  { ok: validationChecks.prQtyOk, label: 'Talep kalan miktarı aşılmıyor' },
-                  { ok: validationChecks.prAmountOk, label: 'Talep referans tutarı (varsa) aşılmıyor' },
+                  { ok: validationChecks.qtyOk, label: 'Her kalemde miktar zorunlu (>0)' },
+                  { ok: validationChecks.priceOk, label: 'Her kalemde birim fiyat zorunlu' },
                 ].map((row) => (
                   <div key={row.label} className="pr-check-item">
                     <div className={cn('pr-check-icon', row.ok ? 'pr-ci-ok' : 'pr-ci-no')}>
@@ -1414,9 +1714,33 @@ export function PurchaseOrderCreateScreen() {
         </form>
       )}
 
+      <ProcurementErrorDialog
+        open={Boolean(formError)}
+        message={formError}
+        onClose={() => setFormError('')}
+      />
+      <ProcurementConfirmDialog
+        open={talepMismatchDialogOpen}
+        onCancel={() => setTalepMismatchDialogOpen(false)}
+        onConfirm={() => {
+          skipTalepMismatchGuardRef.current = true;
+          setTalepMismatchDialogOpen(false);
+          formRef.current?.requestSubmit();
+        }}
+        tone="warning"
+        badge="Talep ile uyumsuzluk"
+        title="Miktar veya birim fiyat talepten farklı"
+        cancelLabel="Vazgeç"
+        confirmLabel="Siparişi kaydet"
+        message={
+          'Bu siparişte talep satırından gelen en az bir kalem için miktar veya birim fiyat talepteki değerlerden farklıdır.\n\n' +
+          'Talepte verilen miktar ve birim fiyat ile uyumsuz sipariş kaydı oluşturulacaktır.\n\n' +
+          'Devam etmek istiyor musunuz?'
+        }
+      />
       <ProcurementDocumentSuccessDialog
         open={!!orderDocSuccess}
-        onClose={() => setOrderDocSuccess(null)}
+        onClose={onOrderCreatedDialogClose}
         title="Belge oluşturuldu"
         badge="Satın alma siparişi"
         message="Satın alma siparişi kaydınız oluşturuldu. Belge numarası sağdaki özetle uyumludur; listelerden bu numara ile arayabilirsiniz."

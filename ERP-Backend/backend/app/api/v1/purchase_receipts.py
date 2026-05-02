@@ -21,6 +21,7 @@ from app.schemas.procurement import (
     RegisterSupplierPurchaseInvoice,
 )
 from app.repositories.purchase_order_repository import PurchaseOrderRepository
+from app.repositories.purchase_receipt_repository import PurchaseReceiptRepository
 from app.services.purchase_receipt_service import PurchaseReceiptService
 from app.services.purchase_requisition_service import PurchaseRequisitionService
 
@@ -106,10 +107,14 @@ async def list_purchase_receipts(
         status=status,
         has_supplier_purchase_invoice=has_supplier_purchase_invoice,
     )
+    receipt_repo = PurchaseReceiptRepository(session)
     out: list[dict] = []
     for r in rows:
+        rid = r.id
         await service.ensure_header_document_numbers(r)
-        out.append(await _header_to_response(session, r))
+        fresh = await receipt_repo.get_with_lines(rid)
+        if fresh is not None:
+            out.append(await _header_to_response(session, fresh))
     return APIResponse(data=out)
 
 

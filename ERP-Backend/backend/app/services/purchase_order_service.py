@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
 from decimal import Decimal
 
 from sqlalchemy import extract, select
@@ -86,17 +85,11 @@ class PurchaseOrderService:
                     status_code=400,
                     detail="Yalnızca onaylanmış satın alma talepleri siparişe bağlanabilir.",
                 )
-            if not await self._pr_repo.header_has_remaining_po_capacity(pr_header.id):
-                raise ERPException(
-                    status_code=400,
-                    detail="Bu onaylı talep için siparişlenecek miktar kalmadı; tüm kalemler zaten siparişlenmiş.",
-                )
 
         pr_line_by_id: dict[uuid.UUID, PurchaseRequisitionLine] = {}
         if pr_header:
             pr_line_by_id = {ln.id: ln for ln in (pr_header.lines or [])}
 
-        qty_new_by_pr_line: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
         for line_in in data.lines:
             plid = line_in.purchase_requisition_line_id
             if plid is not None:
@@ -107,43 +100,6 @@ class PurchaseOrderService:
                     )
                 if plid not in pr_line_by_id:
                     raise ERPException(status_code=400, detail="Seçilen talep satırı bu talebe ait değil.")
-                qty_new_by_pr_line[plid] += line_in.ordered_quantity
-
-        for pr_line_id, total_new in qty_new_by_pr_line.items():
-            pr_line = pr_line_by_id[pr_line_id]
-            req_qty = Decimal(pr_line.quantity)
-            already = await self._header_repo.sum_ordered_for_requisition_line(pr_line_id)
-            if already + total_new > req_qty:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        f"Talep satırı #{pr_line.line_no} için sipariş toplamı talep miktarını ({req_qty}) aşamaz. "
-                        f"Mevcut siparişler: {already}."
-                    ),
-                )
-
-        amount_new_by_pr_line: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
-        for line_in in data.lines:
-            plid = line_in.purchase_requisition_line_id
-            if plid is None:
-                continue
-            amount_new_by_pr_line[plid] += Decimal(line_in.ordered_quantity) * Decimal(line_in.unit_price)
-
-        for pr_line_id, total_new_amount in amount_new_by_pr_line.items():
-            pr_line = pr_line_by_id[pr_line_id]
-            if pr_line.unit_price is None:
-                continue
-            max_ref_amount = Decimal(pr_line.quantity) * Decimal(pr_line.unit_price)
-            already_amount = await self._header_repo.sum_line_amount_for_requisition_line(pr_line_id)
-            if already_amount + total_new_amount > max_ref_amount:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        f"Talep satırı #{pr_line.line_no} için sipariş toplam tutarı (miktar × birim fiyat) "
-                        f"talep referans tutarını ({max_ref_amount}) aşamaz. "
-                        f"Mevcut siparişlerdeki toplam tutar: {already_amount}."
-                    ),
-                )
 
         doc_no = data.document_no.strip() if data.document_no else None
         ref_no = data.reference_no.strip() if data.reference_no else None

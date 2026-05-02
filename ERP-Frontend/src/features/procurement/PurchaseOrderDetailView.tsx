@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import {
   PROCUREMENT_MAK_YENI_HREF,
@@ -10,6 +11,7 @@ import {
   sasStatusLabel,
 } from '@/features/procurement/procurementUi';
 import { getPurchaseOrder, type PurchaseOrderHeaderResponse } from '@/features/procurement/services/procurementApi';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
@@ -18,6 +20,7 @@ function satFallbackNo(id: string): string {
 }
 
 export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [order, setOrder] = useState<PurchaseOrderHeaderResponse | null>(null);
@@ -52,9 +55,11 @@ export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
   if (error || !order) {
     return (
       <div className="pr-page max-w-full pb-6">
-        <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800" role="alert">
-          {error || 'Kayıt bulunamadı.'}
-        </div>
+        <ProcurementErrorDialog
+          open
+          message={error || 'Kayıt bulunamadı.'}
+          onClose={() => router.push(PROCUREMENT_SIPARIS_LISTE_HREF)}
+        />
         <Link href={PROCUREMENT_SIPARIS_LISTE_HREF} className="mt-4 inline-flex text-sm font-medium text-[var(--pr-blue)] hover:underline">
           ← Sipariş listesine dön
         </Link>

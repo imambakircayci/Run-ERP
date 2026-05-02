@@ -3,9 +3,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Calendar, Download, Eye, Info, Loader2, Plus, Search, Trash2 } from 'lucide-react';
+import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import {
-  PROCUREMENT_LISTELER_HREF,
+  PROCUREMENT_LISTELER_PATH,
+  PROCUREMENT_SIPARIS_YENI_HREF,
   PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
@@ -21,6 +22,7 @@ import {
 } from '@/features/procurement/services/procurementApi';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { PartnerResponse, WarehouseResponse } from '@/types';
@@ -34,6 +36,7 @@ import {
 import type { ListelerSira } from '@/features/procurement/procurementListelerQuery';
 import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 
 type StatusFilter = 'all' | 'draft' | 'submitted' | 'approved';
 
@@ -94,6 +97,11 @@ function statusPillClass(status: string) {
   if (s === 'submitted') return 'pr-p-pend';
   if (s === 'approved') return 'pr-p-ok';
   return 'pr-p-neu';
+}
+
+/** Liste API’si küçük harf döner; yanlışlıkla karışırsa yine yakalarız. */
+function purchaseRequisitionIsApproved(status: string | undefined | null): boolean {
+  return (status ?? '').trim().toLowerCase() === 'approved';
 }
 
 function personnelOptionSubtitle(s: PartnerResponse): string | undefined {
@@ -163,6 +171,8 @@ export default function PurchaseRequisitionListView({
   const [exporting, setExporting] = useState(false);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [partnerFilter, setPartnerFilter] = useState('');
+  const [approveTargetId, setApproveTargetId] = useState<string | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const listTotalPages = Math.max(1, Math.ceil(listTotal / pageSize));
 
@@ -282,13 +292,15 @@ export default function PurchaseRequisitionListView({
     approved: workspace?.purchase_requisitions_approved ?? null,
   };
 
-  const onApprove = async (id: string) => {
-    if (!confirm('Seçilen satın alma talebi onaylanacaktır. İşleme devam etmek istiyor musunuz?')) return;
+  const executeApprove = async () => {
+    const id = approveTargetId;
+    if (!id) return;
     setApprovingId(id);
     setNotice(null);
     try {
       await approvePurchaseRequisition(id);
       setNotice({ ok: true, text: 'Satın alma talebi başarıyla onaylanmıştır.' });
+      setApproveTargetId(null);
       await loadList();
       void getProcurementWorkspaceSummary().then(setWorkspace).catch(() => {});
     } catch (e) {
@@ -298,18 +310,15 @@ export default function PurchaseRequisitionListView({
     }
   };
 
-  const onDelete = async (id: string) => {
-    if (
-      !confirm(
-        'Bu satın alma talebi kalıcı olarak silinecektir. Bu işlem geri alınamaz. Onaylıyor musunuz?',
-      )
-    )
-      return;
+  const executeDeleteReq = async () => {
+    const id = deleteTargetId;
+    if (!id) return;
     setDeletingId(id);
     setNotice(null);
     try {
       await deletePurchaseRequisition(id);
       setNotice({ ok: true, text: 'Kayıt başarıyla silinmiştir.' });
+      setDeleteTargetId(null);
       await loadList();
       void getProcurementWorkspaceSummary().then(setWorkspace).catch(() => {});
     } catch (e) {
@@ -395,7 +404,7 @@ export default function PurchaseRequisitionListView({
         const p = new URLSearchParams();
         p.set('tur', 'sat');
         if (next !== 'all') p.set('durum', next);
-        const base = filterShell ? PROCUREMENT_LISTELER_HREF : pathname;
+        const base = filterShell ? PROCUREMENT_LISTELER_PATH : pathname;
         router.replace(`${base}?${p.toString()}`, { scroll: false });
       }
     },
@@ -436,17 +445,31 @@ export default function PurchaseRequisitionListView({
         </div>
       ) : null}
 
-      {notice ? (
-        <div className={cn('pr-notice', !notice.ok && 'pr-notice-err')} role="status">
+      {notice && notice.ok ? (
+        <div className="pr-notice" role="status">
           {notice.text}
         </div>
       ) : null}
+      <ProcurementErrorDialog
+        open={Boolean(notice && !notice.ok)}
+        message={notice && !notice.ok ? notice.text : ''}
+        onClose={() => setNotice(null)}
+      />
 
       {filterShell && fromListeler ? (
         <div className="mb-1.5 flex flex-wrap items-center justify-end gap-2 sm:mb-2">
           <button
             type="button"
-            className="pr-talep-export-btn"
+            className="pr-talep-export-btn pr-btn-sm shrink-0"
+            onClick={() => void loadList()}
+            disabled={loading}
+          >
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Verileri yenile
+          </button>
+          <button
+            type="button"
+            className="pr-talep-export-btn pr-btn-sm shrink-0"
             disabled={exporting || listTotal === 0}
             onClick={() => void onExportCsv()}
           >
@@ -506,7 +529,16 @@ export default function PurchaseRequisitionListView({
           <div className="pr-talep-toolbar-meta ml-auto flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="pr-talep-export-btn"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
+              onClick={() => void loadList()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <button
+              type="button"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
               disabled={exporting || listTotal === 0}
               onClick={() => void onExportCsv()}
             >
@@ -647,7 +679,16 @@ export default function PurchaseRequisitionListView({
           <div className="pr-talep-toolbar-meta">
             <button
               type="button"
-              className="pr-talep-export-btn"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
+              onClick={() => void loadList()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <button
+              type="button"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
               disabled={exporting || listTotal === 0}
               onClick={() => void onExportCsv()}
             >
@@ -759,7 +800,7 @@ export default function PurchaseRequisitionListView({
                           href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(r.id)}`}
                           className="pr-act-btn pr-act-btn-view"
                           title={
-                            r.status === 'approved'
+                            purchaseRequisitionIsApproved(r.status)
                               ? 'Talep ekranını aç (onaylı — salt okunur)'
                               : 'Talep ekranını aç (yeni talep ile aynı düzen)'
                           }
@@ -767,6 +808,17 @@ export default function PurchaseRequisitionListView({
                         >
                           <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                         </Link>
+                        {purchaseRequisitionIsApproved(r.status) ? (
+                          <Link
+                            href={`${PROCUREMENT_SIPARIS_YENI_HREF}?pr=${encodeURIComponent(r.id)}`}
+                            className="pr-row-po-create"
+                            title="Bu talebe göre sipariş ekranı; şube, depo ve kalemler talepten dolacak — tedarikçiyi siz seçin"
+                            aria-label="Sipariş oluştur"
+                          >
+                            <ShoppingCart className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                            Sipariş
+                          </Link>
+                        ) : null}
                         {r.status === 'draft' || r.status === 'submitted' ? (
                           <button
                             type="button"
@@ -774,7 +826,7 @@ export default function PurchaseRequisitionListView({
                             title="Satın alma talebini sil"
                             aria-label="Satın alma talebini sil"
                             disabled={deletingId === r.id}
-                            onClick={() => void onDelete(r.id)}
+                            onClick={() => setDeleteTargetId(r.id)}
                           >
                             {deletingId === r.id ? (
                               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -789,7 +841,7 @@ export default function PurchaseRequisitionListView({
                             type="button"
                             className="pr-row-approve"
                             disabled={approvingId === r.id}
-                            onClick={() => void onApprove(r.id)}
+                            onClick={() => setApproveTargetId(r.id)}
                           >
                             {approvingId === r.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -816,6 +868,38 @@ export default function PurchaseRequisitionListView({
         ) : null}
       </div>
 
+      <ProcurementConfirmDialog
+        open={approveTargetId != null}
+        tone="positive"
+        badge="Satın alma talebi"
+        title="Talebi onaylayın"
+        message="Seçilen satın alma talebi onaylanacaktır. Onay sonrası talep siparişe hazır duruma gelir."
+        cancelLabel="Vazgeç"
+        confirmLabel="Onayla"
+        confirmLoading={approveTargetId != null && approvingId === approveTargetId}
+        closeOnBackdrop={!(approveTargetId != null && approvingId === approveTargetId)}
+        onCancel={() => {
+          if (approvingId) return;
+          setApproveTargetId(null);
+        }}
+        onConfirm={() => void executeApprove()}
+      />
+      <ProcurementConfirmDialog
+        open={deleteTargetId != null}
+        tone="danger"
+        badge="Satın alma talebi"
+        title="Talebi silin"
+        message="Bu satın alma talebi kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        cancelLabel="Vazgeç"
+        confirmLabel="Talebi sil"
+        confirmLoading={deleteTargetId != null && deletingId === deleteTargetId}
+        closeOnBackdrop={!(deleteTargetId != null && deletingId === deleteTargetId)}
+        onCancel={() => {
+          if (deletingId) return;
+          setDeleteTargetId(null);
+        }}
+        onConfirm={() => void executeDeleteReq()}
+      />
     </div>
   );
 }

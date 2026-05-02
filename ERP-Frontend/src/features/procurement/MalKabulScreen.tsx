@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useId, useRef } from 'react';
+import { Fragment, useState, useEffect, useMemo, useCallback, useId, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Check,
@@ -19,7 +21,6 @@ import {
 
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
@@ -30,6 +31,7 @@ import {
   getPurchaseReceipt,
   listPurchaseOrders,
   type PurchaseOrderHeaderResponse,
+  type PurchaseOrderLineResponse,
 } from '@/features/procurement/services/procurementApi';
 import {
   PROCUREMENT_HUB_HREF,
@@ -38,6 +40,8 @@ import {
   PROCUREMENT_SIPARIS_LISTE_HREF,
 } from '@/features/procurement/procurementUi';
 import { materialTypeLabel } from '@/features/materials/materialLabels';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
 import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
@@ -192,6 +196,8 @@ type LineDraft = {
   unit_price: string;
   vat_rate_percent: string;
   additional_tax_rate_percent: string;
+  /** Sipariş satırına bağlı mod: API’ye satır bazında gider */
+  purchase_order_line_id?: string | null;
 };
 
 function lineMoney(line: LineDraft): { net: number; vat: number; extra: number; gross: number } {
@@ -256,7 +262,187 @@ function emptyLine(): LineDraft {
     unit_price: '0',
     vat_rate_percent: '0',
     additional_tax_rate_percent: '0',
+    purchase_order_line_id: null,
   };
+}
+
+/** Seçilen sipariş satırı uuid’sinin ait olduğu sipariş başlığı (`poForSas` içinde). */
+function purchaseOrderContainingLine(
+  orders: PurchaseOrderHeaderResponse[],
+  lineId: string,
+): PurchaseOrderHeaderResponse | null {
+  const id = lineId.trim();
+  if (!id) return null;
+  for (const h of orders) {
+    if ((h.lines ?? []).some((l) => l.id === id)) return h;
+  }
+  return null;
+}
+
+/** Aynı SAS başlığındaki teslimatta açık tüm kalemleri taslak satıra çevirir (satır sırasına göre). */
+function sasDraftLinesForHeaderPick(
+  header: PurchaseOrderHeaderResponse,
+  pickedLineId: string,
+  materials: MaterialResponse[],
+): LineDraft[] {
+  const pid = pickedLineId.trim();
+  const rows: LineDraft[] = [];
+  const sortedLines = [...(header.lines ?? [])].sort((a, b) => a.line_no - b.line_no);
+  for (const l of sortedLines) {
+    const ord = Number(l.ordered_quantity);
+    const rec = Number(l.received_quantity);
+    const rem = ord - rec;
+    const keepForView = Boolean(pid && l.id === pid && !(rem > 1e-9));
+    if (!(rem > 1e-9) && !keepForView) continue;
+
+    const mat = materials.find((m) => m.id === l.material_id);
+    const tax = mat ? taxRatesFromMaterial(mat) : { vat_rate_percent: '0', additional_tax_rate_percent: '0' };
+    const remOk = Number.isFinite(rem) && rem > 1e-9;
+    const qtyStr = remOk
+      ? Math.abs(rem - Math.round(rem)) < 1e-6
+        ? String(Math.round(rem))
+        : String(Number(rem.toFixed(6)))
+      : '1';
+    const upRaw = l.unit_price != null && String(l.unit_price).trim() !== '' ? String(l.unit_price) : '';
+    const upNum = Number(upRaw);
+    const unitPriceStr =
+      upRaw !== '' && Number.isFinite(upNum) ? String(upNum) : '0';
+
+    rows.push({
+      key: crypto.randomUUID(),
+      material_id: l.material_id,
+      unit_of_measure_id: l.unit_of_measure_id,
+      quantity: formatDecimal(qtyStr, 4),
+      unit_price: formatDecimal(unitPriceStr, 4),
+      ...tax,
+      purchase_order_line_id: l.id,
+    });
+  }
+  return rows;
+}
+
+function lineFromSasOption(opt: SasLineOption, materials: MaterialResponse[]): LineDraft {
+  const mat = materials.find((m) => m.id === opt.material_id);
+  const tax = mat ? taxRatesFromMaterial(mat) : { vat_rate_percent: '0', additional_tax_rate_percent: '0' };
+  const rem = opt.remainingQty;
+  const qtyStr =
+    Number.isFinite(rem) && rem > 1e-9
+      ? Math.abs(rem - Math.round(rem)) < 1e-6
+        ? String(Math.round(rem))
+        : String(Number(rem.toFixed(6)))
+      : '1';
+  return {
+    key: crypto.randomUUID(),
+    material_id: opt.material_id,
+    unit_of_measure_id: opt.unit_of_measure_id,
+    quantity: formatDecimal(qtyStr, 4),
+    unit_price: formatDecimal(String(opt.unitPriceStr), 4),
+    ...tax,
+    purchase_order_line_id: opt.lineId,
+  };
+}
+
+function lookupPurchaseOrderLine(
+  orders: PurchaseOrderHeaderResponse[],
+  purchaseOrderLineId: string,
+): PurchaseOrderLineResponse | null {
+  const id = purchaseOrderLineId.trim();
+  if (!id) return null;
+  for (const h of orders) {
+    const ln = (h.lines ?? []).find((l) => l.id === id);
+    if (ln) return ln;
+  }
+  return null;
+}
+
+/** Sipariş satırına bağlı modda mal kabul satırlarının siparişle örtüşmeme özeti. */
+type MakSasVersusSiparisSummary = {
+  uyumsuz: boolean;
+  miktarFarki: number;
+  fiyatFarki: number;
+  malzemeBirimFarki: number;
+  /** Malzeme+birim dolu ama sipariş satırı uuid yok. */
+  siparisSatirisiz: number;
+  /** Satırda pol id var ama `poOrders` içinde satır bulunamadı. */
+  polBulunamadi: number;
+};
+
+function makSasVersusSiparisSummary(
+  drafts: LineDraft[],
+  poOrders: PurchaseOrderHeaderResponse[],
+  /** Kesinleşmiş belge: siparişteki `received` bu mak’ı içerir; kıyas tabanı = kalan + satır miktarı. */
+  postedViewReadOnly = false,
+): MakSasVersusSiparisSummary {
+  const eps = 1e-6;
+  let miktarFarki = 0;
+  let fiyatFarki = 0;
+  let malzemeBirimFarki = 0;
+  let siparisSatirisiz = 0;
+  let polBulunamadi = 0;
+  for (const l of drafts) {
+    if (!l.material_id || !l.unit_of_measure_id) continue;
+    const pid = l.purchase_order_line_id?.trim();
+    if (!pid) {
+      siparisSatirisiz++;
+      continue;
+    }
+    const pol = lookupPurchaseOrderLine(poOrders, pid);
+    if (!pol) {
+      polBulunamadi++;
+      continue;
+    }
+    if (l.material_id !== pol.material_id || l.unit_of_measure_id !== pol.unit_of_measure_id) {
+      malzemeBirimFarki++;
+    }
+
+    const ord = Number(pol.ordered_quantity);
+    const recPr = Number(pol.received_quantity);
+    const rem = ord - recPr;
+
+    const usrQ = parseNum(l.quantity);
+    const remKiyas =
+      postedViewReadOnly &&
+      usrQ != null &&
+      Number.isFinite(usrQ) &&
+      Number.isFinite(rem)
+        ? rem + usrQ
+        : rem;
+    const qtyDiff =
+      usrQ != null &&
+      Number.isFinite(usrQ) &&
+      Number.isFinite(remKiyas) &&
+      usrQ > 0 &&
+      Math.abs(usrQ - remKiyas) > eps;
+
+    const upPoRaw = pol.unit_price;
+    const poUnit =
+      upPoRaw != null && String(upPoRaw).trim() !== '' ? Number(upPoRaw) : null;
+    const usrUp = parseNum(l.unit_price);
+    const priceDiff =
+      poUnit != null &&
+      Number.isFinite(poUnit) &&
+      usrUp != null &&
+      Number.isFinite(usrUp) &&
+      Math.abs(usrUp - poUnit) > eps;
+
+    if (qtyDiff) miktarFarki++;
+    if (priceDiff) fiyatFarki++;
+  }
+  const uyumsuz =
+    miktarFarki > 0 ||
+    fiyatFarki > 0 ||
+    malzemeBirimFarki > 0 ||
+    siparisSatirisiz > 0 ||
+    polBulunamadi > 0;
+  return { uyumsuz, miktarFarki, fiyatFarki, malzemeBirimFarki, siparisSatirisiz, polBulunamadi };
+}
+
+/** Teslim miktarı = siparişte kalan; birim fiyat = sipariş satırı (VH). Ön yüz `poForSas` anlığı. */
+function malKabulSasMismatchVersusSiparis(
+  drafts: LineDraft[],
+  poOrders: PurchaseOrderHeaderResponse[],
+): boolean {
+  return makSasVersusSiparisSummary(drafts, poOrders, false).uyumsuz;
 }
 
 function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): string {
@@ -291,6 +477,7 @@ export default function MalKabulScreen({
   initialPurchaseOrderLineId = null,
   initialPurchaseReceiptId = null,
 }: MalKabulScreenProps) {
+  const router = useRouter();
   const canView = true;
   const canPost = true;
   const canCreate = true;
@@ -326,7 +513,7 @@ export default function MalKabulScreen({
   const [documentNo, setDocumentNo] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
-  /** SAS modunda tüm satırlara uygulanır (API satır bazında aynı UUID gönderilir). */
+  const skipSiparisUyumsuzGuardRef = useRef(false);
   const [headerPurchaseOrderLineId, setHeaderPurchaseOrderLineId] = useState('');
   const [poForSas, setPoForSas] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [loadingPoForSas, setLoadingPoForSas] = useState(false);
@@ -338,6 +525,7 @@ export default function MalKabulScreen({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [postConfirmOpen, setPostConfirmOpen] = useState(false);
+  const [siparisUyumsuzConfirmOpen, setSiparisUyumsuzConfirmOpen] = useState(false);
 
   const [multiWh, setMultiWh] = useState(false);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
@@ -595,67 +783,72 @@ export default function MalKabulScreen({
         setLines([emptyLine()]);
         return;
       }
-      const opt = sasLineOptions.find((o) => o.lineId === id);
-      if (!opt) {
-        setPartnerId('');
-        setCurrency('TRY');
-        return;
+      const header = purchaseOrderContainingLine(poForSas, id);
+      const draftsFromHeader = header ? sasDraftLinesForHeaderPick(header, id, materials) : [];
+
+      let drafts: LineDraft[];
+      let partnerFrom: string;
+      let currencyFrom: string;
+
+      if (header && draftsFromHeader.length > 0) {
+        drafts = draftsFromHeader;
+        const cur = String(header.currency_code ?? 'TRY')
+          .trim()
+          .toUpperCase();
+        partnerFrom = String(header.partner_id ?? '');
+        currencyFrom = /^[A-Z]{3}$/.test(cur) ? cur : 'TRY';
+      } else {
+        const opt = sasLineOptions.find((o) => o.lineId === id);
+        if (!opt) {
+          setPartnerId('');
+          setCurrency('TRY');
+          return;
+        }
+        drafts = [lineFromSasOption(opt, materials)];
+        partnerFrom = opt.partnerId ? String(opt.partnerId) : '';
+        currencyFrom = opt.currencyCode;
       }
-      setPartnerId(opt.partnerId ? String(opt.partnerId) : '');
-      setCurrency(opt.currencyCode);
-      const mat = materials.find((m) => m.id === opt.material_id);
-      const tax = mat ? taxRatesFromMaterial(mat) : { vat_rate_percent: '0', additional_tax_rate_percent: '0' };
-      const rem = opt.remainingQty;
-      const qtyStr =
-        Number.isFinite(rem) && rem > 1e-9
-          ? Math.abs(rem - Math.round(rem)) < 1e-6
-            ? String(Math.round(rem))
-            : String(Number(rem.toFixed(6)))
-          : '1';
-      setLines([
-        {
-          key: crypto.randomUUID(),
-          material_id: opt.material_id,
-          unit_of_measure_id: opt.unit_of_measure_id,
-          quantity: formatDecimal(qtyStr, 4),
-          unit_price: formatDecimal(String(opt.unitPriceStr), 4),
-          ...tax,
-        },
-      ]);
-      if (mat?.default_warehouse_id) {
-        const list = receiptBranchId ? warehouses.filter((w) => w.branch_id === receiptBranchId) : warehouses;
-        if (list.some((w) => w.id === mat.default_warehouse_id)) {
-          setReceiptWarehouseId(mat.default_warehouse_id);
+
+      setPartnerId(partnerFrom);
+      setCurrency(currencyFrom);
+      setLines(drafts);
+
+      for (const d of drafts) {
+        const mat = materials.find((m) => m.id === d.material_id);
+        if (mat?.default_warehouse_id) {
+          const list = receiptBranchId ? warehouses.filter((w) => w.branch_id === receiptBranchId) : warehouses;
+          if (list.some((w) => w.id === mat.default_warehouse_id)) {
+            setReceiptWarehouseId(mat.default_warehouse_id);
+            break;
+          }
         }
       }
     },
-    [sasLineOptions, materials, warehouses, receiptBranchId],
+    [poForSas, materials, sasLineOptions, warehouses, receiptBranchId],
   );
 
-  /** Malzeme katalogu sonradan gelince SAS satırıyla eşleşen ilk kalemde KDV/ÖTV ve birimi güncelle. */
+  /** Malzeme katalogu gelince SIP satırına bağlı taslaklarda KDV/ÖTV sıfırsa malzemeden tamamla. */
   useEffect(() => {
     if (receiptMode !== 'sas') return;
-    const hid = headerPurchaseOrderLineId.trim();
-    if (!hid) return;
-    const opt = sasLineOptions.find((o) => o.lineId === hid);
-    if (!opt) return;
-    const mat = materials.find((m) => m.id === opt.material_id);
-    if (!mat) return;
-    setLines((prev) => {
-      const first = prev[0];
-      if (!first || first.material_id !== opt.material_id) return prev;
-      if (!(first.vat_rate_percent === '0' && first.additional_tax_rate_percent === '0')) return prev;
-      const tax = taxRatesFromMaterial(mat);
-      return [
-        {
-          ...first,
-          unit_of_measure_id: opt.unit_of_measure_id || first.unit_of_measure_id,
+    if (!materials.length) return;
+    setLines((prev) =>
+      prev.map((row) => {
+        const pid = row.purchase_order_line_id?.trim();
+        if (!pid) return row;
+        const opt = sasLineOptions.find((o) => o.lineId === pid);
+        if (!opt || row.material_id !== opt.material_id) return row;
+        if (!(row.vat_rate_percent === '0' && row.additional_tax_rate_percent === '0')) return row;
+        const mat = materials.find((m) => m.id === opt.material_id);
+        if (!mat) return row;
+        const tax = taxRatesFromMaterial(mat);
+        return {
+          ...row,
+          unit_of_measure_id: opt.unit_of_measure_id || row.unit_of_measure_id,
           ...tax,
-        },
-        ...prev.slice(1),
-      ];
-    });
-  }, [receiptMode, headerPurchaseOrderLineId, sasLineOptions, materials]);
+        };
+      }),
+    );
+  }, [receiptMode, sasLineOptions, materials]);
 
   useEffect(() => {
     if (receiptMode !== 'sas' || loadingPoForSas) return;
@@ -770,6 +963,7 @@ export default function MalKabulScreen({
           unit_price: formatDecimal(String(ln.unit_price), 4),
           vat_rate_percent: String(Number(ln.vat_rate_percent)),
           additional_tax_rate_percent: formatDecimal(String(ln.additional_tax_rate_percent), 2),
+          purchase_order_line_id: ln.purchase_order_line_id?.trim() || null,
         }));
         setLines(newLines.length > 0 ? newLines : [emptyLine()]);
         const st = String(receipt.status ?? '').toLowerCase();
@@ -844,8 +1038,6 @@ export default function MalKabulScreen({
   };
 
   function buildPayloadLines() {
-    const sasId =
-      receiptMode === 'sas' && headerPurchaseOrderLineId.trim() ? headerPurchaseOrderLineId.trim() : null;
     return lines
       .filter((l) => l.material_id && l.unit_of_measure_id)
       .map((l) => ({
@@ -855,7 +1047,8 @@ export default function MalKabulScreen({
         unit_price: parseNum(l.unit_price) ?? NaN,
         vat_rate_percent: parseNum(l.vat_rate_percent) ?? NaN,
         additional_tax_rate_percent: parseNum(l.additional_tax_rate_percent) ?? NaN,
-        purchase_order_line_id: sasId,
+        purchase_order_line_id:
+          receiptMode === 'sas' ? (l.purchase_order_line_id?.trim() || null) : null,
       }));
   }
 
@@ -925,6 +1118,15 @@ export default function MalKabulScreen({
       setFormError(err);
       return;
     }
+    if (
+      receiptMode === 'sas' &&
+      malKabulSasMismatchVersusSiparis(lines, poForSas) &&
+      !skipSiparisUyumsuzGuardRef.current
+    ) {
+      setSiparisUyumsuzConfirmOpen(true);
+      return;
+    }
+    skipSiparisUyumsuzGuardRef.current = false;
     setPostConfirmOpen(true);
   };
 
@@ -933,7 +1135,10 @@ export default function MalKabulScreen({
     if (postedViewReadOnly) return;
     if (!canDirectPost) return;
     const payloadLines = buildPayloadLines();
-    if (validatePayloadLines(payloadLines)) return;
+    if (validatePayloadLines(payloadLines)) {
+      skipSiparisUyumsuzGuardRef.current = false;
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -964,6 +1169,7 @@ export default function MalKabulScreen({
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
       setSubmitting(false);
+      skipSiparisUyumsuzGuardRef.current = false;
     }
   };
 
@@ -1002,6 +1208,11 @@ export default function MalKabulScreen({
     ? 'flex rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] p-0.5 gap-0.5'
     : 'flex rounded-lg bg-slate-100 p-[3px] gap-0.5';
 
+  const makSasVsSiparisSummary = useMemo(() => {
+    if (receiptMode !== 'sas') return null;
+    return makSasVersusSiparisSummary(lines, poForSas, postedViewReadOnly);
+  }, [receiptMode, lines, poForSas, postedViewReadOnly]);
+
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
@@ -1037,8 +1248,6 @@ export default function MalKabulScreen({
   const cellStrong = procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading';
   const cellAmt = procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-muted';
   const cellGross = procShell ? 'text-[var(--pr-blue)]' : 'text-text-heading';
-  const sasMaterialLocked = receiptMode === 'sas' && headerPurchaseOrderLineId.trim() !== '';
-
   return (
     <div
       className={cn(
@@ -1188,20 +1397,6 @@ export default function MalKabulScreen({
           procShell ? 'max-w-full px-0 pb-6 pt-1' : cn('px-5 pb-6 pt-4', contentMaxClass(entryContext)),
         )}
       >
-        {formError ? (
-          <div
-            className={cn(
-              'mb-4 rounded-xl border px-3 py-2.5 text-sm',
-              procShell
-                ? 'border-rose-200 bg-rose-50/90 text-rose-800'
-                : 'border-error/25 bg-error/8 text-error',
-            )}
-            role="alert"
-          >
-            {formError}
-          </div>
-        ) : null}
-
         <div className={cn(procShell ? 'pr-form-layout' : 'flex flex-col gap-3.5')}>
           <div className={cn(procShell ? 'flex min-w-0 flex-col gap-5' : 'contents')}>
             {canCreate && (
@@ -1693,9 +1888,10 @@ export default function MalKabulScreen({
                       )}
                     >
                       <p>
-                        Sipariş satırına bağlı mod: Satın alma siparişi satırı{' '}
-                        <strong className="font-bold">üst belge bilgileri</strong> bölümünden seçilmelidir; tedarikçi
-                        ve para birimi siparişe göre sabitlenir (tabloda ayrı sipariş alanı bulunmaz).
+                        Sipariş satırına bağlı mod: Üstten bir sipariş satırı seçildiğinde, o siparişte teslimatta açık
+                        kalan{' '}
+                        <strong className="font-bold">tüm kalemler</strong> otomatik doldurulur; tabloda her satırın
+                        kendi sipariş satırına karşılığı vardır. Tedarikçi ve para birimi siparişe göre sabitlenir.
                       </p>
                       {headerPurchaseOrderLineId.trim() ? (
                         <p className="mt-1.5 text-[0.8rem] font-medium leading-snug sm:text-xs">
@@ -1705,6 +1901,85 @@ export default function MalKabulScreen({
                       ) : null}
                     </div>
                   )}
+                  {receiptMode === 'sas' &&
+                  headerPurchaseOrderLineId.trim() &&
+                  makSasVsSiparisSummary?.uyumsuz ? (
+                    <div
+                      className={cn(
+                        'border-b px-4 py-3',
+                        procShell
+                          ? 'border-amber-200/90 bg-amber-50/90'
+                          : 'border-amber-200/90 bg-amber-50/90',
+                      )}
+                      role="status"
+                    >
+                      <div className="flex gap-2 text-[12px] leading-snug text-amber-950">
+                        <AlertTriangle
+                          className={cn(
+                            'mt-0.5 h-4 w-4 shrink-0',
+                            procShell ? 'text-[var(--pr-amber)]' : 'text-amber-600',
+                          )}
+                          aria-hidden
+                        />
+                        <div>
+                          <p className={cn('font-semibold', procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading')}>
+                            Siparişe göre farklar
+                          </p>
+                          <p className={cn('mt-1', procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-body')}>
+                            Mal kabul satırları, seçilen siparişteki teslime açık miktar / birim fiyat (VH) veya malzeme
+                            — birim eşlemesiyle tam örtüşmüyor:
+                            {makSasVsSiparisSummary.siparisSatirisiz ? (
+                              <span className="ml-1">
+                                {makSasVsSiparisSummary.siparisSatirisiz} satır sipariş satırına bağlı değil
+                                {makSasVsSiparisSummary.miktarFarki ||
+                                makSasVsSiparisSummary.fiyatFarki ||
+                                makSasVsSiparisSummary.malzemeBirimFarki ||
+                                makSasVsSiparisSummary.polBulunamadi
+                                  ? ';'
+                                  : '.'}
+                              </span>
+                            ) : null}
+                            {makSasVsSiparisSummary.polBulunamadi ? (
+                              <span className="ml-1">
+                                {makSasVsSiparisSummary.polBulunamadi} satırda sipariş satırı eşlemesi bulunamadı;
+                              </span>
+                            ) : null}
+                            {makSasVsSiparisSummary.miktarFarki ? (
+                              <span className="ml-1">
+                                {makSasVsSiparisSummary.miktarFarki} satırda teslime açık miktardan farklı miktar;
+                              </span>
+                            ) : null}
+                            {makSasVsSiparisSummary.fiyatFarki ? (
+                              <span className="ml-1">
+                                {makSasVsSiparisSummary.fiyatFarki} satırda sipariş birim fiyatından farklı VH fiyat;
+                              </span>
+                            ) : null}
+                            {makSasVsSiparisSummary.malzemeBirimFarki ? (
+                              <span className="ml-1">
+                                {makSasVsSiparisSummary.malzemeBirimFarki} satırda malzeme veya ölçü birimi uyuşmazlığı.
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : receiptMode === 'sas' &&
+                    headerPurchaseOrderLineId.trim() &&
+                    makSasVsSiparisSummary &&
+                    !makSasVsSiparisSummary.uyumsuz &&
+                    lines.some((l) => l.material_id && l.unit_of_measure_id) ? (
+                    <div
+                      className={cn(
+                        'border-b px-4 py-2.5 text-[12px]',
+                        procShell
+                          ? 'border-[var(--pr-line)] bg-[var(--pr-paper)] text-[var(--pr-ink-2)]'
+                          : 'border-border bg-slate-50/80 text-text-body',
+                      )}
+                    >
+                      Mal kabul satırları, yüklenen sipariş ile teslime açık miktar ve birim fiyat (VH) açısından
+                      uyumlu görünüyor.
+                    </div>
+                  ) : null}
                   <div className="w-full min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-gutter:stable]">
                     <table
                       className={cn(
@@ -1816,12 +2091,80 @@ export default function MalKabulScreen({
                             const vatKeySel = canonicalVatRateKey(line.vat_rate_percent);
                             const vatRowTitle =
                               vatOpts.find((o) => canonicalVatRateKey(o.rate_percent) === vatKeySel)?.label ?? '';
+                            const polSas =
+                              receiptMode === 'sas' && line.purchase_order_line_id?.trim()
+                                ? lookupPurchaseOrderLine(poForSas, line.purchase_order_line_id.trim())
+                                : null;
+                            const epsSas = 1e-6;
+                            const ordSas = polSas ? Number(polSas.ordered_quantity) : NaN;
+                            const recSas = polSas ? Number(polSas.received_quantity) : NaN;
+                            const remSas =
+                              Number.isFinite(ordSas) && Number.isFinite(recSas) ? ordSas - recSas : NaN;
+                            const usrQSas = parseNum(line.quantity);
+                            /** Kesinleşmiş belgede kıyas: kayıt öncesi açık ≈ güncel kalan + bu satır miktarı. */
+                            const remKiyasSas =
+                              postedViewReadOnly &&
+                              polSas &&
+                              usrQSas != null &&
+                              Number.isFinite(usrQSas) &&
+                              Number.isFinite(remSas)
+                                ? remSas + usrQSas
+                                : remSas;
+                            const poUnitRawSas = polSas?.unit_price;
+                            const poUnitSas =
+                              poUnitRawSas != null && String(poUnitRawSas).trim() !== ''
+                                ? Number(poUnitRawSas)
+                                : null;
+                            const usrUpSas = parseNum(line.unit_price);
+                            const qtyDiffSas =
+                              receiptMode === 'sas' &&
+                              polSas &&
+                              usrQSas != null &&
+                              Number.isFinite(usrQSas) &&
+                              Number.isFinite(remKiyasSas) &&
+                              usrQSas > 0 &&
+                              Math.abs(usrQSas - remKiyasSas) > epsSas;
+                            const priceDiffSas =
+                              receiptMode === 'sas' &&
+                              polSas &&
+                              poUnitSas != null &&
+                              Number.isFinite(poUnitSas) &&
+                              usrUpSas != null &&
+                              Number.isFinite(usrUpSas) &&
+                              Math.abs(usrUpSas - poUnitSas) > epsSas;
+                            const matDiffSas =
+                              receiptMode === 'sas' &&
+                              polSas &&
+                              (line.material_id !== polSas.material_id ||
+                                line.unit_of_measure_id !== polSas.unit_of_measure_id);
+                            const siparisDisiSas =
+                              receiptMode === 'sas' &&
+                              Boolean(line.material_id && line.unit_of_measure_id) &&
+                              !line.purchase_order_line_id?.trim();
+                            const polMissingSas =
+                              receiptMode === 'sas' &&
+                              Boolean(line.material_id && line.unit_of_measure_id) &&
+                              Boolean(line.purchase_order_line_id?.trim()) &&
+                              !polSas;
+                            const rowSapmaSas =
+                              receiptMode === 'sas' &&
+                              (qtyDiffSas ||
+                                priceDiffSas ||
+                                matDiffSas ||
+                                siparisDisiSas ||
+                                polMissingSas);
+                            const sasHintPill =
+                              'rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900';
                             return (
+                              <Fragment key={line.key}>
                               <tr
-                                key={line.key}
                                 className={cn(
                                   tblRow,
                                   invalid && (procShell ? 'bg-rose-50/65' : 'bg-red-50/60'),
+                                  rowSapmaSas &&
+                                    (procShell
+                                      ? 'bg-amber-50/65 ring-1 ring-amber-300/60'
+                                      : 'bg-amber-50/75'),
                                 )}
                               >
                                 <td className="w-7 px-1 py-1.5 pl-1.5 align-middle sm:w-8 sm:pl-2">
@@ -1848,7 +2191,11 @@ export default function MalKabulScreen({
                                     options={materialProcurementOptions}
                                     placeholder="Malzeme seçiniz"
                                     searchPlaceholder="Malzeme numarası, adı veya türü…"
-                                    disabled={loadingRefs || postedViewReadOnly || sasMaterialLocked}
+                                    disabled={
+                                      loadingRefs ||
+                                      postedViewReadOnly ||
+                                      (receiptMode === 'sas' && Boolean(line.purchase_order_line_id?.trim()))
+                                    }
                                     allowEmpty
                                     emptyLabel="Malzeme atanmadı"
                                     debounceMs={120}
@@ -2005,6 +2352,64 @@ export default function MalKabulScreen({
                                   </button>
                                 </td>
                               </tr>
+                              {rowSapmaSas ? (
+                                <tr
+                                  className={cn(
+                                    tblRow,
+                                    procShell ? 'bg-amber-50/35' : 'bg-amber-50/45',
+                                  )}
+                                >
+                                  <td colSpan={10} className={cn('px-3 py-2', cellMuted)}>
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-snug">
+                                      {polMissingSas ? (
+                                        <span className={sasHintPill}>Sipariş satırı eşlemesi bulunamadı</span>
+                                      ) : null}
+                                      {siparisDisiSas ? (
+                                        <span className={sasHintPill}>Sipariş satırına bağlı değil</span>
+                                      ) : null}
+                                      {polSas && !polMissingSas ? (
+                                        <span
+                                          className={cn(
+                                            'tabular-nums',
+                                            procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-body',
+                                          )}
+                                          title={
+                                            postedViewReadOnly
+                                              ? 'Kesinleşmiş belgede siparişteki güncel kalan, bu satırın miktarını zaten içerir. Sapma metni, kayıt öncesi teslime açık (güncel kalan + bu satır) ile karşılaştırır.'
+                                              : 'Teslime açık = sipariş miktarı − teslim alınan toplam (bu kayıt öncesi).'
+                                          }
+                                        >
+                                          SAS {polSas.line_no}: teslime açık{' '}
+                                          {Number.isFinite(remKiyasSas)
+                                            ? remKiyasSas.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
+                                            : '—'}{' '}
+                                          · VH{' '}
+                                          {poUnitSas != null && Number.isFinite(poUnitSas)
+                                            ? `${poUnitSas.toLocaleString('tr-TR', {
+                                                minimumFractionDigits: 2,
+                                                maximumFractionDigits: 4,
+                                              })} ${currency}`
+                                            : '—'}
+                                        </span>
+                                      ) : null}
+                                      {qtyDiffSas ? (
+                                        <span className={sasHintPill}>
+                                          Teslim miktarı siparişteki açık miktardan farklı
+                                        </span>
+                                      ) : null}
+                                      {priceDiffSas ? (
+                                        <span className={sasHintPill}>Birim fiyat sipariş satırından farklı</span>
+                                      ) : null}
+                                      {matDiffSas ? (
+                                        <span className={sasHintPill}>
+                                          Malzeme veya ölçü birimi sipariş satırından farklı
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ) : null}
+                              </Fragment>
                             );
                           })
                         )}
@@ -2289,20 +2694,54 @@ export default function MalKabulScreen({
         ) : null}
       </div>
 
-      <ConfirmDialog
+      <ProcurementErrorDialog
+        open={Boolean(formError)}
+        message={formError}
+        onClose={() => setFormError('')}
+      />
+      <ProcurementConfirmDialog
+        open={siparisUyumsuzConfirmOpen}
+        onCancel={() => setSiparisUyumsuzConfirmOpen(false)}
+        onConfirm={() => {
+          skipSiparisUyumsuzGuardRef.current = true;
+          setSiparisUyumsuzConfirmOpen(false);
+          requestDirectPost();
+        }}
+        tone="warning"
+        badge="Sipariş ile uyumsuzluk"
+        title="Sipariş ile mal kabul uyumsuz"
+        cancelLabel="Vazgeç"
+        confirmLabel="Devam et"
+        message="Sipariş ile mal kabul kalemleri uyuşmamaktadır. Devam etmek istiyor musunuz?"
+      />
+      <ProcurementConfirmDialog
         open={postConfirmOpen}
-        title="Stok girişini onaylama"
-        description="Mal kabul belgesi kesinleşecek; stok giriş hareketi oluşturulacak ve ortalama maliyet güncellenecektir. İşlem geri alınamaz. Onaylıyor musunuz?"
-        confirmLabel="Stok girişini kaydet"
-        tone="danger"
-        onClose={() => !submitting && setPostConfirmOpen(false)}
+        onCancel={() => {
+          if (submitting) return;
+          setPostConfirmOpen(false);
+        }}
         onConfirm={() => void runCreateAndPost()}
-        loading={submitting}
+        confirmLoading={submitting}
+        closeOnBackdrop={!submitting}
+        tone="danger"
+        badge="Mal kabul"
+        title="Stok girişini onaylama"
+        message={
+          'Mal kabul belgesi kesinleşecek; stok giriş hareketi oluşturulacak ve ortalama maliyet güncellenecektir.\n\n' +
+          'İşlem geri alınamaz. Devam etmek istiyor musunuz?'
+        }
+        cancelLabel="Vazgeç"
+        confirmLabel="Stok girişini kaydet"
       />
 
       <ProcurementDocumentSuccessDialog
         open={!!makDocSuccess}
-        onClose={() => setMakDocSuccess(null)}
+        onClose={() => {
+          setMakDocSuccess(null);
+          if (procShell) {
+            router.replace(PROCUREMENT_MAK_LISTE_HREF);
+          }
+        }}
         title="Belge oluşturuldu"
         badge="Mal kabul"
         message="Mal kabul belgesi kaydedildi; stok girişi (101) ve ortalama maliyet güncellemesi tamamlandı. Aşağıdaki numaraları listelerde ve tedarikçi faturası eşleştirmesinde kullanabilirsiniz."

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Calendar, Download, Eye, FileText, Info, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
@@ -28,14 +28,23 @@ import {
   procurementIsoDateInRange,
   procurementNormalizeDateRange,
 } from '@/features/procurement/procurementListDateRange';
-import {
-  type ListelerSira,
-  compareListelerSiraDates,
-} from '@/features/procurement/procurementListelerQuery';
+import type { ListelerMakDurum, ListelerSira } from '@/features/procurement/procurementListelerQuery';
+import { compareListelerSiraDates } from '@/features/procurement/procurementListelerQuery';
 import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 
 const SEARCH_DEBOUNCE_MS = 320;
+
+const MAK_OPEN_DELETE_CONFIRM_MESSAGE =
+  'Mal kabul henüz kesinleştirilmedi (stoğa işlenmedi). Bu belge kalıcı olarak silinir; stok veya cari etkisi yoktur.';
+
+const MAK_DELETE_CONFIRM_MESSAGE =
+  'Bu işlem geri alınamaz. Belge kaldırıldığında sistem şunları günceller:\n\n' +
+  '• Stok 102 giriş hareketi geri alınır\n' +
+  '• Sipariş teslim miktarları düzeltilir\n' +
+  '• Malzeme birim fiyat geçmişi ilgili kayıtlarda güncellenir';
 
 function receiptTotalsFromLines(lines: PurchaseReceiptLineResponse[] | undefined): {
   net: number;
@@ -63,6 +72,13 @@ function receiptDateKey(iso: string | undefined): string {
   if (!iso) return '';
   const d = iso.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
+}
+
+/** Tarih aralığı süzgeci: belge tarihi yoksa oluşturma zamanı (liste kaybını önler). */
+function receiptCalendarDayForRange(r: PurchaseReceiptHeaderResponse): string | null {
+  const fromReceipt = receiptDateKey(r.receipt_date);
+  if (fromReceipt) return fromReceipt;
+  return receiptDateKey(r.created_at) || null;
 }
 
 function downloadCsv(filename: string, rows: string[][]): void {
@@ -93,6 +109,25 @@ function isDraftReceipt(r: PurchaseReceiptHeaderResponse): boolean {
   return String(r.status ?? '').toLowerCase() === 'draft';
 }
 
+function supplierPurchaseInvoiceRegistered(r: PurchaseReceiptHeaderResponse): boolean {
+  return Boolean(String(r.supplier_purchase_invoice_no ?? '').trim());
+}
+
+function scopeEmptyExplanation(effMakStatus: ListelerMakDurum): string {
+  switch (effMakStatus) {
+    case 'acik':
+      return 'Bu aralıkta stoğa işlenmemiş belge yok. «Tümü» veya «Kesinleşmiş (tümü)» ile deneyin.';
+    case 'kesin':
+      return 'Bu aralıkta kesinleşmiş mal kabul yok. Henüz tamamlanmamış belgeler için «Mal kabul açık» süzgecini kullanın.';
+    case 'faturasiz':
+      return 'Bu aralıkta kesinleşmiş fakat tedarikçi faturası henüz kaydedilmemiş belge yok.';
+    case 'faturali':
+      return 'Bu aralıkta tedarikçi faturası kaydı tamamlanmış mal kabul yok.';
+    default:
+      return 'Filtre ile eşleşen belge yok.';
+  }
+}
+
 function faturaOlusturHref(r: PurchaseReceiptHeaderResponse): string {
   const p = new URLSearchParams();
   p.set('mak', r.id);
@@ -104,6 +139,48 @@ function canDeletePostedMak(r: PurchaseReceiptHeaderResponse): boolean {
   return !String(r.supplier_purchase_invoice_no ?? '').trim();
 }
 
+function canDeleteReceiptRow(r: PurchaseReceiptHeaderResponse): boolean {
+  return isDraftReceipt(r) || canDeletePostedMak(r);
+}
+
+/** Liste CSV ve durum hücresi için kısa süreç etiketi. */
+function makReceiptProcessLabel(r: PurchaseReceiptHeaderResponse): string {
+  if (isDraftReceipt(r)) return 'Mal kabul açık';
+  if (!supplierPurchaseInvoiceRegistered(r)) return 'Fatura girilmedi';
+  return 'Faturalı';
+}
+
+function MakListStatusCell({ r }: { r: PurchaseReceiptHeaderResponse }) {
+  if (isDraftReceipt(r)) {
+    return (
+      <span
+        className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-slate-200/90 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700"
+        title="Henüz kesinleştirilmedi; stok hareketi oluşmadı."
+      >
+        Mal kabul açık
+      </span>
+    );
+  }
+  if (!supplierPurchaseInvoiceRegistered(r)) {
+    return (
+      <span
+        className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950/90"
+        title="Mal kabul kesinleşti; tedarikçi alış faturası kaydı henüz girilmedi."
+      >
+        Fatura girilmedi
+      </span>
+    );
+  }
+  return (
+    <span
+      className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-emerald-100/90 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-950/85"
+      title="Tedarikçi faturası bu belge için kayıtlı."
+    >
+      Faturalı
+    </span>
+  );
+}
+
 type MalKabulReceiptListViewProps = {
   embedded?: boolean;
   filterShell?: boolean;
@@ -111,6 +188,8 @@ type MalKabulReceiptListViewProps = {
   shellDateTo?: string;
   shellPartnerFilter?: string;
   shellDebouncedQ?: string;
+  /** Listeleyici: süzgeç (mal kabul açık / kesin / fatura kaydı). */
+  shellMakStatus?: ListelerMakDurum;
   listelerSiraFromPage?: { sira: ListelerSira; onSiraChange: (k: ListelerSira) => void } | null;
 };
 
@@ -121,11 +200,13 @@ export default function MalKabulReceiptListView({
   shellDateTo,
   shellPartnerFilter,
   shellDebouncedQ,
+  shellMakStatus,
   listelerSiraFromPage = null,
 }: MalKabulReceiptListViewProps) {
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
@@ -135,6 +216,7 @@ export default function MalKabulReceiptListView({
   const [debouncedQ, setDebouncedQ] = useState('');
   const [listPage, setListPage] = useState(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteDialogReceipt, setDeleteDialogReceipt] = useState<PurchaseReceiptHeaderResponse | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
 
@@ -151,15 +233,19 @@ export default function MalKabulReceiptListView({
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const [rRows, sRows] = await Promise.all([
-        listPurchaseReceipts({ limit: 500 }),
-        getSuppliers().catch(() => [] as PartnerResponse[]),
-      ]);
+      const rRows = await listPurchaseReceipts({ limit: 500 });
       setReceipts(rRows);
+    } catch (e) {
+      setReceipts([]);
+      setLoadError(getAxiosErrorMessage(e as AxiosError));
+    }
+    try {
+      const sRows = await getSuppliers().catch(() => [] as PartnerResponse[]);
       setSuppliers(sRows);
     } catch {
-      setReceipts([]);
+      // Tedarikçi listesi opsiyonel; mal kabul listesi yine de gösterilir
     } finally {
       setLoading(false);
     }
@@ -179,16 +265,34 @@ export default function MalKabulReceiptListView({
   const effDateTo = filterShell ? (shellDateTo ?? defDr.dateTo) : dateTo;
   const effPartnerFilter = filterShell ? (shellPartnerFilter ?? '') : partnerFilter;
   const effDebouncedQ = filterShell ? (shellDebouncedQ ?? '') : debouncedQ;
+  const effMakStatus: ListelerMakDurum = filterShell ? (shellMakStatus ?? 'all') : 'kesin';
 
   const { dateFrom: rangeFrom, dateTo: rangeTo } = useMemo(
     () => procurementNormalizeDateRange(effDateFrom, effDateTo),
     [effDateFrom, effDateTo],
   );
 
-  const postedReceipts = useMemo(() => receipts.filter((r) => !isDraftReceipt(r)), [receipts]);
+  const statusScopedReceipts = useMemo(() => {
+    switch (effMakStatus) {
+      case 'acik':
+        return receipts.filter((r) => isDraftReceipt(r));
+      case 'kesin':
+        return receipts.filter((r) => !isDraftReceipt(r));
+      case 'faturasiz':
+        return receipts.filter((r) => !isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r));
+      case 'faturali':
+        return receipts.filter((r) => !isDraftReceipt(r) && supplierPurchaseInvoiceRegistered(r));
+      default:
+        return receipts;
+    }
+  }, [receipts, effMakStatus]);
 
   const filtered = useMemo(() => {
-    let rows = postedReceipts.filter((r) => procurementIsoDateInRange(r.receipt_date, rangeFrom, rangeTo));
+    let rows = statusScopedReceipts.filter((r) => {
+      const day = receiptCalendarDayForRange(r);
+      if (!day) return true;
+      return procurementIsoDateInRange(day, rangeFrom, rangeTo);
+    });
     if (effPartnerFilter) rows = rows.filter((r) => r.partner_id === effPartnerFilter);
     const q = effDebouncedQ.toLowerCase();
     if (!q) return rows;
@@ -203,7 +307,7 @@ export default function MalKabulReceiptListView({
         po.includes(q)
       );
     });
-  }, [postedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
+  }, [statusScopedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
 
   const fromListelerMak = filterShell && listelerSiraFromPage;
   const effMakSira: ListelerSira = fromListelerMak ? listelerSiraFromPage.sira : 'date-desc';
@@ -230,23 +334,21 @@ export default function MalKabulReceiptListView({
 
   useEffect(() => {
     setListPage(0);
-  }, [rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, effMakSira]);
+  }, [rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, effMakSira, effMakStatus]);
 
   useEffect(() => {
     const maxIdx = makListTotalPages - 1;
     if (listPage > maxIdx) setListPage(Math.max(0, maxIdx));
   }, [makListTotalPages, listPage]);
 
-  const onDeleteMak = useCallback(
+  const runDeleteReceipt = useCallback(
     async (r: PurchaseReceiptHeaderResponse) => {
-      if (!canDeletePostedMak(r)) return;
-      const msg =
-        'Bu mal kabul belgesi kaldırılacak: stok 102 hareketi, sipariş teslim miktarları ve malzeme fiyat geçmişi geri alınır. Onaylıyor musunuz?';
-      if (typeof window !== 'undefined' && !window.confirm(msg)) return;
+      if (!canDeleteReceiptRow(r)) return;
       setDeleteError('');
       setDeletingId(r.id);
       try {
         await deletePurchaseReceipt(r.id);
+        setDeleteDialogReceipt(null);
         await load();
       } catch (e) {
         setDeleteError(getAxiosErrorMessage(e as AxiosError));
@@ -257,6 +359,12 @@ export default function MalKabulReceiptListView({
     [load],
   );
 
+  const onConfirmDeleteDialog = useCallback(() => {
+    const r = deleteDialogReceipt;
+    if (!r) return;
+    void runDeleteReceipt(r);
+  }, [deleteDialogReceipt, runDeleteReceipt]);
+
   const exportCsv = useCallback(() => {
     if (displayRows.length === 0) return;
     setExporting(true);
@@ -264,13 +372,14 @@ export default function MalKabulReceiptListView({
       const header = [
         'Belge no',
         'Tarih',
-        'Sipariş',
+        'Bağlı sipariş',
         'Tedarikçi',
         'Net',
         'KDV',
         'ÖTV',
         'Toplam',
         'PB',
+        'Durum',
       ];
       const rows: string[][] = [header];
       for (const r of displayRows) {
@@ -285,6 +394,7 @@ export default function MalKabulReceiptListView({
           fmtMoney(t.otv),
           fmtMoney(t.gross),
           r.currency_code ?? '',
+          makReceiptProcessLabel(r),
         ]);
       }
       const stamp = new Date().toISOString().slice(0, 10);
@@ -304,11 +414,15 @@ export default function MalKabulReceiptListView({
               Mal kabul belge listesi
             </h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-              Kesinleşmiş kayıtları belge tarihi aralığı, tedarikçi ve metin araması ile süzebilirsiniz. Yeni giriş için{' '}
+              <strong className="font-semibold text-[var(--pr-ink-2)]">Belge listesi</strong> sekmesinde{' '}
+              <strong className="font-semibold text-[var(--pr-ink-2)]">Durum</strong> ile mal kabulün stoğa işlenip
+              işlenmediğini ve tedarikçi faturası kaydının girilip girilmediğini süzebilirsiniz. Bu sayfada varsayılan
+              olarak yalnızca <strong className="font-semibold text-[var(--pr-ink-2)]">kesinleşmiş (stoğa işlenmiş)</strong>{' '}
+              belgeler gösterilir. Yeni giriş için{' '}
               <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
                 yeni mal kabul
               </Link>{' '}
-              ekranına geçin; özet için{' '}
+              ekranına geçin; birleşik liste:{' '}
               <Link href={PROCUREMENT_LISTELER_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
                 Belge listesi
               </Link>
@@ -339,9 +453,15 @@ export default function MalKabulReceiptListView({
         <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
           {filterShell ? (
             <>
-              <span className="pr-talep-count-pill" aria-live="polite">
-                {displayRows.length} kayıt
-              </span>
+              <button
+                type="button"
+                className="pr-talep-export-btn pr-btn-sm shrink-0"
+                onClick={() => void load()}
+                disabled={loading}
+              >
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Verileri yenile
+              </button>
               <button
                 type="button"
                 className="pr-talep-export-btn pr-btn-sm shrink-0"
@@ -349,19 +469,24 @@ export default function MalKabulReceiptListView({
                 onClick={exportCsv}
               >
                 {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
-                CSV
+                {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
               </button>
+              <span className="pr-talep-count-pill" aria-live="polite">
+                {displayRows.length} kayıt
+              </span>
             </>
           ) : null}
-          <button
-            type="button"
-            className="pr-btn pr-btn-outline pr-btn-sm"
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Verileri yenile
-          </button>
+          {!filterShell ? (
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+          ) : null}
         </div>
       )}
 
@@ -453,7 +578,16 @@ export default function MalKabulReceiptListView({
           <div className="pr-talep-toolbar-meta">
             <button
               type="button"
-              className="pr-talep-export-btn"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Verileri yenile
+            </button>
+            <button
+              type="button"
+              className="pr-talep-export-btn pr-btn-sm shrink-0"
               disabled={exporting || loading || displayRows.length === 0}
               onClick={exportCsv}
             >
@@ -469,44 +603,72 @@ export default function MalKabulReceiptListView({
         <div id="pr-list-search-hint-mak" className="pr-talep-filters-hint">
           <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <p>
-            Henüz kesinleşmemiş belgeler bu listede yer almaz. Belge tarihi aralığı, tedarikçi ve arama kutusu
-            yüklenen listeyi süzülür; arama birkaç yüz milisaniye gecikmeyle uygulanır.{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">Dışa aktar (CSV)</strong>, o anda tabloda görünen
-            satırları indirir.
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Mal kabul açık</strong> henüz stoğa
+            işlenmemiş belgeleri; <strong className="font-semibold text-[var(--pr-ink-2)]">tedarikçi faturası</strong>{' '}
+            süzgeçleri kesinleşmiş kayıtlarda resmi fatura numarası / cari fiş kaydının girilip girilmediğine göre daraltır.
+            Belge tarihi, tedarikçi ve arama listeyi süzülür.{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Dışa aktar (CSV)</strong> o anda tablodaki satırları
+            indirir.
           </p>
         </div>
       </div>
       ) : null}
 
-      {deleteError ? (
+      <ProcurementErrorDialog
+        open={Boolean(deleteError)}
+        message={deleteError}
+        onClose={() => setDeleteError('')}
+      />
+
+      {loadError ? (
         <div
-          className="mb-3 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-900"
+          className="mb-3 rounded-lg border border-rose-200 bg-rose-50/95 px-3 py-2.5 text-sm text-rose-950 shadow-sm"
           role="alert"
         >
-          {deleteError}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <p className="min-w-0 flex-1">
+              <span className="font-semibold">Mal kabul listesi alınamadı. </span>
+              {loadError}
+            </p>
+            <button
+              type="button"
+              className="pr-btn pr-btn-outline pr-btn-sm shrink-0 border-rose-300 text-rose-900 hover:bg-rose-100/80"
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+              Yeniden dene
+            </button>
+          </div>
         </div>
       ) : null}
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
-          <table className="pr-tbl">
+          <table className="pr-tbl pr-tbl-mak-belgeler">
             <thead>
               <tr>
-                <th className="pr-c-date">Tarih</th>
-                <th className="pr-c-no">Belge</th>
-                <th className="pr-c-title pr-th-wrap" title="Bir önceki adım: sipariş (SAS)">
-                  Sipariş
+                <th className="pr-c-no pr-mak-col-belge pr-th-wrap">Belge</th>
+                <th className="pr-c-date pr-th-wrap">Tarih</th>
+                <th
+                  className="pr-c-title pr-mak-col-siparis pr-th-wrap"
+                  title="Bu mal kabul belgesine bağlı satın alma siparişi (SAS)"
+                >
+                  Bağlı sipariş
                 </th>
                 <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
                 <th className="pr-c-amt">Net</th>
                 <th className="pr-c-amt">KDV</th>
                 <th className="pr-c-amt">Toplam</th>
                 <th className="pr-c-branch">PB</th>
-                <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
-                  İşlem
+                <th className="pr-mak-col-durum pr-th-wrap" title="Stoğa işlenme ve tedarikçi faturası kaydı">
+                  Durum
                 </th>
-                <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
-                  Fatura
+                <th
+                  className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]"
+                  title="Mal kabulü görüntüle, sil ve satın alma faturası"
+                >
+                  İşlem
                 </th>
               </tr>
             </thead>
@@ -525,14 +687,24 @@ export default function MalKabulReceiptListView({
                   <td colSpan={10}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
-                        {postedReceipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
+                        {loadError
+                          ? 'Liste yüklenemedi'
+                          : receipts.length === 0
+                            ? 'Kayıt bulunmuyor'
+                            : statusScopedReceipts.length === 0
+                              ? 'Seçili durumda kayıt yok'
+                              : 'Eşleşen belge yok'}
                       </p>
                       <p className="text-sm">
-                        {postedReceipts.length === 0
-                          ? 'İşlenmiş mal kabul belgesi bulunmamaktadır.'
-                          : 'Seçili tarih aralığı, tedarikçi veya arama kriterlerine uygun kayıt yok.'}
+                        {loadError
+                          ? 'Ağ veya sunucu hatası olabilir. Üstteki uyarıdaki ayrıntıyı kontrol edin; oturum ve seçili şirket (tenant) bilgisini doğrulayın.'
+                          : receipts.length === 0
+                            ? 'Sistemde mal kabul başlığı bulunmamaktadır. Tarih aralığını genişletin; Docker’da yeni bir veritabanı kullanıyorsanız veriler önceki ortamda kalmış olabilir. Girişte seçilen şirket (tenant) veriyi oluşturduğunuz şirketle aynı olmalıdır.'
+                            : statusScopedReceipts.length === 0
+                              ? scopeEmptyExplanation(effMakStatus)
+                              : 'Seçili tarih aralığı, tedarikçi veya arama kriterlerine uygun kayıt yok.'}
                       </p>
-                      {postedReceipts.length === 0 ? (
+                      {receipts.length === 0 && !loadError ? (
                         <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary mt-4 inline-flex">
                           <Plus className="h-4 w-4" strokeWidth={2} />
                           Yeni mal kabul belgesi
@@ -548,13 +720,13 @@ export default function MalKabulReceiptListView({
                   const dKey = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '—';
                   return (
                     <tr key={r.id}>
-                      <td className="pr-c-date text-[var(--pr-ink-3)]">
-                        {dKey}
+                      <td className="pr-c-no pr-mak-col-belge">
+                        <span className="pr-ref pr-mono pr-belge-no block whitespace-nowrap" title={docLabel}>
+                          {docLabel}
+                        </span>
                       </td>
-                      <td className="pr-c-no">
-                        <span className="pr-ref pr-mono pr-belge-no">{docLabel}</span>
-                      </td>
-                      <td className="pr-c-title pr-cell-title">
+                      <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
+                      <td className="pr-c-title pr-cell-title pr-mak-col-siparis">
                         {r.purchase_order_id ? (
                           <Link
                             href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(r.purchase_order_id)}`}
@@ -575,7 +747,10 @@ export default function MalKabulReceiptListView({
                       <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
-                      <td className="pr-c-act">
+                      <td className="pr-mak-col-durum align-middle">
+                        <MakListStatusCell r={r} />
+                      </td>
+                      <td className="pr-c-act align-middle">
                         <div className="pr-act-cell">
                           <Link
                             href={procurementMakGoruntuleHref(r.id)}
@@ -585,14 +760,20 @@ export default function MalKabulReceiptListView({
                           >
                             <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                           </Link>
-                          {canDeletePostedMak(r) ? (
+                          {canDeleteReceiptRow(r) ? (
                             <button
                               type="button"
                               className="pr-act-btn pr-act-btn-view text-rose-600 hover:text-rose-800"
-                              title="Mal kabulü kaldır (tedarikçi faturası yokken)"
-                              aria-label="Mal kabul belgesini kaldır"
+                              title={
+                                isDraftReceipt(r)
+                                  ? 'Açık mal kabulü sil'
+                                  : 'Mal kabulü kaldır (tedarikçi faturası yokken)'
+                              }
+                              aria-label={
+                                isDraftReceipt(r) ? 'Açık mal kabulü sil' : 'Mal kabul belgesini kaldır'
+                              }
                               disabled={deletingId === r.id}
-                              onClick={() => void onDeleteMak(r)}
+                              onClick={() => setDeleteDialogReceipt(r)}
                             >
                               {deletingId === r.id ? (
                                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -601,16 +782,17 @@ export default function MalKabulReceiptListView({
                               )}
                             </button>
                           ) : null}
-                        </div>
-                      </td>
-                      <td className="pr-c-act">
-                        <div className="flex justify-end">
-                          <Link
-                            href={faturaOlusturHref(r)}
-                            className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                          >
-                            Eşleştir
-                          </Link>
+                          {!isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r) ? (
+                            <Link
+                              href={faturaOlusturHref(r)}
+                              className="pr-act-btn pr-act-btn-cart pr-act-btn--fatura-inline"
+                              title="Satın alma faturası ekranını aç"
+                              aria-label="Satın alma faturası ekranını aç"
+                            >
+                              <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                              <span className="leading-none">Fatura</span>
+                            </Link>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -629,6 +811,33 @@ export default function MalKabulReceiptListView({
           />
         ) : null}
       </div>
+
+      <ProcurementConfirmDialog
+        open={!!deleteDialogReceipt}
+        tone="danger"
+        badge="Mal kabul"
+        title={
+          deleteDialogReceipt
+            ? `«${
+                deleteDialogReceipt.document_no?.trim() || deleteDialogReceipt.id.slice(0, 8)
+              }» belgesini kaldırın`
+            : 'Belge kaldırma'
+        }
+        message={
+          deleteDialogReceipt && isDraftReceipt(deleteDialogReceipt)
+            ? MAK_OPEN_DELETE_CONFIRM_MESSAGE
+            : MAK_DELETE_CONFIRM_MESSAGE
+        }
+        cancelLabel="Vazgeç"
+        confirmLabel="Belgeyi kaldır"
+        closeOnBackdrop={!deletingId}
+        confirmLoading={!!deletingId}
+        onCancel={() => {
+          if (deletingId) return;
+          setDeleteDialogReceipt(null);
+        }}
+        onConfirm={onConfirmDeleteDialog}
+      />
     </div>
   );
 }

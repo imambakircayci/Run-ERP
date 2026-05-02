@@ -9,7 +9,10 @@ from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
-from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
+try:
+    from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
+except ModuleNotFoundError:
+    SupplierPurchaseInvoiceHeader = None
 from app.repositories.base import BaseRepository
 
 
@@ -117,7 +120,7 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
 
     async def header_ids_with_supplier_purchase_invoice_for_po(self, header_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """SAS satırı üzerinden tedarikçi alış faturası kesilmiş sipariş başlıkları."""
-        if not header_ids:
+        if not header_ids or SupplierPurchaseInvoiceHeader is None:
             return set()
         stmt = (
             select(PurchaseOrderLine.header_id)

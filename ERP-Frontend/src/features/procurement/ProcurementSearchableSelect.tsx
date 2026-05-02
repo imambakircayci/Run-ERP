@@ -58,6 +58,8 @@ type ProcurementSearchableSelectProps = {
   modalSubtitle?: string;
   /** Arama alanının altında ipucu (modal ve popover) */
   searchHelp?: string;
+  /** Tetikleyicide `title` — kesilen metnin tamamını ipucu olarak göstermek için */
+  triggerTitle?: string;
   /**
    * Popover’da isteğe bağlı özet: yalnızca pozitif sayı verilirse ilk N satır + “Tüm listeyi göster”.
    * Varsayılan: kapalı — tüm satırlar sabit yükseklikte kaydırılabilir listede.
@@ -86,6 +88,7 @@ export function ProcurementSearchableSelect({
   modalTitle,
   modalSubtitle,
   searchHelp,
+  triggerTitle,
   peekOptionCount,
 }: ProcurementSearchableSelectProps) {
   const [open, setOpen] = useState(false);
@@ -449,6 +452,7 @@ export function ProcurementSearchableSelect({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={ariaLabel}
+        title={triggerTitle ?? (typeof triggerText === 'string' ? triggerText : undefined)}
         onClick={() => {
           if (disabled || loading) return;
           setOpen((o) => {

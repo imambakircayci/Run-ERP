@@ -24,7 +24,7 @@ from app.repositories.purchase_order_repository import PurchaseOrderLineReposito
 from app.repositories.purchase_receipt_repository import PurchaseReceiptRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.repositories.warehouse_repository import WarehouseRepository
-from app.schemas.procurement import PurchaseReceiptCreate, RegisterSupplierPurchaseInvoice
+from app.schemas.procurement import PurchaseReceiptCreate, RegisterSupplierPurchaseInvoice, RegisterSupplierPurchaseInvoiceLine
 from app.schemas.voucher_entry import TotalMoneyIn, VoucherEntryCreate
 from app.services.accounting_setup_service import AccountingSetupService
 from app.services.tcmb_exchange_rate_service import TcmbExchangeRateService
@@ -65,15 +65,24 @@ class PurchaseReceiptService:
         await self._session.flush()
         return True
 
-    async def _assign_saf_document_number(self, header: PurchaseReceiptHeader) -> None:
-        """Kesinleşmiş belge: ``SAF-`` (``ensure_saf``)."""
-        await self.ensure_saf_document_number(header)
+    async def _reconcile_saf_with_supplier_invoice(self, header: PurchaseReceiptHeader) -> None:
+        """Eski davranış: MAK postunda SAF atanabiliyordu. Tedarikçi faturası yoksa SAF kaldırılır."""
+        if (header.status or "").lower() != "posted":
+            return
+        if (header.supplier_purchase_invoice_no or "").strip():
+            return
+        if not (header.purchase_invoice_document_no or "").strip():
+            return
+        header.purchase_invoice_document_no = None
+        await self._session.flush()
 
     async def ensure_saf_document_number(self, header: PurchaseReceiptHeader) -> bool:
-        """Boş satınalma fatura belge no için ``SAF-`` (yalnızca ``posted``)."""
+        """Boş ``SAF-`` için atama: yalnızca ``posted`` ve tedarikçi fatura no kayıtlı iken (mal kabul postunda değil)."""
         if (header.purchase_invoice_document_no or "").strip():
             return False
         if (header.status or "").lower() != "posted":
+            return False
+        if not (header.supplier_purchase_invoice_no or "").strip():
             return False
         y = int(header.receipt_date.year)
         prefix = f"SAF-{y}-"
@@ -88,8 +97,9 @@ class PurchaseReceiptService:
         return True
 
     async def ensure_header_document_numbers(self, header: PurchaseReceiptHeader) -> None:
-        """Listeden / GET: eksik ``MAK-`` / ``SAF-`` (geçmiş kayıtlar için)."""
+        """Listeden / GET: eksik ``MAK-``; ``SAF-`` yalnızca tedarikçi faturası no varsa (kayıtta atanır)."""
         await self.ensure_mak_document_number(header)
+        await self._reconcile_saf_with_supplier_invoice(header)
         await self.ensure_saf_document_number(header)
 
     async def create_draft(
@@ -169,9 +179,11 @@ class PurchaseReceiptService:
 
     async def get(self, header_id: uuid.UUID) -> PurchaseReceiptHeader | None:
         row = await self._header_repo.get_with_lines(header_id)
-        if row is not None:
-            await self.ensure_header_document_numbers(row)
-        return row
+        if row is None:
+            return None
+        await self.ensure_header_document_numbers(row)
+        # flush sonrası expire olan özniteliklerde senkron lazy load → async MissingGreenlet; satırı yeniden yükle.
+        return await self._header_repo.get_with_lines(header_id)
 
     async def list_recent(
         self,
@@ -276,12 +288,8 @@ class PurchaseReceiptService:
                         status_code=400,
                         detail="SAS satırı birimi mal kabul satırı ile uyuşmuyor.",
                     )
-                remaining = Decimal(po_line.ordered_quantity) - Decimal(po_line.received_quantity)
-                if qty_dec > remaining:
-                    raise ERPException(
-                        status_code=409,
-                        detail="SAS satırı için teslim miktarı siparişi aşıyor.",
-                    )
+                # Teslim fazlasına izin verilir; `received_quantity` sipariş miktarını aşabilir. Başlık durumu
+                # `compute_status_from_lines` içinde rec >= ord ile kapanır.
 
             movement = await self._stock.post_goods_receipt_movement(
                 material_id=line.material_id,
@@ -334,7 +342,6 @@ class PurchaseReceiptService:
         header.status = "posted"
         header.posted_at = posted_at
         await self._session.flush()
-        await self._assign_saf_document_number(header)
 
         if affected_po_headers:
             po_sync = PurchaseOrderService(self._session)
@@ -343,6 +350,18 @@ class PurchaseReceiptService:
 
         out = await self._header_repo.get_with_lines(header.id)
         return out or header
+
+    @staticmethod
+    def _gross_from_supplier_invoice_register_lines(
+        items: list[RegisterSupplierPurchaseInvoiceLine],
+    ) -> Decimal:
+        gross = Decimal("0")
+        for item in items:
+            n = Decimal(str(item.line_amount))
+            vp = Decimal(str(item.vat_rate_percent or 0)) / Decimal("100")
+            ep = Decimal(str(item.additional_tax_rate_percent or 0)) / Decimal("100")
+            gross += n + (n * vp) + (n * ep)
+        return gross.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @staticmethod
     def _receipt_gross_for_supplier_voucher(lines: list[PurchaseReceiptLine]) -> Decimal:
@@ -438,10 +457,12 @@ class PurchaseReceiptService:
             if not (header.supplier_purchase_invoice_no or "").strip():
                 header.supplier_purchase_invoice_no = inv_no
                 await self._session.flush()
+            await self.ensure_saf_document_number(header)
             out = await self._header_repo.get_with_lines(header_id)
             return out or header
 
         if (header.supplier_purchase_invoice_no or "").strip():
+            await self.ensure_saf_document_number(header)
             out = await self._header_repo.get_with_lines(header_id)
             return out or header
 
@@ -449,7 +470,23 @@ class PurchaseReceiptService:
         if not lines:
             raise ERPException(status_code=400, detail="Mal kabulde satır yok.")
 
-        gross = self._receipt_gross_for_supplier_voucher(lines)
+        if body.lines is not None:
+            linked = [x for x in body.lines if x.receipt_line_id is not None]
+            ids_linked = [x.receipt_line_id for x in linked]
+            if len(ids_linked) != len(set(ids_linked)):
+                raise ERPException(
+                    status_code=400,
+                    detail="Aynı mal kabul satırı birden fazla fatura satırına bağlanamaz.",
+                )
+            ids_db = {ln.id for ln in lines}
+            if len(linked) != len(lines) or set(ids_linked) != ids_db:
+                raise ERPException(
+                    status_code=400,
+                    detail="receipt_line_id dolu satırlar, mal kabul satırları ile birebir (her biri bir kez) eşleşmelidir; ek kalemler receipt_line_id olmadan gönderilebilir.",
+                )
+            gross = self._gross_from_supplier_invoice_register_lines(body.lines)
+        else:
+            gross = self._receipt_gross_for_supplier_voucher(lines)
         if gross <= Decimal("0"):
             raise ERPException(
                 status_code=400,
@@ -489,6 +526,7 @@ class PurchaseReceiptService:
             raise ERPException(status_code=400, detail=f"Tedarikçi cari fişi oluşturulamadı: {exc}") from exc
 
         header.supplier_purchase_invoice_no = inv_no
+        await self.ensure_saf_document_number(header)
         await self._session.flush()
         out = await self._header_repo.get_with_lines(header.id)
         return out or header
@@ -652,6 +690,7 @@ class PurchaseReceiptService:
             except ValueError as exc:
                 raise ERPException(status_code=400, detail=str(exc)) from exc
         header.supplier_purchase_invoice_no = None
+        header.purchase_invoice_document_no = None
         await self._session.flush()
         out = await self._header_repo.get_with_lines(header.id)
         return out or header

@@ -27,20 +27,19 @@ jobs:
             git reset --hard origin/main
 
             echo "=== 2. Eski Konteyner ve Çakışma Temizliği ==="
-            # 'Redis is already in use' hatasını önlemek için her şeyi durdur ve temizle
+            # orphans temizliği ile çakışmaları önler
             docker compose down --remove-orphans
             
-            # Sunucuyu yormayan hafif bir temizlik (askıda kalan networkler için)
-            docker system prune -f
-            
-            echo "=== 3. Akıllı Build (Daha Hızlı) ==="
-            # --no-cache'i kaldırdık; paketler değişmediyse hızlıca geçer
-            docker compose build
+            echo "=== 3. Akıllı ve Detaylı Build ==="
+            # --progress=plain sayesinde hatayı GitHub ekranında net göreceksin
+            docker compose build --progress=plain
 
             echo "=== 4. Yayına Alınıyor ==="
             # Konteynerları yeniden oluştur ve arka planda başlat
             docker compose up -d --force-recreate
 
-            echo "=== 5. Son Durum Kontrolü ==="
-            sleep 10
+            echo "=== 5. Sistem Temizliği ve Kontrol ==="
+            # Sunucuda yer açmak için kullanılmayan imajları siler
+            docker image prune -f
+            sleep 5
             docker compose ps

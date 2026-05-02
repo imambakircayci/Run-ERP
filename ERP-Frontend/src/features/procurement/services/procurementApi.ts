@@ -46,7 +46,7 @@ export type PurchaseReceiptHeaderResponse = {
   reference_no: string | null;
   /** Sistemde satınalma (tedarikçi) faturası girişi kaydı oluştuğunda dolu */
   supplier_purchase_invoice_no?: string | null;
-  /** Sistem fatura belge no: SAF-YYYY-NNNNNN (kesinleşmiş belgede) */
+  /** Sistem fatura belge no (SAF-…); mal kabul postunda değil, tedarikçi fatura kaydında atanır */
   purchase_invoice_document_no?: string | null;
   status: string;
   currency_code: string;
@@ -144,11 +144,21 @@ export async function getPurchaseReceipt(receiptId: string): Promise<PurchaseRec
 }
 
 /** Kesinleşmiş mal kabul: tedarikçi fatura no + tedarikçi cari (PARTNER_CREDIT) fişi. */
+export type RegisterSupplierPurchaseInvoiceLinePayload = {
+  /** Mal kabul satırı; null = sadece cari fişe yansıyan ek matrah */
+  receipt_line_id: string | null;
+  line_amount: number;
+  vat_rate_percent: number;
+  additional_tax_rate_percent: number;
+};
+
 export type RegisterSupplierPurchaseInvoicePayload = {
   supplier_purchase_invoice_no: string;
   invoice_date: string;
   /** TRY dışı: belge para biriminden TRY çarpanı; verilmezse sunucu genel kurlardan dener. */
   fx_rate?: number | null;
+  /** Verilirse cari fiş tutarı bu satırlardan hesaplanır (tüm MAK satırları bir kez). */
+  lines?: RegisterSupplierPurchaseInvoiceLinePayload[];
 };
 
 export async function registerSupplierPurchaseInvoice(

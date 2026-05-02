@@ -12,16 +12,18 @@ export const PROCUREMENT_SECTION_MAX_CLASS =
 
 /** Satınalma talepleri (SAT) hub ve alt rotalar. */
 export const PROCUREMENT_TALEP_HUB_HREF = '/dashboard/procurement/talep';
-/** Tüm süreç listeleri tek ekranda (üst çubukta SAT / SAS / MAK / fatura kırılımı). */
-export const PROCUREMENT_LISTELER_HREF = '/dashboard/procurement/listeler';
-export const PROCUREMENT_TALEP_LISTE_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=sat`;
+/** Birleşik liste sayfasının yolu (sorgusuz); `buildListelerHref` ve benzeri birleştirmeler bunu kullanır. */
+export const PROCUREMENT_LISTELER_PATH = '/dashboard/procurement/listeler';
+/** Tüm süreç listeleri tek ekranda (üst çubukta SAT / SAS / MAK / fatura kırılımı); varsayılan sekme Talep. */
+export const PROCUREMENT_LISTELER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat`;
+export const PROCUREMENT_TALEP_LISTE_HREF = PROCUREMENT_LISTELER_HREF;
 /** Eski rota uyumluluğu: doğrudan onay bekleyen süzümü. */
-export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=sat&durum=submitted`;
+export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat&durum=submitted`;
 export const PROCUREMENT_TALEP_YENI_HREF = `${PROCUREMENT_TALEP_HUB_HREF}/yeni`;
 
 /** Satın alma siparişi (SAS) — talep modülüyle aynı yapı: özet / liste / yeni. */
 export const PROCUREMENT_SIPARIS_HUB_HREF = '/dashboard/procurement/siparis';
-export const PROCUREMENT_SIPARIS_LISTE_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=siparis`;
+export const PROCUREMENT_SIPARIS_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=siparis`;
 export const PROCUREMENT_SIPARIS_YENI_HREF = `${PROCUREMENT_SIPARIS_HUB_HREF}/yeni`;
 /** Salt okunur sipariş görüntüleme: `/siparis/goruntule/{id}`. */
 export function procurementSiparisGoruntuleHref(orderId: string): string {
@@ -31,7 +33,7 @@ export function procurementSiparisGoruntuleHref(orderId: string): string {
 export const PROCUREMENT_SAS_HREF = PROCUREMENT_SIPARIS_YENI_HREF;
 /** Mal kabul (MAK) — sipariş modülüyle aynı yapı: özet / liste / yeni. */
 export const PROCUREMENT_MAK_HREF = '/dashboard/procurement/mal-kabul';
-export const PROCUREMENT_MAK_LISTE_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=mak`;
+export const PROCUREMENT_MAK_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=mak`;
 export const PROCUREMENT_MAK_YENI_HREF = `${PROCUREMENT_MAK_HREF}/yeni`;
 
 /** İşlenmiş mal kabul — yeni giriş ekranında `?mak=` ile forma doldurulur (liste göz ikonu). */
@@ -40,7 +42,7 @@ export function procurementMakGoruntuleHref(receiptId: string): string {
 }
 /** Tedarikçi alış faturası — oluşturma ve MAK referans belge listesi. */
 export const PROCUREMENT_FATURA_HREF = '/dashboard/procurement/fatura';
-export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_HREF}?tur=fatura`;
+export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=fatura`;
 export const PROCUREMENT_FATURA_YENI_HREF = `${PROCUREMENT_FATURA_HREF}/yeni`;
 /** Eski yol; sunucu yönlendirmesi `fatura/yeni` adresine taşır. */
 export const PROCUREMENT_FATURA_OLUSTUR_HREF = `${PROCUREMENT_FATURA_HREF}/olustur`;

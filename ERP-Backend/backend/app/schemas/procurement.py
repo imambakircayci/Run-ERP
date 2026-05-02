@@ -70,6 +70,18 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class RegisterSupplierPurchaseInvoiceLine(BaseModel):
+    """Mal kabul satırı ile eşleşen veya bağlantısız ek matrah; cari fiş toplamı tüm satırların matrah+vergisinden hesaplanır."""
+
+    receipt_line_id: uuid.UUID | None = Field(
+        default=None,
+        description="Mal kabul satırı; boş bırakılırsa yalnızca cari fişe yansıyan ek matrah (mal kabul satırı olmadan).",
+    )
+    line_amount: Annotated[Decimal, Field(gt=0, description="Matrah (KDV hariç), mal kabul satırından farklı girilebilir.")]
+    vat_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
+    additional_tax_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
+
+
 class RegisterSupplierPurchaseInvoice(BaseModel):
     """Kesinleşmiş mal kabul üzerinden tedarikçi fatura no + cari (PARTNER_CREDIT) fişi."""
 
@@ -88,6 +100,11 @@ class RegisterSupplierPurchaseInvoice(BaseModel):
         gt=Decimal("0"),
         description="Döviz belgeleri için: belge para biriminden YTL'ye çarpan (1 USD = X TRY gibi). "
         "Verilmezse, genel kurlar tablosundan fatura tarihine göre aranır.",
+    )
+    lines: list[RegisterSupplierPurchaseInvoiceLine] | None = Field(
+        default=None,
+        description="Verilirse her mal kabul satırı receipt_line_id ile tam olarak bir kez; ek satırlar receipt_line_id olmadan olabilir. "
+        "Cari fiş brütü tüm satırların matrah ve vergi oranlarından hesaplanır. Verilmezse mal kabuldeki kayıtlı satır tutarları kullanılır.",
     )
 
     @field_validator("supplier_purchase_invoice_no", mode="before")

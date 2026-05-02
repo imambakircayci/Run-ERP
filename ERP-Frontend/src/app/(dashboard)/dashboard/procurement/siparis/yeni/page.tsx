@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { PurchaseOrderCreateScreen } from '@/features/procurement/PurchaseOrderScreen';
+import { useProcurementFormRemountKey } from '@/features/procurement/useProcurementFormRemountKey';
 
 function SasFormFallback() {
   return (
@@ -15,8 +16,13 @@ function SasFormFallback() {
 }
 
 function SiparisYeniInner() {
+  const remountSeq = useProcurementFormRemountKey('/dashboard/procurement/siparis/yeni');
   const searchParams = useSearchParams();
-  return <PurchaseOrderCreateScreen key={searchParams.toString()} />;
+  /** Yalnızca ?pr=/?id= değişiminde remount; boş URL'de hep aynı anahtar (talebi URL'den zorlamasın). */
+  const bootKeyPo = searchParams.get('id')?.trim();
+  const bootKeyPr = searchParams.get('pr')?.trim();
+  const bootKey = bootKeyPo ? `id:${bootKeyPo}` : bootKeyPr ? `pr:${bootKeyPr}` : 'yeni';
+  return <PurchaseOrderCreateScreen key={`${remountSeq}-${bootKey}`} />;
 }
 
 export default function SiparisYeniPage() {

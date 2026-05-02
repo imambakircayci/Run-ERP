@@ -21,7 +21,6 @@ import {
 import type { PartnerResponse } from '@/types';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
-  PROCUREMENT_LISTELER_HREF,
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_YENI_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
@@ -33,9 +32,11 @@ import ProcurementFaturaBelgeListView from '@/features/procurement/ProcurementFa
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { procurementDefaultDateRange } from '@/features/procurement/procurementListDateRange';
 import {
+  type ListelerMakDurum,
   type ListelerSas,
   type ListelerSira,
   buildListelerHref,
+  parseListelerMakDurum,
   parseListelerSas,
   parseListelerSira,
 } from '@/features/procurement/procurementListelerQuery';
@@ -52,43 +53,44 @@ const SEGMENTS: {
   newHref: string;
   newLabel: string;
 }[] = [
-  {
-    id: 'sat',
-    label: 'Talep',
-    listTitle: 'Satın alma talepleri',
-    listSub: 'Hazırlanan, onay bekleyen ve onaylı belgeler. Durum ve sıra üstteki Filtre ve arama bölmesindedir.',
-    Icon: ClipboardList,
-    newHref: PROCUREMENT_TALEP_YENI_HREF,
-    newLabel: 'Yeni satın alma talebi',
-  },
-  {
-    id: 'siparis',
-    label: 'Sipariş',
-    listTitle: 'Satın alma siparişi listesi',
-    listSub: 'Satın alma / Sipariş / Liste ekranı ile aynı veri ve sütunlar.',
-    Icon: ShoppingBag,
-    newHref: PROCUREMENT_SIPARIS_YENI_HREF,
-    newLabel: 'Yeni satın alma siparişi',
-  },
-  {
-    id: 'mak',
-    label: 'Mal kabul',
-    listTitle: 'Mal kabul belgeleri',
-    listSub: 'Kesinleşmiş mal kabul belgeleri; mal kabul listesi ile uyumlu.',
-    Icon: PackageCheck,
-    newHref: PROCUREMENT_MAK_YENI_HREF,
-    newLabel: 'Yeni mal kabul belgesi',
-  },
-  {
-    id: 'fatura',
-    label: 'Fatura',
-    listTitle: 'Tedarikçi alış faturası listesi',
-    listSub: 'Mal kabul ile eşleşen tedarikçi faturası kayıtları.',
-    Icon: ReceiptText,
-    newHref: PROCUREMENT_FATURA_YENI_HREF,
-    newLabel: 'Yeni tedarikçi alış faturası',
-  },
-];
+    {
+      id: 'sat',
+      label: 'Talep',
+      listTitle: 'Satın alma talepleri',
+      listSub: 'Hazırlanan, onay bekleyen ve onaylı belgeler. Durum ve sıra üstteki Filtre ve arama bölmesindedir.',
+      Icon: ClipboardList,
+      newHref: PROCUREMENT_TALEP_YENI_HREF,
+      newLabel: 'Yeni satın alma talebi',
+    },
+    {
+      id: 'siparis',
+      label: 'Sipariş',
+      listTitle: 'Satın alma siparişi listesi',
+      listSub: 'Satın alma / Sipariş / Liste ekranı ile aynı veri ve sütunlar.',
+      Icon: ShoppingBag,
+      newHref: PROCUREMENT_SIPARIS_YENI_HREF,
+      newLabel: 'Yeni satın alma siparişi',
+    },
+    {
+      id: 'mak',
+      label: 'Mal kabul',
+      listTitle: 'Mal kabul belgeleri',
+      listSub:
+        'Mal kabul: stoğa işlenmiş / açık ve tedarikçi faturası girilmiş / bekleyen süzgeçleri üstte Durum’da.',
+      Icon: PackageCheck,
+      newHref: PROCUREMENT_MAK_YENI_HREF,
+      newLabel: 'Yeni mal kabul belgesi',
+    },
+    {
+      id: 'fatura',
+      label: 'Fatura',
+      listTitle: 'Tedarikçi alış faturası listesi',
+      listSub: 'Mal kabul ile eşleşen tedarikçi faturası kayıtları.',
+      Icon: ReceiptText,
+      newHref: PROCUREMENT_FATURA_YENI_HREF,
+      newLabel: 'Yeni tedarikçi alış faturası',
+    },
+  ];
 
 const SEARCH_DEBOUNCE_MS = 320;
 
@@ -131,16 +133,46 @@ export default function ProcurementProcessListsView() {
   const durumRaw = searchParams.get('durum');
   const siraRaw = searchParams.get('sira');
   const sasRaw = searchParams.get('sas');
+  const makdurumRaw = searchParams.get('makdurum');
   const turFromUrl = useMemo(() => parseTur(turRaw), [turRaw]);
-  const durum = useMemo(() => parseDurum(durumRaw), [durumRaw]);
-  const sira = useMemo(() => parseListelerSira(siraRaw), [siraRaw]);
-  const sas = useMemo(() => parseListelerSas(sasRaw), [sasRaw]);
+  const durumFromUrl = useMemo(() => parseDurum(durumRaw), [durumRaw]);
+  const siraFromUrl = useMemo(() => parseListelerSira(siraRaw), [siraRaw]);
+  const sasFromUrl = useMemo(() => parseListelerSas(sasRaw), [sasRaw]);
+  const makDurumFromUrl = useMemo(() => parseListelerMakDurum(makdurumRaw), [makdurumRaw]);
+  /**
+   * Seçici değeri: URL güncellenene kadar gecikebildiği için (App Router navigation),
+   * yalnızca searchParams’a bağlı controlled select sıçrar veya sıkışmış gibi okunur.
+   * Yerel durum ile anında tepki verirken geri/tarayıcı ve dış güncellemede URL’den eşitleriz.
+   */
+  const [durumUi, setDurumUi] = useState<'all' | 'draft' | 'submitted' | 'approved'>(durumFromUrl);
+  const [siraUi, setSiraUi] = useState<ListelerSira>(siraFromUrl);
+  const [sasUi, setSasUi] = useState<ListelerSas>(sasFromUrl);
+  const [makDurumUi, setMakDurumUi] = useState<ListelerMakDurum>(makDurumFromUrl);
+  useEffect(() => setDurumUi(durumFromUrl), [durumFromUrl]);
+  useEffect(() => setSiraUi(siraFromUrl), [siraFromUrl]);
+  useEffect(() => setSasUi(sasFromUrl), [sasFromUrl]);
+  useEffect(() => setMakDurumUi(makDurumFromUrl), [makDurumFromUrl]);
+
   const [tabFlash, setTabFlash] = useState<ProcurementListTur | null>(null);
   const tur = tabFlash !== null && tabFlash !== turFromUrl ? tabFlash : turFromUrl;
   useEffect(() => {
     if (tabFlash === null) return;
     if (tabFlash === turFromUrl) setTabFlash(null);
   }, [tabFlash, turFromUrl]);
+
+  /** Eski veya yer imi `/listeler` adreslerinde `tur` yoksa; varsayılanı Talep olarak URL’ye yansıt. */
+  useEffect(() => {
+    if (turRaw?.trim()) return;
+    void router.replace(
+      buildListelerHref({
+        tur: 'sat',
+        satDurum: durumFromUrl,
+        sira: siraFromUrl,
+        sas: 'all',
+      }),
+      { scroll: false },
+    );
+  }, [turRaw, durumFromUrl, siraFromUrl, router]);
 
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
@@ -159,67 +191,82 @@ export default function ProcurementProcessListsView() {
       satDurum?: 'all' | 'draft' | 'submitted' | 'approved';
       sira?: ListelerSira;
       sas?: ListelerSas;
+      makDurum?: ListelerMakDurum;
     }) => {
       const t = patch.tur ?? tur;
       const nextSatDurum: 'all' | 'draft' | 'submitted' | 'approved' =
-        patch.satDurum !== undefined ? patch.satDurum : durum;
-      const nextSira: ListelerSira = patch.sira !== undefined ? patch.sira : sira;
-      const nextSas: ListelerSas = patch.sas !== undefined ? patch.sas : t === 'siparis' ? sas : 'all';
+        patch.satDurum !== undefined ? patch.satDurum : durumUi;
+      const nextSira: ListelerSira = patch.sira !== undefined ? patch.sira : siraUi;
+      const nextSas: ListelerSas = patch.sas !== undefined ? patch.sas : t === 'siparis' ? sasUi : 'all';
+      const nextMakDurum: ListelerMakDurum =
+        patch.makDurum !== undefined ? patch.makDurum : makDurumUi;
       void router.replace(
-        buildListelerHref({ tur: t, satDurum: nextSatDurum, sira: nextSira, sas: nextSas }),
+        buildListelerHref({
+          tur: t,
+          satDurum: nextSatDurum,
+          sira: nextSira,
+          sas: nextSas,
+          makDurum: t === 'mak' ? nextMakDurum : undefined,
+        }),
         { scroll: false },
       );
     },
-    [router, tur, durum, sira, sas],
+    [router, tur, durumUi, siraUi, sasUi, makDurumUi],
   );
 
   const listelerTabHref = useCallback(
     (id: ProcurementListTur) =>
       buildListelerHref({
         tur: id,
-        satDurum: id === 'sat' ? durum : 'all',
-        sira,
-        sas: id === 'siparis' ? sas : 'all',
+        satDurum: id === 'sat' ? durumUi : 'all',
+        sira: siraUi,
+        sas: id === 'siparis' ? sasUi : 'all',
+        makDurum: id === 'mak' ? makDurumUi : undefined,
       }),
-    [durum, sira, sas],
+    [durumUi, siraUi, sasUi, makDurumUi],
   );
 
   const talepShellForListeler = useMemo(
     () => ({
-      statusFilter: durum,
-      sortKey: sira,
+      statusFilter: durumUi,
+      sortKey: siraUi,
       onStatusFilterChange: (s: 'all' | 'draft' | 'submitted' | 'approved') => {
+        setDurumUi(s);
         goListeler({ satDurum: s });
       },
       onSortKeyChange: (k: ListelerSira) => {
+        setSiraUi(k);
         goListeler({ sira: k });
       },
     }),
-    [durum, sira, goListeler],
+    [durumUi, siraUi, goListeler],
   );
 
   const poShellForListeler = useMemo(
     () => ({
-      sas,
-      sira,
+      sas: sasUi,
+      sira: siraUi,
       onSasChange: (s: ListelerSas) => {
+        setSasUi(s);
         goListeler({ tur: 'siparis', sas: s });
       },
       onSiraChange: (k: ListelerSira) => {
+        setSiraUi(k);
         goListeler({ tur: 'siparis', sira: k });
       },
     }),
-    [sas, sira, goListeler],
+    [sasUi, siraUi, goListeler],
   );
 
   const siraOnlyShell = useMemo(
     () => ({
-      sira,
+      sira: siraUi,
       onSiraChange: (k: ListelerSira) => {
+        setSiraUi(k);
         goListeler({ sira: k });
       },
     }),
-    [sira, goListeler],
+    [siraUi, goListeler],
   );
 
   useEffect(() => {
@@ -426,11 +473,12 @@ export default function ProcurementProcessListsView() {
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
-                  value={durum}
-                  onChange={(e) =>
-                    goListeler({ satDurum: e.target.value as 'all' | 'draft' | 'submitted' | 'approved' })
-                  }
-                  disabled={talepWsLoading}
+                  value={durumUi}
+                  onChange={(e) => {
+                    const next = e.target.value as 'all' | 'draft' | 'submitted' | 'approved';
+                    setDurumUi(next);
+                    goListeler({ satDurum: next });
+                  }}
                   aria-label="Talep durumu"
                 >
                   <option value="all">
@@ -458,8 +506,12 @@ export default function ProcurementProcessListsView() {
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
-                  value={sira}
-                  onChange={(e) => goListeler({ sira: e.target.value as ListelerSira })}
+                  value={siraUi}
+                  onChange={(e) => {
+                    const next = e.target.value as ListelerSira;
+                    setSiraUi(next);
+                    goListeler({ sira: next });
+                  }}
                   aria-label="Listeleme sırası"
                 >
                   <option value="date-desc">
@@ -484,8 +536,12 @@ export default function ProcurementProcessListsView() {
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
-                  value={sas}
-                  onChange={(e) => goListeler({ tur: 'siparis', sas: e.target.value as ListelerSas })}
+                  value={sasUi}
+                  onChange={(e) => {
+                    const next = e.target.value as ListelerSas;
+                    setSasUi(next);
+                    goListeler({ tur: 'siparis', sas: next });
+                  }}
                   aria-label="Sipariş durumu (SAS)"
                 >
                   <option value="all">Tümü</option>
@@ -502,8 +558,12 @@ export default function ProcurementProcessListsView() {
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
-                  value={sira}
-                  onChange={(e) => goListeler({ tur: 'siparis', sira: e.target.value as ListelerSira })}
+                  value={siraUi}
+                  onChange={(e) => {
+                    const next = e.target.value as ListelerSira;
+                    setSiraUi(next);
+                    goListeler({ tur: 'siparis', sira: next });
+                  }}
                   aria-label="Listeleme sırası"
                 >
                   <option value="date-desc">
@@ -526,16 +586,33 @@ export default function ProcurementProcessListsView() {
                   <span className="inline-block h-1 w-1 rounded-full bg-violet-500/80" aria-hidden />
                   <span className="text-[10px] font-bold uppercase tracking-wider">Durum</span>
                 </div>
-                <select
-                  className="pr-talep-sort-select w-full min-w-0"
-                  value="posted"
-                  disabled
-                  aria-label={tur === 'mak' ? 'Belge durumu' : 'Fatura durumu'}
-                >
-                  <option value="posted">
-                    {tur === 'mak' ? 'Kesinleşmiş (liste)' : 'Kayıtlı / işlendi (liste)'}
-                  </option>
-                </select>
+                {tur === 'mak' ? (
+                  <select
+                    className="pr-talep-sort-select w-full min-w-0"
+                    value={makDurumUi}
+                    onChange={(e) => {
+                      const next = e.target.value as ListelerMakDurum;
+                      setMakDurumUi(next);
+                      goListeler({ tur: 'mak', makDurum: next });
+                    }}
+                    aria-label="Mal kabul süreç durumu"
+                  >
+                    <option value="all">Tümü</option>
+                    <option value="acik">Mal kabul açık (stoğa işlenmedi)</option>
+                    <option value="kesin">Kesinleşmiş (stoğa işlendi, tümü)</option>
+                    <option value="faturasiz">Tedarikçi faturası girilmedi</option>
+                    <option value="faturali">Tedarikçi faturası girildi</option>
+                  </select>
+                ) : (
+                  <select
+                    className="pr-talep-sort-select w-full min-w-0"
+                    value="posted"
+                    disabled
+                    aria-label="Fatura durumu"
+                  >
+                    <option value="posted">Kayıtlı / işlendi (liste)</option>
+                  </select>
+                )}
               </div>
               <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-0 sm:w-auto sm:min-w-[10.5rem]">
                 <div className="pr-talep-filter-label-row">
@@ -544,8 +621,12 @@ export default function ProcurementProcessListsView() {
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
-                  value={sira}
-                  onChange={(e) => goListeler({ sira: e.target.value as ListelerSira })}
+                  value={siraUi}
+                  onChange={(e) => {
+                    const next = e.target.value as ListelerSira;
+                    setSiraUi(next);
+                    goListeler({ sira: next });
+                  }}
                   aria-label="Listeleme sırası"
                 >
                   <option value="date-desc">
@@ -625,7 +706,7 @@ export default function ProcurementProcessListsView() {
             key="list-sat"
             embedded
             filterShell
-            initialStatusFilter={durum}
+            initialStatusFilter={durumUi}
             shellDateFrom={dateFrom}
             shellDateTo={dateTo}
             shellPartnerFilter={partnerFilter}
@@ -654,6 +735,7 @@ export default function ProcurementProcessListsView() {
             shellDateTo={dateTo}
             shellPartnerFilter={partnerFilter}
             shellDebouncedQ={debouncedQ}
+            shellMakStatus={makDurumUi}
             listelerSiraFromPage={siraOnlyShell}
           />
         ) : null}

@@ -29,6 +29,8 @@ import {
   purchaseRequisitionStatusLabel,
 } from '@/features/procurement/procurementUi';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
@@ -94,6 +96,7 @@ function EditorInner() {
   const [draftSaving, setDraftSaving] = useState(false);
   const [submittingReq, setSubmittingReq] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [requestDate, setRequestDate] = useState(todayIsoDate);
   const [notes, setNotes] = useState('');
   const [branchId, setBranchId] = useState('');
@@ -104,8 +107,6 @@ function EditorInner() {
   const [requisitionId, setRequisitionId] = useState<string | null>(urlId);
   /** API durumu: draft | submitted | approved | … — yeni formda null. */
   const [documentStatus, setDocumentStatus] = useState<string | null>(null);
-  /** Onaylı kayıtta siparişe kalan miktar var mı (GET detay; false ise SAS CTA gizlenir). */
-  const [hasOpenPoCapacity, setHasOpenPoCapacity] = useState<boolean | null>(null);
   /** API’den gelen SAT-… belge no; taslak oluşturulana kadar boş. */
   const [documentNo, setDocumentNo] = useState<string | null>(null);
 
@@ -279,7 +280,6 @@ function EditorInner() {
       setExpanded({});
       setBundleComponentsByLine({});
       setLoadDoc(false);
-      setHasOpenPoCapacity(null);
       setDocumentNo(null);
       return;
     }
@@ -292,7 +292,6 @@ function EditorInner() {
         const st = (h.status || '').toLowerCase();
         setDocumentStatus(st || null);
         setDocumentNo((h.document_no && h.document_no.trim()) || null);
-        setHasOpenPoCapacity(st === 'approved' ? h.has_open_po_capacity !== false : null);
         setRequestDate(h.request_date);
         setNotes(h.notes ?? '');
         setBranchId(h.branch_id ?? '');
@@ -306,7 +305,6 @@ function EditorInner() {
         setError('Kayıt bulunamadı.');
         setDocumentStatus(null);
         setDocumentNo(null);
-        setHasOpenPoCapacity(null);
       } finally {
         setLoadDoc(false);
       }
@@ -587,18 +585,13 @@ function EditorInner() {
     }
   }, [lines, notes, requisitionId, requestDate, router, headerContext, branchId, warehouseId]);
 
-  const handleDelete = useCallback(async () => {
+  const executeDeleteRequisition = useCallback(async () => {
     if (!requisitionId) return;
-    if (
-      !confirm(
-        'Bu satın alma talebi kalıcı olarak silinecektir. Bu işlem geri alınamaz. Onaylıyor musunuz?',
-      )
-    )
-      return;
     setDeleting(true);
     try {
       await deletePurchaseRequisition(requisitionId);
-      router.push(PROCUREMENT_TALEP_LISTE_HREF);
+      setDeleteConfirmOpen(false);
+      router.replace(PROCUREMENT_TALEP_LISTE_HREF);
     } catch (e) {
       setReqNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
     } finally {
@@ -679,18 +672,6 @@ function EditorInner() {
           </div>
         ))}
       </div>
-
-      {error ? (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800">{error}</div>
-        ) : null}
-        {reqNotice && !reqNotice.ok ? (
-          <div
-            className="rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2.5 text-sm text-rose-800"
-            role="alert"
-          >
-            {reqNotice.text}
-          </div>
-        ) : null}
 
       <div className="pr-form-layout">
         <div>
@@ -1181,7 +1162,7 @@ function EditorInner() {
                   Yeni satın alma talebi
                 </Link>
               ) : null}
-              {isReadOnly && documentStatus === 'approved' && requisitionId && hasOpenPoCapacity ? (
+              {isReadOnly && documentStatus === 'approved' && requisitionId ? (
                 <Link
                   href={`${PROCUREMENT_SAS_HREF}?pr=${encodeURIComponent(requisitionId)}`}
                   className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20"
@@ -1190,18 +1171,13 @@ function EditorInner() {
                   Satın alma siparişi
                 </Link>
               ) : null}
-              {isReadOnly && documentStatus === 'approved' && requisitionId && hasOpenPoCapacity === false ? (
-                <span className="max-w-xs text-right text-[11px] leading-snug text-[var(--pr-ink-3)]">
-                  Siparişe kalan miktar yok; talep kalemleri siparişlenmiş.
-                </span>
-              ) : null}
               {!isReadOnly &&
               requisitionId &&
               (documentStatus === 'draft' || documentStatus === 'submitted') ? (
                 <BtnProcurement
                   variant="danger"
                   className="!h-9 !px-3 !text-xs"
-                  onClick={() => void handleDelete()}
+                  onClick={() => setDeleteConfirmOpen(true)}
                   disabled={deleting || loading}
                 >
                   {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
@@ -1239,6 +1215,30 @@ function EditorInner() {
               ) : null}
             </div>
           </div>
+      <ProcurementErrorDialog
+        open={Boolean(error || (reqNotice && !reqNotice.ok))}
+        message={error || (reqNotice && !reqNotice.ok ? reqNotice.text : '')}
+        onClose={() => {
+          setError('');
+          if (reqNotice && !reqNotice.ok) setReqNotice(null);
+        }}
+      />
+      <ProcurementConfirmDialog
+        open={deleteConfirmOpen}
+        tone="danger"
+        badge="Satın alma talebi"
+        title="Talebi silin"
+        message="Bu satın alma talebi kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        cancelLabel="Vazgeç"
+        confirmLabel="Talebi sil"
+        confirmLoading={deleting}
+        closeOnBackdrop={!deleting}
+        onCancel={() => {
+          if (deleting) return;
+          setDeleteConfirmOpen(false);
+        }}
+        onConfirm={() => void executeDeleteRequisition()}
+      />
       <ProcurementDocumentSuccessDialog
         open={!!docSuccess}
         onClose={() => {
@@ -1246,7 +1246,7 @@ function EditorInner() {
           const go = docSuccess.onCloseNavigate;
           setDocSuccess(null);
           if (go === 'list') {
-            router.push(PROCUREMENT_TALEP_LISTE_HREF);
+            router.replace(PROCUREMENT_TALEP_LISTE_HREF);
           }
         }}
         title={docSuccess?.title ?? ''}
