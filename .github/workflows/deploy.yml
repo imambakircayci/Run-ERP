@@ -42,8 +42,13 @@ jobs:
             docker compose up -d --force-recreate
 
             echo "=== 5. Saglik bekleniyor (nginx + api) ==="
-            NGINX_PORT="${NGINX_HOST_PORT:-8080}"
-            echo "Nginx dis port: ${NGINX_PORT}"
+            NGINX_PORT="$(docker compose port nginx 80 2>/dev/null | awk -F: '{print $NF}' | tr -d '\r' || true)"
+            if [ -z "$NGINX_PORT" ]; then
+              echo "HATA: 'docker compose port nginx 80' bos; .env veya compose port haritasi kontrol edin."
+              docker compose ps -a
+              exit 1
+            fi
+            echo "Nginx dis port (compose): ${NGINX_PORT}"
 
             nginx_ok=0
             for i in $(seq 1 45); do
