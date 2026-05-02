@@ -29,6 +29,7 @@ function SiparisEditorShell({
   const quoteId = sp.get('quoteId');
   const mode = sp.get('mode') === 'view' ? 'view' : 'edit';
   const initialEditing = sp.get('editing') === '1';
+  const initialNewReturn = sp.get('newReturn') === '1';
 
   return (
     <SalesOrderWorkspace
@@ -41,6 +42,7 @@ function SiparisEditorShell({
       initialQuoteId={quoteId}
       mode={mode}
       initialEditing={initialEditing}
+      initialNewReturn={initialNewReturn}
     />
   );
 }

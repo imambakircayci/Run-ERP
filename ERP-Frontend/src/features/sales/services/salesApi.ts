@@ -31,6 +31,7 @@ export type SalesOrderLineInput = {
   line_discount_amount?: number | null;
   vat_rate?: number | null;
   otv_rate?: number | null;
+  source_invoice_line_id?: string | null;
 };
 
 export type SalesOrderCreatePayload = {
@@ -61,6 +62,7 @@ export type SalesOrderLineResponse = {
   line_no: number;
   parent_line_id: string | null;
   line_kind: string;
+  source_invoice_line_id?: string | null;
   material_id: string;
   material_number_snapshot: string | null;
   material_name_snapshot: string | null;
@@ -78,6 +80,9 @@ export type SalesOrderLineResponse = {
   description_snapshot: string | null;
   created_at: string;
   updated_at: string;
+  return_source_invoice_quantity?: string | null;
+  return_already_returned_quantity?: string | null;
+  return_max_returnable_quantity?: string | null;
 };
 
 export type SalesOrderHeaderResponse = {
@@ -88,6 +93,8 @@ export type SalesOrderHeaderResponse = {
   due_date?: string | null;
   document_no: string | null;
   reference_no: string | null;
+  order_kind?: string;
+  source_invoice_id?: string | null;
   status: string;
   currency_code: string;
   exchange_rate?: string | null;
@@ -190,6 +197,8 @@ export type SalesDeliveryListItem = {
   /** Bağlı fatura kimlikleri (API sıralı döner; yoksa boş dizi). */
   linked_posted_invoice_ids?: string[];
   uninvoiced_open_total_qty: string;
+  open_credit_invoice_total_qty?: string;
+  sales_order_kind?: string;
 };
 
 export type SalesDeliveryDetailResponse = SalesDeliveryHeaderResponse & {
@@ -199,6 +208,8 @@ export type SalesDeliveryDetailResponse = SalesDeliveryHeaderResponse & {
   delivered_total_qty: string;
   linked_invoice_count: number;
   uninvoiced_open_total_qty: string;
+  open_credit_invoice_total_qty?: string;
+  sales_order_kind?: string;
 };
 
 export type ListSalesDeliveriesParams = {
@@ -279,8 +290,17 @@ export type FlowPostedDocumentRef = {
   e_invoice_status?: string | null;
   e_invoice_uuid?: string | null;
   e_invoice_sent_at?: string | null;
+  invoice_kind?: string | null;
   /** Fatura: bağlı irsaliye belge no'ları. */
   linked_delivery_document_nos?: string[];
+};
+
+/** Ana sipariş akışında: kaynak faturaya bağlı RETURN siparişi (liste satırında yok). */
+export type FlowReturnOrderRef = {
+  id: string;
+  document_no: string | null;
+  order_date: string;
+  status: string;
 };
 
 /** Sipariş listesi ekranı — teklif→sipariş→teslimat→fatura→e-fatura özeti (GET /sales/orders/flow-summary). */
@@ -320,6 +340,14 @@ export type SalesOrderFlowSummaryItem = {
   posted_deliveries?: FlowPostedDocumentRef[];
   /** POSTED faturalar (yeniden eskiye). */
   posted_invoices?: FlowPostedDocumentRef[];
+  /** Bu siparişteki POSTED standart faturalara bağlı kayıtlı iade faturaları (kaynak fatura üzerinden). */
+  posted_credit_notes?: FlowPostedDocumentRef[];
+  /** Kaynak faturalara bağlı iade (RETURN) siparişleri — ana sipariş satırında `linked_return_orders` ile; RETURN liste satırında boş. */
+  linked_return_orders?: FlowReturnOrderRef[];
+  /** NORMAL | RETURN — iade siparişleri sipariş listesinde ayrı satır. */
+  order_kind?: string;
+  /** RETURN siparişinde kaynak satış faturası id. */
+  source_invoice_id?: string | null;
 };
 
 export type ListSalesOrdersFlowSummaryParams = ListSalesOrdersParams;
@@ -340,6 +368,54 @@ export function isInvoiceFlowRow(row: SalesOrderFlowSummaryItem): boolean {
 
 export async function getSalesOrder(id: string): Promise<SalesOrderHeaderResponse> {
   const { data } = await api.get<APIResponse<SalesOrderHeaderResponse>>(`/api/v1/sales/orders/${id}`);
+  return data.data!;
+}
+
+/** GET /sales/orders/{id}/return-credit-context — RETURN siparişi iade faturası bağlamı. */
+export type ReturnCreditContextLine = {
+  sales_order_line_id: string;
+  source_invoice_line_id: string;
+  material_id: string;
+  material_number_snapshot?: string | null;
+  material_name_snapshot?: string | null;
+  unit_of_measure_id: string;
+  invoice_line_quantity: string;
+  return_order_line_qty: string;
+  credited_qty_for_return_order: string;
+  max_returnable_source_line: string;
+  open_credit_qty: string;
+  /** Kaynak fatura satırı için iade tavanı hesaplanamadı (ör. malzeme yok); UI lojistik üst sınıra güvenir. */
+  source_credit_cap_unavailable?: boolean;
+};
+
+export type ReturnCreditContextInvoice = {
+  id: string;
+  document_no?: string | null;
+  invoice_date: string;
+  status: string;
+  invoice_kind: string;
+  has_open_credit: boolean;
+  lines: ReturnCreditContextLine[];
+};
+
+export type SalesOrderReturnCreditContext = {
+  return_order_id: string;
+  return_order_document_no?: string | null;
+  source_invoice_id?: string | null;
+  partner_id: string;
+  source_invoices: ReturnCreditContextInvoice[];
+};
+
+export async function getReturnCreditContext(
+  orderId: string,
+  params?: { creditNoteId?: string },
+): Promise<SalesOrderReturnCreditContext> {
+  const { data } = await api.get<APIResponse<SalesOrderReturnCreditContext>>(
+    `/api/v1/sales/orders/${encodeURIComponent(orderId)}/return-credit-context`,
+    {
+      params: params?.creditNoteId ? { credit_note_id: params.creditNoteId } : undefined,
+    },
+  );
   return data.data!;
 }
 
@@ -409,6 +485,8 @@ export type SalesDeliveryPatchPayload = {
   package_count?: number | null;
   gross_weight_kg?: number | null;
   volume_m3?: number | null;
+  /** Gönderilirse mevcut teslimat satırları bu liste ile değiştirilir (faturalanmamış teslimat). */
+  lines?: SalesDeliveryLineInput[];
 };
 
 export async function patchSalesDelivery(
@@ -429,18 +507,25 @@ export async function deleteSalesDelivery(deliveryId: string): Promise<void> {
 /** GET /sales/invoices liste satırı (e-Fatura sekmesi). */
 export type SalesInvoiceListItem = {
   id: string;
-  sales_order_id: string;
+  /** Serbest faturada boş. */
+  sales_order_id?: string | null;
   order_document_no: string | null;
   partner_id: string;
   currency_code: string;
   invoice_date: string;
   document_no: string | null;
   status: string;
+  invoice_kind?: string;
+  source_invoice_id?: string | null;
   e_invoice_uuid?: string | null;
   e_invoice_status?: string | null;
   e_invoice_sent_at?: string | null;
   e_invoice_type?: string | null;
   linked_delivery_document_nos?: string[];
+  /** POSTED STANDARD: NONE | PARTIAL | FULL */
+  return_coverage?: string;
+  /** POSTED STANDARD — kalan iade edilebilir tutar (belge para birimi, KDV dahil). */
+  returnable_amount_local?: string;
 };
 
 export type ListSalesInvoicesParams = {
@@ -448,11 +533,14 @@ export type ListSalesInvoicesParams = {
   limit?: number;
   /** Örn. POSTED */
   status?: string;
+  invoice_kind?: string;
   partner_id?: string;
   document_no?: string;
   order_document_no?: string;
   invoice_date_from?: string;
   invoice_date_to?: string;
+  /** Siparişe bağlı faturaları süzmek için (UUID). */
+  sales_order_id?: string;
 };
 
 export async function listSalesInvoices(params?: ListSalesInvoicesParams): Promise<SalesInvoiceListItem[]> {
@@ -460,14 +548,78 @@ export async function listSalesInvoices(params?: ListSalesInvoicesParams): Promi
   return data.data ?? [];
 }
 
+export type SalesInvoiceLineResponse = {
+  id: string;
+  header_id: string;
+  line_no: number;
+  sales_order_line_id?: string | null;
+  source_invoice_line_id?: string | null;
+  material_id?: string | null;
+  material_number_snapshot?: string | null;
+  material_name_snapshot?: string | null;
+  material_type_snapshot?: string | null;
+  unit_of_measure_id?: string | null;
+  quantity: string;
+  unit_price?: string | null;
+  line_discount_percent?: string | null;
+  line_discount_amount?: string | null;
+  vat_rate: string;
+  otv_rate: string;
+  description_snapshot?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** POST/PUT /sales/invoices/standalone gövdesi. */
+export type SalesInvoiceStandaloneLineInput = {
+  line_no: number;
+  material_id: string;
+  unit_of_measure_id: string;
+  quantity: number;
+  unit_price: number;
+  line_discount_percent?: number | null;
+  line_discount_amount?: number | null;
+  vat_rate?: number;
+  otv_rate?: number;
+  material_number_snapshot?: string | null;
+  material_name_snapshot?: string | null;
+  material_type_snapshot?: string | null;
+  description_snapshot?: string | null;
+};
+
+export type SalesInvoiceStandaloneUpsert = {
+  partner_id: string;
+  invoice_date: string;
+  document_no?: string | null;
+  note?: string | null;
+  ship_to_address_snapshot?: string | null;
+  billing_address_snapshot?: string | null;
+  warehouse_id?: string | null;
+  currency_code?: string;
+  exchange_rate?: number | null;
+  exchange_rate_date?: string | null;
+  due_date?: string | null;
+  lines: SalesInvoiceStandaloneLineInput[];
+};
+
 export type SalesInvoiceHeaderResponse = {
   id: string;
-  sales_order_id: string;
+  sales_order_id?: string | null;
+  partner_id: string;
+  currency_code?: string;
+  exchange_rate?: string | null;
+  exchange_rate_date?: string | null;
+  due_date?: string | null;
   sales_delivery_id: string | null;
   sales_delivery_ids?: string[];
   linked_deliveries?: { id: string; delivery_date: string; document_no: string | null }[];
   invoice_date: string;
   document_no: string | null;
+  invoice_kind?: string;
+  source_invoice_id?: string | null;
+  return_reason?: string | null;
+  /** POSTED STANDARD kaynak fatura iade kapsamı */
+  return_coverage?: string;
   status: string;
   note: string | null;
   ship_to_address_snapshot: string | null;
@@ -483,7 +635,7 @@ export type SalesInvoiceHeaderResponse = {
   created_by: string | null;
   created_at: string;
   updated_at: string;
-  lines: { id: string; header_id: string; sales_order_line_id: string; quantity: string; created_at: string; updated_at: string }[];
+  lines: SalesInvoiceLineResponse[];
 };
 
 export async function postSalesInvoice(body: SalesInvoiceCreatePayload): Promise<SalesInvoiceHeaderResponse> {
@@ -498,6 +650,116 @@ export async function getSalesInvoice(invoiceId: string): Promise<SalesInvoiceHe
 
 export async function deleteSalesInvoice(invoiceId: string): Promise<void> {
   await api.delete<APIResponse<null>>(`/api/v1/sales/invoices/${invoiceId}`);
+}
+
+export async function createStandaloneSalesInvoiceDraft(body: SalesInvoiceStandaloneUpsert): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>('/api/v1/sales/invoices/standalone', body);
+  return data.data!;
+}
+
+export async function updateStandaloneSalesInvoiceDraft(
+  invoiceId: string,
+  body: SalesInvoiceStandaloneUpsert,
+): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.put<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/standalone`,
+    body,
+  );
+  return data.data!;
+}
+
+export async function postStandaloneSalesInvoice(invoiceId: string): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/post`,
+  );
+  return data.data!;
+}
+
+export type SalesInvoiceReturnableLine = {
+  source_invoice_line_id: string;
+  sales_order_line_id?: string | null;
+  material_id?: string | null;
+  material_number_snapshot?: string | null;
+  material_name_snapshot?: string | null;
+  unit_of_measure_id?: string | null;
+  invoice_quantity: string;
+  already_returned: string;
+  max_returnable: string;
+  unit_price?: string | null;
+  line_discount_percent?: string | null;
+  line_discount_amount?: string | null;
+  vat_rate: string;
+  otv_rate: string;
+};
+
+export async function getInvoiceReturnableLines(invoiceId: string): Promise<SalesInvoiceReturnableLine[]> {
+  const { data } = await api.get<APIResponse<SalesInvoiceReturnableLine[]>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/returnable-lines`,
+  );
+  return data.data ?? [];
+}
+
+export type SalesCreditNoteLineInput = {
+  source_invoice_line_id: string;
+  quantity: number;
+};
+
+export type SalesCreditNoteDraftCreate = {
+  source_invoice_id: string;
+  invoice_date: string;
+  document_no?: string | null;
+  note?: string | null;
+  return_reason?: string | null;
+  /** İade siparişi (RETURN) üzerinden geliniyorsa bu siparişin id'si. */
+  return_order_id?: string | null;
+  lines: SalesCreditNoteLineInput[];
+};
+
+export type SalesCreditNoteDraftUpsert = {
+  invoice_date?: string | null;
+  document_no?: string | null;
+  note?: string | null;
+  return_reason?: string | null;
+  lines: SalesCreditNoteLineInput[];
+};
+
+export async function createSalesCreditNoteDraft(
+  body: SalesCreditNoteDraftCreate,
+): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>(
+    '/api/v1/sales/invoices/credit-notes/draft',
+    body,
+  );
+  return data.data!;
+}
+
+export async function updateSalesCreditNoteDraft(
+  invoiceId: string,
+  body: SalesCreditNoteDraftUpsert,
+): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.put<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/credit-note/draft`,
+    body,
+  );
+  return data.data!;
+}
+
+export async function postSalesCreditNote(invoiceId: string): Promise<SalesInvoiceHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}/credit-note/post`,
+  );
+  return data.data!;
+}
+
+export type SalesReturnOrderDraftCreate = {
+  source_invoice_id: string;
+};
+
+export async function createReturnOrderDraft(
+  body: SalesReturnOrderDraftCreate,
+): Promise<SalesOrderHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesOrderHeaderResponse>>('/api/v1/sales/orders/return-draft', body);
+  return data.data!;
 }
 
 /** POST — e-Fatura gönderim kaydı (entegrasyon öncesi yerel işaretleme; UUID üretir). */

@@ -14,6 +14,10 @@ export type QuoteWorkspaceLineDraft = {
   /** Sunucu / yerel paket yapısı; alt bileşen satırları API’ye gönderilmez. */
   line_kind?: string;
   parent_key?: string | null;
+  source_invoice_line_id?: string | null;
+  return_source_invoice_quantity?: string | null;
+  return_already_returned_quantity?: string | null;
+  return_max_returnable_quantity?: string | null;
 };
 
 /** Sipariş API’sine giden üst kalemler (NORMAL / PACKAGE_ROOT). */

@@ -6,6 +6,7 @@ import {
   ClipboardList,
   ContactRound,
   FileInput,
+  FilePlus,
   FileSpreadsheet,
   History,
   KeyRound,
@@ -83,6 +84,7 @@ const iconRegistry: Record<string, LucideIcon> = {
   'rotate-ccw': RotateCcw,
   truck: Truck,
   'file-text': FileText,
+  'file-plus': FilePlus,
 };
 
 function getRoutesSnapshot(routes?: CatalogRouteItem[]) {

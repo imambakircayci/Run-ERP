@@ -43,6 +43,7 @@ import {
   type SalesOrderHeaderResponse,
   type SalesOrderLineResponse,
 } from '@/features/sales/services/salesApi';
+import { createSalesCreditNoteDraft, postSalesCreditNote } from '@/features/sales/services/salesReturnInvoiceApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import {
   applyLineDiscounts,
@@ -66,6 +67,9 @@ import {
   SALES_FOOTER_PRIMARY_LINK,
 } from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
+import { invoiceReturnCoverageBadge } from '@/features/sales/utils/invoiceReturnCoverageBadge';
+import { FaturaCreditNotePanel } from '@/features/sales/components/FaturaCreditNotePanel';
+import { SalesInvoiceCreditDocumentPickerDialog } from '@/features/sales/components/SalesInvoiceCreditDocumentPickerDialog';
 
 type ToastTone = 'brand' | 'success' | 'gray';
 
@@ -112,6 +116,20 @@ const pageVars: CSSProperties = {
 function todayIsoDate(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Sipariş satırı UUID — API bazen harf büyüklüğü farklı döndürür; Record anahtarı eşleşmesi için. */
+function normLineId(id: string | null | undefined): string {
+  return String(id ?? '').trim().toLowerCase();
+}
+
+function initialInvoiceEntryKindFromSearchParams(searchParams: { get: (name: string) => string | null }): 'sales' | 'credit' {
+  if (searchParams.get('creditFlow') === '1') return 'credit';
+  if (searchParams.get('entry') === 'credit') return 'credit';
+  if (searchParams.get('sourceInvoiceId')?.trim()) return 'credit';
+  if (searchParams.get('creditNoteId')?.trim()) return 'credit';
+  if (searchParams.get('returnOrderId')?.trim()) return 'credit';
+  return 'sales';
 }
 
 /** Paket kökü satırı fatura gönderiminde bileşenlere dağıtılıyorsa true (aksi halde normal satır gibi faturalanır). */
@@ -172,6 +190,7 @@ function rootPackageOpenInvoicePkgUnits(
   root: SalesOrderLineResponse,
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
+  deliveryCapsReady = true,
 ): number {
   const rq = Math.max(Number(root.quantity), 0);
   if (rq <= 0) return 0;
@@ -181,7 +200,13 @@ function rootPackageOpenInvoicePkgUnits(
   for (const ch of children) {
     const cq = Math.max(Number(ch.quantity), 0);
     if (cq <= 0) continue;
-    const openCh = openQtyForInvoiceCapped(order, ch, deliveryLineCaps, selectedDeliveryIds);
+    const openCh = openQtyForInvoiceCapped(
+      order,
+      ch,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    );
     m = Math.min(m, (openCh * rq) / cq);
   }
   return m === Infinity ? 0 : Math.max(0, m);
@@ -193,6 +218,7 @@ function expandRootInvoiceToComponents(
   pkgQty: number,
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
+  deliveryCapsReady = true,
 ): { sales_order_line_id: string; quantity: number }[] {
   const rq = Math.max(Number(root.quantity), 0);
   if (rq <= 0 || pkgQty <= 0) return [];
@@ -203,7 +229,13 @@ function expandRootInvoiceToComponents(
     if (cq <= 0) continue;
     const raw = (pkgQty * cq) / rq;
     const rounded = Math.round(raw * 10000) / 10000;
-    const openCap = openQtyForInvoiceCapped(order, ch, deliveryLineCaps, selectedDeliveryIds);
+    const openCap = openQtyForInvoiceCapped(
+      order,
+      ch,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    );
     const q = Math.min(Math.max(0, rounded), openCap);
     if (q > 0) out.push({ sales_order_line_id: ch.id, quantity: q });
   }
@@ -215,6 +247,7 @@ function mergeInvoiceSubmitQuantities(
   qtyByLine: Record<string, string>,
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
+  deliveryCapsReady = true,
 ): Map<string, number> {
   const byId = new Map<string, number>();
   const rootsWithPkg = new Set<string>();
@@ -223,11 +256,24 @@ function mergeInvoiceSubmitQuantities(
     if (ln.line_kind !== 'PACKAGE_ROOT') continue;
     const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
     if (!hasCh) continue;
-    const openPkg = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+    const openPkg = rootPackageOpenInvoicePkgUnits(
+      detail,
+      ln,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    );
     const pkgQ = Math.min(parseQty(qtyByLine[ln.id] ?? ''), openPkg);
     if (pkgQ <= 0) continue;
     rootsWithPkg.add(ln.id);
-    for (const row of expandRootInvoiceToComponents(detail, ln, pkgQ, deliveryLineCaps, selectedDeliveryIds)) {
+    for (const row of expandRootInvoiceToComponents(
+      detail,
+      ln,
+      pkgQ,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    )) {
       byId.set(row.sales_order_line_id, (byId.get(row.sales_order_line_id) ?? 0) + row.quantity);
     }
   }
@@ -238,7 +284,13 @@ function mergeInvoiceSubmitQuantities(
     if (isPackageComponentOfRoot(ln, detail)) continue;
     const q = parseQty(qtyByLine[ln.id] ?? '');
     if (q <= 0) continue;
-    const open = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+    const open = openQtyForInvoiceCapped(
+      detail,
+      ln,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    );
     const c = Math.min(q, open);
     if (c <= 0) continue;
     byId.set(ln.id, (byId.get(ln.id) ?? 0) + c);
@@ -247,6 +299,7 @@ function mergeInvoiceSubmitQuantities(
   return byId;
 }
 
+/** Satır bazında açık miktar: irsaliye politikasına göre teslim−faturalanan veya sipariş−faturalanan. */
 function openQtyForInvoice(order: SalesOrderHeaderResponse, line: SalesOrderLineResponse): number {
   const ordered = Number(line.quantity);
   const invoiced = Number(line.invoiced_quantity);
@@ -257,17 +310,44 @@ function openQtyForInvoice(order: SalesOrderHeaderResponse, line: SalesOrderLine
   return Math.max(0, ordered - invoiced);
 }
 
-/** Seçili irsaliyeler varsa satır bazlı üst sınır: teslimat satırlarının toplamı. */
+/**
+ * İrsaliye seçiliyse satır tavanı teslimat belgesinden; iade siparişinde finans (return_max / credit context)
+ * AÇIK gösterimine karışmaz — yalnızca teslimat + seçili irsaliye birleşimi. Kesin iade tavanı POST’ta doğrulanır.
+ */
 function openQtyForInvoiceCapped(
   order: SalesOrderHeaderResponse,
   line: SalesOrderLineResponse,
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
+  deliveryCapsReady = true,
 ): number {
-  const base = openQtyForInvoice(order, line);
-  if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) return base;
-  const cap = deliveryLineCaps[line.id] ?? 0;
-  return Math.max(0, Math.min(base, cap));
+  const isReturn = (order.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+  const srcOnly = openQtyForInvoice(order, line);
+  if (!isReturn) {
+    const base = srcOnly;
+    if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) return base;
+    if (!deliveryCapsReady) return base;
+    const cap = deliveryLineCaps[normLineId(line.id)] ?? 0;
+    return Math.max(0, Math.min(base, cap));
+  }
+  if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) {
+    return srcOnly;
+  }
+  if (!deliveryCapsReady) {
+    return srcOnly;
+  }
+  const delCap = deliveryLineCaps[normLineId(line.id)] ?? 0;
+  if (srcOnly <= 0) {
+    return 0;
+  }
+  /**
+   * İrsaliye detayından satır tavanı birleşemediğinde (0) arayüzü tamamen kilitleme:
+   * üst listede «Kalan» varken tabloda AÇIK 0 kalmasın; kesin sınır POST ile doğrulanır.
+   */
+  if (delCap <= 0) {
+    return srcOnly;
+  }
+  return Math.max(0, Math.min(srcOnly, delCap));
 }
 
 function hasInvoiceableOpenQuantity(order: SalesOrderHeaderResponse): boolean {
@@ -286,8 +366,34 @@ function deliveryListUninvoicedQty(r: SalesDeliveryListItem): number {
   return n < 1e-6 ? 0 : n;
 }
 
+function deliveryListOpenCreditInvoiceQty(r: SalesDeliveryListItem): number {
+  const n = Number(String(r.open_credit_invoice_total_qty ?? '0').replace(',', '.'));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e-6 ? 0 : n;
+}
+
+/** İrsaliye satırının fatura/ iade ekranında seçilebilir açık miktarı (RETURN → yalnız iade faturası açığı; standart uninvoiced düşülmez). */
+function deliveryListSelectableOpenQty(r: SalesDeliveryListItem): number {
+  const kind = (r.sales_order_kind ?? 'NORMAL').trim().toUpperCase();
+  if (kind === 'RETURN') {
+    return deliveryListOpenCreditInvoiceQty(r);
+  }
+  return deliveryListUninvoicedQty(r);
+}
+
+function hasReturnOrderOpenCreditInvoiceNeed(order: SalesOrderHeaderResponse): boolean {
+  if ((order.order_kind ?? 'NORMAL').trim().toUpperCase() !== 'RETURN') return false;
+  if (order.status === 'DRAFT' || order.status === 'CANCELLED') return false;
+  for (const ln of order.lines) {
+    const qty = parseQty(String(ln.quantity ?? '0'));
+    const inv = parseQty(String(ln.invoiced_quantity ?? '0'));
+    if (qty > inv + 1e-9) return true;
+  }
+  return false;
+}
+
 function formatDeliveryRemainingInvoiceQty(r: SalesDeliveryListItem): string {
-  const n = deliveryListUninvoicedQty(r);
+  const n = deliveryListSelectableOpenQty(r);
   if (n <= 0) return '0';
   return n.toLocaleString('tr-TR', { maximumFractionDigits: 4 });
 }
@@ -298,27 +404,33 @@ function mergeDeliveryDetailIntoLineCaps(
   delivery: { lines: { sales_order_line_id: string; quantity: string }[] },
   caps: Record<string, number>,
 ): void {
-  const lineMap = new Map(order.lines.map((l) => [l.id, l]));
+  const lineMap = new Map(order.lines.map((l) => [normLineId(l.id), l]));
   for (const dl of delivery.lines) {
-    const ol = lineMap.get(dl.sales_order_line_id);
+    const ol = lineMap.get(normLineId(dl.sales_order_line_id));
     if (!ol) continue;
     const q = Number(String(dl.quantity).replace(',', '.'));
     if (!Number.isFinite(q) || q <= 0) continue;
+    const capKey = normLineId(ol.id);
     if (ol.line_kind === 'PACKAGE_ROOT') {
       const rq = Math.max(Number(ol.quantity), 0);
       if (rq <= 0) continue;
-      const children = order.lines.filter((l) => l.parent_line_id === ol.id && l.line_kind === 'PACKAGE_COMPONENT');
+      const children = order.lines.filter(
+        (l) => normLineId(l.parent_line_id) === normLineId(ol.id) && l.line_kind === 'PACKAGE_COMPONENT',
+      );
       if (children.length === 0) {
-        caps[ol.id] = (caps[ol.id] ?? 0) + q;
+        caps[capKey] = (caps[capKey] ?? 0) + q;
       } else {
         for (const ch of children) {
           const cq = Math.max(Number(ch.quantity), 0);
           const share = Math.round((cq / rq) * q * 10000) / 10000;
-          if (share > 0) caps[ch.id] = (caps[ch.id] ?? 0) + share;
+          if (share > 0) {
+            const ck = normLineId(ch.id);
+            caps[ck] = (caps[ck] ?? 0) + share;
+          }
         }
       }
     } else {
-      caps[ol.id] = (caps[ol.id] ?? 0) + q;
+      caps[capKey] = (caps[capKey] ?? 0) + q;
     }
   }
 }
@@ -388,8 +500,33 @@ export default function SalesInvoicePage() {
   /** URL parçaları (string). `searchParams` nesne referansı render'lar arasında değişebildiği için callback bağımlılığında kullanılmaz. */
   const queryOrderId = searchParams.get('orderId')?.trim() ?? '';
   const queryInvoiceId = searchParams.get('invoiceId')?.trim() ?? '';
+  const queryCreditNoteId = searchParams.get('creditNoteId')?.trim() ?? '';
+  const querySourceInvoiceId = searchParams.get('sourceInvoiceId')?.trim() ?? '';
+  const queryReturnOrderId = searchParams.get('returnOrderId')?.trim() ?? '';
   const queryDeliveryIdsRaw = searchParams.get('deliveryIds')?.trim() ?? '';
   const returnTo = searchParams.get('returnTo')?.trim() ?? '';
+
+  const invoiceEntrySyncKey = useMemo(() => {
+    return [
+      searchParams.get('creditFlow') ?? '',
+      searchParams.get('entry') ?? '',
+      searchParams.get('sourceInvoiceId') ?? '',
+      searchParams.get('creditNoteId') ?? '',
+      searchParams.get('returnOrderId') ?? '',
+    ].join('\x1e');
+  }, [searchParams]);
+
+  const [invoiceEntryKind, setInvoiceEntryKind] = useState<'sales' | 'credit'>(() =>
+    initialInvoiceEntryKindFromSearchParams(searchParams),
+  );
+
+  /** Yalnızca sipariş/irsaliye URL'si olmayan kaynak-fatura derin linkleri (wizard panel). İade siparişi tek formda. */
+  const showEmbeddedSourceCredit =
+    !queryOrderId.trim() &&
+    !queryReturnOrderId.trim() &&
+    !queryInvoiceId.trim() &&
+    (Boolean(queryCreditNoteId) || Boolean(querySourceInvoiceId));
+  const showEmbeddedCreditFlow = showEmbeddedSourceCredit;
 
   const [orders, setOrders] = useState<SalesOrderHeaderResponse[]>([]);
   const [allPartners, setAllPartners] = useState<PartnerResponse[]>([]);
@@ -409,10 +546,6 @@ export default function SalesInvoicePage() {
   const [warehouseId, setWarehouseId] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
   const [belgeSearchOpen, setBelgeSearchOpen] = useState(false);
-  const [belgeSearchQ, setBelgeSearchQ] = useState('');
-  const [belgeSearchLoading, setBelgeSearchLoading] = useState(false);
-  const [belgeSearchOrders, setBelgeSearchOrders] = useState<SalesOrderHeaderResponse[]>([]);
-  const [belgeSearchDeliveries, setBelgeSearchDeliveries] = useState<SalesDeliveryListItem[]>([]);
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -432,7 +565,32 @@ export default function SalesInvoicePage() {
   /** Modal seçiminde URL güncellemesi gecikirse teslimat seçimini koru */
   const preserveDeliverySelectionRef = useRef<{ orderId: string; deliveryIds: string[] } | null>(null);
   const backHref = useMemo(() => returnTo || '/dashboard/sales/teklif-listesi?tab=invoice', [returnTo]);
+  const creditSalesEntryHref = useMemo(() => {
+    const q = new URLSearchParams();
+    if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+    const s = q.toString();
+    return s ? `/dashboard/sales/fatura?${s}` : '/dashboard/sales/fatura';
+  }, [returnTo]);
+  const invoiceSelfReturnTo = useMemo(() => {
+    const q = searchParams.toString();
+    return q ? `/dashboard/sales/fatura?${q}` : '/dashboard/sales/fatura';
+  }, [searchParams]);
   const invoiceViewMode = Boolean(queryInvoiceId);
+
+  useEffect(() => {
+    const creditFromUrl =
+      searchParams.get('creditFlow') === '1' ||
+      searchParams.get('entry') === 'credit' ||
+      Boolean(searchParams.get('sourceInvoiceId')?.trim()) ||
+      Boolean(searchParams.get('creditNoteId')?.trim()) ||
+      Boolean(searchParams.get('returnOrderId')?.trim());
+    const returnOrderDetail =
+      !invoiceViewMode &&
+      detail &&
+      (detail.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+    setInvoiceEntryKind(creditFromUrl || returnOrderDetail ? 'credit' : 'sales');
+  }, [invoiceEntrySyncKey, invoiceViewMode, detail?.id, detail?.order_kind]);
+
   const leaveInvoiceViewHref = useMemo(() => {
     if (!invoiceViewMode || !orderId.trim()) return null;
     const q = new URLSearchParams({ orderId: orderId.trim() });
@@ -466,78 +624,19 @@ export default function SalesInvoicePage() {
   }, []);
 
   const buildInvoiceHref = useCallback(
-    (opts: { orderId: string; deliveryIds?: string[] }) => {
+    (opts: { orderId: string; deliveryIds?: string[]; creditFlow?: boolean }) => {
       const q = new URLSearchParams();
       q.set('orderId', opts.orderId);
       if (opts.deliveryIds?.length) q.set('deliveryIds', opts.deliveryIds.join(','));
+      if (opts.creditFlow) {
+        q.set('creditFlow', '1');
+        q.set('entry', 'credit');
+      }
       if (returnTo.trim()) q.set('returnTo', returnTo.trim());
       return `/dashboard/sales/fatura?${q.toString()}`;
     },
     [returnTo],
   );
-
-  const runBelgeSearch = useCallback(
-    async (q: string) => {
-      setBelgeSearchLoading(true);
-      try {
-        const qq = q.trim();
-        const docParam = qq.length >= 2 ? qq : undefined;
-        const [orows, drows] = await Promise.all([
-          listSalesOrders({
-            limit: 80,
-            status: INVOICE_ORDER_STATUS_FILTER,
-            ...(docParam ? { document_no: docParam } : {}),
-          }),
-          listSalesDeliveries({
-            limit: 80,
-            status: 'POSTED',
-            ...(docParam ? { document_no: docParam } : {}),
-          }),
-        ]);
-        let ordersF = orows.filter(
-          (o) => o.status !== 'DRAFT' && o.status !== 'CANCELLED' && hasInvoiceableOpenQuantity(o),
-        );
-        let delF = drows.filter((d) => deliveryListUninvoicedQty(d) > 0);
-        if (qq.length >= 2) {
-          const qx = qq.toLocaleLowerCase('tr-TR');
-          ordersF = ordersF.filter((o) => {
-            const p = partnerById.get(o.partner_id);
-            const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
-              p ? partnerDisplayName(p) : ''
-            }`.toLocaleLowerCase('tr-TR');
-            return hay.includes(qx);
-          });
-          delF = delF.filter((d) => {
-            const p = partnerById.get(d.partner_id);
-            const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
-              p?.code ?? ''
-            } ${p ? partnerDisplayName(p) : ''}`.toLocaleLowerCase('tr-TR');
-            return hay.includes(qx);
-          });
-        } else {
-          ordersF = ordersF.slice(0, 35);
-          delF = delF.slice(0, 35);
-        }
-        setBelgeSearchOrders(ordersF);
-        setBelgeSearchDeliveries(delF);
-      } catch {
-        setBelgeSearchOrders([]);
-        setBelgeSearchDeliveries([]);
-      } finally {
-        setBelgeSearchLoading(false);
-      }
-    },
-    [partnerById],
-  );
-
-  useEffect(() => {
-    if (!belgeSearchOpen) return;
-    const delay = belgeSearchQ.trim().length === 0 ? 0 : 380;
-    const t = window.setTimeout(() => {
-      void runBelgeSearch(belgeSearchQ);
-    }, delay);
-    return () => window.clearTimeout(t);
-  }, [belgeSearchOpen, belgeSearchQ, runBelgeSearch]);
 
   const onBelgePickOrder = useCallback(
     (o: SalesOrderHeaderResponse) => {
@@ -551,9 +650,61 @@ export default function SalesInvoicePage() {
       setBelgeSearchOpen(false);
       setSavedInvoice(null);
       setMsg('');
-      router.replace(buildInvoiceHref({ orderId: o.id }));
+      const isReturn = (o.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+      router.replace(buildInvoiceHref({ orderId: o.id, creditFlow: isReturn }));
     },
     [partnerById, router, buildInvoiceHref],
+  );
+
+  const onPickerPickReturnOrderCredit = useCallback(
+    (oid: string) => {
+      preserveDeliverySelectionRef.current = { orderId: oid, deliveryIds: [] };
+      lastUrlPrefillKeyRef.current = `${oid}|`;
+      setOrderId(oid);
+      setBelgeSearchOpen(false);
+      setSavedInvoice(null);
+      setMsg('');
+      router.replace(buildInvoiceHref({ orderId: oid, creditFlow: true }));
+    },
+    [router, buildInvoiceHref],
+  );
+
+  const onPickerPickReturnDeliveryCredit = useCallback(
+    (d: SalesDeliveryListItem) => {
+      preserveDeliverySelectionRef.current = { orderId: d.sales_order_id, deliveryIds: [d.id] };
+      lastUrlPrefillKeyRef.current = `${d.sales_order_id}|${d.id}`;
+      setOrderId(d.sales_order_id);
+      const p = partnerById.get(d.partner_id);
+      setOrderSearch(
+        `${d.order_document_no ?? d.sales_order_id.slice(0, 8)} — İrs: ${d.document_no ?? d.id.slice(0, 8)}${
+          p ? ` · ${p.code}` : ''
+        }`,
+      );
+      setBelgeSearchOpen(false);
+      setSavedInvoice(null);
+      setMsg('');
+      router.replace(buildInvoiceHref({ orderId: d.sales_order_id, deliveryIds: [d.id], creditFlow: true }));
+    },
+    [partnerById, router, buildInvoiceHref],
+  );
+
+  const onPickerPickPostedInvoiceCredit = useCallback(
+    (invoiceId: string) => {
+      preserveDeliverySelectionRef.current = null;
+      lastUrlPrefillKeyRef.current = '';
+      setOrderId('');
+      setOrderSearch('');
+      setBelgeSearchOpen(false);
+      setSavedInvoice(null);
+      setMsg('');
+      const q = new URLSearchParams();
+      q.set('sourceInvoiceId', invoiceId);
+      q.set('creditFlow', '1');
+      q.set('entry', 'credit');
+      if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+      router.replace(`/dashboard/sales/fatura?${q.toString()}`);
+    },
+    [router, returnTo],
   );
 
   const onBelgePickDelivery = useCallback(
@@ -602,7 +753,11 @@ export default function SalesInvoicePage() {
 
   useEffect(() => {
     if (queryInvoiceId) return;
-    const qid = queryOrderId.trim();
+    if (queryCreditNoteId || querySourceInvoiceId) return;
+    if (showEmbeddedSourceCredit) return;
+    const qOrder = queryOrderId.trim();
+    const qRet = queryReturnOrderId.trim();
+    const qid = qOrder || qRet;
     if (!qid) {
       lastUrlPrefillKeyRef.current = '';
       return;
@@ -633,6 +788,19 @@ export default function SalesInvoicePage() {
         }
         setSavedInvoice(null);
         setMsg('');
+        if (
+          (o.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN' &&
+          searchParams.get('creditFlow') !== '1' &&
+          searchParams.get('entry') !== 'credit'
+        ) {
+          const q = new URLSearchParams();
+          q.set('orderId', o.id);
+          if (queryDeliveryIdsRaw.trim()) q.set('deliveryIds', queryDeliveryIdsRaw.trim());
+          q.set('creditFlow', '1');
+          q.set('entry', 'credit');
+          if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+          router.replace(`/dashboard/sales/fatura?${q.toString()}`);
+        }
       } catch {
         if (!cancelled) {
           lastUrlPrefillKeyRef.current = '';
@@ -643,7 +811,18 @@ export default function SalesInvoicePage() {
     return () => {
       cancelled = true;
     };
-  }, [queryOrderId, queryInvoiceId, queryDeliveryIdsRaw]);
+  }, [
+    queryOrderId,
+    queryReturnOrderId,
+    queryInvoiceId,
+    queryCreditNoteId,
+    querySourceInvoiceId,
+    showEmbeddedSourceCredit,
+    queryDeliveryIdsRaw,
+    returnTo,
+    router,
+    searchParams,
+  ]);
 
   useEffect(() => {
     void listWarehouses(true).then(setWarehouses).catch(() => setWarehouses([]));
@@ -741,8 +920,9 @@ export default function SalesInvoicePage() {
 
   useEffect(() => {
     if (queryInvoiceId) return;
+    if (showEmbeddedSourceCredit) return;
     void loadDetail(orderId);
-  }, [loadDetail, orderId, queryInvoiceId]);
+  }, [loadDetail, orderId, queryInvoiceId, showEmbeddedSourceCredit]);
 
   useEffect(() => {
     if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED') {
@@ -762,14 +942,14 @@ export default function SalesInvoicePage() {
     };
   }, [detail?.id, detail?.delivery_note_policy]);
 
-  /** Tam faturalanmış irsaliyeler seçimden düşürülür (açık bakiye yok). */
+  /** Tam faturalanmış irsaliyeler seçimden düşürülür (satış: standart açık; iade: iade faturası açığı). */
   useEffect(() => {
     if (invoiceViewMode || !detail?.id) return;
     setSelectedDeliveryIds((prev) => {
       const next = prev.filter((id) => {
         const row = orderDeliveries.find((d) => d.id === id);
         if (!row) return true;
-        return deliveryListUninvoicedQty(row) > 0;
+        return deliveryListSelectableOpenQty(row) > 0;
       });
       return next.length === prev.length ? prev : next;
     });
@@ -843,7 +1023,13 @@ export default function SalesInvoicePage() {
         if (ln.line_kind !== 'PACKAGE_ROOT') continue;
         const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
         if (!hasCh) continue;
-        const eff = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        const eff = rootPackageOpenInvoicePkgUnits(
+          detail,
+          ln,
+          deliveryLineCaps,
+          selectedDeliveryIds,
+          deliveryCapsReady,
+        );
         next[ln.id] = valueFor(ln.id, eff);
       }
       for (const ln of invoiceableLines(detail)) {
@@ -851,12 +1037,24 @@ export default function SalesInvoicePage() {
           next[ln.id] = '';
           continue;
         }
-        const eff = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        const eff = openQtyForInvoiceCapped(
+          detail,
+          ln,
+          deliveryLineCaps,
+          selectedDeliveryIds,
+          deliveryCapsReady,
+        );
         next[ln.id] = valueFor(ln.id, eff);
       }
       return next;
     });
-  }, [detail, deliveryLineCaps, selectedDeliveryIds, invoiceViewMode, deliveryCapsReady]);
+  }, [
+    detail,
+    deliveryLineCaps,
+    selectedDeliveryIds,
+    invoiceViewMode,
+    deliveryCapsReady,
+  ]);
 
   useEffect(() => {
     if (!queryInvoiceId) return;
@@ -865,7 +1063,14 @@ export default function SalesInvoicePage() {
       try {
         const inv = await getSalesInvoice(queryInvoiceId);
         if (cancelled) return;
-        const ord = await getSalesOrder(inv.sales_order_id);
+        const ordId = inv.sales_order_id?.trim();
+        if (!ordId) {
+          const q = new URLSearchParams({ invoiceId: queryInvoiceId });
+          if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+          router.replace(`/dashboard/sales/fatura/serbest?${q.toString()}`);
+          return;
+        }
+        const ord = await getSalesOrder(ordId);
         if (cancelled) return;
         setSavedInvoice(inv);
         setOrderId(ord.id);
@@ -931,7 +1136,7 @@ export default function SalesInvoicePage() {
     return () => {
       cancelled = true;
     };
-  }, [queryInvoiceId]);
+  }, [queryInvoiceId, returnTo, router]);
 
   const shipSnapshot = useMemo(() => {
     const extra = shipExtra.trim();
@@ -965,9 +1170,15 @@ export default function SalesInvoicePage() {
   const lineOpenQty = useCallback(
     (ln: SalesOrderLineResponse) => {
       if (!detail) return 0;
-      return openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+      return openQtyForInvoiceCapped(
+        detail,
+        ln,
+        deliveryLineCaps,
+        selectedDeliveryIds,
+        deliveryCapsReady,
+      );
     },
-    [detail, deliveryLineCaps, selectedDeliveryIds],
+    [detail, deliveryLineCaps, selectedDeliveryIds, deliveryCapsReady],
   );
 
   const invoiceQtyMap = useMemo(() => {
@@ -976,12 +1187,27 @@ export default function SalesInvoicePage() {
       const m = new Map<string, number>();
       for (const il of savedInvoice.lines ?? []) {
         const q = parseQty(String(il.quantity ?? '').replace(',', '.'));
-        if (q > 0) m.set(il.sales_order_line_id, q);
+        const olid = il.sales_order_line_id?.trim();
+        if (olid && q > 0) m.set(olid, q);
       }
       if (m.size > 0) return m;
     }
-    return mergeInvoiceSubmitQuantities(detail, qtyByLine, deliveryLineCaps, selectedDeliveryIds);
-  }, [detail, qtyByLine, deliveryLineCaps, selectedDeliveryIds, invoiceViewMode, savedInvoice]);
+    return mergeInvoiceSubmitQuantities(
+      detail,
+      qtyByLine,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+    );
+  }, [
+    detail,
+    qtyByLine,
+    deliveryLineCaps,
+    selectedDeliveryIds,
+    invoiceViewMode,
+    savedInvoice,
+    deliveryCapsReady,
+  ]);
 
   const linesForSubmit = useMemo(() => {
     if (!detail) return [] as { sales_order_line_id: string; quantity: number }[];
@@ -1023,7 +1249,13 @@ export default function SalesInvoicePage() {
         if (ln.line_kind !== 'PACKAGE_ROOT') continue;
         const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
         if (!hasCh) continue;
-        const openPkg = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        const openPkg = rootPackageOpenInvoicePkgUnits(
+          detail,
+          ln,
+          deliveryLineCaps,
+          selectedDeliveryIds,
+          deliveryCapsReady,
+        );
         if (openPkg <= 0) continue;
         validLines += 1;
         const q = Math.min(parseQty(qtyByLine[ln.id] ?? ''), openPkg);
@@ -1032,7 +1264,13 @@ export default function SalesInvoicePage() {
 
       for (const ln of lines) {
         if (isPackageComponentOfRoot(ln, detail)) continue;
-        const open = openQtyForInvoiceCapped(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+        const open = openQtyForInvoiceCapped(
+          detail,
+          ln,
+          deliveryLineCaps,
+          selectedDeliveryIds,
+          deliveryCapsReady,
+        );
         if (open <= 0) continue;
         validLines += 1;
         const q = parseQty(qtyByLine[ln.id] ?? '');
@@ -1055,7 +1293,17 @@ export default function SalesInvoicePage() {
       filledCount,
       validLines,
     };
-  }, [detail, lines, qtyByLine, deliveryLineCaps, selectedDeliveryIds, invoiceQtyMap, invoiceViewMode, savedInvoice]);
+  }, [
+    detail,
+    lines,
+    qtyByLine,
+    deliveryLineCaps,
+    selectedDeliveryIds,
+    deliveryCapsReady,
+    invoiceQtyMap,
+    invoiceViewMode,
+    savedInvoice,
+  ]);
 
   const orderGrandTotal = useMemo(() => {
     if (!detail) return 0;
@@ -1097,6 +1345,16 @@ export default function SalesInvoicePage() {
 
   const isPosted = Boolean(savedInvoice);
   const savedInvoiceEInvoiceLocked = useMemo(() => isSalesInvoiceEInvoiceLocked(savedInvoice), [savedInvoice]);
+  const mainInvoiceTitle = useMemo(() => {
+    if (invoiceViewMode && savedInvoice) {
+      return String(savedInvoice.invoice_kind ?? 'STANDARD').toUpperCase() === 'CREDIT_NOTE'
+        ? 'İade faturası'
+        : 'Satış faturası';
+    }
+    const returnForm =
+      !invoiceViewMode && (detail?.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+    return invoiceEntryKind === 'credit' || returnForm ? 'İade faturası' : 'Satış faturası';
+  }, [invoiceViewMode, savedInvoice, invoiceEntryKind, detail?.order_kind]);
   const canDeleteSavedInvoice = useMemo(() => {
     if (!savedInvoice || savedInvoiceEInvoiceLocked) return false;
     if (String(savedInvoice.status).toUpperCase() !== 'POSTED') return false;
@@ -1135,7 +1393,7 @@ export default function SalesInvoicePage() {
 
   const toggleDeliveryId = (id: string) => {
     const row = orderDeliveries.find((d) => d.id === id);
-    const openDel = row ? deliveryListUninvoicedQty(row) : 0;
+    const openDel = row ? deliveryListSelectableOpenQty(row) : 0;
     setSelectedDeliveryIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
       if (openDel <= 0) return prev;
@@ -1175,7 +1433,13 @@ export default function SalesInvoicePage() {
     const overOpen = linesForSubmit.find((line) => {
       const source = detail.lines.find((ln) => ln.id === line.sales_order_line_id);
       if (!source) return false;
-      const cap = openQtyForInvoiceCapped(detail, source, deliveryLineCaps, selectedDeliveryIds);
+      const cap = openQtyForInvoiceCapped(
+        detail,
+        source,
+        deliveryLineCaps,
+        selectedDeliveryIds,
+        deliveryCapsReady,
+      );
       return line.quantity > cap;
     });
     if (overOpen) {
@@ -1185,18 +1449,59 @@ export default function SalesInvoicePage() {
 
     setBusy(true);
     try {
-      const inv = await postSalesInvoice({
-        sales_order_id: detail.id,
-        sales_delivery_ids:
-          detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0 ? selectedDeliveryIds : undefined,
-        invoice_date: invoiceDate,
-        document_no: documentNo.trim() || null,
-        note: note.trim() || null,
-        ship_to_address_snapshot: shipSnapshot,
-        billing_address_snapshot: billSnapshot,
-        warehouse_id: warehouseId.trim() ? warehouseId : null,
-        lines: linesForSubmit,
-      });
+      const isReturnOrder = (detail.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+
+      let inv: SalesInvoiceHeaderResponse;
+
+      if (isReturnOrder) {
+        if (invoiceEntryKind !== 'credit') {
+          setError('İade siparişi yalnızca «İade faturası» tipinde kesilebilir.');
+          return;
+        }
+        const sourceInvoiceId = detail.source_invoice_id?.trim() ?? '';
+        if (!sourceInvoiceId) {
+          setError('İade siparişinde kaynak fatura bilgisi eksik.');
+          return;
+        }
+        const byCreditSource = new Map<string, number>();
+        for (const { sales_order_line_id, quantity } of linesForSubmit) {
+          if (quantity <= 0) continue;
+          const ln = detail.lines.find((l) => l.id === sales_order_line_id);
+          const sid = ln?.source_invoice_line_id?.trim();
+          if (!ln || !sid) continue;
+          byCreditSource.set(sid, (byCreditSource.get(sid) ?? 0) + quantity);
+        }
+        const creditLines = [...byCreditSource.entries()].map(([source_invoice_line_id, quantity]) => ({
+          source_invoice_line_id,
+          quantity,
+        }));
+        if (!creditLines.length) {
+          setError('İade faturası için kaynak fatura satırına bağlı en az bir satırda miktar girin.');
+          return;
+        }
+        const draft = await createSalesCreditNoteDraft({
+          source_invoice_id: sourceInvoiceId,
+          return_order_id: detail.id,
+          invoice_date: invoiceDate,
+          document_no: documentNo.trim() || null,
+          note: note.trim() || null,
+          lines: creditLines,
+        });
+        inv = await postSalesCreditNote(draft.id);
+      } else {
+        inv = await postSalesInvoice({
+          sales_order_id: detail.id,
+          sales_delivery_ids:
+            detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0 ? selectedDeliveryIds : undefined,
+          invoice_date: invoiceDate,
+          document_no: documentNo.trim() || null,
+          note: note.trim() || null,
+          ship_to_address_snapshot: shipSnapshot,
+          billing_address_snapshot: billSnapshot,
+          warehouse_id: warehouseId.trim() ? warehouseId : null,
+          lines: linesForSubmit,
+        });
+      }
 
       const docLabel = inv.document_no || documentNo.trim() || `FTR-${new Date().getFullYear()}`;
       setSavedInvoice(inv);
@@ -1238,73 +1543,178 @@ export default function SalesInvoicePage() {
     );
   }
 
+  const returnOrderLockedCredit =
+    !invoiceViewMode && (detail?.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+  const toolbarSegmentEmbedLike = showEmbeddedCreditFlow || returnOrderLockedCredit;
+
+  const unifiedInvoiceToolbar = (
+    <div className="sticky top-2 z-[60] mb-3 flex min-h-[52px] flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 py-2 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
+      <Link
+        href={backHref}
+        aria-label="Satış menüsüne dön"
+        className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
+      >
+        <ArrowLeft className="h-4 w-4" />
+      </Link>
+      <span className="text-[15px] font-bold">{mainInvoiceTitle}</span>
+      {showEmbeddedCreditFlow || returnOrderLockedCredit ? (
+        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-900">
+          Kaynaklı iade
+        </span>
+      ) : null}
+      {!invoiceViewMode ? (
+        <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-0.5 shadow-sm">
+          {toolbarSegmentEmbedLike ? (
+            <>
+              <Link
+                href={creditSalesEntryHref}
+                className={cn(
+                  'rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                  invoiceEntryKind === 'sales' && !returnOrderLockedCredit
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-[var(--text-sm)] hover:bg-slate-50',
+                )}
+              >
+                Satış faturası
+              </Link>
+              <span
+                className={cn(
+                  'rounded-lg px-3 py-1.5 text-xs font-bold',
+                  invoiceEntryKind === 'credit' || returnOrderLockedCredit
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'text-[var(--text-sm)] opacity-50',
+                )}
+              >
+                İade faturası
+              </span>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={invoiceViewMode}
+                onClick={() => {
+                  if (invoiceEntryKind === 'sales') return;
+                  setInvoiceEntryKind('sales');
+                  resetForm();
+                  const q = new URLSearchParams();
+                  if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+                  const s = q.toString();
+                  router.replace(s ? `/dashboard/sales/fatura?${s}` : '/dashboard/sales/fatura');
+                }}
+                className={cn(
+                  'rounded-lg px-3 py-1.5 text-xs font-bold transition disabled:opacity-50',
+                  invoiceEntryKind === 'sales'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-[var(--text-sm)] hover:bg-slate-50',
+                )}
+              >
+                Satış faturası
+              </button>
+              <button
+                type="button"
+                disabled={invoiceViewMode}
+                onClick={() => {
+                  if (invoiceEntryKind === 'credit') return;
+                  setInvoiceEntryKind('credit');
+                  resetForm();
+                  const q = new URLSearchParams();
+                  q.set('creditFlow', '1');
+                  q.set('entry', 'credit');
+                  if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+                  router.replace(`/dashboard/sales/fatura?${q.toString()}`);
+                }}
+                className={cn(
+                  'rounded-lg px-3 py-1.5 text-xs font-bold transition disabled:opacity-50',
+                  invoiceEntryKind === 'credit'
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'text-[var(--text-sm)] hover:bg-slate-50',
+                )}
+              >
+                İade faturası
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+      {!showEmbeddedCreditFlow ? (
+        <>
+          <span
+            className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              isPosted
+                ? 'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)]'
+                : 'border-[var(--brand-mid)] bg-[var(--brand-lt)] text-[var(--brand)]'
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            {invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak'}
+          </span>
+          {invoiceViewMode && savedInvoice
+            ? (() => {
+                const cov = invoiceReturnCoverageBadge(savedInvoice.return_coverage);
+                return cov ? <span className="ml-2 inline-flex items-center">{cov}</span> : null;
+              })()
+            : null}
+          {invoiceViewMode && savedInvoice && detail ? (
+            <div className="mr-3 hidden text-right sm:block">
+              <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
+              <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
+                {fmt(totals.grand)} {(detail.currency_code ?? 'TRY').toUpperCase()}
+              </p>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
+        className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-[var(--text-xs)] transition hover:bg-slate-100 hover:text-[var(--text-sm)]"
+      >
+        <Printer className="h-3.5 w-3.5" />
+        Yazdır
+      </button>
+      {canSendEInvoiceFromDetail && !showEmbeddedCreditFlow ? (
+        <button
+          type="button"
+          onClick={() => void onSendEInvoice()}
+          disabled={eInvoiceSendBusy}
+          className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:opacity-60"
+          title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
+        >
+          {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+          e-Fatura gönder
+        </button>
+      ) : null}
+      {!showEmbeddedCreditFlow ? (
+        <Link
+          href="/dashboard/sales/fatura/serbest"
+          className="hidden items-center rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-[11px] font-bold text-[var(--text-sm)] shadow-sm hover:bg-slate-50 sm:inline-flex"
+        >
+          Serbest satış
+        </Link>
+      ) : null}
+      <span className="h-5 w-px bg-[var(--border)]" />
+      <button
+        type="button"
+        onClick={() => {
+          void loadList();
+          showToast('Liste güncellendi.', 'gray');
+        }}
+        className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
+        title="Yenile"
+        aria-label="Yenile"
+      >
+        <RefreshCw className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
   return (
     <SalesWorkspaceShell style={pageVars} className="min-h-0 bg-[var(--bg)] text-[var(--text)]">
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
-        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
-        <div className="sticky top-2 z-[60] mb-3 flex h-[52px] items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
-        <Link
-          href={backHref}
-          aria-label="Satış menüsüne dön"
-          className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-        <span className="text-[15px] font-bold">Satış Faturası</span>
-        <span
-          className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-            isPosted
-              ? 'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)]'
-              : 'border-[var(--brand-mid)] bg-[var(--brand-lt)] text-[var(--brand)]'
-          }`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-current" />
-          {invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak'}
-        </span>
-        {invoiceViewMode && savedInvoice && detail ? (
-          <div className="mr-3 hidden text-right sm:block">
-            <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
-            <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
-              {fmt(totals.grand)} {(detail.currency_code ?? 'TRY').toUpperCase()}
-            </p>
-          </div>
-        ) : null}
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
-          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-[var(--text-xs)] transition hover:bg-slate-100 hover:text-[var(--text-sm)]"
-        >
-          <Printer className="h-3.5 w-3.5" />
-          Yazdır
-        </button>
-        {canSendEInvoiceFromDetail ? (
-          <button
-            type="button"
-            onClick={() => void onSendEInvoice()}
-            disabled={eInvoiceSendBusy}
-            className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:opacity-60"
-            title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
-          >
-            {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-            e-Fatura gönder
-          </button>
-        ) : null}
-        <span className="h-5 w-px bg-[var(--border)]" />
-        <button
-          type="button"
-          onClick={() => {
-            void loadList();
-            showToast('Liste güncellendi.', 'gray');
-          }}
-          className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-          title="Yenile"
-          aria-label="Yenile"
-        >
-          <RefreshCw className="h-4 w-4" />
-        </button>
-        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {unifiedInvoiceToolbar}
         {msg ? (
           <div className="mb-3 flex items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-[var(--green)]">
             <Check className="h-4 w-4" />
@@ -1324,40 +1734,81 @@ export default function SalesInvoicePage() {
           </div>
         ) : null}
 
+        {showEmbeddedCreditFlow ? (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+            <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
+              <div className="min-w-0 space-y-3">
+                <FaturaCreditNotePanel
+                  initialSourceInvoiceId={querySourceInvoiceId}
+                  initialCreditNoteId={queryCreditNoteId}
+                  returnOrderId={queryReturnOrderId}
+                  returnTo={returnTo}
+                  embedded
+                />
+              </div>
+              <div className="flex min-h-0 flex-col gap-3">
+                <section className="order-1 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
+                  <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">İade hazırlık</span>
+                  </div>
+                  <div className="space-y-2 p-4 text-[11px] text-[var(--text-sm)]">
+                    <p className="text-[var(--text-xs)] leading-relaxed">
+                      Kaynak belgeyi seçin; iade miktarlarını girin. Taslak kaydı ve onayı bu ekrandan tamamlayın.
+                    </p>
+                    <Link
+                      href={`/dashboard/sales/teklif-listesi?tab=invoice&pickReturnTarget=invoice&returnTo=${encodeURIComponent(invoiceSelfReturnTo)}`}
+                      className="inline-block text-xs font-semibold text-[var(--brand)] underline"
+                    >
+                      Belge listesinde ara
+                    </Link>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
           <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
             <div className="space-y-3">
               <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="flex items-center justify-between border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">Belge seçimi</span>
-                  <span className="text-[10px] text-[var(--text-xxs)]">Sipariş veya irsaliye</span>
+                  <span className="text-[10px] text-[var(--text-xxs)]">Araç çubuğundaki tipe göre belge</span>
                 </div>
                 <div className="space-y-3 p-4">
                   <div className="space-y-1">
                     <label className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xs)]">
                       Seçili kaynak *
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
                       <input
                         type="text"
                         readOnly
                         value={orderSearch}
                         disabled={invoiceViewMode}
-                        placeholder="Belge ara ile sipariş veya teslimat seçin…"
+                        placeholder="Satış veya iade belgesi seçin…"
                         className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-slate-50 px-3 text-sm outline-none"
                       />
                       <button
                         type="button"
                         disabled={invoiceViewMode}
                         onClick={() => setBelgeSearchOpen(true)}
-                        className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-[var(--brand-mid)] bg-[var(--brand)] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[var(--brand-dk)] disabled:opacity-50"
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold text-white shadow-sm transition disabled:opacity-50',
+                          invoiceEntryKind === 'sales'
+                            ? 'border-emerald-500 bg-emerald-600 hover:bg-emerald-700'
+                            : 'border-rose-500 bg-rose-600 hover:bg-rose-700',
+                        )}
                       >
                         <Search className="h-4 w-4" strokeWidth={2} />
-                        Belge ara
+                        {invoiceEntryKind === 'sales' ? 'Satış belgesi' : 'İade belgesi'}
                       </button>
                     </div>
                     <p className="text-[10px] text-[var(--text-xxs)]">
-                      Açılır pencerede sipariş ve teslimat (irsaliye) birlikte aranır; teslimat seçildiğinde sipariş ve irsaliye bağlantısı faturaya
-                      işlenir.
+                      {invoiceEntryKind === 'sales'
+                        ? 'Satış siparişi veya satış irsaliyesi seçilir.'
+                        : 'İade siparişi, iade irsaliyesi veya kaynak satış faturası seçilir (popup içinde «Fatura ilişkili»).'}
                     </p>
                   </div>
 
@@ -1748,7 +2199,7 @@ export default function SalesInvoicePage() {
                     ) : (
                       <div className="flex max-h-48 flex-col gap-2 overflow-y-auto pr-1">
                         {orderDeliveries.map((d) => {
-                          const delOpen = deliveryListUninvoicedQty(d);
+                          const delOpen = deliveryListSelectableOpenQty(d);
                           const delSelectable = delOpen > 0;
                           return (
                             <label
@@ -1870,7 +2321,13 @@ export default function SalesInvoicePage() {
                       let deliveredRatio: number;
 
                       if (isPkgRoot) {
-                        open = rootPackageOpenInvoicePkgUnits(detail, ln, deliveryLineCaps, selectedDeliveryIds);
+                        open = rootPackageOpenInvoicePkgUnits(
+                          detail,
+                          ln,
+                          deliveryLineCaps,
+                          selectedDeliveryIds,
+                          deliveryCapsReady,
+                        );
                         sipMi = Math.max(Number(ln.quantity), 0);
                         tesMi = rootPackageDeliveredEquivalent(ln, detail);
                         fatMi = rootPackageInvoicedEquivalent(ln, detail);
@@ -2057,7 +2514,7 @@ export default function SalesInvoicePage() {
               </span>
             </div>
           </section>
-          </div>
+            </div>
 
           <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
             <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
@@ -2138,142 +2595,26 @@ export default function SalesInvoicePage() {
             </div>
           </WorkspaceFooter>
         </form>
+        )}
+        </div>
       </SalesWorkspaceBody>
 
-      {belgeSearchOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Belge ara"
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
-          onClick={() => setBelgeSearchOpen(false)}
-        >
-          <Card
-            noPadding
-            className="max-h-[90vh] w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-[var(--text)]">Belge ara</h2>
-                  <p className="mt-0.5 text-[11px] text-[var(--text-xs)]">
-                    İrsaliye veya sipariş numarası; müşteri kodu / adı için en az 2 karakter yazın.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="rounded-lg p-1.5 text-[var(--text-xs)] hover:bg-slate-200"
-                  onClick={() => setBelgeSearchOpen(false)}
-                  aria-label="Kapat"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <input
-                type="search"
-                autoFocus
-                value={belgeSearchQ}
-                onChange={(e) => setBelgeSearchQ(e.target.value)}
-                placeholder="Örn. irsaliye / sipariş no veya cari"
-                className="mt-3 h-10 w-full rounded-xl border border-[var(--border)] bg-white px-3 text-sm outline-none focus:border-[var(--brand)]"
-              />
-            </div>
-            <div className="max-h-[min(60vh,480px)] overflow-y-auto p-3">
-              {belgeSearchLoading ? (
-                <div className="flex justify-center py-12">
-                  <Loader2 className="h-8 w-8 animate-spin text-[var(--brand)]" />
-                </div>
-              ) : (
-                <>
-                  <p className="mb-1 px-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">
-                    Teslimat (irsaliye)
-                  </p>
-                  {belgeSearchDeliveries.length === 0 ? (
-                    <p className="mb-4 px-1 text-xs text-[var(--text-xxs)]">Uygun teslimat yok.</p>
-                  ) : (
-                    <ul className="mb-4 space-y-1.5">
-                      {belgeSearchDeliveries.map((d) => {
-                        const p = partnerById.get(d.partner_id);
-                        return (
-                          <li key={`d-${d.id}`}>
-                            <button
-                              type="button"
-                              onClick={() => onBelgePickDelivery(d)}
-                              className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-3 py-2.5 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-teal-900">
-                                  Teslimat
-                                </span>
-                                <span className="font-mono text-xs font-bold text-[var(--brand)]">
-                                  {d.document_no ?? d.id.slice(0, 8)}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-[11px] text-[var(--text-xs)]">
-                                Sipariş:{' '}
-                                <span className="font-mono font-semibold">{d.order_document_no ?? '—'}</span>
-                                {' · '}
-                                {toTrDate(d.delivery_date)}
-                                {' · '}
-                                Açık (üst sınır):{' '}
-                                <span className="font-semibold text-amber-800">{d.uninvoiced_open_total_qty}</span>
-                              </div>
-                              {d.reference_no ? (
-                                <div className="mt-0.5 text-[10px] text-[var(--text-xxs)]">Ref: {d.reference_no}</div>
-                              ) : null}
-                              <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
-                                {p ? `${p.code} — ${partnerDisplayName(p)}` : d.partner_id.slice(0, 8)}
-                              </div>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-
-                  <p className="mb-1 px-1 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">Sipariş</p>
-                  {belgeSearchOrders.length === 0 ? (
-                    <p className="px-1 text-xs text-[var(--text-xxs)]">Uygun sipariş yok.</p>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {belgeSearchOrders.map((o) => {
-                        const p = partnerById.get(o.partner_id);
-                        return (
-                          <li key={`o-${o.id}`}>
-                            <button
-                              type="button"
-                              onClick={() => onBelgePickOrder(o)}
-                              className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-3 py-2.5 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded-md bg-[var(--brand-lt)] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-[var(--brand-text)]">
-                                  Sipariş
-                                </span>
-                                <span className="font-mono text-xs font-bold text-[var(--brand)]">
-                                  {o.document_no ?? o.id.slice(0, 8)}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-[11px] text-[var(--text-xs)]">
-                                {toTrDate(o.order_date)}
-                                {' · '}
-                                {o.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile sevk' : 'Doğrudan fatura'}
-                              </div>
-                              <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
-                                {p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}
-                              </div>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </>
-              )}
-            </div>
-          </Card>
-        </div>
-      ) : null}
+      <SalesInvoiceCreditDocumentPickerDialog
+        open={belgeSearchOpen}
+        pickerMode={invoiceEntryKind}
+        onClose={() => setBelgeSearchOpen(false)}
+        partners={allPartners}
+        invoiceOrderStatusFilter={INVOICE_ORDER_STATUS_FILTER}
+        hasInvoiceableOpenQuantity={hasInvoiceableOpenQuantity}
+        hasReturnOrderOpenCreditInvoiceNeed={hasReturnOrderOpenCreditInvoiceNeed}
+        deliveryListUninvoicedQty={deliveryListUninvoicedQty}
+        deliveryListOpenCreditInvoiceQty={deliveryListOpenCreditInvoiceQty}
+        onPickSalesOrderInvoice={(o) => onBelgePickOrder(o)}
+        onPickReturnOrderCredit={onPickerPickReturnOrderCredit}
+        onPickDeliveryInvoice={(d) => onBelgePickDelivery(d)}
+        onPickReturnDeliveryCredit={onPickerPickReturnDeliveryCredit}
+        onPickPostedInvoiceCredit={onPickerPickPostedInvoiceCredit}
+      />
 
       <ConfirmDialog
         open={invoiceDeleteOpen}

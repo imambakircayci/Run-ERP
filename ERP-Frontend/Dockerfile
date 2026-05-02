@@ -14,8 +14,8 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci
+# BuildKit cache mount bazı ortamlarda overlay I/O hatalarına yol açabiliyor; düz npm ci daha kararlı.
+RUN npm ci
 
 # ── Build ───────────────────────────────────────────
 FROM base AS builder

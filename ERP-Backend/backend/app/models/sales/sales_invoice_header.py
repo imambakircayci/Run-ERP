@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, func
+from decimal import Decimal
+
+from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,12 +22,22 @@ class SalesInvoiceHeader(TenantBase):
         primary_key=True,
         default=uuid.uuid4,
     )
-    sales_order_id: Mapped[uuid.UUID] = mapped_column(
+    sales_order_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("sales_order_headers.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    partner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("partners.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY", server_default="TRY")
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    exchange_rate_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     sales_delivery_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("sales_delivery_headers.id", ondelete="SET NULL"),
@@ -44,6 +56,17 @@ class SalesInvoiceHeader(TenantBase):
         nullable=True,
         index=True,
     )
+
+    invoice_kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="STANDARD", server_default="STANDARD", index=True,
+    )
+    source_invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_invoice_headers.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     e_invoice_uuid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     e_invoice_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -64,7 +87,22 @@ class SalesInvoiceHeader(TenantBase):
         onupdate=func.now(),
     )
 
-    sales_order: Mapped["SalesOrderHeader"] = relationship("SalesOrderHeader", back_populates="invoices")
+    sales_order: Mapped["SalesOrderHeader | None"] = relationship(
+        "SalesOrderHeader",
+        back_populates="invoices",
+        foreign_keys=[sales_order_id],
+    )
+    source_invoice: Mapped["SalesInvoiceHeader | None"] = relationship(
+        "SalesInvoiceHeader",
+        remote_side=[id],
+        foreign_keys=[source_invoice_id],
+        back_populates="credit_children",
+    )
+    credit_children: Mapped[list["SalesInvoiceHeader"]] = relationship(
+        "SalesInvoiceHeader",
+        back_populates="source_invoice",
+        foreign_keys=[source_invoice_id],
+    )
     invoice_delivery_links: Mapped[list["SalesInvoiceDeliveryLink"]] = relationship(
         "SalesInvoiceDeliveryLink",
         back_populates="invoice",

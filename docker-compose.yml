@@ -3,6 +3,8 @@
 # Yerel port çakışmaları için varsayılan dış portlar (iç servisler değişmez):
 #   POSTGRES_HOST_PORT=5433, REDIS_HOST_PORT=6380, FRONTEND_HOST_PORT=3000, NGINX_HOST_PORT=8080
 # Taban imajları yenilemek: docker compose pull && DOCKER_BUILDKIT=1 docker compose build --pull --no-cache
+# BuildKit overlay "input/output error" ise: Docker Desktop yeniden başlatın, `docker builder prune -af`, gerekirse
+# `set DOCKER_BUILDKIT=0` ile legacy builder deneyin. Dockerfile'da pip/npm cache mount'ları kaldırıldı (daha kararlı derleme).
 # Kök dizin: docker compose up -d --build
 # Şema: backend açılışta alembic upgrade head (SKIP_DB_MIGRATE=1 ile kapatılabilir).
 #

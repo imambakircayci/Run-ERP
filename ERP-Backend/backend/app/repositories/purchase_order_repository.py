@@ -126,11 +126,11 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
             select(PurchaseOrderLine.header_id)
             .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
             .join(PurchaseReceiptHeader, PurchaseReceiptHeader.id == PurchaseReceiptLine.header_id)
-            .join(
-                SupplierPurchaseInvoiceHeader,
-                SupplierPurchaseInvoiceHeader.purchase_receipt_id == PurchaseReceiptHeader.id,
+            .where(
+                PurchaseOrderLine.header_id.in_(header_ids),
+                PurchaseReceiptHeader.supplier_purchase_invoice_no.isnot(None),
+                func.length(func.btrim(PurchaseReceiptHeader.supplier_purchase_invoice_no)) > 0,
             )
-            .where(PurchaseOrderLine.header_id.in_(header_ids))
             .distinct()
         )
         result = await self._session.execute(stmt)

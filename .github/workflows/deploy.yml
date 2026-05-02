@@ -2,7 +2,7 @@ name: Sunucu Otomatik Guncelleme
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, ofu ]
 
 jobs:
   deploy:
@@ -21,10 +21,12 @@ jobs:
           script: |
             set -e
             cd /root/Run-ERP || exit 1
+            BRANCH="${{ github.ref_name }}"
+            echo "=== Deploy dali: $BRANCH ==="
 
             echo "=== 1. Kodlar Güncelleniyor ==="
             git fetch --all
-            git reset --hard origin/main
+            git reset --hard "origin/${BRANCH}"
 
             echo "=== 2. Eski Konteyner ve Çakışma Temizliği ==="
             # orphans temizliği ile çakışmaları önler

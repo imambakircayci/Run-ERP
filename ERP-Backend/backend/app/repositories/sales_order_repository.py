@@ -57,7 +57,7 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         currency_code: str | None = None,
     ) -> list[SalesOrderHeader]:
         stmt = select(SalesOrderHeader).options(selectinload(SalesOrderHeader.lines))
-        conds: list = []
+        conds: list = [SalesOrderHeader.order_kind != "RETURN"]
         if statuses:
             conds.append(SalesOrderHeader.status.in_(statuses))
         if partner_id is not None:
@@ -103,7 +103,7 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
                 ).selectinload(SalesInvoiceDeliveryLink.delivery),
             )
         )
-        conds: list = []
+        conds: list = [SalesOrderHeader.order_kind != "RETURN"]
         if statuses:
             conds.append(SalesOrderHeader.status.in_(statuses))
         if partner_id is not None:
@@ -116,8 +116,52 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
         if currency_code and currency_code.strip():
             conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
-        if conds:
-            stmt = stmt.where(and_(*conds))
+        stmt = stmt.where(and_(*conds))
+        stmt = (
+            stmt.order_by(SalesOrderHeader.order_date.desc(), SalesOrderHeader.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        r = await self._session.execute(stmt)
+        return list(r.scalars().all())
+
+    async def list_return_orders_with_flow_relations(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        statuses: list[str] | None = None,
+        partner_id: uuid.UUID | None = None,
+        order_date_from: date | None = None,
+        order_date_to: date | None = None,
+        document_no: str | None = None,
+        currency_code: str | None = None,
+    ) -> list[SalesOrderHeader]:
+        """İade (RETURN) siparişleri + akış özeti için ilişkiler."""
+        stmt = (
+            select(SalesOrderHeader)
+            .options(
+                selectinload(SalesOrderHeader.lines),
+                selectinload(SalesOrderHeader.deliveries),
+                selectinload(SalesOrderHeader.invoices).selectinload(
+                    SalesInvoiceHeader.invoice_delivery_links,
+                ).selectinload(SalesInvoiceDeliveryLink.delivery),
+            )
+        )
+        conds: list = [SalesOrderHeader.order_kind == "RETURN"]
+        if statuses:
+            conds.append(SalesOrderHeader.status.in_(statuses))
+        if partner_id is not None:
+            conds.append(SalesOrderHeader.partner_id == partner_id)
+        if order_date_from is not None:
+            conds.append(SalesOrderHeader.order_date >= order_date_from)
+        if order_date_to is not None:
+            conds.append(SalesOrderHeader.order_date <= order_date_to)
+        if document_no and document_no.strip():
+            conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
+        if currency_code and currency_code.strip():
+            conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
+        stmt = stmt.where(and_(*conds))
         stmt = (
             stmt.order_by(SalesOrderHeader.order_date.desc(), SalesOrderHeader.created_at.desc())
             .offset(skip)
@@ -136,6 +180,7 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         stmt = select(SalesOrderHeader).options(selectinload(SalesOrderHeader.lines)).where(
             SalesOrderHeader.partner_id == partner_id,
             SalesOrderHeader.status.in_(statuses),
+            SalesOrderHeader.order_kind != "RETURN",
         )
         if exclude_header_id is not None:
             stmt = stmt.where(SalesOrderHeader.id != exclude_header_id)

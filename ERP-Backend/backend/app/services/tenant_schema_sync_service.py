@@ -268,6 +268,53 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS invoice_kind VARCHAR(20) NOT NULL DEFAULT 'STANDARD'"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    f'ADD COLUMN IF NOT EXISTS source_invoice_id UUID '
+                    f'REFERENCES "{schema_name}".sales_invoice_headers(id) ON DELETE RESTRICT'
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_headers '
+                    "ADD COLUMN IF NOT EXISTS return_reason TEXT"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_invoice_lines '
+                    f'ADD COLUMN IF NOT EXISTS source_invoice_line_id UUID '
+                    f'REFERENCES "{schema_name}".sales_invoice_lines(id) ON DELETE RESTRICT'
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    "ADD COLUMN IF NOT EXISTS order_kind VARCHAR(20) NOT NULL DEFAULT 'NORMAL'"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_headers '
+                    f'ADD COLUMN IF NOT EXISTS source_invoice_id UUID '
+                    f'REFERENCES "{schema_name}".sales_invoice_headers(id) ON DELETE SET NULL'
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".sales_order_lines '
+                    f'ADD COLUMN IF NOT EXISTS source_invoice_line_id UUID '
+                    f'REFERENCES "{schema_name}".sales_invoice_lines(id) ON DELETE SET NULL'
+                ),
+            )
+
             # Varsayılan depo (mal kabul / stok önerisi)
             await connection.execute(
                 text(

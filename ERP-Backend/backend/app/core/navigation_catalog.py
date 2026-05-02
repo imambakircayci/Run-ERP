@@ -647,6 +647,16 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         section_root="/dashboard/sales",
     ),
     CatalogRouteItem(
+        id="dashboard-sales-invoice-standalone",
+        href="/dashboard/sales/fatura/serbest",
+        label="Serbest satış faturası",
+        kind="tab",
+        required=(),
+        icon="file-plus",
+        order=62,
+        section_root="/dashboard/sales",
+    ),
+    CatalogRouteItem(
         id="dashboard-settings-sales-packages",
         href="/dashboard/settings/satis-paket",
         label="Satış paket görünümü",

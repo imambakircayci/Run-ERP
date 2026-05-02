@@ -42,6 +42,13 @@ class SalesOrderHeader(TenantBase):
     delivery_note_policy: Mapped[str] = mapped_column(
         String(20), nullable=False, default="REQUIRED", server_default="REQUIRED",
     )
+    order_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="NORMAL", server_default="NORMAL")
+    source_invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_invoice_headers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("warehouses.id", ondelete="SET NULL"),
@@ -92,5 +99,6 @@ class SalesOrderHeader(TenantBase):
     invoices: Mapped[list["SalesInvoiceHeader"]] = relationship(
         "SalesInvoiceHeader",
         back_populates="sales_order",
+        foreign_keys="SalesInvoiceHeader.sales_order_id",
         cascade="all, delete-orphan",
     )
