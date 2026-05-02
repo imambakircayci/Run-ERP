@@ -1,4 +1,5 @@
 name: Sunucu Otomatik Guncelleme
+# main ve ofu push: SSH ile sunucuda guncelleme
 
 on:
   push:
