@@ -62,6 +62,7 @@ import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse, Warehous
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 
 type OrderLineDraft = {
   key: string;
@@ -82,7 +83,7 @@ type OrderLineDraft = {
 
 function emptyLine(): OrderLineDraft {
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: '',
     unit_of_measure_id: '',
     ordered_quantity: '1',
@@ -435,7 +436,7 @@ export function PurchaseOrderCreateScreen() {
         setReferenceNo(po.reference_no ?? '');
         setSelectedReqId(po.purchase_requisition_id ?? '');
         const mapped: OrderLineDraft[] = (po.lines ?? []).map((ln) => ({
-          key: crypto.randomUUID(),
+          key: randomUUID(),
           material_id: ln.material_id,
           unit_of_measure_id: ln.unit_of_measure_id,
           ordered_quantity: formatDecimal(String(ln.ordered_quantity), 4),
@@ -585,7 +586,7 @@ export function PurchaseOrderCreateScreen() {
           const ru =
             ln.unit_price != null && String(ln.unit_price).trim() !== '' ? Number(ln.unit_price) : null;
           return {
-            key: crypto.randomUUID(),
+            key: randomUUID(),
             material_id: ln.material_id,
             unit_of_measure_id: ln.unit_of_measure_id,
             ordered_quantity: formatDecimal(String(defaultQty), 4),

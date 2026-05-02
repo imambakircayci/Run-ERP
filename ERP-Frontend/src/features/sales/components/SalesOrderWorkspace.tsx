@@ -78,6 +78,7 @@ import { listBalances } from '@/features/stock/services/stockApi';
 import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 import { reserveNextOrderNumber, bumpDocumentSequenceFromExisting } from '@/features/sales/utils/documentNumbering';
 import { PartnerInsightCard } from '@/features/sales/components/workspace/PartnerInsightCard';
@@ -1009,7 +1010,7 @@ export function SalesOrderWorkspace({
     const mapped: QuoteWorkspaceLineDraft[] = [];
     for (const row of displayRows) {
       const ln = row.line;
-      const key = crypto.randomUUID();
+      const key = randomUUID();
       idToKey.set(ln.id, key);
       mapped.push({
         key,

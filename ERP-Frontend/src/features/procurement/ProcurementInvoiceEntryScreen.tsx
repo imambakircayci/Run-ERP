@@ -46,6 +46,7 @@ import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureA
 import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 
 function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): string {
@@ -128,7 +129,7 @@ function faturaLineDraftFromReceiptLine(ln: PurchaseReceiptLineResponse): Fatura
 function emptyExtraFaturaLine(prev: FaturaLineDraft[]): FaturaLineDraft {
   const maxNo = prev.reduce((m, d) => Math.max(m, d.lineNo), 0);
   return {
-    rowKey: `extra-${crypto.randomUUID()}`,
+    rowKey: `extra-${randomUUID()}`,
     receiptLineId: null,
     lineNo: maxNo + 1,
     materialId: '',

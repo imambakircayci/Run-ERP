@@ -66,6 +66,7 @@ import type {
 } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 
 const CONTENT_MAX = 'max-w-[1100px]';
@@ -255,7 +256,7 @@ function todayIsoDate(): string {
 
 function emptyLine(): LineDraft {
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: '',
     unit_of_measure_id: '',
     quantity: '1',
@@ -309,7 +310,7 @@ function sasDraftLinesForHeaderPick(
       upRaw !== '' && Number.isFinite(upNum) ? String(upNum) : '0';
 
     rows.push({
-      key: crypto.randomUUID(),
+      key: randomUUID(),
       material_id: l.material_id,
       unit_of_measure_id: l.unit_of_measure_id,
       quantity: formatDecimal(qtyStr, 4),
@@ -332,7 +333,7 @@ function lineFromSasOption(opt: SasLineOption, materials: MaterialResponse[]): L
         : String(Number(rem.toFixed(6)))
       : '1';
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: opt.material_id,
     unit_of_measure_id: opt.unit_of_measure_id,
     quantity: formatDecimal(qtyStr, 4),
@@ -956,7 +957,7 @@ export default function MalKabulScreen({
         setReferenceNo(receipt.reference_no?.trim() ?? '');
         hydrateWarehouseIdRef.current = receipt.warehouse_id ? String(receipt.warehouse_id) : '';
         const newLines = (receipt.lines ?? []).map((ln) => ({
-          key: crypto.randomUUID(),
+          key: randomUUID(),
           material_id: String(ln.material_id),
           unit_of_measure_id: String(ln.unit_of_measure_id),
           quantity: formatDecimal(String(ln.quantity), 4),

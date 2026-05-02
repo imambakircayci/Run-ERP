@@ -1,4 +1,5 @@
 import type { QuoteSnapshot } from '@/features/sales/utils/quoteStorage';
+import { randomUUID } from '@/utils/randomUUID';
 
 /** Satır taslağı — teklif ve sipariş taslak formlarıyla uyumlu. */
 export type QuoteWorkspaceLineDraft = {
@@ -32,7 +33,7 @@ export function todayIsoDate(): string {
 
 export function emptyQuoteLine(): QuoteWorkspaceLineDraft {
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: '',
     unit_of_measure_id: '',
     quantity: '1',
@@ -150,7 +151,7 @@ export function applyQuoteSnapshot(s: QuoteSnapshot, setters: QuoteSnapshotApply
   setters.setLines(
     s.lines?.length
       ? s.lines.map((l) => ({
-          key: l.key?.trim() || crypto.randomUUID(),
+          key: l.key?.trim() || randomUUID(),
           material_id: l.material_id,
           unit_of_measure_id: l.unit_of_measure_id,
           quantity: l.quantity,

@@ -70,6 +70,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import MessageDialog from '@/components/ui/MessageDialog';
 import { decimalStringForApi, formatAmountComputed } from '@/utils/amountInput';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 
 /** Kasa hareket türleri; belge türü seçime bağlıdır. */
 const KASA_FIS_TYPES = [
@@ -312,7 +313,7 @@ type LineDraft = {
 
 function emptyLineDraft(): LineDraft {
   return {
-    key: typeof crypto !== 'undefined' ? crypto.randomUUID() : String(Math.random()),
+    key: randomUUID(),
     description: '',
     vat_rate: '',
     amount_local: '',
@@ -791,7 +792,7 @@ export default function FisGirisForm({
       if (v.lines?.length) {
         setLineDrafts(
           v.lines.map((l) => ({
-            key: typeof crypto !== 'undefined' ? crypto.randomUUID() : `ln-${l.line_no}-${Math.random()}`,
+            key: randomUUID(),
             description: l.description ?? '',
             vat_rate: l.vat_rate != null ? String(l.vat_rate) : '',
             amount_local: formatAmountComputed(parseDecimalInput(String(l.amount_local))),

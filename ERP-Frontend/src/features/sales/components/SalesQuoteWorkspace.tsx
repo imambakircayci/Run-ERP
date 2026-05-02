@@ -72,6 +72,7 @@ import { printQuoteDocument, type QuotePrintLineRow } from '@/features/sales/uti
 import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 import {
   reserveNextQuoteNumber,
@@ -248,7 +249,7 @@ export function SalesQuoteWorkspace({
   const customers = useMemo(() => partners.filter((p) => p.roles?.is_customer), [partners]);
 
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
-  const [quoteId, setQuoteId] = useState(() => crypto.randomUUID());
+  const [quoteId, setQuoteId] = useState(() => randomUUID());
   const [quoteName, setQuoteName] = useState('');
   const [status, setStatus] = useState<QuoteStatus>('DRAFT');
   const urlIdPrevRef = useRef<string | undefined>(undefined);
@@ -1004,7 +1005,7 @@ export function SalesQuoteWorkspace({
   }, []);
 
   const resetToNewDraft = useCallback(() => {
-    setQuoteId(crypto.randomUUID());
+    setQuoteId(randomUUID());
     setQuoteName('');
     setStatus('DRAFT');
     setBranchId('');

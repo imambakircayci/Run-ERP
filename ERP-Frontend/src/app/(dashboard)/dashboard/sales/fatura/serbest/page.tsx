@@ -61,6 +61,7 @@ import {
 import type { ExchangeRateDatePayload, MaterialResponse, PartnerAddressDto, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 
 type ToastTone = 'brand' | 'success' | 'gray';
@@ -226,8 +227,7 @@ function todayIsoDate(): string {
 }
 
 function newLineKey(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
-  return `ln_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  return randomUUID();
 }
 
 function emptyDraftLine(): DraftLine {

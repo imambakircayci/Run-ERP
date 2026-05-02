@@ -6,6 +6,7 @@ import { ArrowLeft, Download, FileSpreadsheet, Loader2, Plus, Trash2, Upload } f
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listBranches } from '@/features/finance/services/accountingSetupApi';
@@ -72,7 +73,7 @@ function resolveDefaultWarehouse(
 
 function newRow(units: UnitOfMeasureResponse[]): BulkRow {
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_number: '',
     name: '',
     material_type: 'finished_good',
@@ -253,7 +254,7 @@ export default function MaterialBulkImportScreen() {
       if (parsed.length) {
         setRows(
           parsed.map((p) => ({
-            key: crypto.randomUUID(),
+            key: randomUUID(),
             ...p.create,
             openingQuantity: p.openingQuantity,
           })),

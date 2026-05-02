@@ -1,4 +1,5 @@
 import { bumpDocumentSequenceFromExisting } from '@/features/sales/utils/documentNumbering';
+import { randomUUID } from '@/utils/randomUUID';
 
 export type QuoteStatus = 'DRAFT' | 'SENT' | 'FOLLOW_UP' | 'WON' | 'LOST' | 'EXPIRED' | 'CONVERTED';
 
@@ -138,7 +139,7 @@ export function duplicateQuote(sourceId: string): SavedQuoteRecord | null {
   snapshot.document_no = '';
   snapshot.reference_no = sourceNo || snapshot.reference_no || '';
   const duplicated: SavedQuoteRecord = {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     quote_no: undefined,
     name: `${source.name} (Kopya)`,
     status: 'DRAFT',
@@ -175,7 +176,7 @@ export function reviseQuote(sourceId: string, note?: string): SavedQuoteRecord |
   const baseRef = source.quote_no?.trim() || source.snapshot.document_no?.trim() || '';
   snapshot.reference_no = baseRef ? `${baseRef}-Rv${nextVer}` : snapshot.reference_no || '';
   const rec: SavedQuoteRecord = {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     quote_no: undefined,
     name: `${source.name} · Rev ${nextVer}`,
     status: 'DRAFT',

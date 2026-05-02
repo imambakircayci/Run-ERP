@@ -12,12 +12,13 @@ import {
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { GeneralBankCodeRow } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { randomUUID } from '@/utils/randomUUID';
 
 type DraftRow = GeneralBankCodeRow & { clientKey: string; isNew?: boolean };
 
 function emptyDraft(): DraftRow {
   return {
-    clientKey: typeof crypto !== 'undefined' ? crypto.randomUUID() : String(Math.random()),
+    clientKey: randomUUID(),
     isNew: true,
     bankcode: '',
     bank: '',

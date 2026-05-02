@@ -2,6 +2,7 @@ import type { FocusEvent, KeyboardEvent } from 'react';
 import type { BomTreeNode } from '@/types';
 import type { PurchaseRequisitionHeaderResponse } from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 
 export const fieldBase =
   'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
@@ -219,7 +220,7 @@ export function collectDirectComponents(
 
 export function emptyLine(): RequestLine {
   return {
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: '',
     unit_of_measure_id: '',
     quantity: '1',
@@ -237,7 +238,7 @@ export function linesFromServerHeader(h: PurchaseRequisitionHeaderResponse): Req
   const rows = h.lines ?? [];
   if (rows.length === 0) return [emptyLine()];
   return rows.map((l) => ({
-    key: crypto.randomUUID(),
+    key: randomUUID(),
     material_id: l.material_id,
     unit_of_measure_id: l.unit_of_measure_id,
     quantity: formatDecimal(String(l.quantity), 3),
