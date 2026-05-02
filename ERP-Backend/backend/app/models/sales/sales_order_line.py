@@ -72,6 +72,13 @@ class SalesOrderLine(TenantBase):
         Numeric(18, 4), nullable=False, default=Decimal("0"), server_default="0",
     )
 
+    source_invoice_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_invoice_lines.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     description_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

@@ -45,6 +45,8 @@ def test_get_movement_def_unknown() -> None:
         ("303", 1),
         ("304", -1),
         ("561", 1),
+        ("603", 1),
+        ("604", -1),
     ],
 )
 def test_stock_effect_examples(code: str, expected_effect: int) -> None:

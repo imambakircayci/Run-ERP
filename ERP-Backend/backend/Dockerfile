@@ -16,16 +16,14 @@ WORKDIR /app
 
 # PyPI: yavaş/bozuk ağ veya SSL kesintisinde (SSLEOF, read timeout) kurulumun düşmemesi için
 COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --retries 15 --timeout 120 --upgrade pip setuptools wheel && \
+RUN pip install --retries 15 --timeout 120 --upgrade pip setuptools wheel && \
     pip install --retries 15 --timeout 120 -r requirements.txt
 
 # Birim testleri: docker build --target test … veya docker compose --profile test run --rm test
 FROM runtime-base AS test
 
 COPY requirements-dev.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --retries 15 --timeout 120 -r requirements-dev.txt
+RUN pip install --retries 15 --timeout 120 -r requirements-dev.txt
 
 COPY . .
 ENV PYTHONPATH=/app

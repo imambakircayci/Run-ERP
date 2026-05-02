@@ -39,6 +39,10 @@ class SalesOrderLineInput(BaseModel):
     line_discount_amount: Decimal | None = None
     vat_rate: Decimal | None = None
     otv_rate: Decimal | None = None
+    source_invoice_line_id: uuid.UUID | None = Field(
+        default=None,
+        description="İade siparişi (RETURN) — kaynak fatura satırı.",
+    )
 
 
 class SalesOrderCreate(BaseModel):
@@ -98,6 +102,12 @@ class SalesOrderLineResponse(BaseModel):
     delivered_quantity: Decimal
     invoiced_quantity: Decimal
     description_snapshot: str | None
+    source_invoice_line_id: uuid.UUID | None = None
+    # RETURN sipariş satırı — kaynak fatura satırına göre türetilir (yalnızca order_kind=RETURN).
+    return_source_invoice_quantity: Decimal | None = None
+    return_already_returned_quantity: Decimal | None = None
+    return_max_returnable_quantity: Decimal | None = None
+
     created_at: datetime
     updated_at: datetime
 
@@ -111,6 +121,8 @@ class SalesOrderHeaderResponse(BaseModel):
     due_date: date | None
     document_no: str | None
     reference_no: str | None
+    order_kind: str = "NORMAL"
+    source_invoice_id: uuid.UUID | None = None
     status: str
     currency_code: str
     exchange_rate: Decimal | None = None
@@ -162,7 +174,7 @@ class SalesDeliveryCreate(BaseModel):
 
 
 class SalesDeliveryPatch(BaseModel):
-    """Faturalanmamış teslimat başlık alanları (stok / satır miktarı değişmez)."""
+    """Faturalanmamış teslimat güncellemesi — başlık ve isteğe bağlı satır yenilemesi."""
 
     delivery_date: date | None = None
     document_no: str | None = None
@@ -177,6 +189,7 @@ class SalesDeliveryPatch(BaseModel):
     package_count: Decimal | None = Field(default=None, ge=0)
     gross_weight_kg: Decimal | None = Field(default=None, ge=0)
     volume_m3: Decimal | None = Field(default=None, ge=0)
+    lines: list[SalesDeliveryLineInput] | None = None
 
 
 class SalesDeliveryLineResponse(BaseModel):
@@ -238,6 +251,15 @@ class SalesDeliveryListItem(BaseModel):
         description="Bu teslimata bağlı fatura kimlikleri (linked_invoice_count ile aynı küme, UUID string sıralı)",
     )
     uninvoiced_open_total_qty: Decimal = Field(ge=0, description="Satır bazlı üst sınır toplamı (UI göstergesi)")
+    open_credit_invoice_total_qty: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+        description="RETURN sipariş irsaliyesi: iade faturası ile henüz kapatılmamış teslim miktarı (taslak+posted credit).",
+    )
+    sales_order_kind: str = Field(
+        default="NORMAL",
+        description="Bağlı satış siparişi türü: NORMAL veya RETURN.",
+    )
 
 
 class SalesDeliveryDetailResponse(SalesDeliveryHeaderResponse):
@@ -247,11 +269,52 @@ class SalesDeliveryDetailResponse(SalesDeliveryHeaderResponse):
     delivered_total_qty: Decimal = Field(ge=0)
     linked_invoice_count: int = Field(ge=0)
     uninvoiced_open_total_qty: Decimal = Field(ge=0)
+    open_credit_invoice_total_qty: Decimal = Field(default=Decimal("0"), ge=0)
+    sales_order_kind: str = Field(default="NORMAL", description="Bağlı satış siparişi türü: NORMAL veya RETURN.")
 
 
 class SalesInvoiceLineInput(BaseModel):
     sales_order_line_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
+
+
+class SalesInvoiceStandaloneLineInput(BaseModel):
+    line_no: int = Field(ge=1)
+    material_id: uuid.UUID
+    unit_of_measure_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+    unit_price: Decimal = Field(ge=0)
+    line_discount_percent: Decimal | None = None
+    line_discount_amount: Decimal | None = None
+    vat_rate: Decimal = Field(default=Decimal("0"))
+    otv_rate: Decimal = Field(default=Decimal("0"))
+    material_number_snapshot: str | None = None
+    material_name_snapshot: str | None = None
+    material_type_snapshot: str | None = None
+    description_snapshot: str | None = None
+
+
+class SalesInvoiceStandaloneUpsert(BaseModel):
+    partner_id: uuid.UUID
+    invoice_date: date
+    document_no: str | None = None
+    note: str | None = None
+    ship_to_address_snapshot: str | None = None
+    billing_address_snapshot: str | None = None
+    warehouse_id: uuid.UUID | None = None
+    currency_code: str = Field(default="TRY", max_length=3)
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
+    due_date: date | None = None
+    lines: list[SalesInvoiceStandaloneLineInput]
+
+    @field_validator("currency_code", mode="before")
+    @classmethod
+    def _norm_ccy(cls, v: object) -> str:
+        if v is None:
+            return "TRY"
+        s = str(v).strip().upper()[:3]
+        return s if len(s) == 3 else "TRY"
 
 
 class SalesInvoiceCreate(BaseModel):
@@ -267,11 +330,108 @@ class SalesInvoiceCreate(BaseModel):
     lines: list[SalesInvoiceLineInput]
 
 
+class SalesCreditNoteLineInput(BaseModel):
+    source_invoice_line_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+
+
+class SalesCreditNoteDraftCreate(BaseModel):
+    source_invoice_id: uuid.UUID
+    invoice_date: date
+    document_no: str | None = None
+    note: str | None = None
+    return_reason: str | None = None
+    """İade siparişi (RETURN) yolu: taslak bu siparişe bağlanır; teslimatta 603 sonrası faturada stok tekrarlanmaz."""
+    return_order_id: uuid.UUID | None = None
+    lines: list[SalesCreditNoteLineInput]
+
+
+class SalesCreditNoteDraftUpsert(BaseModel):
+    invoice_date: date | None = None
+    document_no: str | None = None
+    note: str | None = None
+    return_reason: str | None = None
+    lines: list[SalesCreditNoteLineInput]
+
+
+class SalesReturnOrderDraftCreate(BaseModel):
+    """POSTED satış faturasından iade siparişi taslağı."""
+
+    source_invoice_id: uuid.UUID
+
+
+class ReturnCreditContextLine(BaseModel):
+    """İade siparişi satırı + kaynak fatura satırı için iade faturası üst sınırı özeti."""
+
+    sales_order_line_id: uuid.UUID
+    source_invoice_line_id: uuid.UUID
+    material_id: uuid.UUID
+    material_number_snapshot: str | None = None
+    material_name_snapshot: str | None = None
+    unit_of_measure_id: uuid.UUID
+    invoice_line_quantity: Decimal
+    return_order_line_qty: Decimal
+    credited_qty_for_return_order: Decimal
+    max_returnable_source_line: Decimal
+    open_credit_qty: Decimal
+    source_credit_cap_unavailable: bool = False
+
+
+class ReturnCreditContextInvoice(BaseModel):
+    id: uuid.UUID
+    document_no: str | None = None
+    invoice_date: date
+    status: str
+    invoice_kind: str
+    has_open_credit: bool
+    lines: list[ReturnCreditContextLine]
+
+
+class SalesOrderReturnCreditContext(BaseModel):
+    return_order_id: uuid.UUID
+    return_order_document_no: str | None = None
+    source_invoice_id: uuid.UUID | None = None
+    partner_id: uuid.UUID
+    source_invoices: list[ReturnCreditContextInvoice]
+
+
+class SalesInvoiceReturnableLine(BaseModel):
+    """POSTED kaynak faturadan iade edilebilir satır özeti."""
+
+    source_invoice_line_id: uuid.UUID
+    sales_order_line_id: uuid.UUID | None = None
+    material_id: uuid.UUID | None = None
+    material_number_snapshot: str | None = None
+    material_name_snapshot: str | None = None
+    unit_of_measure_id: uuid.UUID | None = None
+    invoice_quantity: Decimal
+    already_returned: Decimal
+    max_returnable: Decimal
+    unit_price: Decimal | None = None
+    line_discount_percent: Decimal | None = None
+    line_discount_amount: Decimal | None = None
+    vat_rate: Decimal
+    otv_rate: Decimal
+
+
 class SalesInvoiceLineResponse(BaseModel):
     id: uuid.UUID
     header_id: uuid.UUID
-    sales_order_line_id: uuid.UUID
+    line_no: int
+    sales_order_line_id: uuid.UUID | None = None
+    material_id: uuid.UUID | None = None
+    material_number_snapshot: str | None = None
+    material_name_snapshot: str | None = None
+    material_type_snapshot: str | None = None
+    unit_of_measure_id: uuid.UUID | None = None
     quantity: Decimal
+    unit_price: Decimal | None = None
+    line_discount_percent: Decimal | None = None
+    line_discount_amount: Decimal | None = None
+    vat_rate: Decimal
+    otv_rate: Decimal
+    description_snapshot: str | None = None
+    source_invoice_line_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -288,7 +448,7 @@ class SalesInvoiceListItem(BaseModel):
     """Belge listesi / e-Fatura sekmesi için hafif satır (sipariş özeti ile)."""
 
     id: uuid.UUID
-    sales_order_id: uuid.UUID
+    sales_order_id: uuid.UUID | None = None
     order_document_no: str | None = None
     partner_id: uuid.UUID
     currency_code: str
@@ -303,11 +463,27 @@ class SalesInvoiceListItem(BaseModel):
         default_factory=list,
         description="Bağlı irsaliye belge numaraları (link sırası; legacy sales_delivery_id dahil).",
     )
+    invoice_kind: str = "STANDARD"
+    source_invoice_id: uuid.UUID | None = None
+    return_coverage: str = Field(
+        default="NONE",
+        description="POSTED STANDARD için: NONE | PARTIAL | FULL (kayıtlı iade kapsamı).",
+    )
+    returnable_amount_local: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+        description="POSTED STANDARD: kaynak satırlara göre kalan iade edilebilir tutar (belge para birimi, KDV dahil yaklaşık).",
+    )
 
 
 class SalesInvoiceHeaderResponse(BaseModel):
     id: uuid.UUID
-    sales_order_id: uuid.UUID
+    sales_order_id: uuid.UUID | None = None
+    partner_id: uuid.UUID
+    currency_code: str = "TRY"
+    exchange_rate: Decimal | None = None
+    exchange_rate_date: date | None = None
+    due_date: date | None = None
     sales_delivery_id: uuid.UUID | None
     sales_delivery_ids: list[uuid.UUID] = Field(default_factory=list)
     linked_deliveries: list[SalesInvoiceLinkedDeliveryItem] = Field(default_factory=list)
@@ -318,6 +494,10 @@ class SalesInvoiceHeaderResponse(BaseModel):
     ship_to_address_snapshot: str | None
     billing_address_snapshot: str | None
     warehouse_id: uuid.UUID | None
+    invoice_kind: str = "STANDARD"
+    source_invoice_id: uuid.UUID | None = None
+    return_reason: str | None = None
+    return_coverage: str = Field(default="NONE", description="STANDARD POSTED kaynak: NONE | PARTIAL | FULL")
     e_invoice_uuid: str | None = None
     e_invoice_status: str | None = None
     e_invoice_sent_at: datetime | None = None
@@ -344,10 +524,20 @@ class FlowPostedDocumentRef(BaseModel):
     e_invoice_status: str | None = Field(default=None, description="Fatura e-belge durumu (varsa)")
     e_invoice_uuid: str | None = Field(default=None, description="Fatura e-belge UUID (varsa)")
     e_invoice_sent_at: datetime | None = Field(default=None, description="Fatura e-belge gönderim zamanı (varsa)")
+    invoice_kind: str | None = Field(default=None, description="POSTED fatura için STANDARD / CREDIT_NOTE")
     linked_delivery_document_nos: list[str] = Field(
         default_factory=list,
         description="Fatura: bağlı POSTED irsaliye belge no'ları (varsa).",
     )
+
+
+class FlowReturnOrderRef(BaseModel):
+    """Kaynak satış faturasına bağlı iade (RETURN) siparişi — ana listeye gelmez; kaynak sipariş akışında gösterilir."""
+
+    id: uuid.UUID
+    document_no: str | None = None
+    order_date: date
+    status: str
 
 
 class SalesOrderFlowSummaryItem(BaseModel):
@@ -398,4 +588,20 @@ class SalesOrderFlowSummaryItem(BaseModel):
     posted_invoices: list[FlowPostedDocumentRef] = Field(
         default_factory=list,
         description="POSTED faturalar (tarih yeniden eskiye, UI navigasyon).",
+    )
+    posted_credit_notes: list[FlowPostedDocumentRef] = Field(
+        default_factory=list,
+        description=(
+            "Bu siparişe bağlı POSTED standart faturalara karşılık kayıtlı iade faturaları "
+            "(kaynak fatura source_invoice_id ile; sipariş sales_order_id üzerinde olmayabilir)."
+        ),
+    )
+    linked_return_orders: list[FlowReturnOrderRef] = Field(
+        default_factory=list,
+        description="Aynı kaynak faturalara bağlı RETURN siparişleri (ana belge listesinde ayrı satır olarak yok).",
+    )
+    order_kind: str = Field(default="NORMAL", description="NORMAL veya RETURN (iade siparişi liste satırı).")
+    source_invoice_id: uuid.UUID | None = Field(
+        default=None,
+        description="Kaynak satış faturası (yalnızca RETURN siparişi).",
     )

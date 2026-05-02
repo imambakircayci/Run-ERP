@@ -9,7 +9,6 @@ from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
-from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
 from app.repositories.base import BaseRepository
 
 
@@ -123,11 +122,11 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
             select(PurchaseOrderLine.header_id)
             .join(PurchaseReceiptLine, PurchaseReceiptLine.purchase_order_line_id == PurchaseOrderLine.id)
             .join(PurchaseReceiptHeader, PurchaseReceiptHeader.id == PurchaseReceiptLine.header_id)
-            .join(
-                SupplierPurchaseInvoiceHeader,
-                SupplierPurchaseInvoiceHeader.purchase_receipt_id == PurchaseReceiptHeader.id,
+            .where(
+                PurchaseOrderLine.header_id.in_(header_ids),
+                PurchaseReceiptHeader.supplier_purchase_invoice_no.isnot(None),
+                func.length(func.btrim(PurchaseReceiptHeader.supplier_purchase_invoice_no)) > 0,
             )
-            .where(PurchaseOrderLine.header_id.in_(header_ids))
             .distinct()
         )
         result = await self._session.execute(stmt)

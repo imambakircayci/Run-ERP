@@ -6,7 +6,13 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
-import { DELIVERY_LIST_ORDER_STATUS, orderFlowSummaryEligibleForTeslimat } from '@/features/sales/utils/salesOrderDeliveryComplete';
+import {
+  DELIVERY_LIST_ORDER_STATUS,
+  filterFlowSummariesForDeliveryPickerKind,
+  flowSummaryRowIsReturnOrder,
+  type DeliveryPickerKindFilter,
+  orderFlowSummaryEligibleForDeliveryPicker,
+} from '@/features/sales/utils/salesOrderDeliveryComplete';
 import { listSalesOrdersFlowSummary, type SalesOrderFlowSummaryItem } from '@/features/sales/services/salesApi';
 import type { PartnerResponse } from '@/types';
 
@@ -48,6 +54,7 @@ export function SalesOrderDeliverySearchHelpDialog({
   currentOrderId,
 }: Props) {
   const [q, setQ] = useState('');
+  const [kindFilter, setKindFilter] = useState<DeliveryPickerKindFilter>('all');
   const [remoteRows, setRemoteRows] = useState<SalesOrderFlowSummaryItem[]>([]);
   const [serverBusy, setServerBusy] = useState(false);
 
@@ -59,6 +66,7 @@ export function SalesOrderDeliverySearchHelpDialog({
   useEffect(() => {
     if (!open) return;
     setQ('');
+    setKindFilter('all');
     setRemoteRows([]);
     setServerBusy(false);
     onOpenRef.current?.();
@@ -117,7 +125,7 @@ export function SalesOrderDeliverySearchHelpDialog({
           for (const o of [...byDoc, ...byPartner]) {
             merged.set(o.id, o);
           }
-          const eligible = [...merged.values()].filter(orderFlowSummaryEligibleForTeslimat);
+          const eligible = [...merged.values()].filter(orderFlowSummaryEligibleForDeliveryPicker);
           if (!cancelled) setRemoteRows(eligible);
         } catch {
           if (!cancelled) setRemoteRows([]);
@@ -136,15 +144,20 @@ export function SalesOrderDeliverySearchHelpDialog({
     const m = new Map<string, SalesOrderFlowSummaryItem>();
     for (const o of cachedSummaries) m.set(o.id, o);
     for (const o of remoteRows) m.set(o.id, o);
-    return [...m.values()].filter(orderFlowSummaryEligibleForTeslimat);
+    return [...m.values()].filter(orderFlowSummaryEligibleForDeliveryPicker);
   }, [cachedSummaries, remoteRows]);
+
+  const kindFilteredCatalog = useMemo(
+    () => filterFlowSummariesForDeliveryPickerKind(mergedCatalog, kindFilter),
+    [mergedCatalog, kindFilter],
+  );
 
   const filteredRows = useMemo(() => {
     const t = q.trim().toLocaleLowerCase('tr-TR');
     if (!t) {
-      return [...mergedCatalog].sort((a, b) => (a.document_no ?? a.id).localeCompare(b.document_no ?? b.id, 'tr'));
+      return [...kindFilteredCatalog].sort((a, b) => (a.document_no ?? a.id).localeCompare(b.document_no ?? b.id, 'tr'));
     }
-    return mergedCatalog
+    return kindFilteredCatalog
       .filter((o) => {
         const doc = (o.document_no ?? '').toLocaleLowerCase('tr-TR');
         const p = partnerById.get(o.partner_id);
@@ -153,7 +166,7 @@ export function SalesOrderDeliverySearchHelpDialog({
         return doc.includes(t) || pname.includes(t) || o.id.toLowerCase().includes(t) || st.includes(t);
       })
       .sort((a, b) => (a.document_no ?? a.id).localeCompare(b.document_no ?? b.id, 'tr'));
-  }, [mergedCatalog, q, partnerById]);
+  }, [kindFilteredCatalog, q, partnerById]);
 
   if (!open) return null;
 
@@ -174,11 +187,12 @@ export function SalesOrderDeliverySearchHelpDialog({
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 id="so-delivery-sh-title" className="text-lg font-semibold text-text-heading">
-              Satış siparişi seç (search help)
+              Sipariş seç (search help)
             </h2>
             <p className="mt-0.5 text-xs text-text-muted">
-              İrsaliye politikası REQUIRED ve teslimatı süren siparişler (akış özeti). En az 2 karakter yazınca sunucuda da
-              aranır.
+              Normal satış siparişleri ile iade siparişleri listelenir; irsaliye politikası REQUIRED ve teslimatı süren
+              belgeler (akış özeti). İade teslimatında kayıtta stok girişi (603) oluşur; satış teslimatındaki çıkış / rezerv
+              kontrolü uygulanmaz. En az 2 karakter yazınca sunucuda da aranır.
             </p>
           </div>
           <button
@@ -191,6 +205,21 @@ export function SalesOrderDeliverySearchHelpDialog({
           </button>
         </div>
         <div className="border-b border-border bg-slate-50/80 px-5 py-3">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <label className="text-[10px] font-extrabold uppercase tracking-wide text-text-muted" htmlFor="delivery-picker-kind">
+              Liste
+            </label>
+            <select
+              id="delivery-picker-kind"
+              className="h-9 min-w-[180px] rounded-lg border border-border bg-white px-2 text-xs font-semibold text-text-heading shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value as DeliveryPickerKindFilter)}
+            >
+              <option value="all">Tümü</option>
+              <option value="orders">Siparişler</option>
+              <option value="returns">İade siparişleri</option>
+            </select>
+          </div>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             <Input
@@ -218,14 +247,15 @@ export function SalesOrderDeliverySearchHelpDialog({
           {filteredRows.length === 0 ? (
             <p className="px-4 py-12 text-center text-sm text-text-muted">
               {mergedCatalog.length === 0 && !listLoading && !serverBusy
-                ? 'Uygun sipariş yok. En az 2 karakter yazarak belge no veya müşteri ile sunucuda arayın.'
+                ? 'Uygun belge yok. En az 2 karakter yazarak belge no veya müşteri ile sunucuda arayın veya liste filtresini (Tümü) kontrol edin.'
                 : 'Filtre sonucu boş.'}
             </p>
           ) : (
-            <table className="w-full min-w-[640px] text-left text-sm">
+            <table className="w-full min-w-[720px] text-left text-sm">
               <thead className="sticky top-0 z-[1] border-b border-border bg-slate-50/95 text-[10px] font-bold uppercase tracking-wide text-text-muted backdrop-blur-sm">
                 <tr>
                   <th className="px-4 py-2.5">Sipariş no</th>
+                  <th className="px-4 py-2.5">Tür</th>
                   <th className="px-4 py-2.5">Sipariş tarihi</th>
                   <th className="px-4 py-2.5">Termin</th>
                   <th className="px-4 py-2.5">Müşteri</th>
@@ -250,6 +280,15 @@ export function SalesOrderDeliverySearchHelpDialog({
                         >
                           {o.document_no ?? o.id.slice(0, 8)}
                         </button>
+                      </td>
+                      <td className="px-4 py-2.5 align-top text-xs">
+                        {flowSummaryRowIsReturnOrder(o) ? (
+                          <span className="rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-900">
+                            İade
+                          </span>
+                        ) : (
+                          <span className="text-text-muted">Satış</span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 align-top text-xs text-text-body">{toTrDate(o.order_date)}</td>
                       <td className="px-4 py-2.5 align-top text-xs text-text-body">{toTrDate(o.due_date)}</td>

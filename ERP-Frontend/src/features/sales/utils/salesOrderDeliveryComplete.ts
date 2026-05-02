@@ -47,15 +47,50 @@ export function orderEligibleForDeliveryList(o: SalesOrderHeaderResponse): boole
   return deliveryInputLines(o).some((ln) => openDeliveryQty(ln) > 0);
 }
 
-/**
- * Teslimat sipariş seçicisi — backend `flow-summary` ile aynı ölçüt (teslimat_step).
- * Düz liste yanıtında satır/quantity uyumsuzluğu olsa bile doğru siparişler gelir.
- */
-export function orderFlowSummaryEligibleForTeslimat(row: SalesOrderFlowSummaryItem): boolean {
+/** flow-summary teslim seçici için irsaliye (REQUIRED) + uygun teslim durumu — satış ve iade ortak ölçüt. */
+export function deliveryFlowSummaryBaseEligible(row: SalesOrderFlowSummaryItem): boolean {
   const pol = (row.delivery_note_policy || 'REQUIRED').trim().toUpperCase();
   if (pol !== 'REQUIRED') return false;
   if (!DELIVERY_ORDER_STATUSES.has(row.status)) return false;
   if (row.status === 'CANCELLED' || row.siparis_step === 'cancelled') return false;
   if (row.teslimat_step === 'done' || row.teslimat_step === 'not_applicable') return false;
   return row.teslimat_step === 'pending' || row.teslimat_step === 'partial';
+}
+
+export function flowSummaryRowIsReturnOrder(row: SalesOrderFlowSummaryItem): boolean {
+  return (row.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+}
+
+/**
+ * Teslimat sipariş seçicisi — normal satış siparişi (stok çıkışı).
+ * Backend `flow-summary` ile uyumlu (teslimat_step).
+ */
+export function orderFlowSummaryEligibleForTeslimat(row: SalesOrderFlowSummaryItem): boolean {
+  if (flowSummaryRowIsReturnOrder(row)) return false;
+  return deliveryFlowSummaryBaseEligible(row);
+}
+
+/**
+ * İade siparişi — iade teslimatında stok girişi (603); aynı irsaliye girdisi politikası ile listelenir.
+ */
+export function orderFlowSummaryEligibleForReturnWarehouseDelivery(row: SalesOrderFlowSummaryItem): boolean {
+  if (!flowSummaryRowIsReturnOrder(row)) return false;
+  return deliveryFlowSummaryBaseEligible(row);
+}
+
+/** Tümü seçeneği: seçicide normal + iade. */
+export function orderFlowSummaryEligibleForDeliveryPicker(row: SalesOrderFlowSummaryItem): boolean {
+  return orderFlowSummaryEligibleForTeslimat(row) || orderFlowSummaryEligibleForReturnWarehouseDelivery(row);
+}
+
+export type DeliveryPickerKindFilter = 'orders' | 'returns' | 'all';
+
+/** Popup listbox filtresine göre satır seçimi. `rows` önceden seçici için uygun olmalı. */
+export function filterFlowSummariesForDeliveryPickerKind(
+  rows: SalesOrderFlowSummaryItem[],
+  kind: DeliveryPickerKindFilter,
+): SalesOrderFlowSummaryItem[] {
+  if (kind === 'orders') return rows.filter((r) => !flowSummaryRowIsReturnOrder(r));
+  if (kind === 'returns') return rows.filter((r) => flowSummaryRowIsReturnOrder(r));
+  return rows;
 }

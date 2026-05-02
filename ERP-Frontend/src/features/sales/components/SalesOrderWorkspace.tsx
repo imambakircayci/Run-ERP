@@ -48,12 +48,14 @@ import {
   confirmSalesOrder,
   createSalesOrder,
   createSalesOrderFromQuote,
+  createReturnOrderDraft,
   deleteSalesOrder,
   getGeneralExchangeRatesByDate,
   getSalesOrder,
   listSalesDeliveries,
   listSalesOrdersFlowSummary,
   updateSalesOrder,
+  type SalesInvoiceListItem,
   type SalesOrderFlowSummaryItem,
   type SalesOrderHeaderResponse,
   type SalesOrderLineInput,
@@ -71,6 +73,7 @@ import { salesOrderLinesDisplayTree } from '@/features/sales/utils/salesOrderLin
 import { loadQuoteIndex, type SavedQuoteRecord } from '@/features/sales/utils/quoteStorage';
 import { MaterialSearchHelpDialog } from '@/features/sales/components/MaterialSearchHelpDialog';
 import { QuoteSearchHelpDialog } from '@/features/sales/components/QuoteSearchHelpDialog';
+import { ReturnableInvoiceSearchHelpDialog } from '@/features/sales/components/ReturnableInvoiceSearchHelpDialog';
 import { listBalances } from '@/features/stock/services/stockApi';
 import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -205,6 +208,19 @@ type LineBomState =
 
 type LineDraft = QuoteWorkspaceLineDraft;
 
+/** Kaynak fatura satırlı iade kalemi: API tavanı ile fatura satır adedinin küçüğü. */
+function returnOrderLineQuantityCap(line: LineDraft): number | null {
+  if (!(line.source_invoice_line_id ?? '').trim()) return null;
+  const maxRet = parseNum(line.return_max_returnable_quantity ?? '');
+  const ftr = parseNum(line.return_source_invoice_quantity ?? '');
+  if (maxRet != null && Number.isFinite(maxRet) && ftr != null && Number.isFinite(ftr)) {
+    return Math.min(maxRet, ftr);
+  }
+  if (maxRet != null && Number.isFinite(maxRet)) return maxRet;
+  if (ftr != null && Number.isFinite(ftr)) return ftr;
+  return null;
+}
+
 type BomComponentPriceDraft = {
   material_id: string;
   material_number: string;
@@ -228,6 +244,8 @@ type Props = {
   mode?: 'edit' | 'view';
   /** Sipariş listesi "Düzenle" aksiyonundan gelince formu düzenleme kipinde aç */
   initialEditing?: boolean;
+  /** ?newReturn=1 — iade siparişi taslağı için kaynak fatura seçim akışı */
+  initialNewReturn?: boolean;
 };
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -266,6 +284,7 @@ export function SalesOrderWorkspace({
   initialQuoteId = null,
   mode = 'edit',
   initialEditing = false,
+  initialNewReturn = false,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -284,6 +303,8 @@ export function SalesOrderWorkspace({
   const [persistedQuoteDate, setPersistedQuoteDate] = useState('');
   const [quoteValidUntilShadow, setQuoteValidUntilShadow] = useState('');
   const [quoteSearchOpen, setQuoteSearchOpen] = useState(false);
+  const [returnInvoiceSearchOpen, setReturnInvoiceSearchOpen] = useState(false);
+  const [returnDraftBusy, setReturnDraftBusy] = useState(false);
   const [stockHints, setStockHints] = useState<Array<{ level: 'short' | 'critical'; msg: string }>>([]);
   const urlIdPrevRef = useRef<string | undefined>(undefined);
   const quoteIdPrevRef = useRef<string | undefined>(undefined);
@@ -358,6 +379,8 @@ export function SalesOrderWorkspace({
     return q ? `${base}?${q}` : base;
   }, [pathname, searchParams]);
 
+  const isReturnOrderUi = loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN';
+
   const teslimatFromOrderEligible = useMemo(() => {
     if (!loadedOrderId || !loadedOrderHeader || loadedOrderHeader.id !== loadedOrderId) return false;
     if (loadedOrderHeader.delivery_note_policy !== 'REQUIRED') return false;
@@ -398,6 +421,16 @@ export function SalesOrderWorkspace({
     orderFullyDeliveredFromFlow,
     orderFlowRow?.posted_delivery_count,
   ]);
+
+  /** Son iade (CREDIT_NOTE) «en son fatura» olabilir; iade başlatmak için ilk standart POSTED fatura. */
+  const standardPostedInvoiceIdForReturn = useMemo(() => {
+    const invs = orderFlowRow?.posted_invoices;
+    if (!invs?.length) return null;
+    for (const inv of invs) {
+      if ((inv.invoice_kind ?? 'STANDARD').toUpperCase() !== 'CREDIT_NOTE') return inv.id;
+    }
+    return null;
+  }, [orderFlowRow]);
 
   const linkedQuoteRecordNav = useMemo(
     () =>
@@ -557,15 +590,17 @@ export function SalesOrderWorkspace({
   /** Yeni teklifte varsayılan şube: `is_default`, yoksa sıralı ilk aktif şube. */
   useEffect(() => {
     if (initialOrderId?.trim()) return;
+    if (initialNewReturn && !loadedOrderId) return;
     if (branchId.trim()) return;
     const active = branches.filter((b) => b.is_active);
     if (!active.length) return;
     const def = active.find((b) => b.is_default) ?? [...active].sort((a, b) => a.sort_order - b.sort_order)[0];
     if (def) setBranchId(def.id);
-  }, [branches, initialOrderId, branchId]);
+  }, [branches, initialOrderId, initialNewReturn, loadedOrderId, branchId]);
 
   /** Şubeye göre varsayılan depo: `is_default`, yoksa ilk aktif depo. */
   useEffect(() => {
+    if (initialNewReturn && !loadedOrderId) return;
     if (!branchId.trim()) return;
     const list = warehouses.filter((w) => w.is_active && w.branch_id === branchId);
     if (!list.length) return;
@@ -574,7 +609,7 @@ export function SalesOrderWorkspace({
       const pick = list.find((w) => w.is_default) ?? list[0];
       if (pick) setWarehouseId(pick.id);
     }
-  }, [branchId, warehouses, warehouseId]);
+  }, [branchId, warehouses, warehouseId, initialNewReturn, loadedOrderId]);
 
   useEffect(() => {
     if (!orderDate) {
@@ -758,14 +793,15 @@ export function SalesOrderWorkspace({
   useEffect(() => {
     if (formLocked) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'F4') {
-        e.preventDefault();
-        setQuoteSearchOpen(true);
-      }
+      if (e.key !== 'F4') return;
+      if (loadedOrderId) return;
+      e.preventDefault();
+      if (initialNewReturn) setReturnInvoiceSearchOpen(true);
+      else setQuoteSearchOpen(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [formLocked]);
+  }, [formLocked, loadedOrderId, initialNewReturn]);
 
   const totalsInput = useMemo(() => {
     const moneyLines = lines
@@ -993,6 +1029,19 @@ export function SalesOrderWorkspace({
         otv_rate: normalizeTaxRateValue(ln.otv_rate),
         line_kind: ln.line_kind,
         parent_key: ln.parent_line_id ? idToKey.get(ln.parent_line_id) ?? null : null,
+        source_invoice_line_id: ln.source_invoice_line_id?.trim() ?? null,
+        return_source_invoice_quantity:
+          ln.return_source_invoice_quantity != null && String(ln.return_source_invoice_quantity).trim() !== ''
+            ? String(ln.return_source_invoice_quantity)
+            : null,
+        return_already_returned_quantity:
+          ln.return_already_returned_quantity != null && String(ln.return_already_returned_quantity).trim() !== ''
+            ? String(ln.return_already_returned_quantity)
+            : null,
+        return_max_returnable_quantity:
+          ln.return_max_returnable_quantity != null && String(ln.return_max_returnable_quantity).trim() !== ''
+            ? String(ln.return_max_returnable_quantity)
+            : null,
       });
     }
     setLines(mapped.length ? mapped : [emptyQuoteLine()]);
@@ -1080,6 +1129,7 @@ export function SalesOrderWorkspace({
 
   useEffect(() => {
     if (initialOrderId?.trim()) return;
+    if (initialNewReturn) return;
     const qid = initialQuoteId?.trim() || null;
     if (!qid) {
       quoteIdPrevRef.current = undefined;
@@ -1095,7 +1145,7 @@ export function SalesOrderWorkspace({
     }
     applyLinkedQuoteRecord(rec);
     quoteIdPrevRef.current = qid;
-  }, [initialOrderId, initialQuoteId, applyLinkedQuoteRecord]);
+  }, [initialOrderId, initialQuoteId, initialNewReturn, applyLinkedQuoteRecord]);
 
   const saveOrder = async () => {
     if (loadedOrderId && !canEditLoadedOrder) {
@@ -1140,6 +1190,18 @@ export function SalesOrderWorkspace({
         return;
       }
     }
+    if (loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN') {
+      for (const l of lines) {
+        if (!isWorkspaceLinePayloadRow(l) || l.line_kind !== 'NORMAL') continue;
+        const cap = parseNum(l.return_max_returnable_quantity ?? '');
+        const q = parseNum(l.quantity);
+        if (cap != null && q != null && q > cap + 1e-6) {
+          setFormError(`Bir satırda iade miktarı kalan tavanı (${cap}) aşıyor.`);
+          setSuccess('');
+          return;
+        }
+      }
+    }
     const payloadLines: SalesOrderLineInput[] = lines
       .filter((l) => l.material_id && l.unit_of_measure_id && isWorkspaceLinePayloadRow(l))
       .map((l) => {
@@ -1148,6 +1210,8 @@ export function SalesOrderWorkspace({
         const otvRaw = l.otv_rate.trim();
         const pDisc = l.line_discount_percent.trim();
         const aDisc = l.line_discount_amount.trim();
+        const isReturn = loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN';
+        const srcLn = l.source_invoice_line_id?.trim() ?? '';
         return {
           material_id: l.material_id,
           unit_of_measure_id: l.unit_of_measure_id,
@@ -1157,6 +1221,8 @@ export function SalesOrderWorkspace({
           line_discount_amount: aDisc === '' ? null : parseNum(aDisc),
           vat_rate: vatRaw === '' ? null : parseNum(vatRaw),
           otv_rate: otvRaw === '' ? null : parseNum(otvRaw),
+          source_invoice_line_id:
+            isReturn && l.line_kind === 'NORMAL' && srcLn ? srcLn : undefined,
         };
       });
     if (!payloadLines.length) {
@@ -1489,6 +1555,38 @@ export function SalesOrderWorkspace({
     );
   };
 
+  const commitReturnLineQuantityBlur = (lineKey: string) => {
+    const line = lines.find((l) => l.key === lineKey);
+    if (!line) return;
+    const raw = line.quantity ?? '';
+    if (!isReturnOrderUi || !(line.source_invoice_line_id ?? '').trim()) {
+      updateLine(lineKey, { quantity: formatDecimalInput(raw, 3) });
+      return;
+    }
+    const cap = returnOrderLineQuantityCap(line);
+    if (cap == null) {
+      updateLine(lineKey, { quantity: formatDecimalInput(raw, 3) });
+      return;
+    }
+    const q = parseNum(raw);
+    if (q == null) {
+      updateLine(lineKey, { quantity: formatDecimalInput(raw, 3) });
+      return;
+    }
+    if (q > cap + 1e-9) {
+      const capFormatted = formatDecimalInput(String(cap), 3);
+      setSuccess('');
+      setFormError(
+        `Girilen miktar, kalan iade edilebilir miktarı (${cap.toLocaleString('tr-TR', {
+          maximumFractionDigits: 4,
+        })} adet) aştı. Miktar bu üst sınıra (fatura satırı / kalan tavan) indirildi.`,
+      );
+      updateLine(lineKey, { quantity: capFormatted });
+      return;
+    }
+    updateLine(lineKey, { quantity: formatDecimalInput(raw, 3) });
+  };
+
   const addLine = () => setLines((prev) => [...prev, emptyQuoteLine()]);
   const removeLine = (key: string) => {
     const target = lines.find((l) => l.key === key);
@@ -1548,6 +1646,8 @@ export function SalesOrderWorkspace({
   const customerRole = partnerDetail?.customer;
 
   const dis = formLocked || loadingRefs;
+  const headerDis = dis || (isReturnOrderUi && canEditLoadedOrder) || (initialNewReturn && !loadedOrderId);
+  const lineGridLocked = dis || (initialNewReturn && !loadedOrderId);
   const filledLineCount = useMemo(
     () =>
       lines.filter(
@@ -1575,6 +1675,24 @@ export function SalesOrderWorkspace({
     setFormError('');
     window.print();
   }, [filledLineCount]);
+
+  const handleReturnSourceInvoicePicked = useCallback(
+    async (inv: SalesInvoiceListItem) => {
+      setFormError('');
+      setSuccess('');
+      setReturnDraftBusy(true);
+      try {
+        const ord = await createReturnOrderDraft({ source_invoice_id: inv.id });
+        router.replace(`/dashboard/sales/siparis?id=${encodeURIComponent(ord.id)}&editing=1`);
+      } catch (e) {
+        setFormError(getAxiosErrorMessage(e));
+        setSuccess('');
+      } finally {
+        setReturnDraftBusy(false);
+      }
+    },
+    [router],
+  );
 
   return (
     <form className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body">
@@ -1617,12 +1735,29 @@ export function SalesOrderWorkspace({
             {loadedOrderId &&
             resolvedOrderDeliveryPolicy === 'NOT_USED' &&
             !hasPostedInvoice &&
-            orderStatus !== 'CANCELLED' ? (
+            orderStatus !== 'CANCELLED' &&
+            loadedOrderHeader?.order_kind?.toUpperCase() !== 'RETURN' ? (
               <Link
                 href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`}
                 className={flowDocNavLinkClassOrder}
               >
                 Faturaya aktar
+              </Link>
+            ) : null}
+            {loadedOrderId &&
+            loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN' &&
+            resolvedOrderDeliveryPolicy === 'NOT_USED' &&
+            !hasPostedInvoice &&
+            orderStatus !== 'CANCELLED' ? (
+              <Link
+                href={
+                  loadedOrderHeader.source_invoice_id
+                    ? `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(loadedOrderId)}&sourceInvoiceId=${encodeURIComponent(loadedOrderHeader.source_invoice_id)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                    : `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                }
+                className={`${flowDocNavLinkClassOrder} border-teal-200 bg-teal-50/80 text-teal-900 hover:bg-teal-100`}
+              >
+                İade faturası
               </Link>
             ) : null}
             {orderFlowRow?.latest_posted_invoice_id ? (
@@ -1633,10 +1768,40 @@ export function SalesOrderWorkspace({
                 Fatura görüntüle
               </Link>
             ) : null}
+            {!loadedOrderId || orderStatus !== 'CANCELLED' ? (
+              <Link
+                href={
+                  loadedOrderId
+                    ? loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN'
+                      ? standardPostedInvoiceIdForReturn
+                        ? `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(loadedOrderId)}&sourceInvoiceId=${encodeURIComponent(standardPostedInvoiceIdForReturn)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                        : `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                      : standardPostedInvoiceIdForReturn
+                        ? `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(loadedOrderId)}&sourceInvoiceId=${encodeURIComponent(standardPostedInvoiceIdForReturn)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                        : `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                    : `/dashboard/sales/fatura?returnTo=${encodeURIComponent(returnToCurrentSiparis)}`
+                }
+                className={flowDocNavLinkClassOrder}
+              >
+                Satış iadesi
+              </Link>
+            ) : null}
           </div>
         }
         className="mb-4"
       />
+      {loadedOrderId && loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN' && loadedOrderHeader.source_invoice_id ? (
+        <div className="mb-4 rounded-xl border border-teal-200 bg-teal-50/80 px-4 py-3 text-xs text-teal-950">
+          <span className="font-semibold">İade siparişi.</span> Teslimat politikasına göre irsaliye veya doğrudan iade faturası
+          adımlarını izleyin; standart satış faturası kesilemez.
+          <Link
+            href={`/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(loadedOrderId)}&sourceInvoiceId=${encodeURIComponent(loadedOrderHeader.source_invoice_id)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`}
+            className="ml-2 font-semibold text-primary underline"
+          >
+            Kaynak fatura / iade
+          </Link>
+        </div>
+      ) : null}
       {formError ? (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{formError}</div>
       ) : null}
@@ -1707,10 +1872,33 @@ export function SalesOrderWorkspace({
               aria-label="Belge numarası"
             />
             {!loadedOrderId ? (
-              <Button type="button" variant="secondary" size="sm" onClick={() => setQuoteSearchOpen(true)} disabled={dis}>
-                <Search className="mr-1 h-4 w-4" />
-                Teklif seç (F4)
-              </Button>
+              initialNewReturn ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setReturnInvoiceSearchOpen(true)}
+                  disabled={dis || returnDraftBusy}
+                >
+                  {returnDraftBusy ? (
+                    <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />
+                  ) : (
+                    <Search className="mr-1 h-4 w-4" aria-hidden />
+                  )}
+                  Sipariş seç (F4)
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setQuoteSearchOpen(true)}
+                  disabled={dis}
+                >
+                  <Search className="mr-1 h-4 w-4" aria-hidden />
+                  Teklif seç (F4)
+                </Button>
+              )
             ) : null}
           </div>
           <p className="mt-1 text-[11px] text-text-muted">
@@ -1738,7 +1926,7 @@ export function SalesOrderWorkspace({
                   value={orderTitle}
                   onChange={(e) => setOrderTitle(e.target.value)}
                   placeholder="Örn. Proje adı — dahili"
-                  disabled={dis}
+                  disabled={headerDis}
                 />
               </div>
               <div className="rounded-xl border-2 border-primary/40 bg-primary-soft/40 p-3">
@@ -1752,7 +1940,7 @@ export function SalesOrderWorkspace({
                   <button
                     type="button"
                     onClick={() => setDeliveryPolicy('REQUIRED')}
-                    disabled={dis}
+                    disabled={headerDis}
                     className={cn(
                       'rounded-lg border px-3 py-2 text-left text-xs font-semibold transition',
                       deliveryPolicy === 'REQUIRED'
@@ -1765,7 +1953,7 @@ export function SalesOrderWorkspace({
                   <button
                     type="button"
                     onClick={() => setDeliveryPolicy('NOT_USED')}
-                    disabled={dis}
+                    disabled={headerDis}
                     className={cn(
                       'rounded-lg border px-3 py-2 text-left text-xs font-semibold transition',
                       deliveryPolicy === 'NOT_USED'
@@ -1789,7 +1977,7 @@ export function SalesOrderWorkspace({
                       setBranchId(e.target.value);
                       setWarehouseId('');
                     }}
-                    disabled={dis}
+                    disabled={headerDis}
                     required
                   >
                     <option value="">Şube seçin</option>
@@ -1807,7 +1995,7 @@ export function SalesOrderWorkspace({
                     className={qField}
                     value={warehouseId}
                     onChange={(e) => setWarehouseId(e.target.value)}
-                    disabled={dis}
+                    disabled={headerDis}
                     required
                   >
                     <option value="">Depo seçin</option>
@@ -1836,7 +2024,7 @@ export function SalesOrderWorkspace({
                         setDueDateManual(false);
                       }
                     }}
-                    disabled={dis}
+                    disabled={headerDis}
                   />
                 </div>
                 <div className="flex flex-col gap-1">
@@ -1849,7 +2037,7 @@ export function SalesOrderWorkspace({
                       setDueDate(e.target.value);
                       setDueDateManual(true);
                     }}
-                    disabled={dis}
+                    disabled={headerDis}
                   />
                   {customerRole?.sales_term_days != null ? (
                     <p className="text-[11px] text-text-muted">
@@ -1860,7 +2048,7 @@ export function SalesOrderWorkspace({
               </div>
               <div className="flex flex-col gap-1">
                 <span className={qLabel}>Referans</span>
-                <input className={qField} value={referenceNo} onChange={(e) => setReferenceNo(e.target.value)} disabled={dis} />
+                <input className={qField} value={referenceNo} onChange={(e) => setReferenceNo(e.target.value)} disabled={headerDis} />
               </div>
               <div className={qSep} />
               <div className="grid gap-4 lg:grid-cols-2">
@@ -1874,7 +2062,7 @@ export function SalesOrderWorkspace({
                       className={qField}
                       value={partnerMenuOpen ? partnerQuery : selectedPartnerSummary}
                       onFocus={() => {
-                        if (dis) return;
+                        if (headerDis) return;
                         setPartnerMenuOpen(true);
                       }}
                       onChange={(e) => {
@@ -1882,8 +2070,7 @@ export function SalesOrderWorkspace({
                         setPartnerQuery(e.target.value);
                       }}
                       placeholder="Kod veya ünvan ile ara… (SH)"
-                      disabled={dis}
-                      autoComplete="off"
+                      disabled={headerDis}
                     />
                     {partnerMenuOpen ? (
                       <ul
@@ -1922,7 +2109,7 @@ export function SalesOrderWorkspace({
                       </ul>
                     ) : null}
                   </div>
-                  {partnerId && !dis ? (
+                  {partnerId && !headerDis ? (
                     <button
                       type="button"
                       className="mt-1 w-fit text-[11px] text-primary underline-offset-2 hover:underline"
@@ -1954,7 +2141,7 @@ export function SalesOrderWorkspace({
                       className={qField}
                       value={addressSelectionIndex}
                       onChange={(e) => onAddressSelectChange(e.target.value)}
-                      disabled={dis}
+                      disabled={headerDis}
                     >
                       {addressOptions.map((o) => (
                         <option key={o.key} value={o.key}>
@@ -1971,7 +2158,7 @@ export function SalesOrderWorkspace({
                     value={addressDetailText}
                     onChange={(e) => setAddressDetailText(e.target.value)}
                     placeholder="Seçilen adres veya serbest metin."
-                    disabled={dis}
+                    disabled={headerDis}
                   />
                 </div>
               </div>
@@ -1986,7 +2173,7 @@ export function SalesOrderWorkspace({
                       setCurrency(e.target.value);
                       setManualExchangeRate(false);
                     }}
-                    disabled={dis}
+                    disabled={headerDis}
                   >
                     {CURRENCY_OPTIONS.map((cur) => (
                       <option key={cur} value={cur}>
@@ -2004,7 +2191,7 @@ export function SalesOrderWorkspace({
                           type="checkbox"
                           checked={manualExchangeRate}
                           onChange={(e) => setManualExchangeRate(e.target.checked)}
-                          disabled={dis}
+                          disabled={headerDis}
                         />
                         Elle değiştir
                       </label>
@@ -2017,7 +2204,7 @@ export function SalesOrderWorkspace({
                     onBlur={() => setExchangeRateToTry((prev) => formatDecimalInput(prev, 6, 2))}
                     placeholder={currency.toUpperCase() === 'TRY' ? 'TRY için gerekmez' : 'Örn. 34,25'}
                     disabled={
-                      dis ||
+                      headerDis ||
                       selectedCurrencyCode === 'TRY' ||
                       selectedCurrencyCode === 'TL' ||
                       (!manualExchangeRate && canAutoUseGeneralRate)
@@ -2037,7 +2224,7 @@ export function SalesOrderWorkspace({
                       setHeaderDiscountType(e.target.value as 'none' | 'percent' | 'amount');
                       setHeaderDiscountValue('');
                     }}
-                    disabled={dis}
+                    disabled={headerDis}
                   >
                     <option value="none">Yok</option>
                     <option value="percent">Yüzde (%)</option>
@@ -2056,14 +2243,19 @@ export function SalesOrderWorkspace({
                       )
                     }
                     placeholder={headerDiscountType === 'percent' ? 'Örn. 5' : 'Örn. 500'}
-                    disabled={dis}
+                    disabled={headerDis}
                     inputMode="decimal"
                   />
                 </div>
               </div>
               <div className="flex flex-col gap-1">
                 <span className={qLabel}>Özel durum</span>
-                <select className={qField} value={specialCaseCode} onChange={(e) => setSpecialCaseCode(e.target.value)} disabled={dis}>
+                <select
+                  className={qField}
+                  value={specialCaseCode}
+                  onChange={(e) => setSpecialCaseCode(e.target.value)}
+                  disabled={headerDis}
+                >
                   <option value="NONE">Yok</option>
                   <option value="URGENT">Acil</option>
                   <option value="SAMPLE">Numune</option>
@@ -2077,13 +2269,18 @@ export function SalesOrderWorkspace({
                   className={qField}
                   value={specialCaseNote}
                   onChange={(e) => setSpecialCaseNote(e.target.value)}
-                  disabled={dis}
+                  disabled={headerDis}
                   placeholder="Örn. müşteri öncelikli sevk"
                 />
               </div>
               <div className="flex flex-col gap-1">
                 <span className={qLabel}>Genel notlar</span>
-                <textarea className={`${qField} min-h-[72px]`} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={dis} />
+                <textarea
+                  className={`${qField} min-h-[72px]`}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  disabled={headerDis}
+                />
               </div>
             </div>
           </div>
@@ -2156,7 +2353,7 @@ export function SalesOrderWorkspace({
       <div className="mt-4 rounded-xl border border-primary/25 bg-gradient-to-b from-[#f7f7ff] to-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5">
           <span className={qCardHeadTitle}>Kalemler</span>
-          {!formLocked ? (
+          {!formLocked && !(initialNewReturn && !loadedOrderId) ? (
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[#c8c4f0] bg-transparent px-3 py-1.5 text-[11px] font-bold text-[#534AB7] transition-colors hover:border-solid hover:bg-[#f1f0f8]"
@@ -2187,6 +2384,14 @@ export function SalesOrderWorkspace({
                 <th className="w-8 px-0 py-2 text-center text-[9px] font-bold uppercase text-[#888]">Detay</th>
                 <th className="min-w-[220px] px-1 py-2 text-left">Malzeme</th>
                 <th className="w-[88px] px-1 py-2 text-left">Tür</th>
+                {isReturnOrderUi ? (
+                  <>
+                    <th className="w-[72px] px-1 py-2 text-left">Kaynak</th>
+                    <th className="w-14 px-1 py-2 text-right">Ftr</th>
+                    <th className="w-14 px-1 py-2 text-right">İade</th>
+                    <th className="w-14 px-1 py-2 text-right">Kalan</th>
+                  </>
+                ) : null}
                 <th className="w-20 px-1 py-2 text-right">Miktar</th>
                 <th className="w-12 px-1 py-2 text-center">Br</th>
                 <th className="w-24 px-1 py-2 text-right">Birim fiyat</th>
@@ -2241,7 +2446,16 @@ export function SalesOrderWorkspace({
                 const unitInTry = k != null ? unitEx * k : isTryDoc ? unitEx : null;
                 const lineTotalInTry = k != null ? lineInc * k : isTryDoc ? lineInc : null;
                 const isComponent = line.line_kind === 'PACKAGE_COMPONENT';
-                const rowDis = dis || isComponent;
+                const rowDis = lineGridLocked || isComponent;
+                const returnLineQtyOnly =
+                  isReturnOrderUi && Boolean((line.source_invoice_line_id ?? '').trim());
+                const materialPickLocked = rowDis || returnLineQtyOnly;
+                const ftrNum = parseNum(line.return_source_invoice_quantity ?? '');
+                const qtyNumForKalan = parseNum(line.quantity) ?? 0;
+                const kalanAfterQty =
+                  returnLineQtyOnly && ftrNum != null && Number.isFinite(ftrNum)
+                    ? Math.max(0, ftrNum - qtyNumForKalan)
+                    : null;
                 const billableRowsCount = lines.filter(
                   (l) =>
                     isWorkspaceLinePayloadRow(l) && l.material_id?.trim() && l.unit_of_measure_id?.trim(),
@@ -2296,13 +2510,13 @@ export function SalesOrderWorkspace({
                             }}
                             placeholder={isComponent ? 'Paket bileşeni' : 'Kod veya ad (SH ile liste)'}
                             title={isComponent ? 'Paket bileşeni sunucudan gelir; düzenlemek için üst paket satırını değiştirin.' : undefined}
-                            disabled={rowDis}
+                            disabled={materialPickLocked}
                           />
                           <button
                             type="button"
                             className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[#534AB7]/45 bg-[#f1f0f8] px-2 text-[10px] font-bold tracking-tight text-[#534AB7] hover:bg-[#e8e4fc] disabled:opacity-50"
                             onClick={() => openMaterialSearchHelp(line.key)}
-                            disabled={rowDis}
+                            disabled={materialPickLocked}
                             title="Malzeme search help — listeden seç"
                           >
                             SH
@@ -2321,19 +2535,33 @@ export function SalesOrderWorkspace({
                           <span className="text-[#ccc]">—</span>
                         )}
                       </td>
+                      {isReturnOrderUi ? (
+                        <>
+                          <td className="px-1 py-1.5 align-middle font-mono text-[9px] text-[#666]" title={line.source_invoice_line_id ?? ''}>
+                            {line.source_invoice_line_id ? `${line.source_invoice_line_id.slice(0, 8)}…` : '—'}
+                          </td>
+                          <td className="px-1 py-1.5 text-right align-middle tabular-nums text-[10px] text-[#555]">
+                            {line.return_source_invoice_quantity ?? '—'}
+                          </td>
+                          <td className="px-1 py-1.5 text-right align-middle tabular-nums text-[10px] text-[#555]">
+                            {line.return_already_returned_quantity ?? '—'}
+                          </td>
+                          <td className="px-1 py-1.5 text-right align-middle tabular-nums text-[10px] font-semibold text-emerald-800">
+                            {kalanAfterQty != null
+                              ? kalanAfterQty.toLocaleString('tr-TR', {
+                                  minimumFractionDigits: 0,
+                                  maximumFractionDigits: 4,
+                                })
+                              : (line.return_max_returnable_quantity ?? '—')}
+                          </td>
+                        </>
+                      ) : null}
                       <td className="px-1 py-1.5 text-right align-middle">
                         <input
                           className={`${qField} h-9 text-right tabular-nums`}
                           value={line.quantity}
                           onChange={(e) => updateLine(line.key, { quantity: sanitizeDecimalInput(e.target.value) })}
-                          onBlur={() =>
-                            updateLine(line.key, {
-                              quantity: formatDecimalInput(
-                                lines.find((l) => l.key === line.key)?.quantity ?? '',
-                                3,
-                              ),
-                            })
-                          }
+                          onBlur={() => commitReturnLineQuantityBlur(line.key)}
                           disabled={rowDis}
                           inputMode="decimal"
                         />
@@ -2353,7 +2581,7 @@ export function SalesOrderWorkspace({
                               ),
                             })
                           }
-                          disabled={rowDis}
+                          disabled={rowDis || returnLineQtyOnly}
                           inputMode="decimal"
                         />
                       </td>
@@ -2368,7 +2596,7 @@ export function SalesOrderWorkspace({
                           className={`${qField} h-9 min-w-[72px] text-center tabular-nums`}
                           value={line.otv_rate}
                           onChange={(e) => updateLine(line.key, { otv_rate: e.target.value })}
-                          disabled={rowDis}
+                          disabled={rowDis || returnLineQtyOnly}
                           title="ÖTV %"
                         >
                           {TAX_RATE_OPTIONS.map((rate) => (
@@ -2383,7 +2611,7 @@ export function SalesOrderWorkspace({
                           className={`${qField} h-9 min-w-[72px] text-center tabular-nums`}
                           value={line.vat_rate}
                           onChange={(e) => updateLine(line.key, { vat_rate: e.target.value })}
-                          disabled={rowDis}
+                          disabled={rowDis || returnLineQtyOnly}
                         >
                           {TAX_RATE_OPTIONS.map((rate) => (
                             <option key={`vat-${rate}`} value={rate}>
@@ -2412,7 +2640,7 @@ export function SalesOrderWorkspace({
                               ),
                             })
                           }
-                          disabled={rowDis}
+                          disabled={rowDis || returnLineQtyOnly}
                           inputMode="decimal"
                         />
                       </td>
@@ -2424,7 +2652,7 @@ export function SalesOrderWorkspace({
                           type="button"
                           className="mx-auto flex h-7 w-7 items-center justify-center rounded-md text-[#ccc] hover:bg-[#FCEBEB] hover:text-[#A32D2D] disabled:opacity-30"
                           onClick={() => removeLine(line.key)}
-                          disabled={isComponent || billableRowsCount <= 1 || dis}
+                          disabled={isComponent || billableRowsCount <= 1 || lineGridLocked}
                           title="Satırı kaldır"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -2433,7 +2661,7 @@ export function SalesOrderWorkspace({
                     </tr>
                     {open && mat ? (
                       <tr className="border-b border-[#ebebeb] bg-[#fafafa]">
-                        <td colSpan={16} className="px-4 py-3 text-[11px] text-[#444]">
+                        <td colSpan={isReturnOrderUi ? 20 : 16} className="px-4 py-3 text-[11px] text-[#444]">
                           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                             <p>
                               <span className="text-[#888]">Malzeme türü:</span>{' '}
@@ -2720,7 +2948,13 @@ export function SalesOrderWorkspace({
               </Button>
             ) : null}
             {!formLocked ? (
-              <Button type="button" variant="primary" size="sm" disabled={dis || orderSaving} onClick={() => void saveOrder()}>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={dis || orderSaving || returnDraftBusy || (initialNewReturn && !loadedOrderId)}
+                onClick={() => void saveOrder()}
+              >
                 {orderSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 Kaydet
               </Button>
@@ -2903,6 +3137,15 @@ export function SalesOrderWorkspace({
         onSelect={(rec) => {
           applyLinkedQuoteRecord(rec);
           setQuoteSearchOpen(false);
+        }}
+      />
+
+      <ReturnableInvoiceSearchHelpDialog
+        open={returnInvoiceSearchOpen}
+        onClose={() => setReturnInvoiceSearchOpen(false)}
+        partners={partners}
+        onSelect={(inv) => {
+          void handleReturnSourceInvoicePicked(inv);
         }}
       />
 

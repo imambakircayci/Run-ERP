@@ -47,7 +47,7 @@ import {
   isPackageComponentOfRoot,
   openDeliveryQty,
   orderDeliveryFullyComplete,
-  orderFlowSummaryEligibleForTeslimat,
+  orderFlowSummaryEligibleForDeliveryPicker,
 } from '@/features/sales/utils/salesOrderDeliveryComplete';
 import { loadQuoteIndex } from '@/features/sales/utils/quoteStorage';
 import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/features/sales/utils/salesOrderLineTree';
@@ -340,10 +340,10 @@ export default function SalesDeliveryPage() {
     setLoadingList(true);
     try {
       const rows = await listSalesOrdersFlowSummary({
-        limit: 500,
+        limit: 700,
         status: DELIVERY_LIST_ORDER_STATUS,
       });
-      setOrderPickerSummaries(rows.filter(orderFlowSummaryEligibleForTeslimat));
+      setOrderPickerSummaries(rows.filter(orderFlowSummaryEligibleForDeliveryPicker));
     } catch {
       setOrderPickerSummaries([]);
     } finally {
@@ -508,9 +508,37 @@ export default function SalesDeliveryPage() {
     setReferenceNo((detail.reference_no ?? '').trim());
   }, [detail?.id, detail?.reference_no]);
 
-  /** Sipariş değişince veya teslimat sonrası güncellenince formu açık miktarlarla doldur. */
+  /** Sipariş değişince veya teslimat sonrası güncellenince formu doldur; düzenleme modunda belge satırlarından. */
   useEffect(() => {
     if (!detail) return;
+    const uninvoicedN = recordDelivery
+      ? Number(String(recordDelivery.uninvoiced_open_total_qty ?? '0').replace(',', '.'))
+      : NaN;
+    const uninvoicedQty = Number.isFinite(uninvoicedN) ? uninvoicedN : 0;
+    const editingLines =
+      Boolean(queryDeliveryId.trim()) &&
+      queryRecordMode === 'edit' &&
+      recordDelivery &&
+      detail.id === recordDelivery.sales_order_id &&
+      recordDelivery.status === 'POSTED' &&
+      recordDelivery.linked_invoice_count === 0 &&
+      uninvoicedQty > 0;
+    if (editingLines) {
+      const docMap = new Map<string, number>();
+      for (const dl of recordDelivery.lines ?? []) {
+        const q = Number(String(dl.quantity ?? '0').replace(',', '.'));
+        if (!Number.isFinite(q) || q <= 0) continue;
+        docMap.set(dl.sales_order_line_id, (docMap.get(dl.sales_order_line_id) ?? 0) + q);
+      }
+      const next: Record<string, string> = {};
+      for (const ln of deliveryInputLines(detail)) {
+        const docQ = docMap.get(ln.id) ?? 0;
+        next[ln.id] = docQ > 0 ? String(docQ) : '';
+      }
+      setQtyByLine(next);
+      setDeliveryMode('partial');
+      return;
+    }
     const next: Record<string, string> = {};
     for (const ln of deliveryInputLines(detail)) {
       const open = openDeliveryQty(ln);
@@ -518,9 +546,16 @@ export default function SalesDeliveryPage() {
     }
     setQtyByLine(next);
     setDeliveryMode('partial');
-    // Yalnızca belge kimliği / sunucu revizyonu değişince senkronize et (her render'da sıfırlama yok).
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- detail nesnesi referansı sık değişebilir
-  }, [detail?.id, detail?.updated_at]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- detail nesnesi referansı sık değişebilir
+  }, [
+    detail?.id,
+    detail?.updated_at,
+    queryDeliveryId,
+    queryRecordMode,
+    recordDelivery?.id,
+    recordDelivery?.updated_at,
+    recordDelivery?.uninvoiced_open_total_qty,
+  ]);
 
   const lineDisplayRows = useMemo(() => (detail ? salesOrderLinesDisplayTree(detail) : []), [detail]);
   const visibleLineRows = useMemo(
@@ -528,18 +563,38 @@ export default function SalesDeliveryPage() {
     [lineDisplayRows, expandedPackages],
   );
 
-  const linesForSubmit = useMemo(() => {
-    if (!detail) return [];
-    return deliveryInputLines(detail)
-      .map((ln) => {
-        const raw = (qtyByLine[ln.id] ?? '').trim();
-        const q = raw === '' ? 0 : parseQty(raw);
-        const cap = openDeliveryQty(ln);
-        const clamped = Math.min(Math.max(0, q), cap);
-        return { ln, q: clamped };
-      })
-      .filter(({ q }) => q > 0);
-  }, [detail, qtyByLine]);
+  /** Kayıtlı irsaliye görüntüleme: sipariş satırı → bu belgedeki teslim miktarı */
+  const deliveryDocQtyByOrderLineId = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!recordDelivery?.lines?.length) return m;
+    for (const dl of recordDelivery.lines) {
+      const q = Number(String(dl.quantity ?? '0').replace(',', '.'));
+      if (!Number.isFinite(q) || q <= 0) continue;
+      const id = dl.sales_order_line_id;
+      m.set(id, (m.get(id) ?? 0) + q);
+    }
+    return m;
+  }, [recordDelivery]);
+
+  const isDeliveryDocumentView = useMemo(
+    () =>
+      Boolean(queryDeliveryId.trim()) &&
+      queryRecordMode === 'view' &&
+      recordDelivery != null &&
+      detail?.id === recordDelivery.sales_order_id,
+    [queryDeliveryId, queryRecordMode, recordDelivery, detail?.id],
+  );
+
+  /** Görüntülemede: bu irsaliyede veya siparişte teslim açığı olan satırlar */
+  const visibleLineRowsForDeliveryTable = useMemo(() => {
+    if (!isDeliveryDocumentView) return visibleLineRows;
+    return visibleLineRows.filter((row) => {
+      const ln = row.line;
+      const docQ = deliveryDocQtyByOrderLineId.get(ln.id) ?? 0;
+      const open = openDeliveryQty(ln);
+      return docQ > 0 || open > 0;
+    });
+  }, [isDeliveryDocumentView, visibleLineRows, deliveryDocQtyByOrderLineId]);
 
   const shipSnapshot = useMemo(() => {
     const extra = addressFreeText.trim();
@@ -576,6 +631,11 @@ export default function SalesDeliveryPage() {
   const deliveryFullyComplete = useMemo(
     () => (detail ? orderDeliveryFullyComplete(detail) : false),
     [detail],
+  );
+
+  const isReturnDeliveryOrder = useMemo(
+    () => (detail?.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN',
+    [detail?.order_kind],
   );
 
   const flowTotals = useMemo(() => {
@@ -620,6 +680,54 @@ export default function SalesDeliveryPage() {
     [recordDelivery, recordUninvoicedQty],
   );
 
+  /** Kayıtlı irsaliye düzenleme: satır PATCH + başlık; fatura bağlıysa kapalı (recordCanEdit). */
+  const isDeliveryLineEditMode = useMemo(
+    () =>
+      Boolean(
+        queryDeliveryId.trim() &&
+          queryRecordMode === 'edit' &&
+          recordCanEdit &&
+          detail?.id &&
+          recordDelivery?.sales_order_id === detail.id,
+      ),
+    [queryDeliveryId, queryRecordMode, recordCanEdit, detail?.id, recordDelivery?.sales_order_id],
+  );
+
+  useEffect(() => {
+    if (!isDeliveryLineEditMode || !recordDelivery) return;
+    setDeliveryDate((recordDelivery.delivery_date ?? '').slice(0, 10));
+    setDocumentNo(recordDelivery.document_no ?? '');
+    setReferenceNo((recordDelivery.reference_no ?? '').trim());
+    setNote(recordDelivery.note ?? '');
+    const snap = recordDelivery.ship_to_address_snapshot?.trim();
+    setAddressFreeText(snap ?? '');
+    const tm = normalizeTransportForForm(recordDelivery.transport_method);
+    setTransportMethod(tm || 'OWN_VEHICLE');
+    setDriverName(recordDelivery.driver_name?.trim() ?? '');
+    setDriverPhone(recordDelivery.driver_phone?.trim() ?? '');
+    setVehiclePlate(recordDelivery.vehicle_plate?.trim() ?? '');
+    setVehicleType((recordDelivery.vehicle_type?.trim() || 'Kamyonet').trim());
+    setPackageCount(decimalStrFromApi(recordDelivery.package_count));
+    setGrossWeightKg(decimalStrFromApi(recordDelivery.gross_weight_kg));
+    setVolumeM3(decimalStrFromApi(recordDelivery.volume_m3));
+    if (recordDelivery.warehouse_id) setWarehouseId(recordDelivery.warehouse_id);
+  }, [isDeliveryLineEditMode, recordDelivery?.id]);
+
+  const linesForSubmit = useMemo(() => {
+    if (!detail) return [];
+    return deliveryInputLines(detail)
+      .map((ln) => {
+        const raw = (qtyByLine[ln.id] ?? '').trim();
+        const q = raw === '' ? 0 : parseQty(raw);
+        const open = openDeliveryQty(ln);
+        const docQ = deliveryDocQtyByOrderLineId.get(ln.id) ?? 0;
+        const cap = isDeliveryLineEditMode ? docQ + open : open;
+        const clamped = Math.min(Math.max(0, q), cap);
+        return { ln, q: clamped };
+      })
+      .filter(({ q }) => q > 0);
+  }, [detail, qtyByLine, isDeliveryLineEditMode, deliveryDocQtyByOrderLineId]);
+
   const faturaAktarToolbarHref = useMemo(() => {
     if (!detail?.id) return '';
     const did = queryDeliveryId.trim();
@@ -627,13 +735,27 @@ export default function SalesDeliveryPage() {
       if (!recordDelivery || recordDelivery.id !== did) return '';
       if (recordUninvoicedQty <= 0) return '';
     }
+    const isRet = isReturnDeliveryOrder;
     const p = new URLSearchParams({
       orderId: detail.id,
       returnTo: returnToTeslimatSelf,
     });
+    if (isRet) {
+      const src = detail.source_invoice_id?.trim();
+      if (src) p.set('sourceInvoiceId', src);
+      return `/dashboard/sales/iade-siparisi?${p.toString()}`;
+    }
     if (did) p.set('deliveryIds', did);
     return `/dashboard/sales/fatura?${p.toString()}`;
-  }, [detail?.id, queryDeliveryId, recordDelivery, recordUninvoicedQty, returnToTeslimatSelf]);
+  }, [
+    detail?.id,
+    detail?.source_invoice_id,
+    isReturnDeliveryOrder,
+    queryDeliveryId,
+    recordDelivery,
+    recordUninvoicedQty,
+    returnToTeslimatSelf,
+  ]);
 
   const recordWarehouseLabel = useMemo(() => {
     if (!recordDelivery?.warehouse_id) return '—';
@@ -666,7 +788,9 @@ export default function SalesDeliveryPage() {
     const next: Record<string, string> = {};
     for (const ln of deliveryInputLines(detail)) {
       const open = openDeliveryQty(ln);
-      next[ln.id] = open > 0 ? String(open) : '';
+      const docQ = deliveryDocQtyByOrderLineId.get(ln.id) ?? 0;
+      const cap = isDeliveryLineEditMode ? docQ + open : open;
+      next[ln.id] = cap > 0 ? String(cap) : '';
     }
     setQtyByLine(next);
   };
@@ -717,7 +841,51 @@ export default function SalesDeliveryPage() {
     e.preventDefault();
     setError('');
     setMsg('');
+    if (isDeliveryDocumentView) return;
     if (!canPost || !detail) return;
+
+    if (isDeliveryLineEditMode && recordDelivery) {
+      if (!linesForSubmit.length) {
+        setError('En az bir satır için miktar girin.');
+        return;
+      }
+      setBusy(true);
+      try {
+        await patchSalesDelivery(recordDelivery.id, {
+          delivery_date: deliveryDate,
+          document_no: documentNo.trim() || null,
+          reference_no: referenceNo.trim() || null,
+          note: note.trim() || null,
+          ship_to_address_snapshot: shipSnapshot?.trim() || null,
+          transport_method: transportMethod,
+          driver_name: driverName.trim() || null,
+          driver_phone: driverPhone.trim() || null,
+          vehicle_plate: vehiclePlate.trim() || null,
+          vehicle_type: vehicleType.trim() || null,
+          package_count: parseOptionalMetric(packageCount),
+          gross_weight_kg: parseOptionalMetric(grossWeightKg),
+          volume_m3: parseOptionalMetric(volumeM3),
+          lines: linesForSubmit.map(({ ln, q }) => ({ sales_order_line_id: ln.id, quantity: q })),
+        });
+        const refreshed = await getSalesDelivery(recordDelivery.id);
+        setRecordDelivery(refreshed);
+        setMsg('Teslimat güncellendi.');
+        await loadDetail(detail.id);
+        await loadList();
+        const p = new URLSearchParams();
+        p.set('orderId', refreshed.sales_order_id);
+        p.set('deliveryId', refreshed.id);
+        p.set('mode', 'view');
+        if (returnTo.trim()) p.set('returnTo', returnTo.trim());
+        router.replace(`/dashboard/sales/teslimat?${p.toString()}`);
+      } catch (err) {
+        setError(getAxiosErrorMessage(err as AxiosError));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (orderDeliveryFullyComplete(detail)) {
       setError('Bu siparişte teslim edilmemiş kalem kalmadı; yeni irsaliye oluşturulamaz.');
       return;
@@ -765,6 +933,18 @@ export default function SalesDeliveryPage() {
     }
   };
 
+  const goNewDeliveryFromEdit = () => {
+    if (!detail) return;
+    if (
+      !window.confirm(
+        'Yeni teslimat oluşturma ekranına geçilecek. Bu irsaliyedeki kaydedilmemiş değişiklikler kaybolur. Devam edilsin mi?',
+      )
+    ) {
+      return;
+    }
+    router.push(buildTeslimatHref({ orderId: detail.id }));
+  };
+
   if (!canView) {
     return (
       <SalesWorkspaceShell>
@@ -793,9 +973,9 @@ export default function SalesDeliveryPage() {
               <Truck className="h-5 w-5 text-[var(--brand)]" />
               <span className="text-[15px] font-bold">Satış teslimatı</span>
               <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--teal)]">
-                İrsaliye / stok çıkışı
+                {isReturnDeliveryOrder ? 'İade teslim · stok girişi (603)' : 'İrsaliye / stok çıkışı (601)'}
               </span>
-              {detail && deliveryFullyComplete ? (
+              {detail && deliveryFullyComplete && !isDeliveryLineEditMode ? (
                 <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-[var(--green-bd)] bg-[var(--green-lt)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--green)]">
                   Teslimat tamam
                 </span>
@@ -827,7 +1007,7 @@ export default function SalesDeliveryPage() {
                   ) : null}
                   {faturaAktarToolbarHref ? (
                     <Link href={faturaAktarToolbarHref} className={teslimatFlowNavBtnClass}>
-                      Faturaya aktar
+                      {isReturnDeliveryOrder ? 'İade faturasına aktar' : 'Faturaya aktar'}
                     </Link>
                   ) : null}
                 </div>
@@ -852,10 +1032,22 @@ export default function SalesDeliveryPage() {
                 <span className="flex-1">{msg}</span>
                 {detail ? (
                   <Link
-                    href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(backHref)}`}
+                    href={
+                      isReturnDeliveryOrder
+                        ? (() => {
+                            const p = new URLSearchParams({
+                              orderId: detail.id,
+                              returnTo: backHref,
+                            });
+                            const src = detail.source_invoice_id?.trim();
+                            if (src) p.set('sourceInvoiceId', src);
+                            return `/dashboard/sales/iade-siparisi?${p.toString()}`;
+                          })()
+                        : `/dashboard/sales/fatura?orderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(backHref)}`
+                    }
                     className="text-xs font-bold underline underline-offset-2"
                   >
-                    Faturaya geç →
+                    {isReturnDeliveryOrder ? 'İade faturasına geç →' : 'Faturaya geç →'}
                   </Link>
                 ) : null}
               </div>
@@ -867,7 +1059,7 @@ export default function SalesDeliveryPage() {
               </div>
             ) : null}
 
-            {detail && deliveryFullyComplete ? (
+            {detail && deliveryFullyComplete && !isDeliveryLineEditMode ? (
               <div className="flex items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-emerald-900">
                 <Check className="h-4 w-4 shrink-0 text-[var(--green)]" />
                 <span>
@@ -906,6 +1098,15 @@ export default function SalesDeliveryPage() {
                     <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                       <TriangleAlert className="h-4 w-4 shrink-0" />
                       {recordDeliveryErr}
+                    </div>
+                  ) : null}
+                  {recordDelivery && recordDelivery.linked_invoice_count > 0 ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-slate-50 px-3 py-2 text-sm text-[var(--text)]">
+                      <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden />
+                      <span>
+                        Faturalanan teslimat güncellenemez (başlık ve satır). Aynı sipariş için kalan teslim açığından{' '}
+                        <strong>yeni teslimat</strong> oluşturabilirsiniz.
+                      </span>
                     </div>
                   ) : null}
                   {recordDelivery && !recordDeliveryLoading ? (
@@ -954,10 +1155,24 @@ export default function SalesDeliveryPage() {
                         ) : null}
                         {recordUninvoicedQty > 0 ? (
                           <Link
-                            href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(recordDelivery.sales_order_id)}&deliveryIds=${encodeURIComponent(recordDelivery.id)}&returnTo=${encodeURIComponent(backHref)}`}
+                            href={
+                              detail?.id === recordDelivery.sales_order_id && isReturnDeliveryOrder
+                                ? (() => {
+                                    const p = new URLSearchParams({
+                                      orderId: recordDelivery.sales_order_id,
+                                      returnTo: backHref,
+                                    });
+                                    const src = detail.source_invoice_id?.trim();
+                                    if (src) p.set('sourceInvoiceId', src);
+                                    return `/dashboard/sales/iade-siparisi?${p.toString()}`;
+                                  })()
+                                : `/dashboard/sales/fatura?orderId=${encodeURIComponent(recordDelivery.sales_order_id)}&deliveryIds=${encodeURIComponent(recordDelivery.id)}&returnTo=${encodeURIComponent(backHref)}`
+                            }
                             className="inline-flex h-9 items-center rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-3 text-xs font-bold text-[var(--teal)] shadow-sm transition hover:opacity-90"
                           >
-                            Faturaya aktar
+                            {detail?.id === recordDelivery.sales_order_id && isReturnDeliveryOrder
+                              ? 'İade faturasına aktar'
+                              : 'Faturaya aktar'}
                           </Link>
                         ) : null}
                       </div>
@@ -993,7 +1208,9 @@ export default function SalesDeliveryPage() {
                               {recordDelivery.reference_no?.trim() ? recordDelivery.reference_no : '—'}
                             </p>
                             <p>
-                              <span className="font-semibold text-[var(--text-xs)]">Stok çıkış deposu:</span>{' '}
+                              <span className="font-semibold text-[var(--text-xs)]">
+                                {isReturnDeliveryOrder ? 'Stok işlem deposu (giriş):' : 'Stok çıkış deposu:'}
+                              </span>{' '}
                               {recordWarehouseLabel}
                             </p>
                             <p>
@@ -1072,6 +1289,12 @@ export default function SalesDeliveryPage() {
                               </tbody>
                             </table>
                           </div>
+                        </div>
+                      ) : isDeliveryLineEditMode ? (
+                        <div className="rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-3 py-2 text-xs text-[var(--text)]">
+                          Başlık ve satır miktarlarını aşağıdaki irsaliye formundan güncelleyin; kayıt için{' '}
+                          <span className="font-semibold">Teslimatı kaydet</span> kullanın. Bu sipariş için başka bir irsaliye açmak isterseniz{' '}
+                          <span className="font-semibold">Yeni teslimat oluştur</span>.
                         </div>
                       ) : (
                         <div className="space-y-4">
@@ -1255,18 +1478,18 @@ export default function SalesDeliveryPage() {
                       Sipariş seçimi
                     </span>
                     <span className="text-[10px] text-[var(--text-xxs)]">
-                      İrsaliyeli · açık teslim · onaylı / kısmi teslim / kısmi fatura
+                      Satış ve iade · irsaliyeli · açık teslim · onaylı / kısmi teslim / kısmi fatura
                     </span>
                   </div>
                   <div className="space-y-3 p-4">
                     <p className="text-[10px] text-[var(--text-xs)]">
                       {loadingList
                         ? 'Siparişler yükleniyor…'
-                        : `${orderPickerSummaries.length} uygun sipariş önbellekte. Seçim penceresinde liste içi süzme ve 2+ karakterle sunucu araması kullanılır.`}
+                        : `${orderPickerSummaries.length} uygun belge önbellekte (satış + iade). Seçim penceresinde tür filtresi, liste süzümü ve 2+ karakterle sunucu araması kullanılır.`}
                     </p>
                     <div className="space-y-1">
                       <label className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xs)]">
-                        Satış siparişi seç — search help
+                        Sipariş / iade seç — search help
                       </label>
                       <div className="flex flex-wrap items-stretch gap-2">
                         <div
@@ -1285,7 +1508,7 @@ export default function SalesDeliveryPage() {
                           className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[var(--brand-mid)] bg-[var(--brand-lt)] px-4 text-xs font-bold text-[var(--brand-text)] shadow-sm transition hover:bg-[var(--brand-mid)]/25"
                         >
                           <Search className="h-4 w-4 text-[var(--brand)]" strokeWidth={2} aria-hidden />
-                          Sipariş seç
+                          Belge seç
                         </button>
                       </div>
                     </div>
@@ -1358,7 +1581,9 @@ export default function SalesDeliveryPage() {
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="text-[10px] font-extrabold uppercase text-[var(--text-xs)]">Stok çıkış deposu</label>
+                          <label className="text-[10px] font-extrabold uppercase text-[var(--text-xs)]">
+                            {isReturnDeliveryOrder ? 'Stok işlem deposu (iade girişi)' : 'Stok çıkış deposu'}
+                          </label>
                           <select
                             className="mt-1 block h-11 w-full rounded-xl border border-[var(--border)] bg-white px-3 text-sm"
                             value={warehouseId}
@@ -1375,7 +1600,9 @@ export default function SalesDeliveryPage() {
                             <p className="mt-1 text-xs font-semibold text-[var(--amber)]">Sipariş deposu ile aynı depoyu seçmelisiniz.</p>
                           ) : (
                             <p className="mt-1 text-[11px] text-[var(--text-xs)]">
-                              Siparişte depo seçiliyse aynı depo kullanılmalıdır.
+                              {isReturnDeliveryOrder
+                                ? 'İade teslimatında çıkış / müsait stok kontrolü yapılmaz; kayıt bu depoya stok girişi (603) oluşturur.'
+                                : 'Siparişte depo seçiliyse aynı depo kullanılmalıdır.'}
                             </p>
                           )}
                         </div>
@@ -1537,42 +1764,48 @@ export default function SalesDeliveryPage() {
                         <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">
                           Teslimat kalemleri
                         </span>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="inline-flex rounded-lg border border-[var(--border)] bg-white p-0.5 text-[10px] font-bold">
+                        {isDeliveryDocumentView ? (
+                          <span className="max-w-[min(100%,280px)] text-[10px] font-semibold leading-snug text-[var(--text-xs)]">
+                            Bu irsaliye kaydı — &quot;Bu irs.&quot; sütunu bu belgedeki miktarı gösterir.
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex rounded-lg border border-[var(--border)] bg-white p-0.5 text-[10px] font-bold">
+                              <button
+                                type="button"
+                                onClick={() => setDeliveryMode('partial')}
+                                className={`rounded-md px-2.5 py-1 transition ${
+                                  deliveryMode === 'partial'
+                                    ? 'bg-[var(--brand)] text-white shadow-sm'
+                                    : 'text-[var(--text-xs)] hover:bg-slate-50'
+                                }`}
+                              >
+                                Kısmi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeliveryMode('full');
+                                  fillAllOpen();
+                                }}
+                                className={`rounded-md px-2.5 py-1 transition ${
+                                  deliveryMode === 'full'
+                                    ? 'bg-[var(--brand)] text-white shadow-sm'
+                                    : 'text-[var(--text-xs)] hover:bg-slate-50'
+                                }`}
+                              >
+                                Tam açık
+                              </button>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => setDeliveryMode('partial')}
-                              className={`rounded-md px-2.5 py-1 transition ${
-                                deliveryMode === 'partial'
-                                  ? 'bg-[var(--brand)] text-white shadow-sm'
-                                  : 'text-[var(--text-xs)] hover:bg-slate-50'
-                              }`}
+                              onClick={fillAllOpen}
+                              className="rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-2.5 py-1 text-[10px] font-bold text-[var(--teal)] transition hover:bg-teal-100"
                             >
-                              Kısmi
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeliveryMode('full');
-                                fillAllOpen();
-                              }}
-                              className={`rounded-md px-2.5 py-1 transition ${
-                                deliveryMode === 'full'
-                                  ? 'bg-[var(--brand)] text-white shadow-sm'
-                                  : 'text-[var(--text-xs)] hover:bg-slate-50'
-                              }`}
-                            >
-                              Tam açık
+                              Tüm açık miktarları doldur
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={fillAllOpen}
-                            className="rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-2.5 py-1 text-[10px] font-bold text-[var(--teal)] transition hover:bg-teal-100"
-                          >
-                            Tüm açık miktarları doldur
-                          </button>
-                        </div>
+                        )}
                       </div>
                       <div className="overflow-x-auto p-3 sm:p-4">
                         <table className="w-full min-w-[520px] text-left text-sm">
@@ -1588,7 +1821,14 @@ export default function SalesDeliveryPage() {
                             </tr>
                           </thead>
                           <tbody>
-                            {visibleLineRows.map((row) => {
+                            {isDeliveryDocumentView && visibleLineRowsForDeliveryTable.length === 0 ? (
+                              <tr>
+                                <td colSpan={7} className="py-6 text-center text-sm text-[var(--text-xs)]">
+                                  Bu sipariş satırında teslim açığı kalmadı; bu irsaliye görünümünde listelenecek kalem yok.
+                                </td>
+                              </tr>
+                            ) : null}
+                            {visibleLineRowsForDeliveryTable.map((row) => {
                               const ln = row.line;
                               const childN = row.packageChildCount ?? 0;
                               const underPkg = detail ? isPackageComponentOfRoot(ln, detail) : false;
@@ -1599,9 +1839,14 @@ export default function SalesDeliveryPage() {
                                   ? rootPackageInvoicedEquivalent(ln, detail)
                                   : Math.max(Number(ln.invoiced_quantity), 0);
                               const open = openDeliveryQty(ln);
+                              const docQThis = deliveryDocQtyByOrderLineId.get(ln.id) ?? 0;
+                              const draftCap = isDeliveryLineEditMode ? docQThis + open : open;
+                              const strikeRow = isDeliveryDocumentView && docQThis <= 0;
                               const draft = underPkg
                                 ? 0
-                                : parseQty(qtyByLine[ln.id] ?? '');
+                                : isDeliveryDocumentView
+                                  ? docQThis
+                                  : parseQty(qtyByLine[ln.id] ?? '');
                               const safeOrd = Math.max(ord, 1e-6);
                               const wInv = Math.min(100, (inv / safeOrd) * 100);
                               const wDelExtra = Math.min(100, (Math.max(0, del - inv) / safeOrd) * 100);
@@ -1627,9 +1872,9 @@ export default function SalesDeliveryPage() {
                                   key={ln.id}
                                   className={`border-b border-[var(--border-lt)] align-top ${
                                     row.isPackageRoot ? 'bg-[var(--brand-lt)]/50' : ''
-                                  }`}
+                                  } ${strikeRow ? 'text-slate-500' : ''}`}
                                 >
-                                  <td className="py-3 pr-3">
+                                  <td className={`py-3 pr-3 ${strikeRow ? 'line-through decoration-slate-400' : ''}`}>
                                     <div className={`flex items-start gap-0 ${row.depth > 0 ? 'pl-4' : ''}`}>
                                       {row.depth > 0 ? (
                                         <span className="mr-1 shrink-0 text-[11px] text-[var(--text-xxs)]">↳</span>
@@ -1651,7 +1896,7 @@ export default function SalesDeliveryPage() {
                                       </div>
                                     </div>
                                   </td>
-                                  <td className="py-3 pr-3">
+                                  <td className={`py-3 pr-3 ${strikeRow ? 'line-through decoration-slate-400' : ''}`}>
                                     <div className="relative h-2.5 w-full max-w-[160px] overflow-hidden rounded-full bg-slate-200">
                                       <div className="absolute inset-0 flex">
                                         <div className="h-full bg-emerald-600" style={{ width: `${wInv}%` }} />
@@ -1662,7 +1907,7 @@ export default function SalesDeliveryPage() {
                                         <div
                                           className="absolute bottom-0 left-0 top-0 bg-[var(--brand)]/55"
                                           style={{
-                                            width: `${Math.min(100, ((del + Math.min(draft, open)) / safeOrd) * 100)}%`,
+                                            width: `${Math.min(100, ((del + Math.min(draft, draftCap)) / safeOrd) * 100)}%`,
                                           }}
                                           title="Bu teslimat taslağı"
                                         />
@@ -1670,12 +1915,37 @@ export default function SalesDeliveryPage() {
                                     </div>
                                     <p className="mt-1 text-[9px] text-[var(--text-xxs)]">Yeşil: faturalanan · Turkuaz: teslim · Gri: açık</p>
                                   </td>
-                                  <td className="py-3 pr-2 text-right tabular-nums text-[var(--text-sm)]">{ord}</td>
-                                  <td className="py-3 pr-2 text-right tabular-nums text-[var(--teal)]">{del}</td>
-                                  <td className="py-3 pr-2 text-right tabular-nums text-emerald-800">{inv}</td>
-                                  <td className="py-3 pr-2 text-right tabular-nums font-semibold text-[var(--amber)]">{open}</td>
-                                  <td className="py-3 text-right">
-                                    {underPkg ? (
+                                  <td
+                                    className={`py-3 pr-2 text-right tabular-nums text-[var(--text-sm)] ${strikeRow ? 'line-through decoration-slate-400' : ''}`}
+                                  >
+                                    {ord}
+                                  </td>
+                                  <td
+                                    className={`py-3 pr-2 text-right tabular-nums text-[var(--teal)] ${strikeRow ? 'line-through decoration-slate-400' : ''}`}
+                                  >
+                                    {del}
+                                  </td>
+                                  <td
+                                    className={`py-3 pr-2 text-right tabular-nums text-emerald-800 ${strikeRow ? 'line-through decoration-slate-400' : ''}`}
+                                  >
+                                    {inv}
+                                  </td>
+                                  <td
+                                    className={`py-3 pr-2 text-right tabular-nums font-semibold text-[var(--amber)] ${strikeRow ? 'line-through decoration-slate-400' : ''}`}
+                                  >
+                                    {open}
+                                  </td>
+                                  <td className={`py-3 text-right ${strikeRow ? 'line-through decoration-slate-400' : ''}`}>
+                                    {isDeliveryDocumentView ? (
+                                      <span
+                                        className={`inline-block min-w-[4rem] text-right text-sm font-semibold tabular-nums ${
+                                          docQThis > 0 ? 'text-[var(--brand)]' : 'text-slate-500'
+                                        }`}
+                                        title="Bu irsaliye belgesindeki miktar"
+                                      >
+                                        {docQThis > 0 ? docQThis : '0'}
+                                      </span>
+                                    ) : underPkg ? (
                                       <span
                                         className="inline-block text-[11px] text-[var(--text-xs)]"
                                         title="İrsaliye paket üst satırından; stok hareketi bu alt malzemede"
@@ -1692,7 +1962,7 @@ export default function SalesDeliveryPage() {
                                             [ln.id]: e.target.value,
                                           }))
                                         }
-                                        disabled={open <= 0}
+                                        disabled={draftCap <= 0}
                                         placeholder="0"
                                       />
                                     )}
@@ -1708,17 +1978,42 @@ export default function SalesDeliveryPage() {
                     <div className="flex flex-wrap gap-2">
                       <Button
                         type="submit"
-                        disabled={busy || !canPost || !checklist.allOk || deliveryFullyComplete}
+                        disabled={
+                          busy ||
+                          !canPost ||
+                          !checklist.allOk ||
+                          isDeliveryDocumentView ||
+                          (!isDeliveryLineEditMode && deliveryFullyComplete)
+                        }
                         className="min-w-[180px]"
                       >
                         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Teslimatı kaydet'}
                       </Button>
+                      {isDeliveryLineEditMode ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="min-w-[200px] rounded-xl"
+                          disabled={busy}
+                          onClick={goNewDeliveryFromEdit}
+                        >
+                          Yeni teslimat oluştur
+                        </Button>
+                      ) : null}
                       <p className="flex items-center text-[11px] text-[var(--text-xs)]">
-                        {deliveryFullyComplete
-                          ? 'Tüm kalemler teslimata bağlandı; yeni irsaliye kaydı açılamaz.'
-                          : !checklist.allOk
+                        {isDeliveryLineEditMode
+                          ? !checklist.allOk
                             ? 'Hazırlık listesindeki eksikleri tamamlayın.'
-                            : 'Kayıt stok hareketi (601) oluşturur.'}
+                            : isReturnDeliveryOrder
+                              ? 'İrsaliye güncellenir; iade teslimatta stok (603) satır farkına göre düzeltilir.'
+                              : 'İrsaliye güncellenir; stok çıkışı ve sipariş teslim miktarları satır farkına göre düzeltilir.'
+                          : deliveryFullyComplete
+                            ? 'Tüm kalemler teslimata bağlandı; yeni irsaliye kaydı açılamaz.'
+                            : !checklist.allOk
+                              ? 'Hazırlık listesindeki eksikleri tamamlayın.'
+                              : isReturnDeliveryOrder
+                                ? 'İade teslimatı: çıkış / rezerv kontrolü yapılmaz; kayıt stok girişi (603) oluşturur.'
+                                : 'Kayıt stok çıkışı ve rezerv düşümü (601) oluşturur.'}
                       </p>
                     </div>
 
@@ -1731,6 +2026,9 @@ export default function SalesDeliveryPage() {
                       >
                         <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">
                           Stok &amp; sipariş durumu
+                          {detail && isReturnDeliveryOrder ? (
+                            <span className="ml-1 font-normal normal-case text-emerald-800">(iade teslim · giriş odaklı)</span>
+                          ) : null}
                         </span>
                         <span className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--text-xs)]">
                           {stockStatusOpen ? 'Gizle' : 'Göster'}
@@ -1779,7 +2077,8 @@ export default function SalesDeliveryPage() {
                             </div>
                           </div>
                           <p className="text-[10px] text-[var(--text-xs)]">
-                            Sipariş deposu (rezerv / çıkış):{' '}
+                            Sipariş deposu{' '}
+                            {isReturnDeliveryOrder ? '(stok girişi / hedef depo)' : '(rezerv / çıkış)'}:{' '}
                             <span className="font-semibold text-[var(--text-sm)]">{orderWarehouseLabel}</span>
                           </p>
                           <div className="overflow-x-auto rounded-lg border border-[var(--border-lt)]">
@@ -1811,7 +2110,10 @@ export default function SalesDeliveryPage() {
                             </table>
                           </div>
                           <p className="text-[9px] text-[var(--text-xxs)]">
-                            Bu sevk: bu irsaliyede girdiğiniz taslak miktar. Stok çıkışı kayıtta sipariş satırı ve depo bazında işlenir.
+                            Bu sevk: bu irsaliyede girdiğiniz taslak miktar.{' '}
+                            {detail && isReturnDeliveryOrder
+                              ? 'İade teslimatında çıkış / müsait stok kontrolü yoktur; kayıtta depoya stok girişi işlenir (603).'
+                              : 'Stok çıkışı kayıtta sipariş satırı ve depo bazında işlenir (601).'}
                           </p>
                         </div>
                       ) : null}
@@ -1820,7 +2122,7 @@ export default function SalesDeliveryPage() {
                 ) : (
                   <div className="rounded-xl border border-dashed border-[var(--border)] bg-white/60 p-8 text-center text-sm text-[var(--text-xs)]">
                     <Package className="mx-auto mb-2 h-10 w-10 text-[var(--brand-mid)]" />
-                    Teslimat oluşturmak için yukarıdan bir sipariş seçin.
+                    Teslimat oluşturmak için yukarıdan satış siparişi veya iade siparişi seçin.
                   </div>
                 )}
               </div>

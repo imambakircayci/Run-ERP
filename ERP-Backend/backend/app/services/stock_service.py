@@ -724,6 +724,60 @@ class StockService:
             )
         return mov
 
+    async def post_sales_credit_note_603(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        unit_of_measure_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        reference_id: uuid.UUID,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """Satış iade faturası: 603 stok girişi (kısmi iade; 601/602 ile bağlantı gerekmez)."""
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
+        body = StockMovementCreate(
+            movement_type="603",
+            material_id=material_id,
+            quantity=quantity,
+            unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=warehouse_id,
+            reference_type="SALES_CREDIT_NOTE",
+            reference_id=reference_id,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
+    async def post_return_delivery_603(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        unit_of_measure_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        reference_id: uuid.UUID,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """İade siparişi teslimatı: 603 stok girişi (SALES_RETURN_DELIVERY referansı)."""
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
+        body = StockMovementCreate(
+            movement_type="603",
+            material_id=material_id,
+            quantity=quantity,
+            unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=warehouse_id,
+            reference_type="SALES_RETURN_DELIVERY",
+            reference_id=reference_id,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
     async def _post_movement_raw(
         self,
         *,

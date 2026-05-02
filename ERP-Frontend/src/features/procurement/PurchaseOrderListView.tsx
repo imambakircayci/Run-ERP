@@ -13,6 +13,11 @@ import {
   procurementIsoDateInRange,
   procurementNormalizeDateRange,
 } from '@/features/procurement/procurementListDateRange';
+import {
+  type ListelerSas,
+  type ListelerSira,
+  compareListelerSiraDates,
+} from '@/features/procurement/procurementListelerQuery';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { purchaseOrderDeletable } from '@/features/procurement/purchaseOrderDeletable';
@@ -56,16 +61,28 @@ function supplierOptionSubtitle(s: PartnerResponse): string | undefined {
 
 type PurchaseOrderListViewProps = {
   embedded?: boolean;
+  filterShell?: boolean;
+  shellDateFrom?: string;
+  shellDateTo?: string;
+  shellPartnerFilter?: string;
+  shellDebouncedQ?: string;
+  poListelerFromPage?: {
+    sas: ListelerSas;
+    sira: ListelerSira;
+    onSasChange: (s: ListelerSas) => void;
+    onSiraChange: (k: ListelerSira) => void;
+  } | null;
 };
 
-<<<<<<< HEAD
-type PurchaseOrderListViewProps = {
-  embedded?: boolean;
-};
-
-=======
->>>>>>> origin/ofu
-export default function PurchaseOrderListView({ embedded = false }: PurchaseOrderListViewProps) {
+export default function PurchaseOrderListView({
+  embedded = false,
+  filterShell = false,
+  shellDateFrom,
+  shellDateTo,
+  shellPartnerFilter,
+  shellDebouncedQ,
+  poListelerFromPage = null,
+}: PurchaseOrderListViewProps) {
   const defRange = useMemo(() => procurementDefaultDateRange(), []);
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -76,14 +93,54 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
   const [partnerFilter, setPartnerFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
+  const [sasLocal, setSasLocal] = useState<ListelerSas>('all');
+  const [siraLocal, setSiraLocal] = useState<ListelerSira>('date-desc');
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const fromListeler = Boolean(filterShell && poListelerFromPage);
+  const effDateFrom = filterShell ? (shellDateFrom ?? defRange.dateFrom) : dateFrom;
+  const effDateTo = filterShell ? (shellDateTo ?? defRange.dateTo) : dateTo;
+  const effPartnerFilter = filterShell ? (shellPartnerFilter ?? '') : partnerFilter;
+  const effDebouncedQ = filterShell ? (shellDebouncedQ ?? '') : debouncedQ;
+  const effSas: ListelerSas = poListelerFromPage
+    ? poListelerFromPage.sas
+    : filterShell
+      ? sasLocal
+      : 'all';
+  const effSira: ListelerSira = poListelerFromPage
+    ? poListelerFromPage.sira
+    : filterShell
+      ? siraLocal
+      : 'date-desc';
+
   const { dateFrom: rangeFrom, dateTo: rangeTo } = useMemo(
-    () => procurementNormalizeDateRange(dateFrom, dateTo),
-    [dateFrom, dateTo],
+    () => procurementNormalizeDateRange(effDateFrom, effDateTo),
+    [effDateFrom, effDateTo],
+  );
+
+  const setSasAndMaybeUrl = useCallback(
+    (next: ListelerSas) => {
+      if (poListelerFromPage) {
+        poListelerFromPage.onSasChange(next);
+        return;
+      }
+      setSasLocal(next);
+    },
+    [poListelerFromPage],
+  );
+
+  const setSiraAndMaybeUrl = useCallback(
+    (next: ListelerSira) => {
+      if (poListelerFromPage) {
+        poListelerFromPage.onSiraChange(next);
+        return;
+      }
+      setSiraLocal(next);
+    },
+    [poListelerFromPage],
   );
 
   const supplierSelectOptions = useMemo(
@@ -121,40 +178,56 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
   }, [load]);
 
   useEffect(() => {
+    if (filterShell) return;
     const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
-  }, [searchInput]);
+  }, [searchInput, filterShell]);
 
   const filteredOrders = useMemo(() => {
     let rows = orders.filter((o) => procurementIsoDateInRange(o.order_date, rangeFrom, rangeTo));
-    if (partnerFilter) rows = rows.filter((o) => o.partner_id === partnerFilter);
-    const q = debouncedQ.toLowerCase();
-    if (!q) return rows;
-    rows = rows.filter((o) => {
-      const sat = o.purchase_requisition_id ? shortSatLabel(o.purchase_requisition_id) : '';
-      const hay = [
-        o.document_no,
-        o.reference_no,
-        o.id,
-        o.partner_id,
-        o.purchase_requisition_id,
-        sat ? `talep ${sat.toLowerCase()} sat-${sat.toLowerCase()}` : '',
-        o.order_date,
-        o.status,
-        o.currency_code,
-        sasStatusLabel(o.status),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+    if (effPartnerFilter) rows = rows.filter((o) => o.partner_id === effPartnerFilter);
+    const q = effDebouncedQ.toLowerCase();
+    if (q) {
+      rows = rows.filter((o) => {
+        const sat = o.purchase_requisition_id ? shortSatLabel(o.purchase_requisition_id) : '';
+        const hay = [
+          o.document_no,
+          o.reference_no,
+          o.id,
+          o.partner_id,
+          o.purchase_requisition_id,
+          sat ? `talep ${sat.toLowerCase()} sat-${sat.toLowerCase()}` : '',
+          o.order_date,
+          o.status,
+          o.currency_code,
+          sasStatusLabel(o.status),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    if (effSas !== 'all') {
+      rows = rows.filter((o) => String(o.status ?? '').toLowerCase() === effSas);
+    }
+    return rows;
+  }, [orders, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, effSas]);
+
+  const displayRows = useMemo(() => {
+    const rows = [...filteredOrders];
+    rows.sort((a, b) => {
+      if (effSira === 'updated-desc' || effSira === 'updated-asc') {
+        return compareListelerSiraDates(a.updated_at, b.updated_at, effSira === 'updated-desc');
+      }
+      return compareListelerSiraDates(a.order_date, b.order_date, effSira === 'date-desc');
     });
     return rows;
-  }, [orders, rangeFrom, rangeTo, partnerFilter, debouncedQ]);
+  }, [filteredOrders, effSira]);
 
   const deletableInView = useMemo(
-    () => filteredOrders.filter((o) => purchaseOrderDeletable(o)),
-    [filteredOrders],
+    () => displayRows.filter((o) => purchaseOrderDeletable(o)),
+    [displayRows],
   );
 
   const onDelete = useCallback(async (id: string) => {
@@ -215,7 +288,7 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
   }, [deletableInView, load]);
 
   const onExportCsv = useCallback(() => {
-    if (filteredOrders.length === 0) return;
+    if (displayRows.length === 0) return;
     setExporting(true);
     try {
       const header = [
@@ -229,7 +302,7 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
         'Satır sayısı',
         'Kayıt id',
       ];
-      const lines = filteredOrders.map((o) =>
+      const lines = displayRows.map((o) =>
         [
           o.order_date,
           o.document_no ?? '',
@@ -250,7 +323,7 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
     } finally {
       setExporting(false);
     }
-  }, [filteredOrders, rangeFrom, rangeTo]);
+  }, [displayRows, rangeFrom, rangeTo]);
 
   return (
     <div className="pr-page max-w-full">
@@ -286,7 +359,37 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
           </div>
         </div>
       ) : (
-        <div className="mb-3 flex flex-wrap justify-end gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          {filterShell ? (
+            <>
+              <span className="pr-talep-count-pill" aria-live="polite">
+                {displayRows.length} kayıt
+              </span>
+              <button
+                type="button"
+                className="pr-talep-export-btn pr-btn-sm shrink-0"
+                disabled={exporting || loading || displayRows.length === 0}
+                onClick={onExportCsv}
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+                CSV
+              </button>
+              <button
+                type="button"
+                className="pr-talep-export-btn border-rose-200/80 pr-btn-sm text-rose-800 hover:bg-rose-50"
+                disabled={bulkDeleting || loading || deletableInView.length === 0}
+                title="Süzülmüş listede, faturaya dönmeyen ve silinebilir tüm siparişleri tek seferde siler"
+                onClick={() => void onBulkDeleteUninvoiced()}
+              >
+                {bulkDeleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                )}
+                {bulkDeleting ? 'Toplu siliniyor…' : `Faturalanmamışı sil (${deletableInView.length})`}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="pr-btn pr-btn-outline pr-btn-sm"
@@ -311,91 +414,176 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
         </div>
       ) : null}
 
-      <div className="pr-talep-filters-shell">
-        <div className="pr-talep-filters-main">
-          <div className="pr-talep-filter-field pr-talep-filter-field--dates">
-            <div className="pr-talep-filter-label-row">
-              <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Sipariş tarihi</span>
+      {!filterShell ? (
+        <div className="pr-talep-filters-shell">
+          <div className="pr-talep-filters-main">
+            <div className="pr-talep-filter-field pr-talep-filter-field--dates">
+              <div className="pr-talep-filter-label-row">
+                <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>Sipariş tarihi</span>
+              </div>
+              <div className="pr-talep-date-range-wrap">
+                <label htmlFor="po-date-from" className="sr-only">
+                  Başlangıç tarihi
+                </label>
+                <input
+                  id="po-date-from"
+                  type="date"
+                  className="pr-talep-date-input"
+                  value={dateFrom.slice(0, 10)}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  disabled={loading}
+                  aria-label="Sipariş tarihi başlangıç"
+                />
+                <span className="pr-talep-date-sep" aria-hidden>
+                  —
+                </span>
+                <label htmlFor="po-date-to" className="sr-only">
+                  Bitiş tarihi
+                </label>
+                <input
+                  id="po-date-to"
+                  type="date"
+                  className="pr-talep-date-input"
+                  value={dateTo.slice(0, 10)}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  disabled={loading}
+                  aria-label="Sipariş tarihi bitiş"
+                />
+              </div>
             </div>
-            <div className="pr-talep-date-range-wrap">
-              <label htmlFor="po-date-from" className="sr-only">
-                Başlangıç tarihi
-              </label>
-              <input
-                id="po-date-from"
-                type="date"
-                className="pr-talep-date-input"
-                value={dateFrom.slice(0, 10)}
-                onChange={(e) => setDateFrom(e.target.value)}
+
+            <div className="pr-talep-filter-field pr-talep-filter-field--personnel">
+              <div className="pr-talep-filter-label-row">
+                <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-blue)] opacity-70" aria-hidden />
+                <span>Tedarikçi</span>
+              </div>
+              <ProcurementSearchableSelect
+                value={partnerFilter}
+                onChange={setPartnerFilter}
+                options={supplierSelectOptions}
+                placeholder="Tümü"
+                searchPlaceholder="Cari kod, unvan veya ad…"
                 disabled={loading}
-                aria-label="Sipariş tarihi başlangıç"
+                loading={loading && suppliers.length === 0}
+                allowEmpty
+                emptyLabel="Tüm tedarikçiler"
+                emptyDescription="Süzümü kaldırır; seçili aralıktaki tüm siparişler kalır."
+                debounceMs={120}
+                searchHelp="Kod veya unvan ile listede arayın; sonuç sayısı üstte güncellenir."
+                presentation="modal"
+                modalTitle="Tedarikçi seçin"
+                modalSubtitle="Siparişleri tedarikçi carisine göre daraltın."
+                aria-label="Tedarikçi filtresi"
+                className="w-full"
               />
-              <span className="pr-talep-date-sep" aria-hidden>
-                —
+            </div>
+
+            <div className="pr-talep-filter-field pr-talep-filter-field--search">
+              <div className="pr-talep-filter-label-row">
+                <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                <span>Arama</span>
+              </div>
+              <div className="pr-talep-search-wrap">
+                <Search className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                <input
+                  type="search"
+                  autoComplete="off"
+                  placeholder="Belge, referans, talep no., durum, tarih…"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  disabled={loading}
+                  aria-label="Sipariş listesinde arama"
+                  aria-describedby="pr-list-search-hint-siparis"
+                />
+              </div>
+            </div>
+
+            <div className="pr-talep-toolbar-meta">
+              <button
+                type="button"
+                className="pr-talep-export-btn border-rose-200/80 text-rose-800 hover:bg-rose-50"
+                disabled={bulkDeleting || loading || deletableInView.length === 0}
+                title="Süzülmüş listede, faturaya dönmeyen ve silinebilir tüm siparişleri tek seferde siler"
+                onClick={() => void onBulkDeleteUninvoiced()}
+              >
+                {bulkDeleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                )}
+                {bulkDeleting
+                  ? 'Toplu siliniyor…'
+                  : `Faturalanmamışı sil (${deletableInView.length})`}
+              </button>
+              <button
+                type="button"
+                className="pr-talep-export-btn"
+                disabled={exporting || loading || displayRows.length === 0}
+                onClick={onExportCsv}
+              >
+                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
+                {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
+              </button>
+              <span className="pr-talep-count-pill" aria-live="polite">
+                {displayRows.length} kayıt
               </span>
-              <label htmlFor="po-date-to" className="sr-only">
-                Bitiş tarihi
-              </label>
-              <input
-                id="po-date-to"
-                type="date"
-                className="pr-talep-date-input"
-                value={dateTo.slice(0, 10)}
-                onChange={(e) => setDateTo(e.target.value)}
-                disabled={loading}
-                aria-label="Sipariş tarihi bitiş"
-              />
             </div>
           </div>
 
-          <div className="pr-talep-filter-field pr-talep-filter-field--personnel">
+          <div id="pr-list-search-hint-siparis" className="pr-talep-filters-hint">
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <p>
+              Sipariş tarihi aralığı, tedarikçi ve arama kutusu bu sayfada yüklenen listeyi süzülür; arama birkaç yüz
+              milisaniye gecikmeyle uygulanır. <strong className="font-semibold text-[var(--pr-ink-2)]">Dışa aktar (CSV)</strong>, o
+              anda tabloda görünen satırları indirir. Silme (tekil veya toplu), yalnızca{' '}
+              <strong className="font-semibold text-[var(--pr-ink-2)]">açık</strong>, teslim miktarı sıfır,{' '}
+              <strong className="font-semibold text-[var(--pr-ink-2)]">post edilmiş mal kabul</strong> ve{' '}
+              <strong className="font-semibold text-[var(--pr-ink-2)]">tedarikçi alış faturası</strong> olmayan siparişler
+              için mümkündür; taslak mal kabul bağlantısı silmeyi engellemez.
+            </p>
+          </div>
+        </div>
+      ) : !fromListeler ? (
+        <div className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200/85 bg-white/95 p-3 shadow-sm ring-1 ring-slate-200/50">
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort min-w-[10rem]">
             <div className="pr-talep-filter-label-row">
-              <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-blue)] opacity-70" aria-hidden />
-              <span>Tedarikçi</span>
+              <span className="inline-block h-1 w-1 rounded-full bg-indigo-500/80" aria-hidden />
+              <span>Durum (SAS)</span>
             </div>
-            <ProcurementSearchableSelect
-              value={partnerFilter}
-              onChange={setPartnerFilter}
-              options={supplierSelectOptions}
-              placeholder="Tümü"
-              searchPlaceholder="Cari kod, unvan veya ad…"
+            <select
+              className="pr-talep-sort-select"
+              value={effSas}
+              onChange={(e) => setSasAndMaybeUrl(e.target.value as ListelerSas)}
               disabled={loading}
-              loading={loading && suppliers.length === 0}
-              allowEmpty
-              emptyLabel="Tüm tedarikçiler"
-              emptyDescription="Süzümü kaldırır; seçili aralıktaki tüm siparişler kalır."
-              debounceMs={120}
-              searchHelp="Kod veya unvan ile listede arayın; sonuç sayısı üstte güncellenir."
-              presentation="modal"
-              modalTitle="Tedarikçi seçin"
-              modalSubtitle="Siparişleri tedarikçi carisine göre daraltın."
-              aria-label="Tedarikçi filtresi"
-              className="w-full"
-            />
+              aria-label="Sipariş durumu"
+            >
+              <option value="all">Tümü</option>
+              <option value="open">Açık</option>
+              <option value="partial">Kısmi</option>
+              <option value="closed">Kapalı</option>
+              <option value="cancelled">İptal</option>
+            </select>
           </div>
-
-          <div className="pr-talep-filter-field pr-talep-filter-field--search">
+          <div className="pr-talep-filter-field pr-talep-filter-field--sort min-w-[12rem]">
             <div className="pr-talep-filter-label-row">
-              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
-              <span>Arama</span>
+              <span className="inline-block h-1 w-1 rounded-full bg-[var(--pr-ink-4)]" aria-hidden />
+              <span>Sıralama</span>
             </div>
-            <div className="pr-talep-search-wrap">
-              <Search className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-              <input
-                type="search"
-                autoComplete="off"
-                placeholder="Belge, referans, talep no., durum, tarih…"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                disabled={loading}
-                aria-label="Sipariş listesinde arama"
-                aria-describedby="pr-list-search-hint-siparis"
-              />
-            </div>
+            <select
+              className="pr-talep-sort-select"
+              value={effSira}
+              onChange={(e) => setSiraAndMaybeUrl(e.target.value as ListelerSira)}
+              disabled={loading}
+              aria-label="Listeleme sırası"
+            >
+              <option value="date-desc">Sipariş tarihi — önce yeniler</option>
+              <option value="date-asc">Sipariş tarihi — önce eskiler</option>
+              <option value="updated-desc">Güncellenme — önce yeniler</option>
+              <option value="updated-asc">Güncellenme — önce eskiler</option>
+            </select>
           </div>
-
-          <div className="pr-talep-toolbar-meta">
+          <div className="pr-talep-toolbar-meta ml-auto flex flex-wrap items-center gap-2">
             <button
               type="button"
               className="pr-talep-export-btn border-rose-200/80 text-rose-800 hover:bg-rose-50"
@@ -415,31 +603,18 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
             <button
               type="button"
               className="pr-talep-export-btn"
-              disabled={exporting || loading || filteredOrders.length === 0}
+              disabled={exporting || loading || displayRows.length === 0}
               onClick={onExportCsv}
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
               {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
             </button>
             <span className="pr-talep-count-pill" aria-live="polite">
-              {filteredOrders.length} kayıt
+              {displayRows.length} kayıt
             </span>
           </div>
         </div>
-
-        <div id="pr-list-search-hint-siparis" className="pr-talep-filters-hint">
-          <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <p>
-            Sipariş tarihi aralığı, tedarikçi ve arama kutusu bu sayfada yüklenen listeyi süzülür; arama birkaç yüz
-            milisaniye gecikmeyle uygulanır. <strong className="font-semibold text-[var(--pr-ink-2)]">Dışa aktar (CSV)</strong>, o
-            anda tabloda görünen satırları indirir. Silme (tekil veya toplu), yalnızca{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">açık</strong>, teslim miktarı sıfır,{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">post edilmiş mal kabul</strong> ve{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">tedarikçi alış faturası</strong> olmayan siparişler
-            için mümkündür; taslak mal kabul bağlantısı silmeyi engellemez.
-          </p>
-        </div>
-      </div>
+      ) : null}
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
@@ -468,7 +643,7 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
                     </div>
                   </td>
                 </tr>
-              ) : filteredOrders.length === 0 ? (
+              ) : displayRows.length === 0 ? (
                 <tr>
                   <td colSpan={8}>
                     <div className="pr-empty">
@@ -490,7 +665,7 @@ export default function PurchaseOrderListView({ embedded = false }: PurchaseOrde
                   </td>
                 </tr>
               ) : (
-                filteredOrders.map((o) => (
+                displayRows.map((o) => (
                   <tr key={o.id}>
                     <td className="pr-c-date text-[var(--pr-ink-3)]" style={{ fontSize: '12px' }}>
                       {o.order_date}

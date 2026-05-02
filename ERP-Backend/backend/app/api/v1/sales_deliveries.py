@@ -98,7 +98,7 @@ async def patch_sales_delivery(
     svc: SalesDeliveryService = Depends(get_sales_delivery_service),
     _current_user: User = Depends(get_current_user),
 ) -> APIResponse:
-    await svc.patch_delivery(delivery_id, body)
+    await svc.patch_delivery(delivery_id, body, user_id=_current_user.id)
     stmt = (
         select(SalesDeliveryHeader)
         .where(SalesDeliveryHeader.id == delivery_id)
