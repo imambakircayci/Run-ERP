@@ -102,11 +102,41 @@ function sasBelgeNoDisplay(o: PurchaseOrderHeaderResponse): string {
   return `SAS-${shortSatLabel(o.id)}`;
 }
 
-function formatDateShort(iso: string) {
+/** Liste hücresi için zero-padded DD.MM.YYYY (tüm sekmelerle tutarlı).
+ *  Saf YYYY-MM-DD (`order_date` gibi) için kullanılır; timezone uygulanmaz. */
+function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const k = iso.slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  if (m) return `${m[3]}.${m[2]}.${m[1]}`;
   try {
-    return new Date(iso).toLocaleDateString('tr-TR', { dateStyle: 'short' });
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const yyyy = String(d.getFullYear()).padStart(4, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${dd}.${mm}.${yyyy}`;
   } catch {
     return iso;
+  }
+}
+
+/** `created_at` UTC ISO datetime'ı Europe/Istanbul'a göre DD.MM.YYYY üretir
+ *  (slice(0,10) UTC tarihini verdiği için TR'de gece yarısı saat 03:00'a kadar
+ *  1 gün önce görünme hatasını giderir). */
+function formatRecordDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return new Intl.DateTimeFormat('tr-TR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'Europe/Istanbul',
+    }).format(d);
+  } catch {
+    return iso ?? '—';
   }
 }
 
@@ -590,7 +620,7 @@ export default function PurchaseOrderListView({
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
-          <table className="pr-tbl">
+          <table className="pr-tbl pr-tbl-sas-belgeler">
             <thead>
               <tr>
                 <th className="pr-c-no">Belge no</th>
@@ -600,7 +630,8 @@ export default function PurchaseOrderListView({
                 <th className="pr-c-depot">Depo</th>
                 <th className="pr-c-lines">#</th>
                 <th className="pr-c-amt">Tutar</th>
-                <th className="pr-c-date">Tarih</th>
+                <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
+                <th className="pr-c-date" title="Belgenin efektif tarihi (eskiden 'Sipariş tarihi')">Belge tarihi</th>
                 <th className="pr-c-stat">Durum</th>
                 <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                   İşlem
@@ -610,7 +641,7 @@ export default function PurchaseOrderListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -619,7 +650,7 @@ export default function PurchaseOrderListView({
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {orders.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen sipariş yok'}
@@ -680,6 +711,7 @@ export default function PurchaseOrderListView({
                     <td className="pr-c-depot text-[var(--pr-ink-2)]">{wh ? wh.code : '—'}</td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{o.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt text-[var(--pr-ink)]">{formatPoGrandTotal(total, o.currency_code)}</td>
+                    <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(o.created_at)}</td>
                     <td className="pr-c-date text-[var(--pr-ink-3)]">{formatDateShort(o.order_date)}</td>
                     <td className="pr-c-stat">
                       <span className={cn('pr-pill', sasStatusPillClass(o.status))}>

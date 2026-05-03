@@ -104,6 +104,25 @@ class VoucherEntryHeader(TenantBase):
     user_bank_acc_num: Mapped[str | None] = mapped_column(String(34), nullable=True)
     bank_counterparty_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # SUPPLIER_PURCHASE_INVOICE (PI) — satınalma faturası alacak kaydı için ek alanlar.
+    # Diğer voucher türlerinde NULL kalır; raporlamada satınalma faturalarını ayırt etmek
+    # ve fatura/vade/KDV özetini bir araya koymak içindir.
+    supplier_invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    supplier_invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    supplier_invoice_doc_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    payment_term_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    taxable_amount: Mapped[Decimal | None] = mapped_column(Numeric(23, 2), nullable=True)
+    # KDV / ÖTV burada **oran (%)** olarak saklanır; brüt = matrah × (1 + (KDV+ÖTV)/100).
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    otv_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    gross_amount: Mapped[Decimal | None] = mapped_column(Numeric(23, 2), nullable=True)
+    linked_purchase_receipt_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
+
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

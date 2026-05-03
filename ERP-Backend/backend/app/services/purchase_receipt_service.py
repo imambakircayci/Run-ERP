@@ -445,10 +445,14 @@ class PurchaseReceiptService:
             )
 
         marker = self._supplier_purchase_invoice_marker(header.id)
+        # Geri uyumluluk: eski kayıtlarda voucher_type == 'PARTNER_CREDIT' ile basılan
+        # otomatik fişler de aynı marker'ı taşır; her iki türü de eşleştir.
         existing_stmt = (
             select(VoucherEntryHeader.id)
             .where(
-                VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                VoucherEntryHeader.voucher_type.in_(
+                    ["SUPPLIER_PURCHASE_INVOICE", "PARTNER_CREDIT"],
+                ),
                 VoucherEntryHeader.header_text == marker,
             )
             .limit(1)
@@ -485,13 +489,64 @@ class PurchaseReceiptService:
                     detail="receipt_line_id dolu satırlar, mal kabul satırları ile birebir (her biri bir kez) eşleşmelidir; ek kalemler receipt_line_id olmadan gönderilebilir.",
                 )
             gross = self._gross_from_supplier_invoice_register_lines(body.lines)
+            # Voucher header'a yansıyacak özet metrikler (matrah / efektif KDV-ÖTV oranları).
+            taxable_total = sum((Decimal(str(ln.line_amount or 0)) for ln in body.lines), Decimal("0"))
+            vat_total = sum(
+                (
+                    Decimal(str(ln.line_amount or 0))
+                    * Decimal(str(ln.vat_rate_percent or 0))
+                    / Decimal("100")
+                    for ln in body.lines
+                ),
+                Decimal("0"),
+            )
+            otv_total = sum(
+                (
+                    Decimal(str(ln.line_amount or 0))
+                    * Decimal(str(ln.additional_tax_rate_percent or 0))
+                    / Decimal("100")
+                    for ln in body.lines
+                ),
+                Decimal("0"),
+            )
         else:
             gross = self._receipt_gross_for_supplier_voucher(lines)
+            taxable_total = sum(
+                (Decimal(str(ln.line_amount or 0)) for ln in lines),
+                Decimal("0"),
+            )
+            vat_total = sum(
+                (
+                    Decimal(str(ln.line_amount or 0))
+                    * Decimal(str(ln.vat_rate_percent or 0))
+                    / Decimal("100")
+                    for ln in lines
+                ),
+                Decimal("0"),
+            )
+            otv_total = sum(
+                (
+                    Decimal(str(ln.line_amount or 0))
+                    * Decimal(str(ln.additional_tax_rate_percent or 0))
+                    / Decimal("100")
+                    for ln in lines
+                ),
+                Decimal("0"),
+            )
         if gross <= Decimal("0"):
             raise ERPException(
                 status_code=400,
                 detail="Cari fişi için toplam tutar sıfır veya negatif; mal kabul satırlarını kontrol edin.",
             )
+
+        # Matrah-ağırlıklı efektif oranlar (karışık oranlı belgelerde tek bir özet oran üretir).
+        if taxable_total > Decimal("0"):
+            effective_vat_rate = (vat_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
+            effective_otv_rate = (otv_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            effective_vat_rate = None
+            effective_otv_rate = None
+        taxable_amount_q = taxable_total.quantize(Decimal("0.01")) if taxable_total > 0 else None
 
         branch = await AccountingSetupService(self._session).get_default_branch()
         if not branch:
@@ -506,10 +561,20 @@ class PurchaseReceiptService:
             body_fx=body.fx_rate,
         )
 
+        # Vade tarihi: body'de açık verildiyse onu kullan; verilmediyse ödeme koşulundan hesapla.
+        from datetime import timedelta as _td
+
+        resolved_due_date = body.due_date
+        if resolved_due_date is None and body.payment_term_days is not None:
+            try:
+                resolved_due_date = body.invoice_date + _td(days=int(body.payment_term_days))
+            except (TypeError, ValueError):
+                resolved_due_date = None
+
         voucher_body = VoucherEntryCreate(
             branch_id=branch.id,
-            voucher_type="PARTNER_CREDIT",
-            series_code="CARI",
+            voucher_type="SUPPLIER_PURCHASE_INVOICE",
+            series_code="PI",
             fiscal_year=body.invoice_date.year,
             document_date=body.invoice_date,
             total_money=TotalMoneyIn(
@@ -519,6 +584,16 @@ class PurchaseReceiptService:
             ),
             partner_id=header.partner_id,
             header_text=marker,
+            supplier_invoice_no=inv_no,
+            supplier_invoice_date=body.invoice_date,
+            supplier_invoice_doc_kind=body.supplier_invoice_doc_kind,
+            payment_term_days=body.payment_term_days,
+            due_date=resolved_due_date,
+            taxable_amount=taxable_amount_q,
+            vat_rate=effective_vat_rate,
+            otv_rate=effective_otv_rate,
+            gross_amount=gross,
+            linked_purchase_receipt_id=header.id,
         )
         try:
             await VoucherEntryService(self._session).create_posted(voucher_body, user_id=user_id)
@@ -526,6 +601,7 @@ class PurchaseReceiptService:
             raise ERPException(status_code=400, detail=f"Tedarikçi cari fişi oluşturulamadı: {exc}") from exc
 
         header.supplier_purchase_invoice_no = inv_no
+        header.supplier_invoice_date = body.invoice_date
         await self.ensure_saf_document_number(header)
         await self._session.flush()
         out = await self._header_repo.get_with_lines(header.id)
@@ -537,10 +613,14 @@ class PurchaseReceiptService:
 
     async def _voucher_id_for_supplier_purchase_invoice(self, receipt_id: uuid.UUID) -> uuid.UUID | None:
         marker = self._supplier_purchase_invoice_marker(receipt_id)
+        # Geri uyumluluk için hem yeni SUPPLIER_PURCHASE_INVOICE hem eski PARTNER_CREDIT
+        # marker'ı taranır; eski otomatik kayıtlar bu yolla bulunup silinebilir.
         result = await self._session.execute(
             select(VoucherEntryHeader.id)
             .where(
-                VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                VoucherEntryHeader.voucher_type.in_(
+                    ["SUPPLIER_PURCHASE_INVOICE", "PARTNER_CREDIT"],
+                ),
                 VoucherEntryHeader.header_text == marker,
             )
             .limit(1),

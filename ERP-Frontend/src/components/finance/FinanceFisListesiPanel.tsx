@@ -18,6 +18,7 @@ const VOUCHER_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
   PARTNER_VIRMAN: 'Cari virman',
+  SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',

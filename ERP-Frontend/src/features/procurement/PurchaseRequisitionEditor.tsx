@@ -97,7 +97,13 @@ function EditorInner() {
   const [submittingReq, setSubmittingReq] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  /** Belgenin efektif tarihi (eskiden "Talep tarihi"); kullanıcı düzenleyebilir. */
   const [requestDate, setRequestDate] = useState(todayIsoDate);
+  /**
+   * Kayıt tarihi (= API `created_at` veya yeni belge için bugün).
+   * Sadece görüntülenir; her zaman readonly. ISO `YYYY-MM-DD` ya da boş string.
+   */
+  const [recordCreatedAt, setRecordCreatedAt] = useState<string>(todayIsoDate);
   const [notes, setNotes] = useState('');
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
@@ -272,6 +278,7 @@ function EditorInner() {
       setDocumentStatus(null);
       setError('');
       setRequestDate(todayIsoDate());
+      setRecordCreatedAt(todayIsoDate());
       setNotes('');
       setBranchId('');
       setWarehouseId('');
@@ -293,6 +300,11 @@ function EditorInner() {
         setDocumentStatus(st || null);
         setDocumentNo((h.document_no && h.document_no.trim()) || null);
         setRequestDate(h.request_date);
+        setRecordCreatedAt(
+          typeof h.created_at === 'string' && h.created_at.length >= 10
+            ? h.created_at.slice(0, 10)
+            : todayIsoDate(),
+        );
         setNotes(h.notes ?? '');
         setBranchId(h.branch_id ?? '');
         setWarehouseId(h.warehouse_id ?? '');
@@ -710,14 +722,35 @@ function EditorInner() {
                       />
                     </div>
                     <div className="min-w-0 max-w-full sm:max-w-none">
-                      <label className="pr-field-label">Talep tarihi</label>
-                      <input
-                        type="date"
-                        className={cn(inputClass, 'pr-inp pr-inp-elevate w-full min-w-0 min-h-9')}
-                        value={requestDate}
-                        onChange={(e) => setRequestDate(e.target.value)}
-                        disabled={isReadOnly}
-                      />
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="pr-field-label">Belge tarihi</label>
+                          <input
+                            type="date"
+                            className={cn(inputClass, 'pr-inp pr-inp-elevate w-full min-w-0 min-h-9')}
+                            value={requestDate}
+                            onChange={(e) => setRequestDate(e.target.value)}
+                            disabled={isReadOnly}
+                          />
+                          <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                            Belgenin efektif tarihi (eskiden &laquo;Talep tarihi&raquo;).
+                          </p>
+                        </div>
+                        <div>
+                          <label className="pr-field-label">Kayıt tarihi</label>
+                          <input
+                            type="date"
+                            className={cn(inputClass, 'pr-inp pr-inp-elevate w-full min-w-0 min-h-9')}
+                            value={recordCreatedAt}
+                            readOnly
+                            disabled
+                            aria-readonly
+                          />
+                          <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                            Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <div className="pr-grid-2 pr-grid-gap">

@@ -510,6 +510,8 @@ export default function MalKabulScreen({
 
   const [partnerId, setPartnerId] = useState('');
   const [receiptDate, setReceiptDate] = useState(todayIsoDate);
+  /** Kayıt tarihi — `created_at`'tan türer; yeni belgede bugün. Daima readonly. */
+  const [recordCreatedAt, setRecordCreatedAt] = useState<string>(todayIsoDate);
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -948,6 +950,11 @@ export default function MalKabulScreen({
         setPartnerId(receipt.partner_id ? String(receipt.partner_id) : '');
         const rd = receipt.receipt_date?.slice(0, 10);
         setReceiptDate(rd && /^\d{4}-\d{2}-\d{2}$/.test(rd) ? rd : todayIsoDate());
+        setRecordCreatedAt(
+          typeof receipt.created_at === 'string' && receipt.created_at.length >= 10
+            ? receipt.created_at.slice(0, 10)
+            : todayIsoDate(),
+        );
         const cur = String(receipt.currency_code || 'TRY')
           .trim()
           .toUpperCase()
@@ -1166,6 +1173,7 @@ export default function MalKabulScreen({
       setHeaderPurchaseOrderLineId('');
       setNotesLocal('');
       setReceiptDate(todayIsoDate());
+      setRecordCreatedAt(todayIsoDate());
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -1497,6 +1505,23 @@ export default function MalKabulScreen({
                               readOnly={postedViewReadOnly}
                               disabled={postedViewReadOnly}
                             />
+                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                              Belgenin efektif tarihi.
+                            </p>
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Kayıt tarihi</label>
+                            <input
+                              type="date"
+                              className={inpCls}
+                              value={recordCreatedAt}
+                              readOnly
+                              disabled
+                              aria-readonly
+                            />
+                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                              Otomatik (değiştirilemez).
+                            </p>
                           </div>
                           <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
                             <label className={fldLbl}>Para birimi</label>
@@ -1637,6 +1662,23 @@ export default function MalKabulScreen({
                               value={receiptDate}
                               onChange={(e) => setReceiptDate(e.target.value)}
                             />
+                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                              Belgenin efektif tarihi.
+                            </p>
+                          </div>
+                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
+                            <label className={fldLbl}>Kayıt tarihi</label>
+                            <input
+                              type="date"
+                              className={inpCls}
+                              value={recordCreatedAt}
+                              readOnly
+                              disabled
+                              aria-readonly
+                            />
+                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                              Otomatik (değiştirilemez).
+                            </p>
                           </div>
                           <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
                             <label className={fldLbl}>Para birimi</label>

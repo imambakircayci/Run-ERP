@@ -34,7 +34,7 @@ import {
   ProcurementSearchableSelect,
   type ProcurementSelectOption,
 } from '@/features/procurement/ProcurementSearchableSelect';
-import { inputClass, formatDecimal, parseNum, sanitizeTrDecimalInput, onLoneZeroDigitKeyDown, selectAllIfNumericZero } from '@/features/procurement/purchaseRequisitionFormUtils';
+import { inputClass, formatDecimal, parseNum, sanitizeTrDecimalInput, onLoneZeroDigitKeyDown, selectAllIfNumericZero, todayIsoDate } from '@/features/procurement/purchaseRequisitionFormUtils';
 import {
   PROCUREMENT_FATURA_HREF,
   PROCUREMENT_FATURA_LISTE_HREF,
@@ -247,8 +247,9 @@ export default function ProcurementInvoiceEntryScreen() {
   }, [searchParams]);
 
   useEffect(() => {
-    const t = new Date();
-    setInvoiceDate(t.toISOString().slice(0, 10));
+    // Yerel TR tarihi: `toISOString()` UTC verir → TR'de gece yarısı saat 03:00'a kadar
+    // 1 gün önceki tarihi yazardı. Bu yüzden manuel YYYY-MM-DD üretiyoruz.
+    setInvoiceDate(todayIsoDate());
   }, []);
 
   useEffect(() => {
@@ -603,10 +604,24 @@ export default function ProcurementInvoiceEntryScreen() {
     setSaveMsg('');
     setSaving(true);
     try {
+      // Procurement formundaki docType radio değerini backend SupplierInvoiceDocKind enum'una map et.
+      const docKindMap: Record<string, 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE'> = {
+        efatura: 'E_INVOICE',
+        earsiv: 'E_ARCHIVE',
+        paper: 'PAPER',
+        irsaliyeli: 'DELIVERY_NOTE',
+      };
+      const mappedDocKind = docKindMap[docType] ?? null;
+      const ptd = Number.parseInt(paymentTerms, 10);
+      const paymentTermDays = Number.isFinite(ptd) && ptd >= 0 ? ptd : null;
+      const due = dueDate.trim();
       const updated = await registerSupplierPurchaseInvoice(makRef, {
         supplier_purchase_invoice_no: invoiceNo.trim(),
         invoice_date: invoiceDate.trim(),
         lines: buildRegisterLinePayload(),
+        supplier_invoice_doc_kind: mappedDocKind,
+        payment_term_days: paymentTermDays,
+        due_date: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : null,
       });
       setPostedReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setSaveMsg('Tedarikçi faturası kaydedildi; tedarikçi cari fişi oluşturuldu.');
@@ -616,7 +631,18 @@ export default function ProcurementInvoiceEntryScreen() {
     } finally {
       setSaving(false);
     }
-  }, [makRef, selectedReceipt, canRegister, invoiceNo, invoiceDate, router, buildRegisterLinePayload]);
+  }, [
+    makRef,
+    selectedReceipt,
+    canRegister,
+    invoiceNo,
+    invoiceDate,
+    router,
+    buildRegisterLinePayload,
+    docType,
+    paymentTerms,
+    dueDate,
+  ]);
 
   const onRemoveRegistration = useCallback(async () => {
     if (!makRef.trim() || !selectedReceipt) return;
@@ -654,10 +680,24 @@ export default function ProcurementInvoiceEntryScreen() {
     if (!makLineSetMatches) skipMakUyumsuzGuardRef.current = false;
   }, [makLineSetMatches]);
 
+  // Kayıtlı bir fatura görüntüleniyorsa formdaki "Belge tarihi" / "Fatura no" alanlarını
+  // DB'den hidrate et. Aksi halde form default değerleri (bugünün tarihi, boş no) gösterir
+  // ve liste ile form arasında tutarsız tarih oluşur. Belge tarihi için liste ile aynı
+  // fallback uygulanır: supplier_invoice_date > receipt_date (eski kayıtlarda fallback).
   useEffect(() => {
-    const no = (selectedReceipt?.supplier_purchase_invoice_no ?? '').trim();
-    if (no) setInvoiceNo(no);
-  }, [selectedReceipt?.id, selectedReceipt?.supplier_purchase_invoice_no]);
+    if (!selectedReceipt) return;
+    const no = (selectedReceipt.supplier_purchase_invoice_no ?? '').trim();
+    if (!no) return;
+    setInvoiceNo(no);
+    const candidate =
+      (selectedReceipt.supplier_invoice_date && String(selectedReceipt.supplier_invoice_date)) ||
+      (selectedReceipt.receipt_date && String(selectedReceipt.receipt_date)) ||
+      '';
+    const k = candidate.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k)) setInvoiceDate(k);
+  }, [
+    selectedReceipt,
+  ]);
 
   if (!can) {
     return (
@@ -767,7 +807,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         options={makLinkOptions}
                         placeholder="İşlenmiş mal kabul seçiniz (zorunlu)"
                         searchPlaceholder="Belge numarası, tarih, cari veya kayıt tanımlayıcısı…"
-                        disabled={receiptsLoading && postedReceipts.length === 0}
+                        disabled={(receiptsLoading && postedReceipts.length === 0) || alreadyRegistered}
                         loading={receiptsLoading && postedReceipts.length === 0}
                         debounceMs={120}
                         searchHelp="Yalnızca işlenmiş (posted) mal kabul başlıkları listelenmektedir."
@@ -809,11 +849,13 @@ export default function ProcurementInvoiceEntryScreen() {
                         <input
                           id="inv-no"
                           type="text"
-                          className={cn(inp, 'min-h-9 py-2 text-sm')}
+                          className={cn(inp, 'min-h-9 py-2 text-sm', alreadyRegistered ? 'cursor-not-allowed bg-[var(--pr-paper)]/80' : null)}
                           value={invoiceNo}
                           onChange={(e) => setInvoiceNo(e.target.value)}
                           placeholder="Seri / sıra no"
                           aria-describedby="inv-no-hint"
+                          readOnly={alreadyRegistered}
+                          disabled={alreadyRegistered}
                         />
                       </div>
                       <div className="min-w-0">
@@ -828,6 +870,7 @@ export default function ProcurementInvoiceEntryScreen() {
                           searchPlaceholder="Belge türü ara…"
                           aria-label="Fatura belge türü"
                           className="w-full"
+                          disabled={alreadyRegistered}
                         />
                       </div>
                     </div>
@@ -841,16 +884,42 @@ export default function ProcurementInvoiceEntryScreen() {
 
                   <div className="pr-grid-2 pr-grid-gap">
                     <div>
-                      <label className={lbl} htmlFor="inv-date">
-                        Fatura tarihi
-                      </label>
-                      <input
-                        id="inv-date"
-                        type="date"
-                        className={inp}
-                        value={invoiceDate}
-                        onChange={(e) => setInvoiceDate(e.target.value)}
-                      />
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className={lbl} htmlFor="inv-date">
+                            Belge tarihi
+                          </label>
+                          <input
+                            id="inv-date"
+                            type="date"
+                            className={cn(inp, alreadyRegistered ? 'cursor-not-allowed bg-[var(--pr-paper)]/80' : null)}
+                            value={invoiceDate}
+                            onChange={(e) => setInvoiceDate(e.target.value)}
+                            readOnly={alreadyRegistered}
+                            disabled={alreadyRegistered}
+                          />
+                          <p className="mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                            Belgenin efektif tarihi (eskiden &laquo;Fatura tarihi&raquo;).
+                          </p>
+                        </div>
+                        <div>
+                          <label className={lbl} htmlFor="inv-record-date">
+                            Kayıt tarihi
+                          </label>
+                          <input
+                            id="inv-record-date"
+                            type="date"
+                            className={inp}
+                            value={todayIsoDate()}
+                            readOnly
+                            disabled
+                            aria-readonly
+                          />
+                          <p className="mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                            Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
+                          </p>
+                        </div>
+                      </div>
                     </div>
                     <div>
                       <label className={lbl} htmlFor="inv-due">
@@ -859,14 +928,16 @@ export default function ProcurementInvoiceEntryScreen() {
                       <input
                         id="inv-due"
                         type="date"
-                        className={inp}
+                        className={cn(inp, alreadyRegistered ? 'cursor-not-allowed bg-[var(--pr-paper)]/80' : null)}
                         value={dueDate}
                         onChange={(e) => setDueDate(e.target.value)}
                         aria-describedby="inv-due-hint"
+                        readOnly={alreadyRegistered}
+                        disabled={alreadyRegistered}
                       />
                       <p id="inv-due-hint" className="mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
-                        Fatura tarihi ve ödeme koşuluna göre otomatik hesaplanır; farklı vade gerekiyorsa tarihi elle
-                        değiştirebilirsiniz (fatura tarihi veya ödeme koşulu değişince yeniden hesaplanır).
+                        Belge tarihi ve ödeme koşuluna göre otomatik hesaplanır; farklı vade gerekiyorsa tarihi elle
+                        değiştirebilirsiniz (belge tarihi veya ödeme koşulu değişince yeniden hesaplanır).
                       </p>
                     </div>
                   </div>
@@ -883,7 +954,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         placeholder="Para birimi seçiniz"
                         searchPlaceholder="Para birimi ara…"
                         aria-label="Para birimi"
-                        disabled={Boolean(makRef && selectedReceipt)}
+                        disabled={Boolean(makRef && selectedReceipt) || alreadyRegistered}
                         searchHelp={
                           makRef && selectedReceipt
                             ? 'Mal kabul belgesindeki para birimi; kayıtta bu belge esas alınır.'
@@ -902,6 +973,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         placeholder="Ödeme koşulu seçiniz"
                         searchPlaceholder="Ödeme koşulu ara…"
                         aria-label="Ödeme koşulu"
+                        disabled={alreadyRegistered}
                       />
                     </div>
                   </div>

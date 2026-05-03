@@ -61,11 +61,47 @@ function creatorDisplayLine(r: PurchaseRequisitionHeaderResponse): string | null
   return null;
 }
 
-function formatDateShort(iso: string) {
+/**
+ * Liste hücresi için tutarlı, zero-padded tr-TR kısa tarih (DD.MM.YYYY).
+ * Saf YYYY-MM-DD (request_date gibi) veya saf-tarih içeren ISO için.
+ * Timezone uygulanmaz (slice(0,10) ile yerel sabit kalır).
+ */
+function formatDateShort(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const k = iso.slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  if (m) return `${m[3]}.${m[2]}.${m[1]}`;
   try {
-    return new Date(iso).toLocaleDateString('tr-TR', { dateStyle: 'short' });
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const yyyy = String(d.getFullYear()).padStart(4, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${dd}.${mm}.${yyyy}`;
   } catch {
     return iso;
+  }
+}
+
+/**
+ * `created_at` gibi UTC ISO datetime'lar için Europe/Istanbul saat dilimine
+ * göre DD.MM.YYYY üretir. `slice(0,10)` UTC tarihini döndüğünden TR'de gece
+ * yarısı saat 03:00'a kadar 1 gün önceki tarihi gösterirdi; bu helper bunu
+ * düzeltir.
+ */
+function formatRecordDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return new Intl.DateTimeFormat('tr-TR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'Europe/Istanbul',
+    }).format(d);
+  } catch {
+    return iso ?? '—';
   }
 }
 
@@ -715,7 +751,7 @@ export default function PurchaseRequisitionListView({
 
       <div className="pr-tbl-wrap">
         <div className="pr-tbl-scroll">
-        <table className="pr-tbl">
+        <table className="pr-tbl pr-tbl-talep-belgeler">
           <thead>
             <tr>
               <th className="pr-c-no">Belge no</th>
@@ -724,8 +760,8 @@ export default function PurchaseRequisitionListView({
               <th className="pr-c-depot">Depo</th>
               <th className="pr-c-lines">#</th>
               <th className="pr-c-amt">Tutar</th>
-              <th className="pr-c-updated">Güncelleme</th>
-              <th className="pr-c-date">Tarih</th>
+              <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
+              <th className="pr-c-date" title="Belgenin efektif tarihi (eskiden 'Talep tarihi')">Belge tarihi</th>
               <th className="pr-c-stat">Durum</th>
               <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                 İşlem
@@ -784,7 +820,7 @@ export default function PurchaseRequisitionListView({
                     <td className="pr-amt pr-c-amt text-[var(--pr-ink)]">
                       ₺{headerTotalFromApi(r).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}
                     </td>
-                    <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatDtTable(r.updated_at)}</td>
+                    <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(r.created_at)}</td>
                     <td className="pr-c-date text-[var(--pr-ink-3)]">
                       {formatDateShort(r.request_date)}
                     </td>

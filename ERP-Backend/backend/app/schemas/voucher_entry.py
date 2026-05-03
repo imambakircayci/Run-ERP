@@ -17,9 +17,14 @@ VoucherType = Literal[
     "BANK_PAYMENT",
     "EXPENSE",
     "VIRMAN_CASH_BANK",
+    # Satınalma faturası alacak kaydı (PI). Cari etkisi PARTNER_CREDIT ile aynı yöndedir
+    # (alacak); ayrı belge türü tutulması, raporlamada satınalma faturalarını manuel cari
+    # alacak fişinden ayırmak içindir.
+    "SUPPLIER_PURCHASE_INVOICE",
 ]
 VoucherStatus = Literal["DRAFT", "APPROVED", "CANCELLED"]
 ExpenseSettlement = Literal["CASH", "BANK", "PARTNER"]
+SupplierInvoiceDocKind = Literal["E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"]
 
 
 class TotalMoneyIn(BaseModel):
@@ -68,12 +73,34 @@ class VoucherEntryCreate(BaseModel):
     user_bank_branch: str | None = Field(None, min_length=5, max_length=5)
     user_bank_acc_num: str | None = Field(None, min_length=1, max_length=34)
     bank_counterparty_label: str | None = Field(None, max_length=255)
+    # Satınalma faturası alacak kaydı (SUPPLIER_PURCHASE_INVOICE / PI) — opsiyonel ek alanlar.
+    # Diğer voucher türlerinde gönderilmez.
+    supplier_invoice_no: str | None = Field(None, max_length=64)
+    supplier_invoice_date: date | None = None
+    supplier_invoice_doc_kind: SupplierInvoiceDocKind | None = None
+    payment_term_days: int | None = Field(None, ge=0, le=3650)
+    due_date: date | None = None
+    taxable_amount: Decimal | None = Field(None, ge=Decimal("0"))
+    # KDV ve ÖTV burada **oran (%)** olarak tutulur; tutar = matrah × oran / 100.
+    # Brüt = matrah × (1 + (KDV+ÖTV)/100) — gross_amount, fiş başlığındaki amount_local ile eşleşir.
+    vat_rate: Decimal | None = Field(None, ge=Decimal("0"), le=Decimal("100"))
+    otv_rate: Decimal | None = Field(None, ge=Decimal("0"), le=Decimal("100"))
+    gross_amount: Decimal | None = Field(None, ge=Decimal("0"))
+    linked_purchase_receipt_id: uuid.UUID | None = None
     lines: list[VoucherLineIn] = Field(default_factory=list)
 
     @field_validator("series_code")
     @classmethod
     def upper_series(cls, v: str) -> str:
         return v.strip().upper()
+
+    @field_validator("supplier_invoice_no", mode="before")
+    @classmethod
+    def trim_supplier_invoice_no(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
 
 
 class VoucherEntryUpdate(BaseModel):
@@ -100,7 +127,25 @@ class VoucherEntryUpdate(BaseModel):
     user_bank_branch: str | None = Field(None, min_length=5, max_length=5)
     user_bank_acc_num: str | None = Field(None, min_length=1, max_length=34)
     bank_counterparty_label: str | None = Field(None, max_length=255)
+    supplier_invoice_no: str | None = Field(None, max_length=64)
+    supplier_invoice_date: date | None = None
+    supplier_invoice_doc_kind: SupplierInvoiceDocKind | None = None
+    payment_term_days: int | None = Field(None, ge=0, le=3650)
+    due_date: date | None = None
+    taxable_amount: Decimal | None = Field(None, ge=Decimal("0"))
+    vat_rate: Decimal | None = Field(None, ge=Decimal("0"), le=Decimal("100"))
+    otv_rate: Decimal | None = Field(None, ge=Decimal("0"), le=Decimal("100"))
+    gross_amount: Decimal | None = Field(None, ge=Decimal("0"))
+    linked_purchase_receipt_id: uuid.UUID | None = None
     lines: list[VoucherLineIn] | None = None
+
+    @field_validator("supplier_invoice_no", mode="before")
+    @classmethod
+    def trim_supplier_invoice_no_opt(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
 
 
 class VoucherEntryHeaderPatch(BaseModel):
@@ -163,6 +208,16 @@ class VoucherEntryResponse(BaseModel):
     user_bank_branch: str | None
     user_bank_acc_num: str | None
     bank_counterparty_label: str | None
+    supplier_invoice_no: str | None = None
+    supplier_invoice_date: date | None = None
+    supplier_invoice_doc_kind: str | None = None
+    payment_term_days: int | None = None
+    due_date: date | None = None
+    taxable_amount: Decimal | None = None
+    vat_rate: Decimal | None = None
+    otv_rate: Decimal | None = None
+    gross_amount: Decimal | None = None
+    linked_purchase_receipt_id: uuid.UUID | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

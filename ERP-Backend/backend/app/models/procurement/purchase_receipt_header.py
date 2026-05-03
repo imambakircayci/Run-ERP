@@ -31,6 +31,10 @@ class PurchaseReceiptHeader(TenantBase):
     reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Tedarikçi fatura / satınalma faturası kaydı oluştuğunda doldurulur (listelerde ayrıştırma).
     supplier_purchase_invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Tedarikçi alış faturası kaydı sırasında kullanıcının girdiği belge (fatura) tarihi.
+    # `receipt_date` mal kabul tarihiyken bu alan fatura tarihidir; SAF listesinde
+    # "Belge tarihi" bu alandan gelir, geriye dönük uyumlulukta `receipt_date`'e düşer.
+    supplier_invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Sistem satınalma faturası belge no (SAF-…); tedarikçi resmi no ile karışmaz — register sonrası atanır, silinince boşalır.
     purchase_invoice_document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")

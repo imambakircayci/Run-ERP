@@ -8,7 +8,13 @@ export type VoucherType =
   | 'CASH_RECEIPT'
   | 'BANK_PAYMENT'
   | 'EXPENSE'
-  | 'VIRMAN_CASH_BANK';
+  | 'VIRMAN_CASH_BANK'
+  // Satınalma faturası alacak kaydı (PI). Cari etkisi PARTNER_CREDIT ile aynıdır;
+  // raporlamada satınalma faturalarını manuel cari alacak fişlerinden ayırmak için
+  // ayrı belge türü tutulur.
+  | 'SUPPLIER_PURCHASE_INVOICE';
+
+export type SupplierInvoiceDocKind = 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE';
 
 export type VoucherStatus = 'DRAFT' | 'APPROVED' | 'CANCELLED';
 
@@ -52,6 +58,19 @@ export type VoucherEntryCreatePayload = {
   user_bank_branch?: string | null;
   user_bank_acc_num?: string | null;
   bank_counterparty_label?: string | null;
+  /** SUPPLIER_PURCHASE_INVOICE (PI) — satınalma faturası alacak kaydı için ek alanlar.
+   *  Diğer voucher türlerinde gönderilmez / null bırakılır. */
+  supplier_invoice_no?: string | null;
+  supplier_invoice_date?: string | null;
+  supplier_invoice_doc_kind?: SupplierInvoiceDocKind | null;
+  payment_term_days?: number | null;
+  due_date?: string | null;
+  taxable_amount?: string | null;
+  /** KDV / ÖTV burada **oran (%)** olarak gönderilir; tutar = matrah × oran / 100. */
+  vat_rate?: string | null;
+  otv_rate?: string | null;
+  gross_amount?: string | null;
+  linked_purchase_receipt_id?: string | null;
   lines?: VoucherLineIn[];
 };
 
@@ -93,6 +112,16 @@ export type VoucherEntryResponse = {
   user_bank_branch?: string | null;
   user_bank_acc_num?: string | null;
   bank_counterparty_label?: string | null;
+  supplier_invoice_no?: string | null;
+  supplier_invoice_date?: string | null;
+  supplier_invoice_doc_kind?: string | null;
+  payment_term_days?: number | null;
+  due_date?: string | null;
+  taxable_amount?: string | null;
+  vat_rate?: string | null;
+  otv_rate?: string | null;
+  gross_amount?: string | null;
+  linked_purchase_receipt_id?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

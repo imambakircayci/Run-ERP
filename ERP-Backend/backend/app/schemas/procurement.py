@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -51,6 +51,10 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     document_no: str | None
     reference_no: str | None
     supplier_purchase_invoice_no: str | None = None
+    # Tedarikçi alış faturası kaydı sırasında kullanıcının girdiği belge tarihi.
+    # SAF (fatura) listesinde "Belge tarihi" sütunu için; geriye dönük uyumlulukta
+    # `receipt_date`'e fallback yapılır.
+    supplier_invoice_date: date | None = None
     purchase_invoice_document_no: str | None = None
     status: str
     currency_code: str
@@ -105,6 +109,21 @@ class RegisterSupplierPurchaseInvoice(BaseModel):
         default=None,
         description="Verilirse her mal kabul satırı receipt_line_id ile tam olarak bir kez; ek satırlar receipt_line_id olmadan olabilir. "
         "Cari fiş brütü tüm satırların matrah ve vergi oranlarından hesaplanır. Verilmezse mal kabuldeki kayıtlı satır tutarları kullanılır.",
+    )
+    # Cari fiş başlığına yansıyan opsiyonel ek alanlar (PI / SUPPLIER_PURCHASE_INVOICE):
+    supplier_invoice_doc_kind: Literal["E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"] | None = Field(
+        default=None,
+        description="Tedarikçi fatura türü (e-Fatura, e-Arşiv, kağıt, irsaliyeli). Voucher header'a yazılır.",
+    )
+    payment_term_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=3650,
+        description="Ödeme koşulu (gün); voucher header'a yazılır. 0 veya null ise vade = belge tarihi.",
+    )
+    due_date: date | None = Field(
+        default=None,
+        description="Vade tarihi (genelde belge tarihi + ödeme koşulu). Belirtilmezse voucher header'da boş kalır.",
     )
 
     @field_validator("supplier_purchase_invoice_no", mode="before")

@@ -46,6 +46,10 @@ export type PurchaseReceiptHeaderResponse = {
   reference_no: string | null;
   /** Sistemde satınalma (tedarikçi) faturası girişi kaydı oluştuğunda dolu */
   supplier_purchase_invoice_no?: string | null;
+  /** Tedarikçi alış faturası kaydı sırasında girilen "Belge tarihi" (fatura tarihi).
+   *  receipt_date mal kabul tarihiyken bu alan fatura tarihidir; SAF listesinde
+   *  "Belge tarihi" sütunu için kullanılır, eski kayıtlarda receipt_date'e fallback. */
+  supplier_invoice_date?: string | null;
   /** Sistem fatura belge no (SAF-…); mal kabul postunda değil, tedarikçi fatura kaydında atanır */
   purchase_invoice_document_no?: string | null;
   status: string;
@@ -159,6 +163,12 @@ export type RegisterSupplierPurchaseInvoicePayload = {
   fx_rate?: number | null;
   /** Verilirse cari fiş tutarı bu satırlardan hesaplanır (tüm MAK satırları bir kez). */
   lines?: RegisterSupplierPurchaseInvoiceLinePayload[];
+  /** Voucher header'a yansıyan fatura türü (cari fişi PI bölümü). */
+  supplier_invoice_doc_kind?: 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE' | null;
+  /** Ödeme koşulu (gün) — voucher header'a yazılır. */
+  payment_term_days?: number | null;
+  /** Vade tarihi (YYYY-MM-DD) — verilmezse sunucu belge tarihi + ödeme koşulundan hesaplar. */
+  due_date?: string | null;
 };
 
 export async function registerSupplierPurchaseInvoice(

@@ -529,10 +529,11 @@
   font-variant-numeric: tabular-nums;
 }
 .pr-visual-root .pr-c-updated {
-  min-width: 7.75rem;
+  min-width: 5.75rem;
   width: 1%;
   text-align: left !important;
   font-size: 11px;
+  white-space: nowrap;
 }
 .pr-visual-root .pr-c-updated-cell {
   white-space: nowrap;
@@ -1901,7 +1902,63 @@
   width: 20%;
   min-width: 10.5rem;
 }
-/* Mal kabul belge tablosu: Belge | Tarih | Sipariş | … tutarlar | PB | Durum | İşlem | Fatura */
+/* Sipariş listesi: 11 sütun, sığmazsa yatay kaydırma.
+   `pr-listeler-compact` kapsayıcı `table-layout: fixed` veriyor; bu modda
+   cell-min-width tam çalışmıyor (sütunlar eşit pay alıyor → tarih hücreleri
+   örtüşüyor). Bu nedenle bu listeyi auto-layout'a zorluyoruz; min-width zaten
+   gerektiğinde yatay kaydırmayı tetikliyor. */
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-sas-belgeler {
+  min-width: 1280px;
+  table-layout: auto !important;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-sas-belgeler thead th.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-sas-belgeler tbody td.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-sas-belgeler thead th.pr-c-date,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-sas-belgeler tbody td.pr-c-date {
+  min-width: 6.5rem;
+  width: 6.5rem;
+  white-space: nowrap;
+  padding-left: 0.4rem;
+  padding-right: 0.6rem;
+}
+
+/* Talep listesi: 10 sütun (Kayıt tarihi ↔ Belge tarihi).
+   `table-layout: fixed` (compact kapsayıcıdan) iki yan yana tarih sütununu
+   eşit dar paylara böldüğü için içerik diğer hücreye taşıyordu — auto'ya
+   zorla, min-width'ler gerekirse yatay scroll'u devreye sokar. */
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler {
+  min-width: 1240px;
+  table-layout: auto !important;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-date,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-date {
+  min-width: 6.5rem;
+  width: 6.5rem;
+  white-space: nowrap;
+  padding-left: 0.4rem;
+  padding-right: 0.6rem;
+}
+/* Açıklama sütunu uzun metinleri sarsın (auto-layout'ta tek satıra gidip
+   diğer kolonları sıkıştırmasın) */
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-title,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-title {
+  min-width: 14rem;
+  max-width: 22rem;
+  white-space: normal;
+}
+
+/* Mal kabul belge tablosu: Belge | Kayıt | Belge | Sipariş | Tedarikçi | … tutarlar | PB | Durum | İşlem | Fatura */
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler {
+  /* Yeni "Kayıt tarihi" + "İşlem (Fatura)" beraber sıkışmasın diye yatay scroll devreye girsin.
+     `pr-listeler-compact` kapsayıcı altında `table-layout: fixed` veriliyor; bu mod
+     yan yana iki tarih sütununu eşit dar paya bölüp içerikleri taşırıyor — auto-layout
+     ile her sütun gerçek genişliğinde renderlanır, taşma min-width sayesinde
+     yatay scroll'a düşer. */
+  min-width: 1320px;
+  table-layout: auto !important;
+}
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-mak-col-belge,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler tbody td.pr-mak-col-belge {
   /* MAK-YYYY-NNNNNN tam görünsün (dar kolon + truncate kaldırıldı) */
@@ -1911,12 +1968,26 @@
   padding-right: 0.75rem;
   box-sizing: border-box;
 }
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler tbody td.pr-c-updated {
+  min-width: 6.5rem;
+  width: 7%;
+  padding-left: 0.4rem;
+  padding-right: 0.6rem;
+  white-space: nowrap;
+}
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-c-date,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler tbody td.pr-c-date {
   min-width: 6.5rem;
   width: 7%;
   padding-left: 0.4rem;
   padding-right: 0.75rem;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-c-act,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler tbody td.pr-c-act {
+  /* Görüntüle + Sil + Fatura butonu yan yana sığsın (özellikle "Fatura" butonu kesilmesin). */
+  min-width: 14.5rem;
+  width: 15rem;
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-mak-col-durum,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler tbody td.pr-mak-col-durum {
@@ -1934,16 +2005,27 @@
   padding-right: 0.85rem;
 }
 
-/* Tedarikçi alış faturası listesi (Fatura sekmesi): MAK ile tedarikçi bitişmesin; yatay kaydırma */
+/* Tedarikçi alış faturası listesi (Fatura sekmesi): MAK ile tedarikçi bitişmesin; yatay kaydırma
+   `pr-listeler-compact` kapsayıcı altında `table-layout: fixed` veriyor; bu mod yan yana iki
+   tarih sütununu eşit dar paya bölüp içerikleri taşırıyor (Kayıt tarihi ↔ Belge tarihi
+   örtüşmesi). Auto-layout + min-width yatay kaydırma ile çözülür. */
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler {
   width: 100%;
-  min-width: 1080px;
-  table-layout: fixed;
+  min-width: 1320px;
+  table-layout: auto !important;
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-mak-col-belge,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler tbody td.pr-mak-col-belge {
   min-width: 10rem;
   width: 12%;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-c-updated,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler tbody td.pr-c-updated {
+  min-width: 6.5rem;
+  width: 8%;
+  padding-left: 0.4rem;
+  padding-right: 0.6rem;
+  white-space: nowrap;
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-fat-col-inv,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler tbody td.pr-fat-col-inv {

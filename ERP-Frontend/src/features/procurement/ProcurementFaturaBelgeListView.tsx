@@ -73,6 +73,36 @@ function receiptDateKey(iso: string | undefined): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
 }
 
+/** Liste hücresi için tr-TR kısa tarih (DD.MM.YYYY); saf YYYY-MM-DD veya
+ *  saf-tarih içeren ISO için kullanılır (timezone yok). */
+function formatTrDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const k = iso.slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  if (!m) return iso;
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+/** `created_at` gibi UTC ISO datetime'lar için Europe/Istanbul saat dilimine
+ *  göre DD.MM.YYYY üretir. `slice(0,10)` UTC tarihini döndüğünden TR'de gece
+ *  yarısı saat 03:00'a kadar 1 gün önceki tarihi gösterirdi; bu helper bunu
+ *  düzeltir. */
+function formatRecordDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return new Intl.DateTimeFormat('tr-TR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'Europe/Istanbul',
+    }).format(d);
+  } catch {
+    return iso ?? '—';
+  }
+}
+
 function fmtMoney(n: number): string {
   return n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -482,7 +512,12 @@ export default function ProcurementFaturaBelgeListView({
                 >
                   Belge
                 </th>
-                <th className="pr-c-date pr-th-wrap">Tarih</th>
+                <th className="pr-c-updated pr-th-wrap" title="Kaydın oluşturulduğu tarih (otomatik)">
+                  Kayıt tarihi
+                </th>
+                <th className="pr-c-date pr-th-wrap" title="Belgenin efektif tarihi (mal kabul tarihi)">
+                  Belge tarihi
+                </th>
                 <th
                   className="pr-c-no pr-fat-col-inv pr-th-wrap"
                   title="Tedarikçi faturasındaki resmi / kayda girilen numara"
@@ -509,7 +544,7 @@ export default function ProcurementFaturaBelgeListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -518,7 +553,7 @@ export default function ProcurementFaturaBelgeListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {receipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -541,7 +576,12 @@ export default function ProcurementFaturaBelgeListView({
                   const t = receiptTotalsFromLines(r.lines);
                   const makDoc = r.document_no?.trim() || r.id.slice(0, 8);
                   const safNo = r.purchase_invoice_document_no?.trim() || '—';
-                  const dKey = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '—';
+                  // Belge tarihi = fatura formundaki kullanıcı tarihi (supplier_invoice_date),
+                  // eski kayıtlarda receipt_date'e fallback (mal kabul tarihi).
+                  const belgeIso = r.supplier_invoice_date || r.receipt_date;
+                  const dKey = formatTrDate(receiptDateKey(belgeIso) || belgeIso);
+                  // Kayıt tarihi created_at (UTC datetime) → TR yereline çevir.
+                  const recKey = formatRecordDate(r.created_at);
                   const invNo = (r.supplier_purchase_invoice_no ?? '').trim() || '—';
                   const supplierTxt = partnerLabel(r.partner_id, suppliers);
                   return (
@@ -551,6 +591,7 @@ export default function ProcurementFaturaBelgeListView({
                           {safNo}
                         </span>
                       </td>
+                      <td className="pr-c-updated whitespace-nowrap text-[var(--pr-ink-2)] pr-c-updated-cell">{recKey}</td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
                       <td className="pr-c-no pr-fat-col-inv pr-mono pr-belge-no text-[var(--pr-ink-2)]">
                         <span className="block truncate" title={invNo}>

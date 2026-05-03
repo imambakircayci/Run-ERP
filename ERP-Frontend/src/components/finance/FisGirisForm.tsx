@@ -159,6 +159,7 @@ const VOUCHER_TYPES: { value: VoucherType; label: string }[] = [
   { value: 'PARTNER_DEBIT', label: 'Cari borç' },
   { value: 'PARTNER_CREDIT', label: 'Cari alacak' },
   { value: 'PARTNER_VIRMAN', label: 'Cari virman' },
+  { value: 'SUPPLIER_PURCHASE_INVOICE', label: 'Satınalma faturası alacak' },
   { value: 'CASH_RECEIPT', label: 'Kasa tahsilat' },
   { value: 'BANK_PAYMENT', label: 'Banka ödemesi' },
   { value: 'EXPENSE', label: 'Gider' },
@@ -204,7 +205,10 @@ function voucherTypesForEntry(ctx: EntryContext | null): { value: VoucherType; l
   if (ctx === 'cari') {
     return VOUCHER_TYPES.filter(
       (t) =>
-        t.value === 'PARTNER_DEBIT' || t.value === 'PARTNER_CREDIT' || t.value === 'PARTNER_VIRMAN',
+        t.value === 'PARTNER_DEBIT' ||
+        t.value === 'PARTNER_CREDIT' ||
+        t.value === 'PARTNER_VIRMAN' ||
+        t.value === 'SUPPLIER_PURCHASE_INVOICE',
     );
   }
   if (ctx === 'kasa') {
@@ -362,6 +366,7 @@ function voucherTypeTitle(v: VoucherType): string {
   if (v === 'PARTNER_DEBIT') return 'Cari Borç Fişi';
   if (v === 'PARTNER_CREDIT') return 'Cari Alacak Fişi';
   if (v === 'PARTNER_VIRMAN') return 'Cari Virman Fişi';
+  if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'Satınalma Faturası Alacak Kaydı';
   return VOUCHER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
@@ -448,6 +453,7 @@ function cariBelgeTuru(v: VoucherType): string {
   if (v === 'PARTNER_CREDIT') return 'CA';
   if (v === 'PARTNER_VIRMAN') return 'CV';
   if (v === 'PARTNER_DEBIT') return 'CB';
+  if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'PI';
   return 'CB';
 }
 
@@ -545,13 +551,29 @@ function buildDraftPatchPayload(p: VoucherEntryCreatePayload): Record<string, un
     user_bank_branch: p.user_bank_branch ?? null,
     user_bank_acc_num: p.user_bank_acc_num ?? null,
     bank_counterparty_label: p.bank_counterparty_label ?? null,
+    supplier_invoice_no: p.supplier_invoice_no ?? null,
+    supplier_invoice_date: p.supplier_invoice_date ?? null,
+    supplier_invoice_doc_kind: p.supplier_invoice_doc_kind ?? null,
+    payment_term_days: p.payment_term_days ?? null,
+    due_date: p.due_date ?? null,
+    taxable_amount: p.taxable_amount ?? null,
+    vat_rate: p.vat_rate ?? null,
+    otv_rate: p.otv_rate ?? null,
+    gross_amount: p.gross_amount ?? null,
+    linked_purchase_receipt_id: p.linked_purchase_receipt_id ?? null,
     lines: p.lines ?? [],
   };
 }
 
 function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
   const vt = v.voucher_type;
-  if (vt === 'PARTNER_DEBIT' || vt === 'PARTNER_CREDIT' || vt === 'PARTNER_VIRMAN') return 'cari';
+  if (
+    vt === 'PARTNER_DEBIT' ||
+    vt === 'PARTNER_CREDIT' ||
+    vt === 'PARTNER_VIRMAN' ||
+    vt === 'SUPPLIER_PURCHASE_INVOICE'
+  )
+    return 'cari';
   if (vt === 'CASH_RECEIPT') return 'kasa';
   if (vt === 'BANK_PAYMENT') return 'banka';
   if (vt === 'VIRMAN_CASH_BANK') return 'virman';
@@ -649,6 +671,25 @@ export default function FisGirisForm({
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [cancelBelgeOpen, setCancelBelgeOpen] = useState(false);
   const [deleteBelgeOpen, setDeleteBelgeOpen] = useState(false);
+  // Satınalma faturası alacak kaydı (PI / SUPPLIER_PURCHASE_INVOICE) için ek başlık alanları.
+  // Yalnız PI türü seçildiğinde anlamlıdır; diğer cari türlerinde payload'a eklenmez.
+  const [piSupplierInvoiceNo, setPiSupplierInvoiceNo] = useState('');
+  const [piSupplierInvoiceDate, setPiSupplierInvoiceDate] = useState('');
+  const [piSupplierInvoiceDocKind, setPiSupplierInvoiceDocKind] = useState<
+    '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE'
+  >('');
+  const [piPaymentTermDays, setPiPaymentTermDays] = useState('');
+  const [piDueDate, setPiDueDate] = useState('');
+  const [piTaxableAmount, setPiTaxableAmount] = useState('');
+  // KDV / ÖTV oran (%) — tutar değil; matrah × oran / 100 ile tutara çevrilir.
+  const [piVatRate, setPiVatRate] = useState('');
+  const [piOtvRate, setPiOtvRate] = useState('');
+  // PI başlığında "Kayıt tarihi" (read-only): yeni belgede bugün, mevcut belgede `voucher.created_at`
+  // Europe/Istanbul tarihine çevrilmiş YYYY-MM-DD formatında tutulur (UI hücresinde DD.MM.YYYY gösterilir).
+  const [piRecordCreatedAt, setPiRecordCreatedAt] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
 
   const hydrateFormFromVoucher = useCallback((v: VoucherEntryResponse) => {
     setEntryId(v.id);
@@ -703,6 +744,53 @@ export default function FisGirisForm({
     setCashTransTypeNum(v.cash_trans_type_num?.trim() ?? '');
     if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
       setDcIndicator(v.dc_indicator);
+    }
+    if (v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') {
+      setPiSupplierInvoiceNo(v.supplier_invoice_no ?? '');
+      setPiSupplierInvoiceDate(
+        v.supplier_invoice_date ? String(v.supplier_invoice_date).slice(0, 10) : '',
+      );
+      const dk = v.supplier_invoice_doc_kind ?? '';
+      setPiSupplierInvoiceDocKind(
+        dk === 'E_INVOICE' || dk === 'E_ARCHIVE' || dk === 'PAPER' || dk === 'DELIVERY_NOTE'
+          ? dk
+          : '',
+      );
+      setPiPaymentTermDays(
+        v.payment_term_days != null ? String(v.payment_term_days) : '',
+      );
+      setPiDueDate(v.due_date ? String(v.due_date).slice(0, 10) : '');
+      setPiTaxableAmount(v.taxable_amount ?? '');
+      setPiVatRate(v.vat_rate ?? '');
+      setPiOtvRate(v.otv_rate ?? '');
+      // Kayıt tarihi: voucher.created_at (UTC) → Europe/Istanbul YYYY-MM-DD
+      // (slice(0,10) UTC tarihini verdiği için TR'de gece yarısı 03:00'a kadar 1 gün önce gösterirdi).
+      try {
+        const d = v.created_at ? new Date(v.created_at) : new Date();
+        const fmt = new Intl.DateTimeFormat('en-CA', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          timeZone: 'Europe/Istanbul',
+        });
+        setPiRecordCreatedAt(fmt.format(d));
+      } catch {
+        setPiRecordCreatedAt(v.created_at?.slice(0, 10) ?? '');
+      }
+    } else {
+      setPiSupplierInvoiceNo('');
+      setPiSupplierInvoiceDate('');
+      setPiSupplierInvoiceDocKind('');
+      setPiPaymentTermDays('');
+      setPiDueDate('');
+      setPiTaxableAmount('');
+      setPiVatRate('');
+      setPiOtvRate('');
+      // Yeni / yabancı tür: kayıt tarihini bugün olarak tut (PI seçilirse görünür).
+      const td = new Date();
+      setPiRecordCreatedAt(
+        `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`,
+      );
     }
     setErr('');
   }, []);
@@ -838,6 +926,20 @@ export default function FisGirisForm({
     setVirmanFromBank(null);
     setUserBankKey('');
     setBankCounterpartyLabel('');
+    setPiSupplierInvoiceNo('');
+    setPiSupplierInvoiceDate('');
+    setPiSupplierInvoiceDocKind('');
+    setPiPaymentTermDays('');
+    setPiDueDate('');
+    setPiTaxableAmount('');
+    setPiVatRate('');
+    setPiOtvRate('');
+    {
+      const td = new Date();
+      setPiRecordCreatedAt(
+        `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`,
+      );
+    }
     const defBr = branches.find((x) => x.is_default) ?? branches[0];
     if (defBr) setBranchId(defBr.id);
 
@@ -1012,7 +1114,59 @@ export default function FisGirisForm({
     if (voucherType === 'PARTNER_VIRMAN') setSeriesCode('CV');
     else if (voucherType === 'PARTNER_DEBIT') setSeriesCode('CB');
     else if (voucherType === 'PARTNER_CREDIT') setSeriesCode('CA');
+    else if (voucherType === 'SUPPLIER_PURCHASE_INVOICE') setSeriesCode('PI');
   }, [voucherType, entryCtx, loaded]);
+
+  /**
+   * PI: Vade tarihi = Fatura tarihi + Ödeme koşulu (gün).
+   * Boşaltma davranışı: ödeme koşulu boşsa vade tarihi de boşaltılır (kullanıcı manuel girmediyse).
+   */
+  useEffect(() => {
+    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    const dStr = piSupplierInvoiceDate?.trim();
+    const dayStr = piPaymentTermDays?.trim();
+    if (!dStr || !dayStr) return;
+    const days = Number.parseInt(dayStr, 10);
+    if (!Number.isFinite(days) || days < 0) return;
+    const base = new Date(`${dStr}T00:00:00`);
+    if (Number.isNaN(base.getTime())) return;
+    base.setDate(base.getDate() + days);
+    const yyyy = base.getFullYear().toString().padStart(4, '0');
+    const mm = (base.getMonth() + 1).toString().padStart(2, '0');
+    const dd = base.getDate().toString().padStart(2, '0');
+    const next = `${yyyy}-${mm}-${dd}`;
+    if (next !== piDueDate) setPiDueDate(next);
+    // piDueDate kasıtlı olarak deps'ten çıkartıldı; aksi takdirde manuel düzenleme sonrası
+    // sürekli geri ezerdik. Sadece kaynak alanlar değişince yeniden hesaplanır.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voucherType, piSupplierInvoiceDate, piPaymentTermDays]);
+
+  /**
+   * PI: Brüt = matrah × (1 + KDV/100 + ÖTV/100) → Tutar bölümüne yaz.
+   *   - TRY ise amountLocal,
+   *   - Döviz ise amountForeign alanını günceller.
+   *   - amountTryManual flag'ini sıfırlamayız; kur tarafı normal akışta hesaplar.
+   */
+  useEffect(() => {
+    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    const matrah = parseDecimalInput(piTaxableAmount);
+    if (!Number.isFinite(matrah) || matrah <= 0) return;
+    const vatRate = parseDecimalInput(piVatRate);
+    const otvRate = parseDecimalInput(piOtvRate);
+    const safeVat = Number.isFinite(vatRate) ? vatRate : 0;
+    const safeOtv = Number.isFinite(otvRate) ? otvRate : 0;
+    const gross = matrah * (1 + safeVat / 100 + safeOtv / 100);
+    const next = formatAmountComputed(gross);
+    const isTry = (currencyCode || 'TRY').trim().toUpperCase() === 'TRY';
+    if (isTry) {
+      if (next !== amountLocal) setAmountLocal(next);
+    } else {
+      if (next !== amountForeign) setAmountForeign(next);
+    }
+    // amountLocal/amountForeign deps'e eklenirse loop riski var: input event setter çağırır,
+    // setter state'i değiştirir, etki tekrar koşar. Equality guard yukarıda zaten var.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voucherType, piTaxableAmount, piVatRate, piOtvRate, currencyCode]);
 
   /** Cari: yükleme / partner havuzu geldikten sonra arama kutusunu seçili cari ile doldur. */
   useEffect(() => {
@@ -1429,6 +1583,42 @@ export default function FisGirisForm({
     if (bankCounterpartyLabel.trim()) {
       body.bank_counterparty_label = bankCounterpartyLabel.trim();
     }
+    // SUPPLIER_PURCHASE_INVOICE (PI) — yalnız PI türünde alanları payload'a koy.
+    if (voucherType === 'SUPPLIER_PURCHASE_INVOICE') {
+      const trim = (s: string) => s.trim();
+      const ifFilled = (s: string) => (trim(s) ? trim(s) : null);
+      const ifNum = (s: string) => {
+        const n = parseDecimalInput(s);
+        return s.trim() === '' || !Number.isFinite(n) ? null : formatAmountComputed(n);
+      };
+      const ifInt = (s: string) => {
+        const t = s.trim();
+        if (!t) return null;
+        const n = Number.parseInt(t, 10);
+        return Number.isFinite(n) ? n : null;
+      };
+      body.supplier_invoice_no = ifFilled(piSupplierInvoiceNo);
+      body.supplier_invoice_date = ifFilled(piSupplierInvoiceDate);
+      body.supplier_invoice_doc_kind = piSupplierInvoiceDocKind || null;
+      body.payment_term_days = ifInt(piPaymentTermDays);
+      body.due_date = ifFilled(piDueDate);
+      body.taxable_amount = ifNum(piTaxableAmount);
+      body.vat_rate = ifNum(piVatRate);
+      body.otv_rate = ifNum(piOtvRate);
+      // Brüt = matrah × (1 + KDV/100 + ÖTV/100) — ek bir kullanıcı alanı yok.
+      const matrahNum = parseDecimalInput(piTaxableAmount);
+      const vatRateNum = parseDecimalInput(piVatRate);
+      const otvRateNum = parseDecimalInput(piOtvRate);
+      if (Number.isFinite(matrahNum) && matrahNum > 0) {
+        const safeVat = Number.isFinite(vatRateNum) ? vatRateNum : 0;
+        const safeOtv = Number.isFinite(otvRateNum) ? otvRateNum : 0;
+        body.gross_amount = formatAmountComputed(
+          matrahNum * (1 + safeVat / 100 + safeOtv / 100),
+        );
+      } else {
+        body.gross_amount = null;
+      }
+    }
     return body;
   }, [
     amountForeign,
@@ -1455,6 +1645,14 @@ export default function FisGirisForm({
     userBankKey,
     voucherType,
     virmanFromBank,
+    piSupplierInvoiceNo,
+    piSupplierInvoiceDate,
+    piSupplierInvoiceDocKind,
+    piPaymentTermDays,
+    piDueDate,
+    piTaxableAmount,
+    piVatRate,
+    piOtvRate,
   ]);
 
   const cashJournalsForBranch = useMemo(
@@ -1551,6 +1749,18 @@ export default function FisGirisForm({
           return;
         }
       }
+      if (entryCtx === 'cari' && voucherType === 'SUPPLIER_PURCHASE_INVOICE') {
+        if (!partnerId.trim()) {
+          setErr('Tedarikçi cari seçimi zorunludur.');
+          setSubmitting(false);
+          return;
+        }
+        if (!piSupplierInvoiceNo.trim()) {
+          setErr('Tedarikçi fatura numarası zorunludur.');
+          setSubmitting(false);
+          return;
+        }
+      }
       let saved: VoucherEntryResponse;
       if (entryId) {
         saved = await updateVoucherEntry(entryId, payloadBase);
@@ -1581,7 +1791,7 @@ export default function FisGirisForm({
       ? kasaRequiresPartner(cashTransTypeNum)
       : entryCtx === 'banka'
         ? bankRequiresPartner(cashTransTypeNum)
-        : ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'CASH_RECEIPT', 'BANK_PAYMENT'].includes(voucherType) ||
+        : ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'SUPPLIER_PURCHASE_INVOICE', 'CASH_RECEIPT', 'BANK_PAYMENT'].includes(voucherType) ||
           (voucherType === 'EXPENSE' && expenseSettlement === 'PARTNER');
   const showCounterBank = entryCtx === 'banka' && bankIsBankToBank(cashTransTypeNum);
   const showCash =
@@ -1638,6 +1848,7 @@ export default function FisGirisForm({
     Boolean(partnerId.trim()) &&
     (voucherType !== 'PARTNER_VIRMAN' || Boolean(counterpartyPartnerId.trim())) &&
     (voucherType !== 'PARTNER_VIRMAN' || partnerId.trim() !== counterpartyPartnerId.trim()) &&
+    (voucherType !== 'SUPPLIER_PURCHASE_INVOICE' || Boolean(piSupplierInvoiceNo.trim())) &&
     parseDecimalInput(currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign) > 0;
 
   const handleTaslakKaydet = async () => {
@@ -1752,6 +1963,20 @@ export default function FisGirisForm({
     setFxRateUserTouched(false);
     setAmountTryManual(false);
     setGeneralRatesError('');
+    setPiSupplierInvoiceNo('');
+    setPiSupplierInvoiceDate('');
+    setPiSupplierInvoiceDocKind('');
+    setPiPaymentTermDays('');
+    setPiDueDate('');
+    setPiTaxableAmount('');
+    setPiVatRate('');
+    setPiOtvRate('');
+    {
+      const td = new Date();
+      setPiRecordCreatedAt(
+        `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`,
+      );
+    }
     const defBr = branches.find((x) => x.is_default) ?? branches[0];
     if (defBr) setBranchId(defBr.id);
   };
@@ -1931,6 +2156,23 @@ export default function FisGirisForm({
         onBelgeIptalClick={() => setCancelBelgeOpen(true)}
         showBelgeSil={showBelgeSil}
         onBelgeSilClick={() => setDeleteBelgeOpen(true)}
+        piSupplierInvoiceNo={piSupplierInvoiceNo}
+        setPiSupplierInvoiceNo={setPiSupplierInvoiceNo}
+        piSupplierInvoiceDate={piSupplierInvoiceDate}
+        setPiSupplierInvoiceDate={setPiSupplierInvoiceDate}
+        piSupplierInvoiceDocKind={piSupplierInvoiceDocKind}
+        setPiSupplierInvoiceDocKind={setPiSupplierInvoiceDocKind}
+        piPaymentTermDays={piPaymentTermDays}
+        setPiPaymentTermDays={setPiPaymentTermDays}
+        piDueDate={piDueDate}
+        setPiDueDate={setPiDueDate}
+        piTaxableAmount={piTaxableAmount}
+        setPiTaxableAmount={setPiTaxableAmount}
+        piVatRate={piVatRate}
+        setPiVatRate={setPiVatRate}
+        piOtvRate={piOtvRate}
+        setPiOtvRate={setPiOtvRate}
+        piRecordCreatedAt={piRecordCreatedAt}
         FIS_FIELD={FIS_FIELD}
       />
       <VoucherDraftPickModal

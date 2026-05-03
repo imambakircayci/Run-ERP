@@ -17,6 +17,7 @@ import {
   Receipt,
   Save,
   Search,
+  ShoppingBag,
   Trash2,
   ArrowLeftRight,
 } from 'lucide-react';
@@ -52,14 +53,59 @@ import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
 import MessageDialog from '@/components/ui/MessageDialog';
 import { cn } from '@/utils/cn';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
-import type { ExchangeRateDatePayload, PartnerResponse, UserResponse } from '@/types';
+import type { ExchangeRateDatePayload, PartnerResponse, TurkeyVatRateOption, UserResponse } from '@/types';
 import type { VoucherType } from '@/features/finance/services/voucherEntryApi';
+import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import {
   getPartnerVoucherBalanceLines,
   getPartnerVoucherBalanceSummary,
   type PartnerVoucherBalanceLine,
   type PartnerVoucherBalanceRow,
 } from '@/features/partners/services/partnerApi';
+
+/** Mal kabul ekranındaki KDV/ÖTV oran setiyle birebir uyumlu. API çekimi başarısız olursa bu set kullanılır. */
+const FALLBACK_TURKEY_VAT_OPTIONS: TurkeyVatRateOption[] = [
+  { rate_percent: '0', label: '%0 — İstisna / sıfır oran' },
+  { rate_percent: '1', label: '%1 — Temel gıda, kitap, bazı mal ve hizmetler' },
+  { rate_percent: '10', label: '%10 — İndirimli oran' },
+  { rate_percent: '20', label: '%20 — Genel oran' },
+];
+
+function piVatCanonicalKey(raw: string): string {
+  const n = Number((raw ?? '').trim());
+  return Number.isFinite(n) ? String(n) : (raw ?? '').trim();
+}
+
+function piVatBuildSelectOptions(
+  catalog: TurkeyVatRateOption[],
+  currentPercent: string,
+): TurkeyVatRateOption[] {
+  const base = catalog.length ? catalog : FALLBACK_TURKEY_VAT_OPTIONS;
+  const keys = new Set(base.map((o) => piVatCanonicalKey(o.rate_percent)));
+  const k = piVatCanonicalKey(currentPercent);
+  if (!k || keys.has(k)) return base;
+  return [...base, { rate_percent: k, label: `%${k} — Özel / elle` }];
+}
+
+function piParseDecimalLoose(s: string): number {
+  if (!s) return 0;
+  const cleaned = String(s).replace(/\s+/g, '').replace(/\./g, '').replace(',', '.');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function piFormatTRY(n: number): string {
+  if (!Number.isFinite(n)) return '0,00';
+  return n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** YYYY-MM-DD → DD.MM.YYYY (timezone yok). */
+function piFormatTrDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
 
 export type CariPresetCurrency = 'TRY' | 'USD' | 'EUR' | 'GBP';
 
@@ -69,6 +115,7 @@ const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
   PARTNER_VIRMAN: 'Cari virman',
+  SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
@@ -175,6 +222,27 @@ export type CariFisShellProps = {
   editingHeaderFields?: boolean;
   canSavePostedHeader?: boolean;
   onSavePostedHeader?: () => void | Promise<void>;
+  /** Satınalma faturası alacak kaydı (PI / SUPPLIER_PURCHASE_INVOICE) için ek başlık alanları. */
+  piSupplierInvoiceNo: string;
+  setPiSupplierInvoiceNo: (v: string) => void;
+  piSupplierInvoiceDate: string;
+  setPiSupplierInvoiceDate: (v: string) => void;
+  piSupplierInvoiceDocKind: '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE';
+  setPiSupplierInvoiceDocKind: (v: '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE') => void;
+  piPaymentTermDays: string;
+  setPiPaymentTermDays: (v: string) => void;
+  piDueDate: string;
+  setPiDueDate: (v: string) => void;
+  piTaxableAmount: string;
+  setPiTaxableAmount: (v: string) => void;
+  /** KDV oranı (%) — matrah ile çarpılıp KDV tutarı hesaplanır. */
+  piVatRate: string;
+  setPiVatRate: (v: string) => void;
+  /** ÖTV oranı (%) — matrah ile çarpılıp ÖTV tutarı hesaplanır. */
+  piOtvRate: string;
+  setPiOtvRate: (v: string) => void;
+  /** Kayıt tarihi (read-only): yeni belgede bugün, mevcut belgede `voucher.created_at` (Europe/Istanbul YYYY-MM-DD). */
+  piRecordCreatedAt: string;
   FIS_FIELD: string;
 };
 
@@ -371,9 +439,50 @@ export function CariFisShell(p: CariFisShellProps) {
   const [cariPickOpen, setCariPickOpen] = useState(false);
   const [cariPickMode, setCariPickMode] = useState<'borc' | 'alacak'>('borc');
   const [personnelPickOpen, setPersonnelPickOpen] = useState(false);
+  // PI bölümü için Türkiye KDV/ÖTV oran kataloğu (mal kabul ekranıyla aynı kaynak).
+  const [piVatRateCatalog, setPiVatRateCatalog] = useState<TurkeyVatRateOption[]>([]);
 
   const headerMetaDisabled =
     !p.canManage || (p.docLocked && !(p.editingHeaderFields ?? false));
+
+  /** PI seçildiğinde KDV/ÖTV listbox'ı için katalog yükle (yalnız bir kez). */
+  useEffect(() => {
+    if (p.voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    if (piVatRateCatalog.length > 0) return;
+    let alive = true;
+    listTurkeyVatRates()
+      .then((list) => {
+        if (!alive) return;
+        setPiVatRateCatalog(list.length ? list : FALLBACK_TURKEY_VAT_OPTIONS);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setPiVatRateCatalog(FALLBACK_TURKEY_VAT_OPTIONS);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [p.voucherType, piVatRateCatalog.length]);
+
+  /** PI vergi kırılımı: matrah, oranlar ve hesaplanan tutarlar (özet kart için). */
+  const piMoney = useMemo(() => {
+    const matrah = piParseDecimalLoose(p.piTaxableAmount);
+    const vatPct = piParseDecimalLoose(p.piVatRate);
+    const otvPct = piParseDecimalLoose(p.piOtvRate);
+    const vatAmt = matrah * (vatPct / 100);
+    const otvAmt = matrah * (otvPct / 100);
+    const gross = matrah + vatAmt + otvAmt;
+    return { matrah, vatPct, otvPct, vatAmt, otvAmt, gross };
+  }, [p.piTaxableAmount, p.piVatRate, p.piOtvRate]);
+
+  const piVatSelectOptions = useMemo(
+    () => piVatBuildSelectOptions(piVatRateCatalog, p.piVatRate),
+    [piVatRateCatalog, p.piVatRate],
+  );
+  const piOtvSelectOptions = useMemo(
+    () => piVatBuildSelectOptions(piVatRateCatalog, p.piOtvRate),
+    [piVatRateCatalog, p.piOtvRate],
+  );
 
   /** F4: odak cari veya personel bölümündeyken ilgili gelişmiş arama modalını açar. */
   useEffect(() => {
@@ -660,7 +769,7 @@ export function CariFisShell(p: CariFisShellProps) {
         </div>
       </div>
 
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-4">
         <button
           type="button"
           disabled={p.docLocked}
@@ -737,6 +846,32 @@ export function CariFisShell(p: CariFisShellProps) {
           <h3 className="font-semibold text-text-heading">Cari virman fişi</h3>
           <p className="mt-1 text-xs leading-relaxed text-text-muted">
             İki cari arası virman: borç cari, alacak cari. Seri: <strong>CV</strong>
+          </p>
+        </button>
+        <button
+          type="button"
+          disabled={p.docLocked}
+          onClick={() => p.setVoucherType('SUPPLIER_PURCHASE_INVOICE')}
+          className={cn(
+            'group rounded-2xl border bg-white p-5 text-left shadow-[0_4px_28px_rgba(15,23,42,0.05)] transition hover:-translate-y-0.5',
+            p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'
+              ? 'border-primary/60 ring-2 ring-primary/20'
+              : 'border-slate-200 hover:border-primary/30',
+          )}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+              <ShoppingBag className="h-5 w-5" aria-hidden />
+            </span>
+            {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                Seçili
+              </span>
+            ) : null}
+          </div>
+          <h3 className="font-semibold text-text-heading">Satınalma Faturası Alacak Kaydı</h3>
+          <p className="mt-1 text-xs leading-relaxed text-text-muted">
+            Tedarikçi satınalma faturası: cariye alacak. Seri: <strong>PI</strong>
           </p>
         </button>
       </div>
@@ -1398,7 +1533,245 @@ export function CariFisShell(p: CariFisShellProps) {
                 </div>
               ))}
 
-              {cariSectionShell(4, 'Açıklama', undefined, (
+              {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'
+                ? cariSectionShell(
+                    4,
+                    'Satınalma faturası bilgileri',
+                    'Tedarikçi faturasına özgü alanlar (PI serisi). Tarih ve oranlar girildikçe brüt otomatik hesaplanır ve aşağıdaki «Tutar» alanına yansır.',
+                    (
+                      <div className="space-y-5">
+                        {/* — Belge başlığı: fatura no + belge türü — */}
+                        <div className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-12">
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-7">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Tedarikçi fatura no <span className="text-red-500">*</span>
+                            </span>
+                            <input
+                              className={cn('w-full', p.FIS_FIELD)}
+                              value={p.piSupplierInvoiceNo}
+                              disabled={headerMetaDisabled}
+                              maxLength={64}
+                              placeholder="Örn. ABC2026000001234"
+                              onChange={(e) => p.setPiSupplierInvoiceNo(e.target.value)}
+                            />
+                            <span className="block text-[11px] text-text-muted">
+                              Tedarikçinin faturasındaki resmi seri/sıra numarası.
+                            </span>
+                          </label>
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-5">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Belge türü
+                            </span>
+                            <select
+                              className={cn('w-full', p.FIS_FIELD)}
+                              value={p.piSupplierInvoiceDocKind}
+                              disabled={headerMetaDisabled}
+                              onChange={(e) =>
+                                p.setPiSupplierInvoiceDocKind(
+                                  e.target.value as
+                                    | ''
+                                    | 'E_INVOICE'
+                                    | 'E_ARCHIVE'
+                                    | 'PAPER'
+                                    | 'DELIVERY_NOTE',
+                                )
+                              }
+                            >
+                              <option value="">— Seçiniz —</option>
+                              <option value="E_INVOICE">e-Fatura</option>
+                              <option value="E_ARCHIVE">e-Arşiv fatura</option>
+                              <option value="PAPER">Kağıt fatura</option>
+                              <option value="DELIVERY_NOTE">İrsaliyeli fatura</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        {/* — Tarihler: Belge tarihi (eski Fatura tarihi) + Kayıt tarihi (read-only) — */}
+                        <div className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-12">
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-4">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Belge tarihi
+                            </span>
+                            <input
+                              type="date"
+                              className={cn('w-full', p.FIS_FIELD)}
+                              value={p.piSupplierInvoiceDate}
+                              disabled={headerMetaDisabled}
+                              onChange={(e) => p.setPiSupplierInvoiceDate(e.target.value)}
+                            />
+                            <span className="block text-[11px] text-text-muted">
+                              Belgenin efektif tarihi (eskiden «Fatura tarihi»). Boş bırakılırsa fiş tarihi kullanılır.
+                            </span>
+                          </label>
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-4">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Kayıt tarihi
+                            </span>
+                            <input
+                              type="text"
+                              readOnly
+                              className={cn('w-full cursor-not-allowed bg-muted/40', p.FIS_FIELD)}
+                              value={piFormatTrDate(p.piRecordCreatedAt)}
+                              tabIndex={-1}
+                              aria-label="Kayıt tarihi (kapalı)"
+                            />
+                            <span className="block text-[11px] text-text-muted">
+                              Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
+                            </span>
+                          </label>
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-2">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Ödeme koşulu (gün)
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={3650}
+                              className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                              value={p.piPaymentTermDays}
+                              disabled={headerMetaDisabled}
+                              placeholder="Örn. 30"
+                              onChange={(e) =>
+                                p.setPiPaymentTermDays(e.target.value.replace(/[^\d]/g, ''))
+                              }
+                            />
+                          </label>
+                          <label className="min-w-0 space-y-1 text-sm md:col-span-2">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                              Vade tarihi
+                            </span>
+                            <input
+                              type="date"
+                              className={cn('w-full', p.FIS_FIELD)}
+                              value={p.piDueDate}
+                              disabled={headerMetaDisabled}
+                              onChange={(e) => p.setPiDueDate(e.target.value)}
+                            />
+                          </label>
+                        </div>
+
+                        {/* — Vergi kırılımı kart: solda giriş, sağda otomatik hesap özeti — */}
+                        <div className="overflow-hidden rounded-xl border border-border/70 bg-gradient-to-br from-white to-slate-50/60">
+                          <div className="flex items-center gap-2 border-b border-border/70 bg-white/70 px-4 py-2.5">
+                            <span
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary-soft text-[11px] font-bold text-primary"
+                              aria-hidden
+                            >
+                              ₺
+                            </span>
+                            <h4 className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">
+                              Vergi kırılımı &amp; otomatik hesap
+                            </h4>
+                          </div>
+                          <div className="grid grid-cols-1 gap-0 lg:grid-cols-5">
+                            {/* Sol: girişler */}
+                            <div className="grid grid-cols-1 gap-3 px-4 py-4 sm:grid-cols-3 lg:col-span-3 lg:border-r lg:border-border/70">
+                              <label className="min-w-0 space-y-1 text-sm">
+                                <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                                  Matrah (KDV hariç)
+                                </span>
+                                <input
+                                  className={cn('w-full tabular-nums text-right', p.FIS_FIELD)}
+                                  value={p.piTaxableAmount}
+                                  disabled={headerMetaDisabled}
+                                  inputMode="decimal"
+                                  placeholder="0,00"
+                                  onChange={(e) => p.setPiTaxableAmount(e.target.value)}
+                                />
+                              </label>
+                              <label className="min-w-0 space-y-1 text-sm">
+                                <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                                  KDV oranı (%)
+                                </span>
+                                <select
+                                  className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                                  value={piVatCanonicalKey(p.piVatRate)}
+                                  disabled={headerMetaDisabled}
+                                  onChange={(e) => p.setPiVatRate(e.target.value)}
+                                  aria-label="KDV oranı"
+                                >
+                                  {piVatSelectOptions.map((o) => (
+                                    <option
+                                      key={`pi-vat-${piVatCanonicalKey(o.rate_percent)}`}
+                                      value={piVatCanonicalKey(o.rate_percent)}
+                                      title={o.label}
+                                    >
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="min-w-0 space-y-1 text-sm">
+                                <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                                  ÖTV oranı (%)
+                                </span>
+                                <select
+                                  className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                                  value={piVatCanonicalKey(p.piOtvRate)}
+                                  disabled={headerMetaDisabled}
+                                  onChange={(e) => p.setPiOtvRate(e.target.value)}
+                                  aria-label="ÖTV oranı"
+                                >
+                                  {piOtvSelectOptions.map((o) => (
+                                    <option
+                                      key={`pi-otv-${piVatCanonicalKey(o.rate_percent)}`}
+                                      value={piVatCanonicalKey(o.rate_percent)}
+                                      title={o.label}
+                                    >
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <p className="col-span-full text-[11px] leading-relaxed text-text-muted">
+                                Mal kabul ekranıyla aynı KDV/ÖTV katalogu kullanılır. Oran seçildiğinde tutarlar
+                                anlık hesaplanır; brüt aşağıdaki «Tutar» alanına otomatik yazılır.
+                              </p>
+                            </div>
+
+                            {/* Sağ: otomatik hesap özeti */}
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 bg-slate-50/70 px-4 py-4 lg:col-span-2 lg:grid-cols-1 lg:gap-y-2">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                                  Net (matrah)
+                                </dt>
+                                <dd className="text-sm font-semibold tabular-nums text-text-heading">
+                                  {piFormatTRY(piMoney.matrah)}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                                  KDV ({piMoney.vatPct ? `%${piMoney.vatPct}` : '%0'})
+                                </dt>
+                                <dd className="text-sm font-semibold tabular-nums text-text-body">
+                                  {piFormatTRY(piMoney.vatAmt)}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                                  ÖTV ({piMoney.otvPct ? `%${piMoney.otvPct}` : '%0'})
+                                </dt>
+                                <dd className="text-sm font-semibold tabular-nums text-text-body">
+                                  {piFormatTRY(piMoney.otvAmt)}
+                                </dd>
+                              </div>
+                              <div className="col-span-2 mt-1 flex items-baseline justify-between gap-3 border-t border-border/60 pt-2 lg:col-span-1">
+                                <dt className="text-[11px] font-bold uppercase tracking-wide text-primary">
+                                  Brüt (KDV + ÖTV dahil)
+                                </dt>
+                                <dd className="text-base font-bold tabular-nums text-primary">
+                                  {piFormatTRY(piMoney.gross)}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+                        </div>
+                      </div>
+                    ),
+                  )
+                : null}
+
+              {cariSectionShell(p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? 5 : 4, 'Açıklama', undefined, (
                 <div className="grid grid-cols-12 gap-4">
                   <label className="col-span-12 space-y-1 text-sm">
                     <span className="text-text-muted">Açıklama</span>
@@ -1434,7 +1807,7 @@ export function CariFisShell(p: CariFisShellProps) {
               ))}
 
               {cariSectionShell(
-                5,
+                p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? 6 : 5,
                 'Tutar',
                 p.generalRatesData
                   ? `Kur tarihi: ${p.generalRatesData.resolved_date}${p.generalRatesData.used_fallback ? ' (fallback)' : ''}`
@@ -1517,6 +1890,7 @@ export function CariFisShell(p: CariFisShellProps) {
                           p.currencyCode.toUpperCase() === 'TRY' ? p.amountLocal : p.amountForeign
                         }
                         disabled={p.docLocked}
+                        readOnly={p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'}
                         onChange={(v) => {
                           if (p.currencyCode.toUpperCase() === 'TRY') {
                             p.setAmountLocal(v);
@@ -1525,6 +1899,11 @@ export function CariFisShell(p: CariFisShellProps) {
                           }
                         }}
                       />
+                      {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? (
+                        <p className="mt-1 text-[11px] text-text-muted">
+                          PI fişinde tutar; matrah ve KDV/ÖTV oranlarından otomatik hesaplanır.
+                        </p>
+                      ) : null}
                     </label>
                   </div>
                   {p.currencyCode.toUpperCase() !== 'TRY' ? (

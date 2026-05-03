@@ -47,7 +47,12 @@ const FIS_FIELD =
 
 const PAGE_SIZE = 10;
 
-const CARI_TYPES = new Set(['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN']);
+const CARI_TYPES = new Set([
+  'PARTNER_DEBIT',
+  'PARTNER_CREDIT',
+  'PARTNER_VIRMAN',
+  'SUPPLIER_PURCHASE_INVOICE',
+]);
 
 function normId(s: string): string {
   return s.trim().toLowerCase();
@@ -109,13 +114,14 @@ const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
   PARTNER_VIRMAN: 'Cari virman',
+  SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
   VIRMAN_CASH_BANK: 'Virman',
 };
 
-type TipFilter = '' | 'CB' | 'CA' | 'CV';
+type TipFilter = '' | 'CB' | 'CA' | 'CV' | 'PI';
 type DurumFilter = '' | 'Taslak' | 'Onaylandı' | 'İptal';
 type SortKey = 'no' | 'tip' | 'tarih' | 'cari' | 'tutar' | '';
 
@@ -167,7 +173,12 @@ function voucherAmountTryNumber(r: VoucherEntryResponse): number {
  */
 function cariFisMovementTryNumber(r: VoucherEntryResponse): number {
   const vt = r.voucher_type;
-  if (vt !== 'PARTNER_DEBIT' && vt !== 'PARTNER_CREDIT' && vt !== 'PARTNER_VIRMAN') {
+  if (
+    vt !== 'PARTNER_DEBIT' &&
+    vt !== 'PARTNER_CREDIT' &&
+    vt !== 'PARTNER_VIRMAN' &&
+    vt !== 'SUPPLIER_PURCHASE_INVOICE'
+  ) {
     return voucherAmountTryNumber(r);
   }
   const lines = r.lines ?? [];
@@ -203,7 +214,10 @@ function voucherDocumentCurrencyCode(r: VoucherEntryResponse): string {
  * `amount_local` = belge cinsinden tutar. Örn. 1000 EUR → tr-TR para biçiminde 1.000,00 €.
  * CB/CA için listenin diğer tutar sütunlarıyla aynı işaret.
  */
-function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'CA' | 'CV' | null): string {
+function formatVoucherDocumentAmountCell(
+  r: VoucherEntryResponse,
+  tip: 'CB' | 'CA' | 'CV' | 'PI' | null,
+): string {
   const ccy = voucherDocumentCurrencyCode(r);
   const doc = Number(String(r.amount_local).trim());
   if (!Number.isFinite(doc) || doc === 0) return '—';
@@ -220,7 +234,8 @@ function formatVoucherDocumentAmountCell(r: VoucherEntryResponse, tip: 'CB' | 'C
     formatted = `${formatTrAmount(String(absN), '0,00')} ${ccy}`;
   }
   if (tip === 'CB') return `−${formatted}`;
-  if (tip === 'CA') return `+${formatted}`;
+  // PI cari etkisi PARTNER_CREDIT ile aynı yöndedir; alacak görünür.
+  if (tip === 'CA' || tip === 'PI') return `+${formatted}`;
   if (tip === 'CV') return formatted;
   return formatted;
 }
@@ -239,10 +254,11 @@ function statusTr(s: VoucherEntryResponse['status']): 'Taslak' | 'Onaylandı' | 
   return 'Onaylandı';
 }
 
-function toTip(vt: string): 'CB' | 'CA' | 'CV' | null {
+function toTip(vt: string): 'CB' | 'CA' | 'CV' | 'PI' | null {
   if (vt === 'PARTNER_DEBIT') return 'CB';
   if (vt === 'PARTNER_CREDIT') return 'CA';
   if (vt === 'PARTNER_VIRMAN') return 'CV';
+  if (vt === 'SUPPLIER_PURCHASE_INVOICE') return 'PI';
   return null;
 }
 
@@ -844,11 +860,13 @@ function CariFisKayitlariInner() {
     let cbCount = 0;
     let caCount = 0;
     let cvCount = 0;
+    let piCount = 0;
     let pending = 0;
     for (const r of cariRows) {
       if (r.voucher_type === 'PARTNER_DEBIT') cbCount += 1;
       else if (r.voucher_type === 'PARTNER_CREDIT') caCount += 1;
       else if (r.voucher_type === 'PARTNER_VIRMAN') cvCount += 1;
+      else if (r.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') piCount += 1;
       if (r.status === 'DRAFT') pending += 1;
     }
     return {
@@ -856,6 +874,7 @@ function CariFisKayitlariInner() {
       cbCount,
       caCount,
       cvCount,
+      piCount,
       pending,
     };
   }, [cariRows]);
@@ -1064,7 +1083,7 @@ function CariFisKayitlariInner() {
             <div className="text-[11px] text-[#888780]">Toplam fiş</div>
             <div className="text-lg font-medium tabular-nums text-[#1a1a18]">{loading ? '—' : summary.count}</div>
             <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
-              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA, {summary.cvCount} CV
+              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA, {summary.cvCount} CV, {summary.piCount} PI
             </div>
           </div>
           <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
@@ -1256,6 +1275,7 @@ function CariFisKayitlariInner() {
           <option value="CB">Cari borç (CB)</option>
           <option value="CA">Cari alacak (CA)</option>
           <option value="CV">Cari virman (CV)</option>
+          <option value="PI">Satınalma faturası (PI)</option>
         </select>
         <select
           className="h-9 cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
@@ -1447,6 +1467,13 @@ function CariFisKayitlariInner() {
                               <div className="text-[10px] font-medium text-sky-800/90">Alacak cari</div>
                             ) : null}
                           </div>
+                        ) : tip === 'PI' ? (
+                          <span
+                            className="inline-block rounded-full bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-900"
+                            title="Satınalma faturası alacak kaydı"
+                          >
+                            PI – Satınalma faturası
+                          </span>
                         ) : (
                           '—'
                         )}

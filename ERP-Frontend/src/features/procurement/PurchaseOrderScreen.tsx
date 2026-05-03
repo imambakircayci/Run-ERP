@@ -196,6 +196,11 @@ export function PurchaseOrderCreateScreen() {
   const [branchId, setBranchId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [orderDate, setOrderDate] = useState(todayIsoDate());
+  /**
+   * Kayıt tarihi — `created_at`'tan türer, yeni belgede bugün.
+   * Sadece görüntülenir; her zaman readonly.
+   */
+  const [recordCreatedAt, setRecordCreatedAt] = useState<string>(todayIsoDate());
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -431,6 +436,11 @@ export function PurchaseOrderCreateScreen() {
         setBranchId(po.branch_id ?? '');
         setWarehouseId(po.warehouse_id ?? '');
         setOrderDate((po.order_date || '').slice(0, 10) || todayIsoDate());
+        setRecordCreatedAt(
+          typeof po.created_at === 'string' && po.created_at.length >= 10
+            ? po.created_at.slice(0, 10)
+            : todayIsoDate(),
+        );
         setCurrency((po.currency_code || 'TRY').trim().toUpperCase().slice(0, 3) || 'TRY');
         setDocumentNo(po.document_no ?? '');
         setReferenceNo(po.reference_no ?? '');
@@ -475,6 +485,7 @@ export function PurchaseOrderCreateScreen() {
     setBranchId('');
     setWarehouseId('');
     setOrderDate(todayIsoDate());
+    setRecordCreatedAt(todayIsoDate());
     setCurrency('TRY');
     setDocumentNo('');
     setReferenceNo('');
@@ -1101,15 +1112,36 @@ export function PurchaseOrderCreateScreen() {
 
                 <div className="pr-grid-2 pr-grid-gap">
                   <div>
-                    <label className="pr-field-label">Sipariş tarihi</label>
-                    <input
-                      type="date"
-                      className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
-                      value={orderDate}
-                      onChange={(e) => setOrderDate(e.target.value)}
-                      required
-                      disabled={poViewOnly}
-                    />
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="pr-field-label">Belge tarihi</label>
+                        <input
+                          type="date"
+                          className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
+                          value={orderDate}
+                          onChange={(e) => setOrderDate(e.target.value)}
+                          required
+                          disabled={poViewOnly}
+                        />
+                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                          Belgenin efektif tarihi (eskiden &laquo;Sipariş tarihi&raquo;).
+                        </p>
+                      </div>
+                      <div>
+                        <label className="pr-field-label">Kayıt tarihi</label>
+                        <input
+                          type="date"
+                          className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
+                          value={recordCreatedAt}
+                          readOnly
+                          disabled
+                          aria-readonly
+                        />
+                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                          Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
+                        </p>
+                      </div>
+                    </div>
                   </div>
 
                   <div>
