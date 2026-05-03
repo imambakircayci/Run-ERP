@@ -33,9 +33,10 @@ export function sanitizeAmountInput(raw: string, maxFractionDigits = 2): string 
   return `${neg ? '-' : ''}${intPart}`;
 }
 
-/** Form / TCMB metnindeki TR ondalık (`,`) ve binlik (`.`) ile uyumlu sayı ayrıştırma. */
-function parseDecimalLike(raw: string): number {
-  let t = raw.trim().replace(/\s/g, '');
+/** Form / TCMB / API tutarı: `32200.00`, `32.200,00`, `32200,00` → sayı (yanlışlıkla tüm `.` silinmez). */
+export function parseDecimalFlexible(raw: string | null | undefined): number {
+  if (raw == null) return NaN;
+  let t = String(raw).trim().replace(/\s/g, '');
   if (t === '') return NaN;
   if (t.includes(',') && t.includes('.')) {
     t = t.replace(/\./g, '').replace(',', '.');
@@ -51,7 +52,7 @@ function parseDecimalLike(raw: string): number {
  * Kur alanı `toLocaleString('tr-TR')` ile dolduğunda taslak/kayıt istekleri için gerekli.
  */
 export function decimalStringForApi(raw: string, fallback = '0'): string {
-  const n = parseDecimalLike(raw);
+  const n = parseDecimalFlexible(raw);
   if (!Number.isFinite(n)) return fallback;
   return String(n);
 }

@@ -52,6 +52,7 @@ import Button from '@/components/ui/Button';
 import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
 import MessageDialog from '@/components/ui/MessageDialog';
 import { cn } from '@/utils/cn';
+import { parseDecimalFlexible } from '@/utils/amountInput';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import type { ExchangeRateDatePayload, PartnerResponse, TurkeyVatRateOption, UserResponse } from '@/types';
 import type { VoucherType } from '@/features/finance/services/voucherEntryApi';
@@ -88,9 +89,7 @@ function piVatBuildSelectOptions(
 }
 
 function piParseDecimalLoose(s: string): number {
-  if (!s) return 0;
-  const cleaned = String(s).replace(/\s+/g, '').replace(/\./g, '').replace(',', '.');
-  const n = Number(cleaned);
+  const n = parseDecimalFlexible(s);
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -243,6 +242,8 @@ export type CariFisShellProps = {
   setPiOtvRate: (v: string) => void;
   /** Kayıt tarihi (read-only): yeni belgede bugün, mevcut belgede `voucher.created_at` (Europe/Istanbul YYYY-MM-DD). */
   piRecordCreatedAt: string;
+  /** Doluysa fiş satınalma (mal kabul) akışından oluşmuştur — PI özgü alanlar düzenlenemez. */
+  linkedPurchaseReceiptId?: string | null;
   FIS_FIELD: string;
 };
 
@@ -444,6 +445,10 @@ export function CariFisShell(p: CariFisShellProps) {
 
   const headerMetaDisabled =
     !p.canManage || (p.docLocked && !(p.editingHeaderFields ?? false));
+
+  /** Mal kabulden oluşan PI: satınalma faturası alanları salt okunur (başlık düzenleme açık olsa bile). */
+  const piSatinalmaAlanlariDisabled =
+    headerMetaDisabled || Boolean(p.linkedPurchaseReceiptId?.trim());
 
   /** PI seçildiğinde KDV/ÖTV listbox'ı için katalog yükle (yalnız bir kez). */
   useEffect(() => {
@@ -1537,7 +1542,9 @@ export function CariFisShell(p: CariFisShellProps) {
                 ? cariSectionShell(
                     4,
                     'Satınalma faturası bilgileri',
-                    'Tedarikçi faturasına özgü alanlar (PI serisi). Tarih ve oranlar girildikçe brüt otomatik hesaplanır ve aşağıdaki «Tutar» alanına yansır.',
+                    p.linkedPurchaseReceiptId?.trim()
+                      ? 'Satınalma süreçlerinden aktarıldı; fatura bilgileri salt okunur.'
+                      : 'Tedarikçi faturasına özgü alanlar (PI serisi). Tarih ve oranlar girildikçe brüt otomatik hesaplanır ve aşağıdaki «Tutar» alanına yansır.',
                     (
                       <div className="space-y-5">
                         {/* — Belge başlığı: fatura no + belge türü — */}
@@ -1549,7 +1556,7 @@ export function CariFisShell(p: CariFisShellProps) {
                             <input
                               className={cn('w-full', p.FIS_FIELD)}
                               value={p.piSupplierInvoiceNo}
-                              disabled={headerMetaDisabled}
+                              disabled={piSatinalmaAlanlariDisabled}
                               maxLength={64}
                               placeholder="Örn. ABC2026000001234"
                               onChange={(e) => p.setPiSupplierInvoiceNo(e.target.value)}
@@ -1565,7 +1572,7 @@ export function CariFisShell(p: CariFisShellProps) {
                             <select
                               className={cn('w-full', p.FIS_FIELD)}
                               value={p.piSupplierInvoiceDocKind}
-                              disabled={headerMetaDisabled}
+                              disabled={piSatinalmaAlanlariDisabled}
                               onChange={(e) =>
                                 p.setPiSupplierInvoiceDocKind(
                                   e.target.value as
@@ -1596,7 +1603,7 @@ export function CariFisShell(p: CariFisShellProps) {
                               type="date"
                               className={cn('w-full', p.FIS_FIELD)}
                               value={p.piSupplierInvoiceDate}
-                              disabled={headerMetaDisabled}
+                              disabled={piSatinalmaAlanlariDisabled}
                               onChange={(e) => p.setPiSupplierInvoiceDate(e.target.value)}
                             />
                             <span className="block text-[11px] text-text-muted">
@@ -1623,18 +1630,35 @@ export function CariFisShell(p: CariFisShellProps) {
                             <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
                               Ödeme koşulu (gün)
                             </span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={3650}
-                              className={cn('w-full tabular-nums', p.FIS_FIELD)}
-                              value={p.piPaymentTermDays}
-                              disabled={headerMetaDisabled}
-                              placeholder="Örn. 30"
-                              onChange={(e) =>
-                                p.setPiPaymentTermDays(e.target.value.replace(/[^\d]/g, ''))
-                              }
-                            />
+                            {piSatinalmaAlanlariDisabled ? (
+                              <input
+                                type="text"
+                                readOnly
+                                tabIndex={-1}
+                                className={cn(
+                                  'w-full cursor-not-allowed bg-muted/40 tabular-nums',
+                                  p.FIS_FIELD,
+                                )}
+                                value={
+                                  p.piPaymentTermDays.trim()
+                                    ? `${p.piPaymentTermDays.replace(/\D/g, '')} gün`
+                                    : '—'
+                                }
+                                aria-label="Ödeme koşulu (gün, salt okunur)"
+                              />
+                            ) : (
+                              <input
+                                type="number"
+                                min={0}
+                                max={3650}
+                                className={cn('w-full tabular-nums', p.FIS_FIELD)}
+                                value={p.piPaymentTermDays}
+                                placeholder="Örn. 30"
+                                onChange={(e) =>
+                                  p.setPiPaymentTermDays(e.target.value.replace(/[^\d]/g, ''))
+                                }
+                              />
+                            )}
                           </label>
                           <label className="min-w-0 space-y-1 text-sm md:col-span-2">
                             <span className="block text-[11px] font-semibold uppercase tracking-wide text-text-muted">
@@ -1644,7 +1668,7 @@ export function CariFisShell(p: CariFisShellProps) {
                               type="date"
                               className={cn('w-full', p.FIS_FIELD)}
                               value={p.piDueDate}
-                              disabled={headerMetaDisabled}
+                              disabled={piSatinalmaAlanlariDisabled}
                               onChange={(e) => p.setPiDueDate(e.target.value)}
                             />
                           </label>
@@ -1673,7 +1697,7 @@ export function CariFisShell(p: CariFisShellProps) {
                                 <input
                                   className={cn('w-full tabular-nums text-right', p.FIS_FIELD)}
                                   value={p.piTaxableAmount}
-                                  disabled={headerMetaDisabled}
+                                  disabled={piSatinalmaAlanlariDisabled}
                                   inputMode="decimal"
                                   placeholder="0,00"
                                   onChange={(e) => p.setPiTaxableAmount(e.target.value)}
@@ -1686,7 +1710,7 @@ export function CariFisShell(p: CariFisShellProps) {
                                 <select
                                   className={cn('w-full tabular-nums', p.FIS_FIELD)}
                                   value={piVatCanonicalKey(p.piVatRate)}
-                                  disabled={headerMetaDisabled}
+                                  disabled={piSatinalmaAlanlariDisabled}
                                   onChange={(e) => p.setPiVatRate(e.target.value)}
                                   aria-label="KDV oranı"
                                 >
@@ -1708,7 +1732,7 @@ export function CariFisShell(p: CariFisShellProps) {
                                 <select
                                   className={cn('w-full tabular-nums', p.FIS_FIELD)}
                                   value={piVatCanonicalKey(p.piOtvRate)}
-                                  disabled={headerMetaDisabled}
+                                  disabled={piSatinalmaAlanlariDisabled}
                                   onChange={(e) => p.setPiOtvRate(e.target.value)}
                                   aria-label="ÖTV oranı"
                                 >

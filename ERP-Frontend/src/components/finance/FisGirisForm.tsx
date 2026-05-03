@@ -32,6 +32,7 @@ import {
   type VoucherLineIn,
   type VoucherType,
 } from '@/features/finance/services/voucherEntryApi';
+import { getPurchaseReceipt } from '@/features/procurement/services/procurementApi';
 import { isAxiosError } from 'axios';
 import {
   ArrowDown,
@@ -68,7 +69,7 @@ import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import MessageDialog from '@/components/ui/MessageDialog';
-import { decimalStringForApi, formatAmountComputed } from '@/utils/amountInput';
+import { decimalStringForApi, formatAmountComputed, parseDecimalFlexible } from '@/utils/amountInput';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 
@@ -189,16 +190,58 @@ function listPathAfterVoucherDelete(ctx: EntryContext): string {
   }
 }
 
-/** API `date` / ISO string → `<input type="date">` için YYYY-MM-DD. */
-function normalizeVoucherDateForInput(raw: string | null | undefined): string {
-  if (raw == null || String(raw).trim() === '') {
-    return new Date().toISOString().slice(0, 10);
-  }
+/** PostgreSQL DATE veya ISO datetime → İstanbul takvim günü YYYY-MM-DD (`type="date"`).
+ *  `…T21:00:00Z` gibi değerlerde ilk 10 karakter UTC günüdür; TR'de bir gün kayması yapmayız. */
+function apiDateOrDatetimeToYmd(raw: string | null | undefined): string {
+  if (raw == null || String(raw).trim() === '') return '';
   const s = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  return new Date().toISOString().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  try {
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: 'Europe/Istanbul',
+    }).format(d);
+  } catch {
+    return '';
+  }
+}
+
+/** API `date` / ISO string → `<input type="date">` için YYYY-MM-DD; boşsa bugün (yerel). */
+function normalizeVoucherDateForInput(raw: string | null | undefined): string {
+  const k = apiDateOrDatetimeToYmd(raw);
+  if (k) return k;
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Pişt PB tarih alanları (supplier_invoice_date, vb.). */
+function ymdPrefixFromApi(raw: string | null | undefined): string {
+  return apiDateOrDatetimeToYmd(raw);
+}
+
+/** DB'de payment_term_days boş kalmış PI kayıtlarında vade − belge günü ile tahmin (tam gün, yerel takvim). */
+function inferPiPaymentTermDaysFromDue(
+  storedDays: number | null | undefined,
+  dueRaw: string | null | undefined,
+  invoiceYmd: string,
+): string {
+  if (storedDays != null && Number.isFinite(storedDays) && storedDays >= 0) {
+    return String(storedDays);
+  }
+  const due = apiDateOrDatetimeToYmd(dueRaw ?? undefined);
+  const inv = invoiceYmd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !/^\d{4}-\d{2}-\d{2}$/.test(inv)) return '';
+  const [iy, im, ida] = inv.split('-').map((x) => Number(x));
+  const [dy, dm, dda] = due.split('-').map((x) => Number(x));
+  const t0 = new Date(iy, im - 1, ida).getTime();
+  const t1 = new Date(dy, dm - 1, dda).getTime();
+  const diff = Math.round((t1 - t0) / 86400000);
+  if (!Number.isFinite(diff) || diff < 0) return '';
+  return String(diff);
 }
 
 function voucherTypesForEntry(ctx: EntryContext | null): { value: VoucherType; label: string }[] {
@@ -326,13 +369,7 @@ function emptyLineDraft(): LineDraft {
 }
 
 function parseDecimalInput(raw: string): number {
-  let t = raw.trim().replace(/\s/g, '');
-  if (t.includes(',') && t.includes('.')) {
-    t = t.replace(/\./g, '').replace(',', '.');
-  } else if (t.includes(',')) {
-    t = t.replace(',', '.');
-  }
-  const n = Number(t);
+  const n = parseDecimalFlexible(raw);
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -699,7 +736,8 @@ export default function FisGirisForm({
     const vCtx = deriveEntryContextFromVoucher(v);
     setSeriesCode(v.series_code);
     setFiscalYear(v.fiscal_year);
-    setDocumentDate(normalizeVoucherDateForInput(v.document_date as unknown as string));
+    const docDateInput = normalizeVoucherDateForInput(v.document_date as unknown as string);
+    setDocumentDate(docDateInput);
     const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
     setCurrencyCode(loadedCur);
     if (vCtx === 'cari') {
@@ -747,19 +785,17 @@ export default function FisGirisForm({
     }
     if (v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') {
       setPiSupplierInvoiceNo(v.supplier_invoice_no ?? '');
-      setPiSupplierInvoiceDate(
-        v.supplier_invoice_date ? String(v.supplier_invoice_date).slice(0, 10) : '',
-      );
+      const supInvYmd = ymdPrefixFromApi(v.supplier_invoice_date ?? undefined);
+      const piBelgeYmd = supInvYmd || docDateInput;
+      setPiSupplierInvoiceDate(piBelgeYmd);
       const dk = v.supplier_invoice_doc_kind ?? '';
       setPiSupplierInvoiceDocKind(
         dk === 'E_INVOICE' || dk === 'E_ARCHIVE' || dk === 'PAPER' || dk === 'DELIVERY_NOTE'
           ? dk
           : '',
       );
-      setPiPaymentTermDays(
-        v.payment_term_days != null ? String(v.payment_term_days) : '',
-      );
-      setPiDueDate(v.due_date ? String(v.due_date).slice(0, 10) : '');
+      setPiPaymentTermDays(inferPiPaymentTermDaysFromDue(v.payment_term_days, v.due_date, piBelgeYmd));
+      setPiDueDate(v.due_date ? apiDateOrDatetimeToYmd(String(v.due_date)) : '');
       setPiTaxableAmount(v.taxable_amount ?? '');
       setPiVatRate(v.vat_rate ?? '');
       setPiOtvRate(v.otv_rate ?? '');
@@ -1067,6 +1103,81 @@ export default function FisGirisForm({
       cancelled = true;
     };
   }, [initialEntryId, canView, loading, hydrateFormFromVoucher]);
+
+  /** Mal kabul bağlantılı PI: eksik / yanlış yorumlanan belge tarihi, özet vergi ve belge türünü MAK’tan tamamla. */
+  useEffect(() => {
+    const v = loaded;
+    if (!v || v.voucher_type !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    const rid = v.linked_purchase_receipt_id?.trim();
+    if (!rid) return;
+
+    const taxableN = (): number => {
+      const t = v.taxable_amount;
+      if (t == null || String(t).trim() === '') return 0;
+      return parseDecimalInput(String(t));
+    };
+
+    let cancelled = false;
+    void getPurchaseReceipt(rid)
+      .then((rec) => {
+        if (cancelled) return;
+        const invYmd = apiDateOrDatetimeToYmd(rec.supplier_invoice_date ?? rec.receipt_date ?? '');
+        if (invYmd) {
+          setPiSupplierInvoiceDate(invYmd);
+          setDocumentDate(invYmd);
+        }
+
+        const dk = v.supplier_invoice_doc_kind;
+        const dkMissing = dk == null || String(dk).trim() === '';
+        if (dkMissing) {
+          setPiSupplierInvoiceDocKind((prev) => prev || 'E_INVOICE');
+        }
+
+        const taxMissing = taxableN() <= 0;
+        const lines = rec.lines ?? [];
+        if (taxMissing && lines.length > 0) {
+          let net = 0;
+          let vatTot = 0;
+          let otvTot = 0;
+          for (const l of lines) {
+            const n = parseDecimalInput(String(l.line_amount ?? ''));
+            net += n;
+            vatTot += (n * (Number(l.vat_rate_percent) || 0)) / 100;
+            otvTot += (n * (Number(l.additional_tax_rate_percent) || 0)) / 100;
+          }
+          if (net > 0) {
+            const effVat = Math.round((vatTot / net) * 10000) / 100;
+            const effOtv = Math.round((otvTot / net) * 10000) / 100;
+            setPiTaxableAmount(formatAmountComputed(net));
+            setPiVatRate(String(effVat));
+            setPiOtvRate(String(effOtv));
+          }
+        }
+
+        const daysStored = v.payment_term_days;
+        const dueYmd = apiDateOrDatetimeToYmd(v.due_date ?? undefined);
+        const baselineInv =
+          invYmd ||
+          apiDateOrDatetimeToYmd(v.supplier_invoice_date ?? undefined) ||
+          apiDateOrDatetimeToYmd(v.document_date as unknown as string);
+        if (
+          (daysStored == null || !Number.isFinite(Number(daysStored))) &&
+          dueYmd &&
+          baselineInv &&
+          /^\d{4}-\d{2}-\d{2}$/.test(dueYmd) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(baselineInv)
+        ) {
+          const inferred = inferPiPaymentTermDaysFromDue(null, dueYmd, baselineInv);
+          if (inferred) {
+            setPiPaymentTermDays((prev) => (!prev || prev.trim() === '' ? inferred : prev));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loaded?.id, loaded?.voucher_type, loaded?.linked_purchase_receipt_id]);
 
   useEffect(() => {
     if (loaded) return;
@@ -2173,6 +2284,7 @@ export default function FisGirisForm({
         piOtvRate={piOtvRate}
         setPiOtvRate={setPiOtvRate}
         piRecordCreatedAt={piRecordCreatedAt}
+        linkedPurchaseReceiptId={loaded?.linked_purchase_receipt_id ?? null}
         FIS_FIELD={FIS_FIELD}
       />
       <VoucherDraftPickModal

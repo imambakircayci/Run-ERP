@@ -571,6 +571,8 @@ class PurchaseReceiptService:
             except (TypeError, ValueError):
                 resolved_due_date = None
 
+        inv_doc_kind = body.supplier_invoice_doc_kind or "E_INVOICE"
+
         voucher_body = VoucherEntryCreate(
             branch_id=branch.id,
             voucher_type="SUPPLIER_PURCHASE_INVOICE",
@@ -586,7 +588,7 @@ class PurchaseReceiptService:
             header_text=marker,
             supplier_invoice_no=inv_no,
             supplier_invoice_date=body.invoice_date,
-            supplier_invoice_doc_kind=body.supplier_invoice_doc_kind,
+            supplier_invoice_doc_kind=inv_doc_kind,
             payment_term_days=body.payment_term_days,
             due_date=resolved_due_date,
             taxable_amount=taxable_amount_q,

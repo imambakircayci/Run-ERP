@@ -83,6 +83,23 @@ function fmtMoneyTr(n: number): string {
   return n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** UTC ISO datetime → Europe/Istanbul takvim günü YYYY-MM-DD (`type="date"`); belge listesi `formatRecordDate` ile aynı TZ mantığı. */
+function recordDateIsoForInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: 'Europe/Istanbul',
+    }).format(d);
+  } catch {
+    return '';
+  }
+}
+
 type FaturaLineDraft = {
   rowKey: string;
   /** Mal kabul satırı; null = cari fişe yansıyan ek kalem (receipt_line_id gönderilmez). */
@@ -277,6 +294,14 @@ export default function ProcurementInvoiceEntryScreen() {
 
   const partnerId = selectedReceipt?.partner_id?.trim() ?? '';
   const alreadyRegistered = Boolean((selectedReceipt?.supplier_purchase_invoice_no ?? '').trim());
+
+  const recordCreatedAtInputValue = useMemo(() => {
+    const fromReceipt = selectedReceipt?.created_at
+      ? recordDateIsoForInput(selectedReceipt.created_at)
+      : '';
+    if (fromReceipt) return fromReceipt;
+    return todayIsoDate();
+  }, [selectedReceipt?.created_at]);
 
   /** Yalnızca mak veya mal kabul satır kimlikleri değişince grid sıfırlanır; `lines` referansı her render'da yenilense bile kullanıcı eklemeleri silinmez. */
   const makFaturaHydrateKey = useMemo(() => {
@@ -910,7 +935,7 @@ export default function ProcurementInvoiceEntryScreen() {
                             id="inv-record-date"
                             type="date"
                             className={inp}
-                            value={todayIsoDate()}
+                            value={recordCreatedAtInputValue}
                             readOnly
                             disabled
                             aria-readonly

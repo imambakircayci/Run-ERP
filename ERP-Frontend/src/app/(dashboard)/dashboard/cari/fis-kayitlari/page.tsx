@@ -1305,7 +1305,7 @@ function CariFisKayitlariInner() {
         </span>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[rgba(0,0,0,0.12)] bg-white">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[rgba(0,0,0,0.12)] bg-white">
         <div className="min-h-0 flex-1 overflow-x-auto overflow-y-auto">
           <table className="w-full min-w-[1440px] table-fixed border-collapse text-[13px]">
             <colgroup>
