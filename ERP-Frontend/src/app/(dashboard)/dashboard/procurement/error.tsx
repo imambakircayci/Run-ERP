@@ -22,8 +22,8 @@ export default function ProcurementSegmentError({
       <div className="max-w-lg rounded-2xl border border-rose-200/80 bg-white/95 px-6 py-5 shadow-sm">
         <p className="text-base font-semibold text-slate-900">Satın alma sayfası yüklenemedi</p>
         <p className="mt-2 text-xs text-slate-600">
-          Aşağıdaki teknik mesaj sunucu güncellemesi değil; bu ekrandaki kod veya API yanıtı ile ilgilidir.
-          Docker / Actions yeşilse konteyner yine de güncellenmiş olabilir.
+          Gördüğünüz açıklama, hatayı tanımlamak için sistem tarafından üretilmiştir. Sayfayı yenileyip tekrar deneyin;
+          sorun sürerse mesajı birlikte ekran görüntüsüyle BT veya destek biriminize iletiniz.
         </p>
         {error.digest ? (
           <p className="mt-3 font-mono text-[11px] text-slate-500">Digest: {error.digest}</p>

@@ -740,12 +740,12 @@ export function PurchaseOrderCreateScreen() {
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim())) {
-      setFormError('Sipariş tarihi YYYY-AA-GG biçiminde olmalıdır.');
+      setFormError('Sipariş tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).');
       return;
     }
     const cur = currency.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(cur)) {
-      setFormError('Para birimi üç harfli ISO kod olmalıdır (ör. TRY).');
+      setFormError('Para birimi üç harfli para kodu ile yazılmalıdır (örneğin TRY).');
       return;
     }
     const payloadLines = linesForSubmit.map((l) => {

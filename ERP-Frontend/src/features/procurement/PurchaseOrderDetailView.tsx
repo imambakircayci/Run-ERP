@@ -173,7 +173,7 @@ export function PurchaseOrderDetailView({ orderId }: { orderId: string }) {
                             <Link
                               href={`${PROCUREMENT_MAK_YENI_HREF}?pol=${encodeURIComponent(l.id)}`}
                               className="text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                              title={`Sipariş satırı UUID: ${l.id}`}
+                              title={`Bu bağlantı yeni mal kabul belgesini seçilen sipariş satırına bağlar.`}
                             >
                               Yeni mal kabul belgesi
                             </Link>

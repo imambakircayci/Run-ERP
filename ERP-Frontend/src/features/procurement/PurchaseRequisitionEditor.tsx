@@ -481,7 +481,7 @@ function EditorInner() {
       return null;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(requestDate.trim())) {
-      setReqNotice({ ok: false, text: 'Talep tarihi YYYY-AA-GG formatında olmalıdır.' });
+      setReqNotice({ ok: false, text: 'Talep tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).' });
       return null;
     }
     if (!branchId.trim()) {
@@ -545,7 +545,7 @@ function EditorInner() {
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(requestDate.trim())) {
-      setReqNotice({ ok: false, text: 'Talep tarihi YYYY-AA-GG formatında olmalıdır.' });
+      setReqNotice({ ok: false, text: 'Talep tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).' });
       return;
     }
     if (!branchId.trim()) {
@@ -1146,7 +1146,7 @@ function EditorInner() {
                 </div>
                 {(
                   [
-                    { ok: requestDateOk, label: 'Talep tarihi geçerli (YYYY-AA-GG)' },
+                    { ok: requestDateOk, label: 'Talep tarihi geçerli formatta' },
                     { ok: Boolean(branchId.trim()), label: 'Şube seçildi (zorunlu)' },
                     { ok: Boolean(warehouseId.trim()), label: 'Talep deposu seçildi (zorunlu)' },
                     { ok: notes.trim().length >= 5, label: 'Açıklama metni (önerilen, en az 5 karakter)' },

@@ -488,14 +488,15 @@ export default function ProcurementFaturaBelgeListView({
         <div id="pr-list-search-hint-fatura-belge" className="pr-talep-filters-hint">
           <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <p>
-            Bu listede yalnızca <strong className="font-semibold text-[var(--pr-ink-2)]">sistemde satınalma (tedarikçi) faturası
-            girişi</strong> oluşturulmuş, kesinleşmiş mal kabul belgeleri yer alır; yalnızca mal kabul (MAK) yapmış
-            tedarikçi faturaları burada görünmez. Belge tarihi, tedarikçi ve arama kutusu (SAF, fatura numarası, MAK) ile
-            daraltılabilir. <strong className="font-semibold text-[var(--pr-ink-2)]">Net</strong>,{' '}
+            Bu listede yalnızca <strong className="font-semibold text-[var(--pr-ink-2)]">satın alma (tedarikçi) fatura
+            kaydı</strong> ile ilişkilendirilmiş, kesinleşmiş mal kabul belgeleri yer alır; yalnızca mal kabul (MAK)
+            işlenmiş ve henüz fatura kaydı olmayan belgeler görünmez. Tarih, tedarikçi ve arama kutusu ile SAF numarası,
+            fatura numarası veya mal kabul bilgisine göre süzebilirsiniz.{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Net</strong>,{' '}
             <strong className="font-semibold text-[var(--pr-ink-2)]">KDV</strong> ve{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">Toplam</strong> mal kabul satırlarından hesaplanır.
-            Satırı açmak için sağdaki <strong className="font-semibold text-[var(--pr-ink-2)]">İşlem</strong> sütunundaki
-            görüntüle simgesini kullanın.
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Toplam</strong> tutarlar mal kabul satırlarından
+            hesaplanır. Bir kaydı açmak için sağdaki <strong className="font-semibold text-[var(--pr-ink-2)]">İşlem</strong>{' '}
+            sütunundaki görüntüle düğmesini kullanın.
           </p>
         </div>
       </div>
@@ -508,7 +509,7 @@ export default function ProcurementFaturaBelgeListView({
               <tr>
                 <th
                   className="pr-c-no pr-mak-col-belge pr-th-wrap"
-                  title="Sistem fatura belge numarası (SAF)"
+                  title="Satın alma fatura belge numarası (SAF)"
                 >
                   Belge
                 </th>

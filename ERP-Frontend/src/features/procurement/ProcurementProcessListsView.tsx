@@ -57,7 +57,8 @@ const SEGMENTS: {
       id: 'sat',
       label: 'Talep',
       listTitle: 'Satın alma talepleri',
-      listSub: 'Hazırlanan, onay bekleyen ve onaylı belgeler. Durum ve sıra üstteki Filtre ve arama bölmesindedir.',
+      listSub:
+        'Hazırlık, onay bekliyor ve onaylı talepler. Durum ve sıralama için üstteki filtre ve arama alanını kullanın.',
       Icon: ClipboardList,
       newHref: PROCUREMENT_TALEP_YENI_HREF,
       newLabel: 'Yeni satın alma talebi',
@@ -66,7 +67,7 @@ const SEGMENTS: {
       id: 'siparis',
       label: 'Sipariş',
       listTitle: 'Satın alma siparişi listesi',
-      listSub: 'Satın alma / Sipariş / Liste ekranı ile aynı veri ve sütunlar.',
+      listSub: 'Satın alma menüsündeki sipariş listesi ile aynı veriler ve sütunlar kullanılır.',
       Icon: ShoppingBag,
       newHref: PROCUREMENT_SIPARIS_YENI_HREF,
       newLabel: 'Yeni satın alma siparişi',
@@ -76,7 +77,7 @@ const SEGMENTS: {
       label: 'Mal kabul',
       listTitle: 'Mal kabul belgeleri',
       listSub:
-        'Mal kabul: stoğa işlenmiş / açık ve tedarikçi faturası girilmiş / bekleyen süzgeçleri üstte Durum’da.',
+        'Stok işlem görmüş, açık, fatura kaydı tamamlanmış veya bekleyen mal kabul belgelerini üstteki Durum alanından süzebilirsiniz.',
       Icon: PackageCheck,
       newHref: PROCUREMENT_MAK_YENI_HREF,
       newLabel: 'Yeni mal kabul belgesi',

@@ -591,13 +591,13 @@ export default function ProcurementInvoiceEntryScreen() {
       [
         { ok: Boolean(makRef.trim() && selectedReceipt), label: 'İşlenmiş mal kabul bağlantısı seçildi' },
         { ok: Boolean(partnerId), label: 'Tedarikçi cari kaydı mal kabul üzerinden tanımlı' },
-        { ok: Boolean(invoiceDate.trim() && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate.trim())), label: 'Fatura tarihi geçerli (YYYY-AA-GG)' },
+        { ok: Boolean(invoiceDate.trim() && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate.trim())), label: 'Belge tarihi geçerli formatta' },
         { ok: Boolean(invoiceNo.trim()), label: 'Fatura numarası girildi' },
         {
           ok: makLineSetMatches,
-          label: 'Tüm mal kabul satırları gridde (kayıt için birebir satır seti)',
+          label: 'Tüm mal kabul satırları fatura tablosunda tek tek eşleştirilmiş',
         },
-        { ok: faturaLinesOk, label: 'Fatura kalemleri geçerli (miktar ve VH birim fiyat)' },
+        { ok: faturaLinesOk, label: 'Fatura kalemleri geçerli (miktar ve vergi hariç birim fiyat)' },
       ] as const,
     [makRef, selectedReceipt, partnerId, invoiceDate, invoiceNo, faturaLinesOk, makLineSetMatches],
   );
@@ -741,8 +741,7 @@ export default function ProcurementInvoiceEntryScreen() {
             Yeni tedarikçi alış faturası
           </h1>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Kayıt, stok ve muhasebe işlemi tamamlanmış mal kabul belgesi ile ilişkilendirilir; tedarikçi yalnızca seçilen
-            maldan gelir.{' '}
+            Kayıt, işlemi tamamlanmış mal kabul belgesi ile bağlantılıdır; tedarikçi ve kalemler bu belgeden gelir.{' '}
             <Link href={PROCUREMENT_FATURA_LISTE_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
               Tedarikçi faturası listesi
             </Link>
@@ -773,7 +772,7 @@ export default function ProcurementInvoiceEntryScreen() {
         {(
           [
             { n: 1, label: 'Bağlantı ve üst bilgiler', desc: 'Mal kabul seçimi, tedarikçi ve fatura tanımları' },
-            { n: 2, label: 'Fatura kalemleri', desc: 'Mal kabul satırlarından; tedarikçi faturasına göre düzenlenebilir' },
+            { n: 2, label: 'Fatura kalemleri', desc: 'Mal kabul satırlarından beslenir; gerekirse fatura bilgisine göre güncellenir' },
             { n: 3, label: 'Kayıt', desc: 'Onay sonrası tedarikçi cari fişi oluşturulur' },
           ] as const
         ).map((s) => (
@@ -831,7 +830,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         onChange={setMakRef}
                         options={makLinkOptions}
                         placeholder="İşlenmiş mal kabul seçiniz (zorunlu)"
-                        searchPlaceholder="Belge numarası, tarih, cari veya kayıt tanımlayıcısı…"
+                        searchPlaceholder="Belge numarası, tarih, cari veya kayıt bilgisi ile arayın…"
                         disabled={(receiptsLoading && postedReceipts.length === 0) || alreadyRegistered}
                         loading={receiptsLoading && postedReceipts.length === 0}
                         debounceMs={120}
@@ -1013,7 +1012,8 @@ export default function ProcurementInvoiceEntryScreen() {
                       Fatura kalemleri
                     </div>
                     <span className="pr-card-hint mt-0.5 block">
-                      Miktar × VH birim fiyat = matrah; KDV ve ÖTV ile brüt — mal kabul ile kıyas için satır uyarıları
+                      Miktar ile vergi hariç birim fiyatın çarpımı matrahı verir; KDV ve ÖTV dahil brüt tutar hesaplanır.
+                      Mal kabul ile farklılıklar satır uyarılarıyla gösterilir.
                     </span>
                   </div>
                   {makRef && selectedReceipt?.lines?.length && !alreadyRegistered ? (
@@ -1023,8 +1023,8 @@ export default function ProcurementInvoiceEntryScreen() {
                       onClick={addFaturaLine}
                       title={
                         missingMakLinesForDrafts.length
-                          ? `${missingMakLinesForDrafts.length} eksik mal kabul satırını ekler`
-                          : 'Mal kabul dışı ek kalem satırı ekler (cari fiş toplamına dahil)'
+                          ? `${missingMakLinesForDrafts.length} eksik mal kabul satırını tabloya ekler`
+                          : 'Mal kabulde yer almayan ek bir kalem satırı ekler; tutar cari fiş özetine yansır.'
                       }
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden />
@@ -1048,13 +1048,13 @@ export default function ProcurementInvoiceEntryScreen() {
                             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
                             <div>
                               <p className="font-semibold text-[var(--pr-ink)]">
-                                Mal kabul satır seti ile grid uyuşmuyor
+                                Mal kabul satırları ile fatura tablosu eşleşmiyor
                               </p>
                               <p className="mt-1 text-[var(--pr-ink-2)]">
-                                Kayıt için her mal kabul satırının gridde tam olarak bir kez bağlanması gerekir. Eksik veya
+                                Kayıt için her mal kabul satırının tabloda yalnızca bir kez yer alması gerekir. Eksik veya
                                 hatalı eşleme varken kayıt yapılamaz. Çıkardığınız mal kabul satırlarını{' '}
-                                <strong className="font-semibold text-[var(--pr-ink)]">&quot;Kalem ekle&quot;</strong> ile
-                                geri yükleyin; tüm satırlar tamamken aynı düğme mal kabul dışı ek kalem ekler.
+                                <strong className="font-semibold text-[var(--pr-ink)]">&quot;Kalem ekle&quot;</strong>{' '}
+                                ile geri yükleyin; tüm satırlar tamamlandığında aynı düğme mal kabul dışı ek kalem eklemenizi sağlar.
                               </p>
                             </div>
                           </div>
@@ -1084,7 +1084,7 @@ export default function ProcurementInvoiceEntryScreen() {
                                 ) : null}
                                 {faturaVsMakCounts.fiyat ? (
                                   <span className="ml-1">
-                                    {faturaVsMakCounts.fiyat} satırda VH birim fiyat farkı
+                                    {faturaVsMakCounts.fiyat} satırda vergi hariç birim fiyat farkı
                                     {faturaVsMakCounts.kdv || faturaVsMakCounts.otv ? ';' : '.'}
                                   </span>
                                 ) : null}
@@ -1097,8 +1097,8 @@ export default function ProcurementInvoiceEntryScreen() {
                                 {faturaVsMakCounts.otv ? (
                                   <span className="ml-1">{faturaVsMakCounts.otv} satırda ÖTV oranı farkı.</span>
                                 ) : null}{' '}
-                                Kayıt yine de mümkün; cari fiş bu griddeki matrah ve oranlara göre oluşur — kaydetmeden
-                                önce onay istenir.
+                                Kayıt yine de mümkündür; tedarikçi cari fişi bu tablodaki matrah ve oranlara göre oluşur —
+                                kaydetmeden önce onay istenir.
                               </p>
                             </div>
                           </div>
@@ -1107,14 +1107,14 @@ export default function ProcurementInvoiceEntryScreen() {
                         <div className="border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-2.5 text-[12px] text-[var(--pr-ink-2)]">
                           {hasExtraFaturaLines ? (
                             <>
-                              Bağlı mal kabul satırları birebir gridde; ek{' '}
+                              Bağlı mal kabul satırları tabloda eksiksiz; ek{' '}
                               {faturaLineDrafts.length - makLinkedLineCount > 1 ? 'kalemler' : 'kalem'} cari fiş
                               toplamına matrah ve vergi oranlarıyla dahil edilir.
                             </>
                           ) : (
                             <>
-                              Fatura kalemleri, bağlı mal kabul satırlarıyla (miktar, VH birim fiyat, KDV ve ÖTV) uyumlu
-                              görünüyor.
+                              Fatura kalemleri, bağlı mal kabul satırlarıyla (miktar, vergi hariç birim fiyat, KDV ve ÖTV)
+                              uyumlu görünüyor.
                             </>
                           )}
                         </div>
@@ -1131,12 +1131,17 @@ export default function ProcurementInvoiceEntryScreen() {
                               </span>
                             </th>
                             <th className="min-w-[4.5rem] px-2 py-2.5 text-right">Miktar</th>
-                            <th className="min-w-[5.5rem] px-2 py-2.5 text-right">B. fiyat VH</th>
+                            <th
+                              className="min-w-[5.5rem] px-2 py-2.5 text-right"
+                              title="Vergi hariç birim fiyat"
+                            >
+                              B. fiyat (VH)
+                            </th>
                             <th className="min-w-[5.5rem] px-2 py-2.5 text-right">Matrah</th>
                             <th className="min-w-[3.25rem] px-1.5 py-2.5 text-right">KDV %</th>
                             <th className="min-w-[3.25rem] px-1.5 py-2.5 text-right">ÖTV %</th>
                             <th className="min-w-[8rem] px-3 py-2.5 text-right whitespace-nowrap">Brüt</th>
-                            <th className="w-10 px-1 py-2.5 text-center" title="Satırı gridden çıkar (mal kabul satırı geri eklenebilir)">
+                            <th className="w-10 px-1 py-2.5 text-center" title="Satırı tablodan kaldırın (mal kabul satırını yeniden ekleyebilirsiniz)">
                               <span className="sr-only">Sil</span>
                             </th>
                           </tr>
@@ -1335,7 +1340,7 @@ export default function ProcurementInvoiceEntryScreen() {
                                   <td className="px-1 py-1.5 text-center align-middle">
                                     <button
                                       type="button"
-                                      title="Kalemi gridden çıkar"
+                                      title="Kalemi tablodan kaldır"
                                       className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--pr-ink-3)] transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-35"
                                       onClick={() => removeFaturaLine(d.rowKey)}
                                       disabled={alreadyRegistered || faturaLineDrafts.length <= 1}
@@ -1364,7 +1369,7 @@ export default function ProcurementInvoiceEntryScreen() {
                                           <span className={makSapmaHintPill}>Miktar mal kabulden farklı</span>
                                         ) : null}
                                         {sapma.price ? (
-                                          <span className={makSapmaHintPill}>VH birim fiyat mal kabulden farklı</span>
+                                          <span className={makSapmaHintPill}>Vergi hariç birim fiyat mal kabul ile farklı</span>
                                         ) : null}
                                         {sapma.vat ? (
                                           <span className={makSapmaHintPill}>KDV % mal kabulden farklı</span>
@@ -1399,8 +1404,8 @@ export default function ProcurementInvoiceEntryScreen() {
               />
               {makRef && selectedReceipt ? (
                 <p className="mt-2 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                  Bu alandaki <span className="font-semibold text-[var(--pr-ink-2)]">SAF</span> numarası, mal kabul ile ayrıdır;
-                  tedarikçi faturasını kaydettiğinizde oluşur. Mal kabul:{' '}
+                  Gösterilen <span className="font-semibold text-[var(--pr-ink-2)]">SAF</span> numarası mal kabul belge
+                  numarasından farklıdır; tedarikçi fatura kaydı tamamlandığında atanır. İlgili mal kabul:{' '}
                   <span className="pr-mono font-medium text-[var(--pr-ink-2)]">
                     {selectedReceipt.document_no?.trim() || '—'}
                   </span>
@@ -1420,7 +1425,7 @@ export default function ProcurementInvoiceEntryScreen() {
                     : '—'}
                 </div>
                 <div className="pr-summary-label">
-                  Genel toplam (KDV ve ÖTV dahil) — griddeki kalemlerden hesaplanır; cari fiş bu tutara göre oluşur
+                  Genel toplam (KDV ve ÖTV dahil) — tablodaki kalemlerden hesaplanır; tedarikçi cari fişi bu tutara göre oluşur
                 </div>
                 <div className="mt-2 space-y-1 text-[11px] tabular-nums text-[var(--pr-ink-2)]">
                   <div className="flex justify-between gap-2">
@@ -1450,7 +1455,7 @@ export default function ProcurementInvoiceEntryScreen() {
                     <span className="font-semibold">{makDisplayCurrency}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Mal kabul (MAK)</span>
+                    <span className="text-[var(--pr-ink-3)]">Mal kabul belgesi (MAK)</span>
                     <span
                       className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)] pr-mono"
                       title={selectedReceipt?.document_no ?? undefined}
@@ -1459,7 +1464,7 @@ export default function ProcurementInvoiceEntryScreen() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Sistem fatura (SAF)</span>
+                    <span className="text-[var(--pr-ink-3)]">Satın alma fatura no (SAF)</span>
                     <span
                       className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)] pr-mono"
                       title={
@@ -1472,7 +1477,7 @@ export default function ProcurementInvoiceEntryScreen() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Kalem (MAK eşlemesi · toplam)</span>
+                    <span className="text-[var(--pr-ink-3)]">Kalem (MAK satırı · fatura tablosu)</span>
                     <span className="font-semibold tabular-nums">
                       {makRef && selectedReceipt
                         ? `${makLinkedLineCount} / ${selectedReceipt.lines?.length ?? 0} · ${faturaLineDrafts.length}`
@@ -1512,7 +1517,7 @@ export default function ProcurementInvoiceEntryScreen() {
 
           <div className="pr-sticky-footer">
             <div>
-              <div className="text-[12.5px] text-[var(--pr-ink-3)]">Mal kabul — ödenecek referans (KDV dahil)</div>
+              <div className="text-[12.5px] text-[var(--pr-ink-3)]">KDV dahil ödenecek tutar (mal kabul referansı)</div>
               <div className="pr-footer-total-amt pr-mono">
                 {!makRef
                   ? '—'
@@ -1587,7 +1592,7 @@ export default function ProcurementInvoiceEntryScreen() {
         badge="Mal kabul uyarısı"
         title="Mal kabul satırlarından sapma"
         message={
-          'Fatura kalemlerinde girdiğiniz miktar, VH birim fiyat veya vergi oranları kesinleşmiş mal kabul satırlarıyla uyuşmuyor. ' +
+          'Fatura kalemlerinde girdiğiniz miktar, vergi hariç birim fiyat veya vergi oranları kesinleşmiş mal kabul satırlarıyla uyuşmuyor. ' +
           'Tedarikçi cari fişi bu ekrandaki matrah ve oranlara göre oluşturulacaktır.\n\n' +
           'Devam etmek istiyor musunuz?'
         }
@@ -1608,7 +1613,7 @@ export default function ProcurementInvoiceEntryScreen() {
         badge="Satın alma faturası"
         title="Satın alma faturasını kaydedin"
         message={
-          `Tedarikçi cari hesabına alış yönünde (PARTNER_CREDIT) fiş oluşturulacaktır.\n\n` +
+          `Tedarikçi cari hesabına alış kaydı (borç) oluşturulacaktır.\n\n` +
           `Genel toplam (KDV ve ÖTV dahil): ${fmtMoneyTr(displayTotals.gross)} ${makDisplayCurrency}.\n\n` +
           `Devam etmek istiyor musunuz?`
         }
@@ -1621,7 +1626,7 @@ export default function ProcurementInvoiceEntryScreen() {
         badge="Tedarikçi faturası"
         title="Fatura kaydını kaldırın"
         message={
-          'Tedarikçi faturası numarası ve buna bağlı cari fiş (PARTNER_CREDIT) kaldırılacaktır. Mal kabul stokta kalır.\n\n' +
+          'Tedarikçi faturası numarası ve buna bağlı tedarikçi cari fişi kaldırılacaktır. Mal kabul kaydı ve stok etkisi korunur.\n\n' +
           'Bu işlem geri alınamaz. Devam etmek istiyor musunuz?'
         }
         cancelLabel="Vazgeç"

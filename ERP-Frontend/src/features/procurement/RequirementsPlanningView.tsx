@@ -214,19 +214,19 @@ export function RequirementsPlanningView() {
           <div className="rounded-xl border border-amber-200/90 bg-amber-50/60 p-3 shadow-[var(--pr-shadow-sm)]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-900/90">Minimum altı</p>
             <p className="pr-mono mt-1 text-xl font-bold text-amber-800">{kpi.below_minimum}</p>
-            <p className="text-[11px] text-amber-900/75">Henüz kritik olmayan açık</p>
+            <p className="text-[11px] text-amber-900/75">Minimumun altında; kritik eşik üzerinde</p>
           </div>
           <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Öneri satırı</p>
             <p className="pr-mono mt-1 text-xl font-bold text-[var(--pr-ink)]">{kpi.with_purchase_suggestion}</p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Satın alma önerisi &gt; 0</p>
+            <p className="text-[11px] text-[var(--pr-ink-3)]">Pozitif öneri içeren satırlar</p>
           </div>
           <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Öneri tutarı (TRY)</p>
             <p className="pr-mono mt-1 text-xl font-bold text-[var(--pr-ink)]">
               ₺{fmtNum(kpi.estimated_value_try, 2)}
             </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Birim fiyat referansı ile</p>
+            <p className="text-[11px] text-[var(--pr-ink-3)]">Tahmini tutar için kart birim fiyatı kullanılır</p>
           </div>
         </div>
       ) : null}
@@ -272,10 +272,10 @@ export function RequirementsPlanningView() {
         <div className="flex items-start gap-2 px-3 py-2">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pr-ink-4)]" aria-hidden />
           <p className="text-[11px] leading-snug text-[var(--pr-ink-3)]">
-            <strong className="text-[var(--pr-ink-2)]">Projeksiyon</strong> = serbest stok + açık siparişte kalan miktar +
-            onaylı talepte siparişe henüz dönmeyen miktar. Öneri; maksimum stok veya minimum hedefi ile sipariş lotu
-            (yeniden sipariş miktarı) dikkate alınarak hesaplanır. Malzeme kartındaki fiyat alanları tahmini tutar için
-            referans alınır.
+            <strong className="text-[var(--pr-ink-2)]">Projeksiyon</strong>, serbest stok ile açık siparişteki kalan ve
+            onaylı talepte henüz siparişe dönüşmemiş miktarların toplamıdır. Önerilen satın alma miktarı; maksimum stok,
+            minimum hedef ve yeniden sipariş miktarı dikkate alınarak hesaplanır. Tahmini tutarda malzeme kartındaki birim
+            fiyat bilgisi referans kabul edilir.
           </p>
         </div>
       </div>
@@ -301,8 +301,8 @@ export function RequirementsPlanningView() {
             </p>
           ) : !data?.items.length ? (
             <p className="p-6 text-sm text-[var(--pr-ink-3)]">
-              Kriterlere uyan satır yok. Depo süzümünü kaldırmayı, aramayı temizlemeyi veya tüm malzemeleri göstermek için
-              &quot;Yalnızca ihtiyaç&quot; seçimini kapatmayı deneyin.
+              Kriterlere uyan satır yok. Depo süzümünü kaldırmayı, aramayı temizlemeyi veya tüm malzemeleri görmek için
+              &quot;Yalnızca ihtiyaç / risk satırları&quot; seçimini kapatmayı deneyin.
             </p>
           ) : (
             <div className="pr-tbl-wrap border-0 shadow-none">

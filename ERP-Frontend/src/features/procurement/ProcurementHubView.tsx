@@ -54,9 +54,9 @@ const TIP_LIBRARY: TipItem[] = [
   },
   {
     key: 'doc',
-    title: 'Satınalma faturası',
+    title: 'Satın alma faturası',
     body:
-      'Alış faturalarınızı mal kabul kayıtlarıyla eşleştirerek düzenli muhasebe ve dönem kapanışı sağlarsınız.',
+      'Alış faturalarınızı mal kabul kayıtlarıyla eşleştirerek muhasebe kayıtlarını düzenli ve denetlenebilir tutarsınız.',
     Icon: BookOpen,
   },
 ];

@@ -1070,11 +1070,11 @@ export default function MalKabulScreen({
       return 'Belge tarihi zorunludur.';
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(receiptDate.trim())) {
-      return 'Belge tarihi YYYY-AA-GG biçiminde olmalıdır.';
+      return 'Belge tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).';
     }
     const cur = currency.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(cur)) {
-      return 'Para birimi üç karakterli ISO kod olmalıdır (ör. TRY).';
+      return 'Para birimi üç harfli para kodu ile yazılmalıdır (örneğin TRY).';
     }
     if (branchCatalog.length > 0 && !receiptBranchId.trim()) {
       return 'Şube seçimi zorunludur.';
@@ -1164,7 +1164,7 @@ export default function MalKabulScreen({
       const saf = (created as { purchase_invoice_document_no?: string | null }).purchase_invoice_document_no?.trim() || '';
       setMakDocSuccess({
         documentNo: mak,
-        extraLines: saf ? [{ label: 'Sistem fatura (SAF)', value: saf }] : [],
+        extraLines: saf ? [{ label: 'Satın alma fatura no (SAF)', value: saf }] : [],
       });
       setLines([emptyLine()]);
       setPartnerId('');
@@ -1969,8 +1969,8 @@ export default function MalKabulScreen({
                             Siparişe göre farklar
                           </p>
                           <p className={cn('mt-1', procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-body')}>
-                            Mal kabul satırları, seçilen siparişteki teslime açık miktar / birim fiyat (VH) veya malzeme
-                            — birim eşlemesiyle tam örtüşmüyor:
+                            Mal kabul satırları, seçilen siparişteki teslime açık miktar, vergi hariç birim fiyat veya
+                            malzeme–ölçü birimi eşlemesi bakımından tam örtüşmüyor:
                             {makSasVsSiparisSummary.siparisSatirisiz ? (
                               <span className="ml-1">
                                 {makSasVsSiparisSummary.siparisSatirisiz} satır sipariş satırına bağlı değil
@@ -1994,7 +1994,7 @@ export default function MalKabulScreen({
                             ) : null}
                             {makSasVsSiparisSummary.fiyatFarki ? (
                               <span className="ml-1">
-                                {makSasVsSiparisSummary.fiyatFarki} satırda sipariş birim fiyatından farklı VH fiyat;
+                                {makSasVsSiparisSummary.fiyatFarki} satırda sipariş birim fiyatından farklı vergi hariç fiyat;
                               </span>
                             ) : null}
                             {makSasVsSiparisSummary.malzemeBirimFarki ? (
@@ -2019,7 +2019,7 @@ export default function MalKabulScreen({
                           : 'border-border bg-slate-50/80 text-text-body',
                       )}
                     >
-                      Mal kabul satırları, yüklenen sipariş ile teslime açık miktar ve birim fiyat (VH) açısından
+                      Mal kabul satırları, yüklenen sipariş ile teslime açık miktar ve vergi hariç birim fiyat açısından
                       uyumlu görünüyor.
                     </div>
                   ) : null}
@@ -2426,7 +2426,7 @@ export default function MalKabulScreen({
                                           {Number.isFinite(remKiyasSas)
                                             ? remKiyasSas.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
                                             : '—'}{' '}
-                                          · VH{' '}
+                                          · VH birim fiyat{' '}
                                           {poUnitSas != null && Number.isFinite(poUnitSas)
                                             ? `${poUnitSas.toLocaleString('tr-TR', {
                                                 minimumFractionDigits: 2,
