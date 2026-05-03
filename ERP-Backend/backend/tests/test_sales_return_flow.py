@@ -100,6 +100,7 @@ async def test_post_credit_note_skips_stock_603_when_return_order_with_required_
     linked_return_order = SimpleNamespace(
         id=return_order_id,
         order_kind="RETURN",
+        source_invoice_id=src_id,
         delivery_note_policy="REQUIRED",
         lines=[
             SimpleNamespace(
@@ -107,6 +108,7 @@ async def test_post_credit_note_skips_stock_603_when_return_order_with_required_
                 material_id=mat_id,
                 source_invoice_line_id=src_line_id,
                 delivered_quantity=Decimal("3"),
+                invoiced_quantity=Decimal("0"),
             ),
         ],
     )

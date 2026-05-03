@@ -313,6 +313,8 @@ export type SalesOrderFlowSummaryItem = {
   reference_no: string | null;
   status: string;
   currency_code: string;
+  /** KDV+ÖTV dahil genel tutar (sipariş para birimi), API string/number. */
+  grand_total_inc_vat?: string | number | null;
   quote_reference?: string | null;
   quote_date?: string | null;
   created_at: string;
@@ -361,6 +363,38 @@ export async function listSalesOrdersFlowSummary(
   return data.data ?? [];
 }
 
+/** GET /sales/hub/kpi-summary — hub KPI kartları tutar özetleri (TRY). */
+export type SalesHubKpiSummary = {
+  period: { from: string; to: string };
+  open_orders: {
+    count: number;
+    open_volume_try: string;
+    by_status: Record<string, number>;
+  };
+  invoices: {
+    posted_in_period_count: number;
+    posted_total_try: string;
+    e_invoice_count: number;
+    overdue_amount_try: string;
+    overdue_days_threshold: number;
+  };
+  returns: {
+    return_order_count: number;
+    credit_note_count: number;
+    return_amount_try: string;
+    return_orders_draft: number;
+    return_orders_in_progress: number;
+  };
+};
+
+export async function getSalesHubKpiSummary(params: {
+  date_from: string;
+  date_to: string;
+}): Promise<SalesHubKpiSummary | null> {
+  const { data } = await api.get<APIResponse<SalesHubKpiSummary>>('/api/v1/sales/hub/kpi-summary', { params });
+  return data.data ?? null;
+}
+
 /** Hub ekranı: fatura sekmesinde gösterilecek satır filtresi. */
 export function isInvoiceFlowRow(row: SalesOrderFlowSummaryItem): boolean {
   return row.posted_invoice_count > 0 || row.fatura_step !== 'pending';
@@ -386,6 +420,10 @@ export type ReturnCreditContextLine = {
   open_credit_qty: string;
   /** Kaynak fatura satırı için iade tavanı hesaplanamadı (ör. malzeme yok); UI lojistik üst sınıra güvenir. */
   source_credit_cap_unavailable?: boolean;
+  /** İade siparişi satırında teslim (irsaliye) miktarı. */
+  delivered_quantity?: string;
+  /** teslim − faturalanan (iade faturası); REQUIRED politikada open_credit_qty ile uyumlu üst sınır. */
+  logistics_open_qty?: string;
 };
 
 export type ReturnCreditContextInvoice = {

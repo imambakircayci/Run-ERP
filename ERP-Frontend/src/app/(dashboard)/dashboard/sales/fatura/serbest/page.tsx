@@ -79,11 +79,11 @@ type DraftLine = {
 };
 
 const pageVars: CSSProperties = {
-  '--brand': '#534AB7',
-  '--brand-dk': '#3C3489',
-  '--brand-lt': '#f1f0f8',
-  '--brand-mid': '#c8c4f0',
-  '--brand-text': '#26215C',
+  '--brand': '#0066cc',
+  '--brand-dk': '#002d62',
+  '--brand-lt': '#e8f4ff',
+  '--brand-mid': '#a8cce9',
+  '--brand-text': '#002d62',
   '--green': '#16a34a',
   '--green-lt': '#dcfce7',
   '--green-bd': '#86efac',
@@ -111,7 +111,7 @@ const TAX_RATE_OPTIONS = ['0', '1', '8', '10', '18', '20'] as const;
 
 /** Sipariş satırı alanlarıyla uyumlu kompakt stil */
 const lineFieldClass =
-  'w-full rounded-lg border border-[var(--border)] bg-white px-2.5 py-1.5 text-xs text-[var(--text-sm)] outline-none transition-[border,box-shadow] focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)] disabled:opacity-60';
+  'w-full rounded-lg border border-[var(--border)] bg-white px-2.5 py-1.5 text-xs text-[var(--text-sm)] outline-none transition-[border,box-shadow] focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)] disabled:opacity-60';
 
 function parseDecimalNullable(s: string): number | null {
   const raw = s.trim();
@@ -941,7 +941,7 @@ function StandaloneInvoiceEditor() {
                   type="button"
                   onClick={() => void onSendEInvoice()}
                   disabled={eInvoiceSendBusy}
-                  className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:opacity-60"
+                  className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
                   title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
                 >
                   {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
@@ -994,7 +994,7 @@ function StandaloneInvoiceEditor() {
                         <input
                           ref={partnerComboInputRef}
                           type="search"
-                          className="h-10 w-full rounded-xl border border-[var(--border)] bg-white px-3 pr-9 text-sm outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-10 w-full rounded-xl border border-[var(--border)] bg-white px-3 pr-9 text-sm outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                           value={partnerMenuOpen ? partnerQuery : selectedPartnerSummary}
                           onFocus={() => {
                             if (!canEdit) return;
@@ -1102,7 +1102,7 @@ function StandaloneInvoiceEditor() {
                           value={invoiceDate}
                           onChange={(e) => setInvoiceDate(e.target.value)}
                           disabled={!canEdit}
-                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                       <div className="space-y-1">
@@ -1112,7 +1112,7 @@ function StandaloneInvoiceEditor() {
                           onChange={(e) => setDocumentNo(e.target.value)}
                           disabled={!canEdit}
                           placeholder="Otomatik veya manuel"
-                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                       <div className="space-y-1">
@@ -1122,7 +1122,7 @@ function StandaloneInvoiceEditor() {
                           value={dueDate}
                           onChange={(e) => setDueDate(e.target.value)}
                           disabled={!canEdit}
-                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                     </div>
@@ -1133,7 +1133,7 @@ function StandaloneInvoiceEditor() {
                           value={warehouseId}
                           onChange={(e) => setWarehouseId(e.target.value)}
                           disabled={!canEdit}
-                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         >
                           <option value="">Varsayılan depo</option>
                           {warehouses.map((w) => (
@@ -1150,7 +1150,7 @@ function StandaloneInvoiceEditor() {
                           onChange={(e) => setNote(e.target.value)}
                           disabled={!canEdit}
                           placeholder="Fatura notu, ödeme koşulları…"
-                          className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                     </div>
@@ -1164,7 +1164,7 @@ function StandaloneInvoiceEditor() {
                             setExchangeRateStr('');
                           }}
                           disabled={!canEdit}
-                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         >
                           <option value="TRY">TRY</option>
                           <option value="USD">USD</option>
@@ -1181,7 +1181,7 @@ function StandaloneInvoiceEditor() {
                               value={rateDateStr || invoiceDate}
                               onChange={(e) => setRateDateStr(e.target.value)}
                               disabled={!canEdit}
-                              className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                              className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                             />
                           </div>
                           <div className="space-y-1">
@@ -1190,7 +1190,7 @@ function StandaloneInvoiceEditor() {
                               value={exchangeRateStr}
                               onChange={(e) => setExchangeRateStr(e.target.value)}
                               disabled={!canEdit}
-                              className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                              className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                             />
                           </div>
                         </>
@@ -1226,7 +1226,7 @@ function StandaloneInvoiceEditor() {
                             value={shipAddrKey}
                             onChange={(e) => onShipAddrChange(e.target.value)}
                             disabled={!canEdit}
-                            className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                            className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                           >
                             <option value="">Kayıtlı adres seçin…</option>
                             {shipAddrOptions.map((o) => (
@@ -1243,7 +1243,7 @@ function StandaloneInvoiceEditor() {
                           onChange={(e) => setShipExtra(e.target.value)}
                           disabled={!canEdit}
                           placeholder={shipSnapshotHint.trim() ? shipSnapshotHint : 'Sevk adres detayı'}
-                          className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                     </div>
@@ -1261,7 +1261,7 @@ function StandaloneInvoiceEditor() {
                             value={billAddrKey}
                             onChange={(e) => onBillAddrChange(e.target.value)}
                             disabled={!canEdit}
-                            className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                            className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                           >
                             <option value="">Kayıtlı adres seçin…</option>
                             {billAddrOptions.map((o) => (
@@ -1278,7 +1278,7 @@ function StandaloneInvoiceEditor() {
                           onChange={(e) => setBillExtra(e.target.value)}
                           disabled={!canEdit}
                           placeholder={billSnapshotHint.trim() ? billSnapshotHint : 'Fatura adres detayı'}
-                          className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                          className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                         />
                       </div>
                     </div>
@@ -1449,7 +1449,7 @@ function StandaloneInvoiceEditor() {
                                     />
                                     <button
                                       type="button"
-                                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[var(--brand-mid)] bg-[var(--brand-lt)] px-2 text-[10px] font-bold tracking-tight text-[var(--brand)] hover:bg-[#e8e4fc] disabled:opacity-50"
+                                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[var(--brand-mid)] bg-[var(--brand-lt)] px-2 text-[10px] font-bold tracking-tight text-[var(--brand)] hover:bg-primary-soft disabled:opacity-50"
                                       onClick={() => openMaterialSearchHelp(ln.key)}
                                       disabled={rowDis}
                                       title="Malzeme listeden seç"
@@ -1741,7 +1741,7 @@ function StandaloneInvoiceEditor() {
                       <span className="font-semibold text-[var(--text-sm)]">{formatMoneyTr(totals.vatTotal, selectedCurrencyCode)}</span>
                     </div>
 
-                    <div className="mt-2 rounded-xl bg-gradient-to-br from-[#4b3fb0] to-[#6155c0] px-3.5 py-3 shadow-[0_4px_16px_rgba(83,74,183,0.25)]">
+                    <div className="mt-2 rounded-xl bg-gradient-to-br from-[#002d62] to-[#0066cc] px-3.5 py-3 shadow-[0_4px_16px_rgba(0,102,204,0.22)]">
                       <p className="text-[9.5px] font-extrabold uppercase tracking-[0.1em] text-white/70">Fatura Tutarı</p>
                       <div className="mt-1 flex items-baseline">
                         <span className="text-2xl font-extrabold leading-none tracking-tight text-white">{fmt(totals.grandIncVat, 2)}</span>

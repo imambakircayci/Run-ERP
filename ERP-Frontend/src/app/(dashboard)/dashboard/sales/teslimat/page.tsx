@@ -58,11 +58,11 @@ import type { AxiosError } from 'axios';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
 
 const pageVars: CSSProperties = {
-  '--brand': '#534AB7',
-  '--brand-dk': '#3C3489',
-  '--brand-lt': '#f1f0f8',
-  '--brand-mid': '#c8c4f0',
-  '--brand-text': '#26215C',
+  '--brand': '#0066cc',
+  '--brand-dk': '#002d62',
+  '--brand-lt': '#e8f4ff',
+  '--brand-mid': '#a8cce9',
+  '--brand-text': '#002d62',
   '--green': '#16a34a',
   '--green-lt': '#dcfce7',
   '--green-bd': '#86efac',

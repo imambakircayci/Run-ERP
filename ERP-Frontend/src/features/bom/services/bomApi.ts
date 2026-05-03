@@ -5,6 +5,8 @@ import type {
   BomHeaderPatchPayload,
   BomHeaderResponse,
   BomProduceRequestPayload,
+  BomRevisionEntry,
+  BomStockCheckLine,
   BomTreeNode,
   StockMovementResponse,
 } from '@/types';
@@ -54,6 +56,18 @@ export async function deactivateBom(bomId: string): Promise<BomHeaderResponse> {
 export async function getBomTree(bomId: string): Promise<BomTreeNode> {
   const { data } = await api.get<APIResponse<BomTreeNode>>(`/api/v1/bom/${bomId}/tree`);
   return data.data!;
+}
+
+export async function getBomRevisions(bomId: string): Promise<BomRevisionEntry[]> {
+  const { data } = await api.get<APIResponse<BomRevisionEntry[]>>(`/api/v1/bom/${bomId}/revisions`);
+  return data.data ?? [];
+}
+
+export async function getBomStockCheck(bomId: string, quantity: string): Promise<BomStockCheckLine[]> {
+  const { data } = await api.get<APIResponse<BomStockCheckLine[]>>(`/api/v1/bom/${bomId}/stock-check`, {
+    params: { quantity },
+  });
+  return data.data ?? [];
 }
 
 export async function produceBom(

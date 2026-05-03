@@ -21,6 +21,7 @@ from app.api.v1 import (
     purchase_requisitions,
     registrations,
     sales_deliveries,
+    sales_hub_kpi,
     sales_invoices,
     sales_orders,
     sales_settings,
@@ -73,6 +74,7 @@ api_v1_router.include_router(
     procurement_workspace.router, prefix="/procurement", tags=["Procurement workspace"],
 )
 api_v1_router.include_router(sales_settings.router, prefix="/sales/settings", tags=["Sales settings"])
+api_v1_router.include_router(sales_hub_kpi.router, prefix="/sales", tags=["Sales hub"])
 api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])
 api_v1_router.include_router(sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"])
 api_v1_router.include_router(sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"])

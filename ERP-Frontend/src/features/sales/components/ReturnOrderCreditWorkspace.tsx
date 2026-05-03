@@ -341,7 +341,11 @@ export function ReturnOrderCreditWorkspace({
     [router, orderId, returnTo, navigation],
   );
 
-  const lineCap = useCallback((r: EditableLine) => Math.max(0, num(r.max_returnable_source_line)), []);
+  const lineCap = useCallback((r: EditableLine) => {
+    const maxSrc = num(r.max_returnable_source_line);
+    const open = num(r.open_credit_qty);
+    return Math.max(0, Math.min(maxSrc, open));
+  }, []);
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -691,12 +695,14 @@ export function ReturnOrderCreditWorkspace({
                 ) : (
                   <>
                     <div className="mt-4 overflow-x-auto">
-                      <table className="w-full min-w-[960px] text-left text-sm">
+                      <table className="w-full min-w-[1120px] text-left text-sm">
                         <thead>
                           <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
                             <th className="px-2 py-2">Malzeme</th>
                             <th className="px-2 py-2">Fatura</th>
                             <th className="px-2 py-2">İade sip.</th>
+                            <th className="px-2 py-2">Teslim</th>
+                            <th className="px-2 py-2">Teslimat açığı</th>
                             <th className="px-2 py-2">Bu sip. iade</th>
                             <th className="px-2 py-2">Kalan (kaynak)</th>
                             <th className="px-2 py-2">Önerilen</th>
@@ -714,6 +720,8 @@ export function ReturnOrderCreditWorkspace({
                                 </td>
                                 <td className="px-2 py-2 align-top text-xs tabular-nums">{r.invoice_line_quantity}</td>
                                 <td className="px-2 py-2 align-top text-xs tabular-nums">{r.return_order_line_qty}</td>
+                                <td className="px-2 py-2 align-top text-xs tabular-nums">{r.delivered_quantity ?? '—'}</td>
+                                <td className="px-2 py-2 align-top text-xs tabular-nums text-teal-900">{r.logistics_open_qty ?? '—'}</td>
                                 <td className="px-2 py-2 align-top text-xs tabular-nums">{r.credited_qty_for_return_order}</td>
                                 <td className="px-2 py-2 align-top text-xs tabular-nums text-emerald-800">{r.max_returnable_source_line}</td>
                                 <td className="px-2 py-2 align-top text-xs tabular-nums text-sky-900">{r.open_credit_qty}</td>

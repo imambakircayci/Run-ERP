@@ -439,7 +439,7 @@ export function SalesInvoiceCreditDocumentPickerDialog({
                           className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-4 py-3 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-violet-900">
+                            <span className="rounded-md bg-primary-soft px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-primary">
                               {String(inv.return_coverage ?? 'NONE').toUpperCase() === 'PARTIAL' ? 'Kısmi iade' : 'Kaynak'}
                             </span>
                             <span className="font-mono text-sm font-bold text-[var(--brand)]">

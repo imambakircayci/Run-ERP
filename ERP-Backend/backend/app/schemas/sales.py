@@ -375,6 +375,8 @@ class ReturnCreditContextLine(BaseModel):
     max_returnable_source_line: Decimal
     open_credit_qty: Decimal
     source_credit_cap_unavailable: bool = False
+    delivered_quantity: Decimal = Decimal("0")
+    logistics_open_qty: Decimal = Decimal("0")
 
 
 class ReturnCreditContextInvoice(BaseModel):
@@ -551,6 +553,10 @@ class SalesOrderFlowSummaryItem(BaseModel):
     reference_no: str | None = None
     status: str
     currency_code: str
+    grand_total_inc_vat: Decimal = Field(
+        default=Decimal("0"),
+        description="KDV ve ÖTV dahil genel tutar (sipariş para birimi; liste özet).",
+    )
     quote_reference: str | None = None
     quote_date: date | None = None
     created_at: datetime

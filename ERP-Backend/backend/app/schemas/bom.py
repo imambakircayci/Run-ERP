@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -39,6 +39,9 @@ class BomHeaderCreate(BaseModel):
     bom_code: str = Field(..., max_length=40)
     name: str = Field(..., max_length=200)
     description: str | None = None
+    revision_note: str | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
     version: int = Field(default=1, ge=1)
     status: str = Field(default="DRAFT", max_length=20)
     base_quantity: Decimal = Field(default=Decimal("1"), gt=0)
@@ -55,8 +58,12 @@ class BomHeaderCreate(BaseModel):
 
 
 class BomHeaderPatch(BaseModel):
+    material_id: uuid.UUID | None = None
     name: str | None = Field(None, max_length=200)
     description: str | None = None
+    revision_note: str | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
     version: int | None = Field(None, ge=1)
     status: str | None = Field(None, max_length=20)
     base_quantity: Decimal | None = Field(None, gt=0)
@@ -81,6 +88,9 @@ class BomHeaderResponse(BaseModel):
     bom_code: str
     name: str
     description: str | None
+    revision_note: str | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
     version: int
     status: str
     base_quantity: Decimal
@@ -103,7 +113,30 @@ class BomTreeNode(BaseModel):
     unit_of_measure_id: uuid.UUID
     scrap_rate: Decimal
     line_number: int
+    is_critical: bool = False
+    unit_price_snapshot: Decimal | None = None
     children: list["BomTreeNode"] = Field(default_factory=list)
+
+
+class BomRevisionEntryResponse(BaseModel):
+    id: uuid.UUID
+    bom_header_id: uuid.UUID
+    version: int
+    note: str | None
+    created_by: uuid.UUID | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class BomStockCheckLine(BaseModel):
+    material_id: uuid.UUID
+    material_number: str | None = None
+    material_name: str | None = None
+    quantity_needed: Decimal
+    available_quantity: Decimal
+    sufficient: bool
+    unit_of_measure_id: uuid.UUID
 
 
 BomTreeNode.model_rebuild()

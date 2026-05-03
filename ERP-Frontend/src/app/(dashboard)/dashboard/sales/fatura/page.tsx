@@ -85,11 +85,11 @@ type Totals = {
 };
 
 const pageVars: CSSProperties = {
-  '--brand': '#534AB7',
-  '--brand-dk': '#3C3489',
-  '--brand-lt': '#f1f0f8',
-  '--brand-mid': '#c8c4f0',
-  '--brand-text': '#26215C',
+  '--brand': '#0066cc',
+  '--brand-dk': '#002d62',
+  '--brand-lt': '#e8f4ff',
+  '--brand-mid': '#a8cce9',
+  '--brand-text': '#002d62',
   '--green': '#16a34a',
   '--green-lt': '#dcfce7',
   '--green-bd': '#86efac',
@@ -1679,7 +1679,7 @@ export default function SalesInvoicePage() {
           type="button"
           onClick={() => void onSendEInvoice()}
           disabled={eInvoiceSendBusy}
-          className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-semibold text-violet-900 transition hover:bg-violet-100 disabled:opacity-60"
+          className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
           title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
         >
           {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
@@ -1860,7 +1860,7 @@ export default function SalesInvoicePage() {
                         value={invoiceDate}
                         onChange={(e) => setInvoiceDate(e.target.value)}
                         disabled={invoiceViewMode}
-                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                     <div className="space-y-1">
@@ -1870,7 +1870,7 @@ export default function SalesInvoicePage() {
                         onChange={(e) => setDocumentNo(e.target.value)}
                         disabled={invoiceViewMode}
                         placeholder="Otomatik veya manuel"
-                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                     <div className="space-y-1">
@@ -1880,7 +1880,7 @@ export default function SalesInvoicePage() {
                         onChange={(e) => setIrsaliyeRef(e.target.value)}
                         disabled={invoiceViewMode}
                         placeholder="IRŞ-2026-0210"
-                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                   </div>
@@ -1891,7 +1891,7 @@ export default function SalesInvoicePage() {
                         value={warehouseId}
                         onChange={(e) => setWarehouseId(e.target.value)}
                         disabled={invoiceViewMode}
-                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Sipariş deposu (varsayılan)</option>
                         {warehouses.map((w) => (
@@ -1908,7 +1908,7 @@ export default function SalesInvoicePage() {
                         onChange={(e) => setNote(e.target.value)}
                         disabled={invoiceViewMode}
                         placeholder="Fatura notu, ödeme koşulları…"
-                        className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                   </div>
@@ -1933,7 +1933,7 @@ export default function SalesInvoicePage() {
                         value={shipIdx}
                         onChange={(e) => setShipIdx(e.target.value)}
                         disabled={invoiceViewMode}
-                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Adres seçin</option>
                         {(partner?.addresses ?? []).map((a, i) => (
@@ -1947,7 +1947,7 @@ export default function SalesInvoicePage() {
                         onChange={(e) => setShipExtra(e.target.value)}
                         disabled={invoiceViewMode}
                         placeholder={selectedShip ? formatAddressLine(selectedShip) : 'Sevk adres detayı'}
-                        className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                   </div>
@@ -1964,7 +1964,7 @@ export default function SalesInvoicePage() {
                         value={billIdx}
                         onChange={(e) => setBillIdx(e.target.value)}
                         disabled={invoiceViewMode}
-                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Adres seçin</option>
                         {(partner?.addresses ?? []).map((a, i) => (
@@ -1978,7 +1978,7 @@ export default function SalesInvoicePage() {
                         onChange={(e) => setBillExtra(e.target.value)}
                         disabled={invoiceViewMode}
                         placeholder={selectedBill ? formatAddressLine(selectedBill) : 'Fatura adres detayı'}
-                        className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(83,74,183,0.12)]"
+                        className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
                   </div>
@@ -2102,7 +2102,7 @@ export default function SalesInvoicePage() {
                     <span className="font-semibold text-[var(--text-sm)]">{fmt(totals.vat)} TRY</span>
                   </div>
 
-                  <div className="mt-2 rounded-xl bg-gradient-to-br from-[#4b3fb0] to-[#6155c0] px-3.5 py-3 shadow-[0_4px_16px_rgba(83,74,183,0.25)]">
+                  <div className="mt-2 rounded-xl bg-gradient-to-br from-[#002d62] to-[#0066cc] px-3.5 py-3 shadow-[0_4px_16px_rgba(0,102,204,0.22)]">
                     <p className="text-[9.5px] font-extrabold uppercase tracking-[0.1em] text-white/70">Fatura Tutarı</p>
                     <div className="mt-1 flex items-baseline">
                       <span className="text-2xl font-extrabold leading-none tracking-tight text-white">{fmt(totals.grand)}</span>
@@ -2460,7 +2460,7 @@ export default function SalesInvoicePage() {
                                   onChange={(e) => setLineQty(ln.id, e.target.value)}
                                   disabled={invoiceViewMode || open <= 0}
                                   placeholder={open > 0 ? fmt(open, 0) : '0'}
-                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(83,74,183,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
+                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
                                 />
                                 {open > 0 ? (
                                   <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">paket · maks: {fmt(open, 0)}</div>
@@ -2480,7 +2480,7 @@ export default function SalesInvoicePage() {
                                   onChange={(e) => setLineQty(ln.id, e.target.value)}
                                   disabled={lineDisabled || invoiceViewMode}
                                   placeholder={open > 0 ? fmt(open, 0) : '0'}
-                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(83,74,183,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
+                                  className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
                                 />
                                 {open > 0 ? (
                                   <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div>
@@ -2528,9 +2528,9 @@ export default function SalesInvoicePage() {
                 <span>
                   KDV: <strong className="tabular-nums text-[#111]">{fmt(totals.vat)} ₺</strong>
                 </span>
-                <span className="font-semibold text-[#534AB7]">
+                <span className="font-semibold text-primary">
                   Genel:{' '}
-                  <strong className="tabular-nums text-[#26215C]">{fmt(totals.grand)} ₺</strong>{' '}
+                  <strong className="tabular-nums text-primary-strong">{fmt(totals.grand)} ₺</strong>{' '}
                   {(detail?.currency_code ?? 'TRY').toUpperCase()}
                 </span>
               </div>

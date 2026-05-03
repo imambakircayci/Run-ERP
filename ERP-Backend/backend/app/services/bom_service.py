@@ -7,8 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import DuplicateRecordError, ERPException
 from app.models.inventory.bom_header import BomHeader
 from app.models.inventory.bom_line import BomLine
+from app.models.inventory.bom_revision_log import BomRevisionLog
 from app.repositories.bom_header_repository import BomHeaderRepository
 from app.repositories.bom_line_repository import BomLineRepository
+from app.repositories.bom_revision_log_repository import BomRevisionLogRepository
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
 from app.schemas.bom import (
@@ -17,6 +19,7 @@ from app.schemas.bom import (
     BomHeaderResponse,
     BomLineInput,
     BomLineResponse,
+    BomStockCheckLine,
     BomTreeNode,
 )
 from app.services.stock_service import StockService
@@ -27,9 +30,23 @@ class BomService:
         self._session = session
         self._header_repo = BomHeaderRepository(session)
         self._line_repo = BomLineRepository(session)
+        self._revision_repo = BomRevisionLogRepository(session)
         self._material_repo = MaterialRepository(session)
         self._uom_repo = UnitOfMeasureRepository(session)
         self._stock = StockService(session, tenant_id=tenant_id)
+
+    @staticmethod
+    def _line_entity_to_input(line: BomLine) -> BomLineInput:
+        return BomLineInput(
+            line_number=line.line_number,
+            component_material_id=line.component_material_id,
+            quantity=line.quantity,
+            unit_of_measure_id=line.unit_of_measure_id,
+            scrap_rate=line.scrap_rate,
+            is_critical=line.is_critical,
+            note=line.note,
+            unit_price_snapshot=line.unit_price_snapshot,
+        )
 
     async def _lines_to_response(self, bom_id: uuid.UUID) -> list[BomLineResponse]:
         lines = await self._line_repo.list_by_bom(bom_id)
@@ -111,6 +128,9 @@ class BomService:
             bom_code=data.bom_code.strip(),
             name=data.name.strip(),
             description=data.description,
+            revision_note=data.revision_note,
+            valid_from=data.valid_from,
+            valid_to=data.valid_to,
             version=data.version,
             status=data.status,
             base_quantity=data.base_quantity,
@@ -134,6 +154,15 @@ class BomService:
             )
             await self._line_repo.create(line)
         await self._session.flush()
+        await self._revision_repo.create(
+            BomRevisionLog(
+                bom_header_id=header.id,
+                version=header.version,
+                note=data.revision_note or "İlk kayıt",
+                created_by=user_id,
+            ),
+        )
+        await self._session.flush()
         return header
 
     async def patch(
@@ -147,34 +176,58 @@ class BomService:
         if not header:
             return None
 
-        if data.lines is not None:
-            await self._validate_lines(header.material_id, data.lines)
+        ud = data.model_dump(exclude_unset=True, mode="python")
+        target_material_id = ud.get("material_id", header.material_id)
+
+        if ud.get("material_id") is not None:
+            mat = await self._material_repo.get_by_id(ud["material_id"])
+            if not mat:
+                raise ERPException(status_code=404, detail="Mamul malzeme bulunamadı.")
+
+        if "lines" in ud and ud["lines"] is not None:
+            line_inputs = [BomLineInput.model_validate(x) for x in ud["lines"]]
+            await self._validate_lines(target_material_id, line_inputs)
+        elif "material_id" in ud and ud["material_id"] != header.material_id:
+            existing = await self._line_repo.list_by_bom(header.id)
+            reinputs = [self._line_entity_to_input(x) for x in existing]
+            await self._validate_lines(ud["material_id"], reinputs)
+
+        log_keys = {"lines", "material_id", "version", "revision_note", "valid_from", "valid_to", "name"}
+        should_log = bool(log_keys & set(ud.keys()))
 
         payload: dict = {}
-        if data.name is not None:
-            payload["name"] = data.name.strip()
-        if data.description is not None:
-            payload["description"] = data.description
-        if data.version is not None:
-            payload["version"] = data.version
-        if data.status is not None:
-            payload["status"] = data.status
-        if data.base_quantity is not None:
-            payload["base_quantity"] = data.base_quantity
-        if data.base_unit_id is not None:
-            await self._validate_uom(data.base_unit_id)
-            payload["base_unit_id"] = data.base_unit_id
-        if data.is_active is not None:
-            payload["is_active"] = data.is_active
+        if "name" in ud:
+            payload["name"] = ud["name"].strip()
+        if "description" in ud:
+            payload["description"] = ud["description"]
+        if "version" in ud:
+            payload["version"] = ud["version"]
+        if "status" in ud:
+            payload["status"] = ud["status"]
+        if "base_quantity" in ud:
+            payload["base_quantity"] = ud["base_quantity"]
+        if "base_unit_id" in ud:
+            await self._validate_uom(ud["base_unit_id"])
+            payload["base_unit_id"] = ud["base_unit_id"]
+        if "is_active" in ud:
+            payload["is_active"] = ud["is_active"]
+        if "material_id" in ud:
+            payload["material_id"] = ud["material_id"]
         if user_id is not None:
             payload["updated_by"] = user_id
 
         if payload:
             await self._header_repo.update(header, payload)
+        for k in ("revision_note", "valid_from", "valid_to"):
+            if k in ud:
+                setattr(header, k, ud[k])
+        if "revision_note" in ud or "valid_from" in ud or "valid_to" in ud:
+            await self._session.flush()
 
-        if data.lines is not None:
+        if "lines" in ud and ud["lines"] is not None:
+            line_inputs = [BomLineInput.model_validate(x) for x in ud["lines"]]
             await self._line_repo.delete_all_for_bom(header.id)
-            for li in sorted(data.lines, key=lambda x: x.line_number):
+            for li in sorted(line_inputs, key=lambda x: x.line_number):
                 line = BomLine(
                     bom_header_id=header.id,
                     line_number=li.line_number,
@@ -190,6 +243,19 @@ class BomService:
             await self._session.flush()
 
         await self._session.refresh(header)
+
+        if should_log:
+            note = header.revision_note or "BOM güncellendi"
+            await self._revision_repo.create(
+                BomRevisionLog(
+                    bom_header_id=header.id,
+                    version=header.version,
+                    note=note,
+                    created_by=user_id,
+                ),
+            )
+            await self._session.flush()
+
         return header
 
     async def activate(self, bom_id: uuid.UUID, *, user_id: uuid.UUID | None = None) -> BomHeader | None:
@@ -244,6 +310,8 @@ class BomService:
                     unit_of_measure_id=line.unit_of_measure_id,
                     scrap_rate=line.scrap_rate,
                     line_number=line.line_number,
+                    is_critical=line.is_critical,
+                    unit_price_snapshot=line.unit_price_snapshot,
                     children=sub_children,
                 ),
             )
@@ -255,8 +323,85 @@ class BomService:
             unit_of_measure_id=header.base_unit_id,
             scrap_rate=Decimal("0"),
             line_number=0,
+            is_critical=False,
+            unit_price_snapshot=None,
             children=children,
         )
+
+    async def list_revisions(self, bom_id: uuid.UUID) -> list[BomRevisionLog]:
+        return await self._revision_repo.list_by_bom(bom_id)
+
+    async def leaf_requirements_for_output(
+        self,
+        header: BomHeader,
+        lines: list[BomLine],
+        output_quantity: Decimal,
+    ) -> dict[uuid.UUID, Decimal]:
+        if header.base_quantity == 0:
+            raise ERPException(status_code=400, detail="BOM baz miktarı sıfır olamaz.")
+        factor = output_quantity / header.base_quantity
+        acc: dict[uuid.UUID, Decimal] = defaultdict(lambda: Decimal("0"))
+        for line in lines:
+            comp_need = factor * line.quantity * (Decimal("1") + line.scrap_rate / Decimal("100"))
+            sub = await self._explode_leaf_needs(
+                line.component_material_id,
+                comp_need,
+                frozenset({header.material_id}),
+            )
+            for k, v in sub.items():
+                acc[k] += v
+        return dict(acc)
+
+    async def stock_check(
+        self,
+        bom_id: uuid.UUID,
+        output_quantity: Decimal,
+    ) -> list[BomStockCheckLine] | None:
+        header = await self._header_repo.get_by_id(bom_id)
+        if not header:
+            return None
+        lines = await self._line_repo.list_by_bom(header.id)
+        if not lines:
+            return []
+        acc = await self.leaf_requirements_for_output(header, lines, output_quantity)
+        out: list[BomStockCheckLine] = []
+        for leaf_id, need in acc.items():
+            if need <= 0:
+                continue
+            leaf_mat = await self._material_repo.get_by_id(leaf_id)
+            if not leaf_mat:
+                continue
+            leaf_uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
+            if not leaf_mat.stock_management_enabled:
+                out.append(
+                    BomStockCheckLine(
+                        material_id=leaf_id,
+                        material_number=leaf_mat.material_number,
+                        material_name=leaf_mat.name,
+                        quantity_needed=need,
+                        available_quantity=Decimal("0"),
+                        sufficient=True,
+                        unit_of_measure_id=leaf_uom,
+                    ),
+                )
+                continue
+            bal = await self._stock.fetch_balance_entity(leaf_id)
+            on_hand = bal.on_hand_quantity if bal else Decimal("0")
+            reserved = bal.reserved_quantity if bal else Decimal("0")
+            available = on_hand - reserved
+            sufficient = bool(available >= need or leaf_mat.allow_negative_stock)
+            out.append(
+                BomStockCheckLine(
+                    material_id=leaf_id,
+                    material_number=leaf_mat.material_number,
+                    material_name=leaf_mat.name,
+                    quantity_needed=need,
+                    available_quantity=available,
+                    sufficient=sufficient,
+                    unit_of_measure_id=leaf_uom,
+                ),
+            )
+        return out
 
     async def _explode_leaf_needs(
         self,
@@ -301,20 +446,7 @@ class BomService:
         if not lines:
             raise ERPException(status_code=400, detail="BOM satırı yok.")
 
-        if header.base_quantity == 0:
-            raise ERPException(status_code=400, detail="BOM baz miktarı sıfır olamaz.")
-        factor = output_quantity / header.base_quantity
-
-        acc: dict[uuid.UUID, Decimal] = defaultdict(lambda: Decimal("0"))
-        for line in lines:
-            comp_need = factor * line.quantity * (Decimal("1") + line.scrap_rate / Decimal("100"))
-            sub = await self._explode_leaf_needs(
-                line.component_material_id,
-                comp_need,
-                frozenset({header.material_id}),
-            )
-            for k, v in sub.items():
-                acc[k] += v
+        acc = await self.leaf_requirements_for_output(header, lines, output_quantity)
 
         finished = await self._material_repo.get_by_id(header.material_id)
         if not finished:

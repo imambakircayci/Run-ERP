@@ -46,7 +46,7 @@ async def test_purchase_order_delete_blocks_when_linked_receipt_exists() -> None
     line = SimpleNamespace(received_quantity=Decimal("0"))
     row = SimpleNamespace(id=order_id, status="open", lines=[line])
     svc._header_repo.get_with_lines = AsyncMock(return_value=row)  # type: ignore[method-assign]
-    svc._header_repo.header_ids_with_purchase_receipt_links = AsyncMock(return_value={order_id})  # type: ignore[method-assign]
+    svc._header_repo.header_ids_with_posted_purchase_receipt_links = AsyncMock(return_value={order_id})  # type: ignore[method-assign]
 
     with pytest.raises(ERPException) as exc:
         await svc.delete_open(order_id)

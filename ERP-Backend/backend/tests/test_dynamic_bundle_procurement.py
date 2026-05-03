@@ -23,6 +23,9 @@ async def test_mal_kabul_taslak_dinamik_paket_satir_reddedilir() -> None:
     session.add = MagicMock()
     session.flush = AsyncMock()
     session.refresh = AsyncMock()
+    _mak_exec = MagicMock()
+    _mak_exec.all = lambda: []
+    session.execute = AsyncMock(return_value=_mak_exec)
     tenant_id = uuid.uuid4()
     svc = PurchaseReceiptService(session, tenant_id=tenant_id)
 

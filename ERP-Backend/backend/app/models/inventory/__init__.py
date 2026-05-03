@@ -1,5 +1,6 @@
 from app.models.inventory.bom_header import BomHeader
 from app.models.inventory.bom_line import BomLine
+from app.models.inventory.bom_revision_log import BomRevisionLog
 from app.models.inventory.material_alternative import MaterialAlternative
 from app.models.inventory.material_customer import MaterialCustomer
 from app.models.inventory.material_group import MaterialGroup
@@ -18,6 +19,7 @@ from app.models.inventory.withholding_code_setting import WithholdingCodeSetting
 __all__ = [
     "BomHeader",
     "BomLine",
+    "BomRevisionLog",
     "MaterialAlternative",
     "MaterialCustomer",
     "MaterialGroup",

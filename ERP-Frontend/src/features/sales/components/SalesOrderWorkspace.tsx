@@ -1810,7 +1810,7 @@ export function SalesOrderWorkspace({
         <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{success}</div>
       ) : null}
       {formLocked ? (
-        <div className="mb-4 rounded-lg border border-[#c8c4f0] bg-[#f1f0f8]/90 px-3 py-2 text-xs font-medium text-[#3C3489]">
+        <div className="mb-4 rounded-lg border border-primary/25 bg-primary-soft/90 px-3 py-2 text-xs font-medium text-primary-strong">
           {loadedOrderId && orderEditableEligible
             ? 'Kayıtlı sipariş görüntüleniyor. Alt bardan "Değiştir" ile düzenlemeye geçebilirsiniz.'
             : loadedOrderId
@@ -2321,16 +2321,16 @@ export function SalesOrderWorkspace({
                 <span className="text-[#666]">KDV</span>
                 <span className="tabular-nums text-[#333]">{formatMoneyTr(totalsInput.vatTotal, currency)}</span>
               </div>
-              <div className="mt-3 rounded-[10px] border border-[#c8c4f0] bg-[#f1f0f8] px-3 py-2.5">
-                <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#534AB7]">Genel toplam</div>
+              <div className="mt-3 rounded-[10px] border border-primary/25 bg-primary-soft px-3 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-primary">Genel toplam</div>
                 <div className="mt-1 flex flex-wrap items-baseline gap-1">
-                  <span className="text-xl font-bold tabular-nums text-[#26215C]">{formatMoneyTr(totalsInput.grandIncVat, currency)}</span>
-                  <span className="text-[12px] font-semibold text-[#534AB7]">{currency.toUpperCase()}</span>
+                  <span className="text-xl font-bold tabular-nums text-primary-strong">{formatMoneyTr(totalsInput.grandIncVat, currency)}</span>
+                  <span className="text-[12px] font-semibold text-primary">{currency.toUpperCase()}</span>
                 </div>
               </div>
               {tryEquivalent != null ? (
                 <p className="mt-3 text-[11px] text-[#666]">
-                  Yaklaşık TRY: <span className="font-semibold tabular-nums text-[#534AB7]">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
+                  Yaklaşık TRY: <span className="font-semibold tabular-nums text-primary">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
                 </p>
               ) : null}
               <div className="mt-3 rounded-lg border border-[#ecebfa] bg-[#faf9ff] px-2.5 py-2">
@@ -2357,7 +2357,7 @@ export function SalesOrderWorkspace({
           {!formLocked && !(initialNewReturn && !loadedOrderId) ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[#c8c4f0] bg-transparent px-3 py-1.5 text-[11px] font-bold text-[#534AB7] transition-colors hover:border-solid hover:bg-[#f1f0f8]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-primary/25 bg-transparent px-3 py-1.5 text-[11px] font-bold text-primary transition-colors hover:border-solid hover:bg-primary-soft"
               onClick={addLine}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -2515,7 +2515,7 @@ export function SalesOrderWorkspace({
                           />
                           <button
                             type="button"
-                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-[#534AB7]/45 bg-[#f1f0f8] px-2 text-[10px] font-bold tracking-tight text-[#534AB7] hover:bg-[#e8e4fc] disabled:opacity-50"
+                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-primary/45 bg-primary-soft px-2 text-[10px] font-bold tracking-tight text-primary hover:bg-primary-soft disabled:opacity-50"
                             onClick={() => openMaterialSearchHelp(line.key)}
                             disabled={materialPickLocked}
                             title="Malzeme search help — listeden seç"
@@ -2527,7 +2527,7 @@ export function SalesOrderWorkspace({
                       <td className="px-1 py-1.5 align-middle">
                         {mat ? (
                           <span
-                            className="block max-w-[88px] truncate rounded-full bg-[#f1f0f8] px-1.5 py-0.5 text-[9px] font-semibold text-[#534AB7] ring-1 ring-[#c8c4f0]"
+                            className="block max-w-[88px] truncate rounded-full bg-primary-soft px-1.5 py-0.5 text-[9px] font-semibold text-primary ring-1 ring-primary/25"
                             title={materialTypeLabel(mat.material_type)}
                           >
                             {materialTypeLabel(mat.material_type)}
@@ -2704,7 +2704,7 @@ export function SalesOrderWorkspace({
                                 Bu satır paket bileşenidir. BOM ve paket kırılımı üst paket satırından görüntülenir.
                               </div>
                             ) : (
-                              <div className="mt-3 rounded-lg border border-dashed border-[#c8c4f0] bg-white p-3">
+                              <div className="mt-3 rounded-lg border border-dashed border-primary/25 bg-white p-3">
                                 {!lineBom || lineBom.status === 'loading' ? (
                                   <div className="flex items-center gap-2 text-xs text-[#888]">
                                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2861,13 +2861,13 @@ export function SalesOrderWorkspace({
             <span>
               KDV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.vatTotal, currency)}</strong>
             </span>
-            <span className="font-semibold text-[#534AB7]">
+            <span className="font-semibold text-primary">
               Genel:{' '}
-              <strong className="tabular-nums text-[#26215C]">{formatMoneyTr(totalsInput.grandIncVat, currency)}</strong> {currency.toUpperCase()}
+              <strong className="tabular-nums text-primary-strong">{formatMoneyTr(totalsInput.grandIncVat, currency)}</strong> {currency.toUpperCase()}
             </span>
             {tryEquivalent != null ? (
               <span className="text-[11px] text-[#666]">
-                ≈ TRY <span className="font-semibold tabular-nums text-[#534AB7]">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
+                ≈ TRY <span className="font-semibold tabular-nums text-primary">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
               </span>
             ) : null}
           </div>

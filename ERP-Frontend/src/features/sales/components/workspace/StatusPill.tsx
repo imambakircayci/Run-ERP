@@ -4,7 +4,7 @@ type StatusPillTone = 'default' | 'info' | 'success' | 'warning' | 'danger';
 
 const toneClassMap: Record<StatusPillTone, string> = {
   default: 'border-border bg-slate-50 text-text-body',
-  info: 'border-[#AFA9EC] bg-[#f1f0f8] text-[#3C3489]',
+  info: 'border-primary/30 bg-primary-soft text-primary',
   success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   warning: 'border-amber-200 bg-amber-50 text-amber-700',
   danger: 'border-rose-200 bg-rose-50 text-rose-700',

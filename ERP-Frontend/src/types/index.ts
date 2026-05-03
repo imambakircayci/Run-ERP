@@ -881,6 +881,9 @@ export interface BomHeaderCreatePayload {
   bom_code: string;
   name: string;
   description?: string | null;
+  revision_note?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
   version?: number;
   status?: string;
   base_quantity?: string;
@@ -889,8 +892,12 @@ export interface BomHeaderCreatePayload {
 }
 
 export interface BomHeaderPatchPayload {
+  material_id?: string | null;
   name?: string | null;
   description?: string | null;
+  revision_note?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
   version?: number | null;
   status?: string | null;
   base_quantity?: string | null;
@@ -905,6 +912,9 @@ export interface BomHeaderResponse {
   bom_code: string;
   name: string;
   description: string | null;
+  revision_note?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
   version: number;
   status: string;
   base_quantity: string;
@@ -925,7 +935,28 @@ export interface BomTreeNode {
   unit_of_measure_id: string;
   scrap_rate: string;
   line_number: number;
+  is_critical?: boolean;
+  unit_price_snapshot?: string | null;
   children: BomTreeNode[];
+}
+
+export interface BomRevisionEntry {
+  id: string;
+  bom_header_id: string;
+  version: number;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface BomStockCheckLine {
+  material_id: string;
+  material_number: string | null;
+  material_name: string | null;
+  quantity_needed: string;
+  available_quantity: string;
+  sufficient: boolean;
+  unit_of_measure_id: string;
 }
 
 export interface BomProduceRequestPayload {

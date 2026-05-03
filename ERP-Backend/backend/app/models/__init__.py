@@ -17,6 +17,7 @@ from app.models.finance import (
 from app.models.inventory import (
     BomHeader,
     BomLine,
+    BomRevisionLog,
     MaterialAlternative,
     MaterialCustomer,
     MaterialGroup,
@@ -78,6 +79,7 @@ __all__ = [
     "VoucherEntryLine",
     "BomHeader",
     "BomLine",
+    "BomRevisionLog",
     "MaterialAlternative",
     "MaterialCustomer",
     "MaterialGroup",

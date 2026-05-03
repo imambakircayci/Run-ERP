@@ -6,7 +6,7 @@ import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesW
 export default function TeklifListesiPage() {
   return (
     <SalesWorkspaceShell>
-      <SalesWorkspaceBody className="overflow-y-auto py-3 sm:py-4">
+      <SalesWorkspaceBody className="overflow-y-auto px-0 py-2 sm:py-3">
         <TeklifSiparisHubScreen />
       </SalesWorkspaceBody>
     </SalesWorkspaceShell>

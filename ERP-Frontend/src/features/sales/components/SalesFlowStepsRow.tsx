@@ -58,7 +58,15 @@ function returnOrderStripStatusTone(status: string): StepTone {
   return 'muted';
 }
 
-function ReturnOrderListFlowStrip({ row, returnTo }: { row: SalesOrderFlowSummaryItem; returnTo: string }) {
+function ReturnOrderListFlowStrip({
+  row,
+  returnTo,
+  className,
+}: {
+  row: SalesOrderFlowSummaryItem;
+  returnTo: string;
+  className?: string;
+}) {
   const ret = encodeURIComponent(returnTo);
   const orderId = row.id;
   const st = String(row.status ?? '');
@@ -203,7 +211,12 @@ function ReturnOrderListFlowStrip({ row, returnTo }: { row: SalesOrderFlowSummar
   );
 
   return (
-    <div className="min-w-[220px] space-y-2" aria-label="İade siparişi akışı" onClick={stopRowSelect} role="presentation">
+    <div
+      className={cn('min-w-[220px] space-y-2', className)}
+      aria-label="İade siparişi akışı"
+      onClick={stopRowSelect}
+      role="presentation"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-950">
           İade siparişi
@@ -642,15 +655,18 @@ function FlowIadeProcessModal({
 export function SalesFlowStepsRow({
   row,
   returnTo,
+  className,
 }: {
   row: SalesOrderFlowSummaryItem;
   /** Liste ekranına dönüş (sipariş / fatura / teslimat URL parametreleri). */
   returnTo: string;
+  /** Liste tablosunda hücre genişliği için opsiyonel sınıf. */
+  className?: string;
 }) {
   const ret = encodeURIComponent(returnTo);
   const orderId = row.id;
   if ((row.order_kind ?? 'NORMAL').toUpperCase() === 'RETURN') {
-    return <ReturnOrderListFlowStrip row={row} returnTo={returnTo} />;
+    return <ReturnOrderListFlowStrip row={row} returnTo={returnTo} className={className} />;
   }
   const delItems = row.posted_deliveries ?? [];
   const invItems = row.posted_invoices ?? [];
@@ -960,8 +976,8 @@ export function SalesFlowStepsRow({
   });
 
   return (
-    <div className="min-w-[220px]" aria-label="Satış süreç akışı" onClick={stopRowSelect} role="presentation">
-      <div className="flex items-stretch gap-0">
+    <div className={cn('min-w-[220px]', className)} aria-label="Satış süreç akışı" onClick={stopRowSelect} role="presentation">
+      <div className="flex min-w-[340px] items-stretch gap-0 overflow-x-auto pb-0.5">
         {steps.map((step, index) => (
           <div key={step.key} className="contents">
             {step.node}

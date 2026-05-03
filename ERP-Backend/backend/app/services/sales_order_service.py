@@ -982,6 +982,7 @@ class SalesOrderService:
 
         inv_svc = SalesInvoiceService(self._session, tenant_id=self._tenant_id)
         source_invoices_out: list[ReturnCreditContextInvoice] = []
+        policy_req = (header.delivery_note_policy or "").strip().upper() == "REQUIRED"
 
         for inv in validated:
             caps = await inv_svc.source_invoice_line_return_caps(
@@ -1017,6 +1018,13 @@ class SalesOrderService:
                 remaining_ro = ret_ord_q - cred
                 if remaining_ro < 0:
                     remaining_ro = Decimal("0")
+                delivered = _money_decimal(ro_ln.delivered_quantity)
+                invoiced_ro = _money_decimal(ro_ln.invoiced_quantity)
+                logistics_open = delivered - invoiced_ro
+                if logistics_open < 0:
+                    logistics_open = Decimal("0")
+                if policy_req:
+                    remaining_ro = min(remaining_ro, logistics_open)
                 open_q = min(max_r, remaining_ro)
                 if open_q < 0:
                     open_q = Decimal("0")
@@ -1035,6 +1043,8 @@ class SalesOrderService:
                         max_returnable_source_line=max_r,
                         open_credit_qty=open_q,
                         source_credit_cap_unavailable=cap_unavailable,
+                        delivered_quantity=delivered,
+                        logistics_open_qty=logistics_open,
                     ),
                 )
 
@@ -1364,6 +1374,7 @@ class SalesOrderService:
             reference_no=header.reference_no,
             status=header.status,
             currency_code=header.currency_code,
+            grand_total_inc_vat=header_grand_total_inc_vat(header),
             quote_reference=header.quote_reference,
             quote_date=header.quote_date,
             created_at=header.created_at,

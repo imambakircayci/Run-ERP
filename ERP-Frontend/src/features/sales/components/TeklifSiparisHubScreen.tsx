@@ -4,17 +4,24 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
+  ArrowDownRight,
   ArrowLeft,
+  ArrowUpRight,
+  BarChart3,
   Copy,
   Eye,
   FileStack,
+  FileText,
+  MinusCircle,
   Pencil,
+  Printer,
   RefreshCw,
   FileSpreadsheet,
   ShoppingCart,
   ReceiptText,
   RotateCcw,
-  ScanLine,
+  Sparkles,
   Trash2,
   Truck,
   Zap,
@@ -44,6 +51,7 @@ import {
   deleteSalesInvoice,
   deleteSalesOrder,
   createReturnOrderDraft,
+  getSalesHubKpiSummary,
   getSalesOrder,
   isInvoiceFlowRow,
   listSalesDeliveries,
@@ -53,6 +61,7 @@ import {
   type FlowPostedDocumentRef,
   type SalesDeliveryListItem,
   type SalesDeliveryTransportMethod,
+  type SalesHubKpiSummary,
   type SalesInvoiceListItem,
   type SalesOrderFlowSummaryItem,
 } from '@/features/sales/services/salesApi';
@@ -60,29 +69,53 @@ import {
   hubPostedInvoiceRefCanDelete,
   hubPostedInvoiceRefCanSendEInvoice,
 } from '@/features/sales/utils/salesInvoiceEInvoice';
-import { salesOrderFlowRowDeletable } from '@/features/sales/utils/salesOrderFlowDeletable';
 import { orderDeliveryFullyComplete } from '@/features/sales/utils/salesOrderDeliveryComplete';
+import { SalesOrderHubOrderTab } from '@/features/sales/components/SalesOrderHubOrderTab';
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
 import { SalesFlowStepsRow } from '@/features/sales/components/SalesFlowStepsRow';
 import type { PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 import { invoiceReturnCoverageBadge } from '@/features/sales/utils/invoiceReturnCoverageBadge';
+import {
+  bucketPostedInvoicesByMonth,
+  buildAttentionItems,
+  countDeliveriesNeedingInvoice,
+  countOpenOrdersInPeriod,
+  countPendingDeliveryAlerts,
+  funnelCounts,
+  getPeriodDateRange,
+  quotesInUpdatedRange,
+  type SalesHubPeriod,
+} from '@/features/sales/utils/salesHubMetrics';
+import { salesHubSurfaceStyle } from '@/features/sales/utils/salesWorkspacePalette';
+import {
+  getQuoteFlowDotStates,
+  isTimestampInCurrentCalendarWeek,
+  quoteRowEffectiveConverted,
+  quoteValidityUi,
+} from '@/features/sales/utils/quoteHubFlow';
+import { QuoteFlowDots } from '@/features/sales/components/QuoteFlowDots';
+import {
+  deliveryHubDeliveryDateCell,
+  deliveryHubDateTextClass,
+  deliveryHubFooterStats,
+  deliveryHubInvoicePill,
+  deliveryHubInvoicePillClass,
+  deliveryHubKalemSummary,
+  deliveryHubStatusPill,
+  deliveryHubTodayIsoLocal,
+  formatTrDateFromIso,
+} from '@/features/sales/utils/deliveryHubTableDisplay';
+import {
+  deliveryHubBuckets,
+  formatCompactTry,
+  orderHubStatusBreakdownLine,
+  quoteHubOpenTotalsTry,
+} from '@/features/sales/utils/salesHubKpiDisplay';
+import { ORDER_ACTIVE_STATUSES, ORDER_STATUS_FILTER_OPTIONS } from '@/features/sales/utils/salesHubOrderConstants';
 
-const ORDER_ACTIVE_STATUSES = 'CONFIRMED,PARTIALLY_DELIVERED,DELIVERED,PARTIALLY_INVOICED';
 const QUOTE_ACTIVE_STATUSES: QuoteStatus[] = ['DRAFT', 'SENT', 'FOLLOW_UP'];
-
-const ORDER_STATUS_FILTER_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: 'Tümü' },
-  { value: 'DRAFT', label: 'Taslak' },
-  { value: ORDER_ACTIVE_STATUSES, label: 'Aktif (onaylı / teslim / kısmi fatura)' },
-  { value: 'CONFIRMED', label: 'Onaylı' },
-  { value: 'PARTIALLY_DELIVERED', label: 'Kısmen teslim' },
-  { value: 'DELIVERED', label: 'Teslim' },
-  { value: 'PARTIALLY_INVOICED', label: 'Kısmen faturalı' },
-  { value: 'INVOICED', label: 'Faturalı' },
-  { value: 'CANCELLED', label: 'İptal' },
-];
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Taslak',
@@ -149,17 +182,6 @@ const DELIVERY_TRANSPORT_LABELS: Record<SalesDeliveryTransportMethod, string> = 
 function deliveryTransportLabel(tm: string | null | undefined): string {
   if (!tm) return '—';
   return DELIVERY_TRANSPORT_LABELS[tm as SalesDeliveryTransportMethod] ?? tm;
-}
-
-/** Belge listesi sipariş satırında «Düzenle» gösterilir mi (teslim/fatura sonrası kapalı). */
-function hubOrderRowEditable(r: SalesOrderFlowSummaryItem): boolean {
-  if (r.siparis_step === 'cancelled') return false;
-  const invoiced =
-    r.posted_invoice_count > 0 || r.fatura_step === 'partial' || r.fatura_step === 'done';
-  if (invoiced) return false;
-  if (r.posted_delivery_count > 0) return false;
-  if (r.teslimat_step === 'partial' || r.teslimat_step === 'done') return false;
-  return r.siparis_step === 'draft' || r.siparis_step === 'active';
 }
 
 function shortUuid(u: string | null | undefined): string {
@@ -238,19 +260,22 @@ function invoiceDocStatusTone(status: string): 'default' | 'info' | 'success' | 
   return 'info';
 }
 
+type HubTab = 'quote' | 'order' | 'delivery' | 'invoice' | 'return';
+
 export function TeklifSiparisHubScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get('tab') ?? '').toLowerCase();
-  const [tab, setTab] = useState<'quote' | 'order' | 'delivery' | 'invoice' | 'efatura'>(() => {
+  const [tab, setTab] = useState<HubTab>(() => {
+    if (initialTab === 'efatura') return 'invoice';
     if (
       initialTab === 'order' ||
       initialTab === 'invoice' ||
       initialTab === 'delivery' ||
-      initialTab === 'efatura'
+      initialTab === 'return'
     ) {
-      return initialTab as 'order' | 'invoice' | 'delivery' | 'efatura';
+      return initialTab as HubTab;
     }
     return 'quote';
   });
@@ -259,7 +284,11 @@ export function TeklifSiparisHubScreen() {
   const focusOrderIdFromUrl = (searchParams.get('focusOrderId') ?? '').trim();
   const pickReturnTarget = (searchParams.get('pickReturnTarget') ?? '').trim().toLowerCase();
   useEffect(() => {
-    if (urlTab === 'order' || urlTab === 'invoice' || urlTab === 'delivery' || urlTab === 'efatura') {
+    if (urlTab === 'efatura') {
+      setTab('invoice');
+      return;
+    }
+    if (urlTab === 'order' || urlTab === 'invoice' || urlTab === 'delivery' || urlTab === 'return') {
       setTab(urlTab);
     }
   }, [urlTab]);
@@ -313,22 +342,20 @@ export function TeklifSiparisHubScreen() {
   const [dStatus, setDStatus] = useState('');
   const [dSearch, setDSearch] = useState('');
 
-  const [efRows, setEfRows] = useState<SalesInvoiceListItem[]>([]);
-  const [efLoading, setEfLoading] = useState(false);
-  const [efError, setEfError] = useState('');
-  const [efDoc, setEfDoc] = useState('');
-  const [efOrderDoc, setEfOrderDoc] = useState('');
-  const [efPartnerId, setEfPartnerId] = useState('');
-  const [efDateFrom, setEfDateFrom] = useState('');
-  const [efDateTo, setEfDateTo] = useState('');
-  const [efSearch, setEfSearch] = useState('');
+  const [hubPeriod, setHubPeriod] = useState<SalesHubPeriod>('week');
+  const [lastRefreshAt, setLastRefreshAt] = useState<Date | null>(null);
+  const [hubFlowSnap, setHubFlowSnap] = useState<SalesOrderFlowSummaryItem[]>([]);
+  const [hubDeliverySnap, setHubDeliverySnap] = useState<SalesDeliveryListItem[]>([]);
+  const [hubInvoiceSnap, setHubInvoiceSnap] = useState<SalesInvoiceListItem[]>([]);
+  const [monthlyInvoiceRows, setMonthlyInvoiceRows] = useState<SalesInvoiceListItem[]>([]);
+  const [hubSnapLoading, setHubSnapLoading] = useState(false);
+  const [hubCreditSnap, setHubCreditSnap] = useState<SalesInvoiceListItem[]>([]);
+  const [hubKpiSummary, setHubKpiSummary] = useState<SalesHubKpiSummary | null>(null);
 
   const [deliveryDeleteId, setDeliveryDeleteId] = useState<string | null>(null);
   const [deliveryDeleteLoading, setDeliveryDeleteLoading] = useState(false);
   /** Teslimat sekmesi: sipariş bazında irsaliye zorunlu + tüm kalemler teslimde mi (yeni teslimat gizle). */
   const [hubDeliveryOrderComplete, setHubDeliveryOrderComplete] = useState<Record<string, boolean>>({});
-
-  const [activeOrderKpi, setActiveOrderKpi] = useState<number | null>(null);
 
   const refreshQuotes = useCallback(() => {
     setQuoteRows(loadQuoteIndex());
@@ -368,12 +395,6 @@ export function TeklifSiparisHubScreen() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [refreshQuotes]);
-
-  useEffect(() => {
-    void listSalesOrdersFlowSummary({ status: ORDER_ACTIVE_STATUSES, limit: 500 })
-      .then((r) => setActiveOrderKpi(r.length))
-      .catch(() => setActiveOrderKpi(null));
-  }, []);
 
   /** Teklif no + cari → sipariş id (yerel kayıt «Taslak» kalsa bile sunucuda sipariş varsa). */
   const [teklifOrderLinkMap, setTeklifOrderLinkMap] = useState<Record<string, string>>({});
@@ -426,11 +447,6 @@ export function TeklifSiparisHubScreen() {
   const partnerById = useMemo(() => new Map(partners.map((p) => [p.id, p])), [partners]);
   const customers = useMemo(() => partners.filter((p) => p.roles?.is_customer), [partners]);
 
-  const activeQuoteCount = useMemo(
-    () => quoteRows.filter((r) => QUOTE_ACTIVE_STATUSES.includes(r.status)).length,
-    [quoteRows],
-  );
-
   const filteredQuotes = useMemo(() => {
     const today = todayIsoDate();
     let list = [...quoteRows];
@@ -482,20 +498,47 @@ export function TeklifSiparisHubScreen() {
     return list;
   }, [quoteRows, qStatus, qPartnerId, qDateFrom, qDateTo, qValidity, qSearch, qSort, partnerById]);
 
-  const loadOrders = useCallback(async () => {
+  const quoteListFooter = useMemo(() => {
+    let open = 0;
+    let wonWeek = 0;
+    let lostWeek = 0;
+    for (const r of filteredQuotes) {
+      const conv = quoteRowEffectiveConverted(r, teklifOrderLinkMap);
+      if (QUOTE_ACTIVE_STATUSES.includes(r.status) && !conv) open += 1;
+      if (!isTimestampInCurrentCalendarWeek(r.updated_at)) continue;
+      if (r.status === 'WON') wonWeek += 1;
+      if (r.status === 'LOST') lostWeek += 1;
+    }
+    return { open, wonWeek, lostWeek };
+  }, [filteredQuotes, teklifOrderLinkMap]);
+
+  type LoadOrdersOverrides = Partial<{
+    status: string;
+    partner_id: string;
+    order_date_from: string;
+    order_date_to: string;
+    document_no: string;
+    currency_code: string;
+  }>;
+
+  const loadOrders = useCallback(
+    async (overrides?: LoadOrdersOverrides) => {
     setOrderLoading(true);
     setOrderError('');
     try {
       const flowLimit = tab === 'invoice' ? 500 : 200;
+      const docNo = overrides?.document_no !== undefined ? overrides.document_no : oDoc.trim();
       const rows = await listSalesOrdersFlowSummary({
         skip: 0,
         limit: flowLimit,
-        status: oStatus || undefined,
-        partner_id: oPartnerId || undefined,
-        order_date_from: oDateFrom || undefined,
-        order_date_to: oDateTo || undefined,
-        document_no: oDoc.trim() || undefined,
-        currency_code: oCurrency.trim().toUpperCase() || undefined,
+        status: (overrides?.status !== undefined ? overrides.status : oStatus) || undefined,
+        partner_id: (overrides?.partner_id !== undefined ? overrides.partner_id : oPartnerId) || undefined,
+        order_date_from: (overrides?.order_date_from !== undefined ? overrides.order_date_from : oDateFrom) || undefined,
+        order_date_to: (overrides?.order_date_to !== undefined ? overrides.order_date_to : oDateTo) || undefined,
+        document_no: docNo || undefined,
+        currency_code:
+          (overrides?.currency_code !== undefined ? overrides.currency_code : oCurrency.trim().toUpperCase()) ||
+          undefined,
       });
       setFlowRows(rows);
       if (tab === 'invoice') {
@@ -517,7 +560,9 @@ export function TeklifSiparisHubScreen() {
     } finally {
       setOrderLoading(false);
     }
-  }, [tab, oStatus, oPartnerId, oDateFrom, oDateTo, oDoc, oCurrency]);
+  },
+    [tab, oStatus, oPartnerId, oDateFrom, oDateTo, oDoc, oCurrency],
+  );
 
   const loadDeliveries = useCallback(async () => {
     setDeliveryLoading(true);
@@ -542,28 +587,84 @@ export function TeklifSiparisHubScreen() {
     }
   }, [dDoc, dPartnerId, dOrderId, dDateFrom, dDateTo, dStatus]);
 
-  const loadEfaturaInvoices = useCallback(async () => {
-    setEfLoading(true);
-    setEfError('');
+  /** Pano KPI / yan sütun / huni için özet verileri yeniler. */
+  const refreshHubSnapshots = useCallback(async () => {
+    setHubSnapLoading(true);
     try {
-      const rows = await listSalesInvoices({
-        skip: 0,
-        limit: 500,
-        status: 'POSTED',
-        partner_id: efPartnerId || undefined,
-        document_no: efDoc.trim() || undefined,
-        order_document_no: efOrderDoc.trim() || undefined,
-        invoice_date_from: efDateFrom || undefined,
-        invoice_date_to: efDateTo || undefined,
-      });
-      setEfRows(rows);
-    } catch (e) {
-      setEfError(getAxiosErrorMessage(e as AxiosError));
-      setEfRows([]);
+      const { from, to } = getPeriodDateRange(hubPeriod);
+      const sixStart = new Date();
+      sixStart.setMonth(sixStart.getMonth() - 5);
+      sixStart.setDate(1);
+      const from6 = `${sixStart.getFullYear()}-${String(sixStart.getMonth() + 1).padStart(2, '0')}-01`;
+      const [flow, del, inv, invWide, credits, kpi] = await Promise.all([
+        listSalesOrdersFlowSummary({
+          skip: 0,
+          limit: 500,
+          order_date_from: from,
+          order_date_to: to,
+        }),
+        listSalesDeliveries({
+          skip: 0,
+          limit: 500,
+          delivery_date_from: from,
+          delivery_date_to: to,
+        }),
+        listSalesInvoices({
+          skip: 0,
+          limit: 500,
+          status: 'POSTED',
+          invoice_date_from: from,
+          invoice_date_to: to,
+        }),
+        listSalesInvoices({
+          skip: 0,
+          limit: 500,
+          status: 'POSTED',
+          invoice_date_from: from6,
+          invoice_date_to: to,
+        }),
+        listSalesInvoices({
+          skip: 0,
+          limit: 500,
+          status: 'POSTED',
+          invoice_kind: 'CREDIT_NOTE',
+          invoice_date_from: from,
+          invoice_date_to: to,
+        }),
+        getSalesHubKpiSummary({ date_from: from, date_to: to }),
+      ]);
+      setHubFlowSnap(flow);
+      setHubDeliverySnap(del);
+      setHubInvoiceSnap(inv);
+      setMonthlyInvoiceRows(invWide);
+      setHubCreditSnap(credits);
+      setHubKpiSummary(kpi);
+      setLastRefreshAt(new Date());
+    } catch {
+      setHubFlowSnap([]);
+      setHubDeliverySnap([]);
+      setHubInvoiceSnap([]);
+      setMonthlyInvoiceRows([]);
+      setHubCreditSnap([]);
+      setHubKpiSummary(null);
     } finally {
-      setEfLoading(false);
+      setHubSnapLoading(false);
     }
-  }, [efPartnerId, efDoc, efOrderDoc, efDateFrom, efDateTo]);
+  }, [hubPeriod]);
+
+  useEffect(() => {
+    void refreshHubSnapshots();
+  }, [refreshHubSnapshots]);
+
+  useEffect(() => {
+    const { from, to } = getPeriodDateRange(hubPeriod);
+    setQDateFrom(from);
+    setQDateTo(to);
+    setODateFrom(from);
+    setODateTo(to);
+    setDDateFrom(from);
+    setDDateTo(to);
+  }, [hubPeriod]);
 
   useEffect(() => {
     if (tab === 'order' || tab === 'invoice') void loadOrders();
@@ -572,10 +673,6 @@ export function TeklifSiparisHubScreen() {
   useEffect(() => {
     if (tab === 'delivery') void loadDeliveries();
   }, [tab, loadDeliveries]);
-
-  useEffect(() => {
-    if (tab === 'efatura') void loadEfaturaInvoices();
-  }, [tab, loadEfaturaInvoices]);
 
   const searchedFlowRows = useMemo(() => {
     const q = oSearch.trim().toLowerCase();
@@ -714,16 +811,98 @@ export function TeklifSiparisHubScreen() {
     });
   }, [deliveryRows, dSearch, partnerById]);
 
-  const filteredEfaturaRows = useMemo(() => {
-    const q = efSearch.trim().toLowerCase();
-    if (!q) return efRows;
-    return efRows.filter((r) => {
-      const part = partnerById.get(r.partner_id);
-      const cari = `${part?.code ?? ''} ${part ? partnerDisplayLabel(part) : ''}`.toLowerCase();
-      const hay = `${r.document_no ?? ''} ${r.order_document_no ?? ''} ${r.e_invoice_status ?? ''} ${r.e_invoice_uuid ?? ''} ${(r.linked_delivery_document_nos ?? []).join(' ')} ${cari}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [efRows, efSearch, partnerById]);
+  const deliveryFlowByOrderId = useMemo(() => {
+    const m = new Map<string, SalesOrderFlowSummaryItem>();
+    for (const row of hubFlowSnap) m.set(row.id, row);
+    for (const row of flowRows) m.set(row.id, row);
+    return m;
+  }, [hubFlowSnap, flowRows]);
+
+  const deliveryFooterStats = useMemo(
+    () => deliveryHubFooterStats(filteredDeliveries, deliveryHubTodayIsoLocal()),
+    [filteredDeliveries],
+  );
+
+  const hubRange = useMemo(() => getPeriodDateRange(hubPeriod), [hubPeriod]);
+  const quotesInHubPeriod = useMemo(
+    () => quotesInUpdatedRange(quoteRows, hubRange.from, hubRange.to),
+    [quoteRows, hubRange.from, hubRange.to],
+  );
+
+  const partnerLabelShort = useCallback(
+    (partnerId: string) => {
+      const p = partnerById.get(partnerId);
+      return p ? `${p.code} — ${partnerDisplayLabel(p)}` : partnerId.slice(0, 8);
+    },
+    [partnerById],
+  );
+
+  const hubAttentionItems = useMemo(
+    () =>
+      buildAttentionItems({
+        flow: hubFlowSnap,
+        deliveries: hubDeliverySnap,
+        quotes: quoteRows,
+        invoices: hubInvoiceSnap.filter((i) => (i.invoice_kind ?? 'STANDARD').toUpperCase() !== 'CREDIT_NOTE'),
+        partnerLabel: partnerLabelShort,
+      }),
+    [hubFlowSnap, hubDeliverySnap, quoteRows, hubInvoiceSnap, partnerLabelShort],
+  );
+
+  const monthlyBuckets = useMemo(
+    () => bucketPostedInvoicesByMonth(monthlyInvoiceRows, 6),
+    [monthlyInvoiceRows],
+  );
+
+  const funnelStats = useMemo(() => funnelCounts(hubFlowSnap), [hubFlowSnap]);
+
+  const returnOrderHubRows = useMemo(
+    () => hubFlowSnap.filter((r) => (r.order_kind ?? 'NORMAL').toUpperCase() === 'RETURN'),
+    [hubFlowSnap],
+  );
+
+  const hubPostedStandardInvoices = useMemo(
+    () =>
+      hubInvoiceSnap.filter((i) => (i.invoice_kind ?? 'STANDARD').toUpperCase() === 'STANDARD'),
+    [hubInvoiceSnap],
+  );
+
+  const kpiQuotesOpen = useMemo(
+    () => quotesInHubPeriod.filter((r) => QUOTE_ACTIVE_STATUSES.includes(r.status)).length,
+    [quotesInHubPeriod],
+  );
+  const kpiOrdersOpen = useMemo(() => countOpenOrdersInPeriod(hubFlowSnap), [hubFlowSnap]);
+  const kpiDeliveryPending = useMemo(() => countPendingDeliveryAlerts(hubFlowSnap), [hubFlowSnap]);
+  const kpiNeedInv = useMemo(() => countDeliveriesNeedingInvoice(hubDeliverySnap), [hubDeliverySnap]);
+  const kpiInvoicesPosted = useMemo(() => hubPostedStandardInvoices.length, [hubPostedStandardInvoices]);
+  const kpiReturnOpen = useMemo(
+    () => returnOrderHubRows.length + hubCreditSnap.length,
+    [returnOrderHubRows, hubCreditSnap],
+  );
+
+  const hubQuoteKpi = useMemo(() => quoteHubOpenTotalsTry(quotesInHubPeriod), [quotesInHubPeriod]);
+  const hubOrderStatusLine = useMemo(() => orderHubStatusBreakdownLine(hubFlowSnap), [hubFlowSnap]);
+  const hubDeliveryDateBuckets = useMemo(
+    () => deliveryHubBuckets(hubDeliverySnap, deliveryHubTodayIsoLocal()),
+    [hubDeliverySnap],
+  );
+  const hubDeliveryBadgeCount = useMemo(
+    () => Math.max(kpiNeedInv, hubDeliveryDateBuckets.overdue),
+    [kpiNeedInv, hubDeliveryDateBuckets.overdue],
+  );
+  const hubEInvoiceCountDisplay = useMemo(() => {
+    if (hubKpiSummary) return hubKpiSummary.invoices.e_invoice_count;
+    return hubPostedStandardInvoices.filter((i) => (i.e_invoice_uuid ?? '').trim() || i.e_invoice_sent_at).length;
+  }, [hubKpiSummary, hubPostedStandardInvoices]);
+
+  const monthlyTotalCount = useMemo(() => monthlyBuckets.reduce((s, b) => s + b.count, 0), [monthlyBuckets]);
+  const monthlyGrowthPct = useMemo(() => {
+    if (monthlyBuckets.length < 2) return null;
+    const a = monthlyBuckets[monthlyBuckets.length - 2]?.count ?? 0;
+    const b = monthlyBuckets[monthlyBuckets.length - 1]?.count ?? 0;
+    if (a === 0) return b > 0 ? 100 : 0;
+    return Math.round(((b - a) / a) * 100);
+  }, [monthlyBuckets]);
 
   const hubDeliveryOrderCompleteKey = useMemo(
     () => [...new Set(filteredDeliveries.map((r) => r.sales_order_id))].sort().join('|'),
@@ -761,7 +940,6 @@ export function TeklifSiparisHubScreen() {
   }, [tab, hubDeliveryOrderCompleteKey, filteredDeliveries]);
 
   const invoiceReturnHref = '/dashboard/sales/teklif-listesi?tab=invoice';
-  const efaturaReturnHref = '/dashboard/sales/teklif-listesi?tab=efatura';
   const orderReturnHref = '/dashboard/sales/teklif-listesi?tab=order';
   const deliveryReturnHref = '/dashboard/sales/teklif-listesi?tab=delivery';
   const selectedInvoiceHubEntry = useMemo(() => {
@@ -901,19 +1079,19 @@ export function TeklifSiparisHubScreen() {
     setDSearch('');
   };
 
-  const clearEfaturaFilters = () => {
-    setEfDoc('');
-    setEfOrderDoc('');
-    setEfPartnerId('');
-    setEfDateFrom('');
-    setEfDateTo('');
-    setEfSearch('');
-  };
+  const handleHubRefresh = useCallback(() => {
+    void refreshHubSnapshots();
+    if (tab === 'order' || tab === 'invoice') void loadOrders();
+    if (tab === 'delivery') void loadDeliveries();
+  }, [refreshHubSnapshots, tab, loadOrders, loadDeliveries]);
+
+  const hubLinkBase = pathname?.includes('teklif-listesi') ? pathname : '/dashboard/sales/teklif-listesi';
+  const showBackHome = pathname !== '/dashboard/sales' && pathname !== '/dashboard/sales/';
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="w-full max-w-none min-h-0 space-y-5 px-3 pb-8 sm:px-4 lg:px-6" style={salesHubSurfaceStyle()}>
       {tab === 'invoice' && (pickReturnTarget === 'invoice' || pickReturnTarget === 'order') ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-teal-300 bg-teal-50/90 px-4 py-3 text-sm text-teal-950">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-4 py-3 text-sm text-[var(--teal)]">
           <span className="font-semibold">Kaynak fatura seçimi modu.</span>
           <span className="text-xs">
             {pickReturnTarget === 'invoice' ?
@@ -926,65 +1104,404 @@ export function TeklifSiparisHubScreen() {
           </Link>
         </div>
       ) : null}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <Link
-            href="/dashboard/sales"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-white text-text-body shadow-sm transition hover:bg-primary-soft hover:text-primary"
-            aria-label="Geri"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <div>
-            <h1 className="text-2xl font-semibold text-text-heading">Belge Listesi</h1>
-            <p className="mt-1 max-w-2xl text-sm text-text-muted">
-              Teklifler tarayıcıda saklanır; siparişler ve süreç akışı sunucudan gelir. Filtreleyin, akışı satırda izleyin.
+
+      <section
+        className="relative overflow-hidden rounded-[20px] px-5 py-6 text-white sm:px-7"
+        style={{
+          background: 'linear-gradient(135deg, var(--brand-dk) 0%, var(--brand) 52%, var(--brand-glow) 100%)',
+        }}
+      >
+        <div
+          className="pointer-events-none absolute inset-0 opacity-100"
+          style={{
+            background: 'radial-gradient(circle at 80% -20%, rgba(255,255,255,.10) 0%, transparent 60%)',
+          }}
+        />
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-5">
+          <div className="min-w-0 max-w-xl flex-1">
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/85">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
+              Satış süreçleri
+            </div>
+            <h1 className="text-xl font-bold leading-tight sm:text-[22px]">Satış Panosu</h1>
+            <p className="mt-2 max-w-[540px] text-[13px] leading-relaxed text-white/78">
+              Teklif → Sipariş → Teslimat → Fatura akışının özeti. Seçili döneme göre KPI&apos;lar yenilenir.
             </p>
           </div>
+          <div className="flex shrink-0 flex-wrap gap-2.5">
+            <div className="rounded-[14px] border border-white/18 bg-white/10 px-4 py-3 text-center backdrop-blur-[2px]">
+              <div className="text-2xl font-bold tabular-nums leading-none">{kpiInvoicesPosted}</div>
+              <div className="mt-1 text-[11px] font-medium text-white/70">Fatura (dönem)</div>
+            </div>
+            <div className="rounded-[14px] border border-white/18 bg-white/10 px-4 py-3 text-center backdrop-blur-[2px]">
+              <div className="text-2xl font-bold tabular-nums leading-none">{kpiOrdersOpen}</div>
+              <div className="mt-1 text-[11px] font-medium text-white/70">Açık sipariş</div>
+            </div>
+            <div className="rounded-[14px] border border-white/18 bg-white/10 px-4 py-3 text-center backdrop-blur-[2px]">
+              <div className="text-2xl font-bold tabular-nums leading-none">{kpiDeliveryPending}</div>
+              <div className="mt-1 text-[11px] font-medium text-white/70">Bekleyen teslim</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {(['today', 'week', 'month', 'quarter', 'year'] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setHubPeriod(p)}
+              className={cn(
+                'rounded-lg border-[1.5px] px-3.5 py-1.5 text-xs font-semibold transition',
+                hubPeriod === p
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-[var(--border)] bg-white text-[var(--text-body)] hover:bg-[var(--border-lt)]',
+              )}
+            >
+              {p === 'today'
+                ? 'Bugün'
+                : p === 'week'
+                  ? 'Bu hafta'
+                  : p === 'month'
+                    ? 'Bu ay'
+                    : p === 'quarter'
+                      ? 'Bu çeyrek'
+                      : 'Bu yıl'}
+            </button>
+          ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {tab === 'efatura' ? (
-            <p className="max-w-xl text-xs leading-relaxed text-text-muted">
-              Bu sekme yalnızca kesilmiş (POSTED) faturaların e-belge durumunu listeler. Yeni fatura için «Fatura» sekmesini kullanın;
-              e-belge işlemleri fatura ekranından yapılır.
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Son güncelleme:{' '}
+            {lastRefreshAt
+              ? lastRefreshAt.toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })
+              : '—'}
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleHubRefresh()}
+            disabled={hubSnapLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border-[1.5px] border-[var(--border)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--text-body)] hover:border-[var(--brand)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)] disabled:opacity-60"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', hubSnapLoading && 'animate-spin')} aria-hidden />
+            Yenile
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <button
+          type="button"
+          onClick={() => setTab('quote')}
+          className={cn(
+            'relative cursor-pointer rounded-2xl border-[1.5px] border-[var(--border)] bg-white p-4 text-left transition hover:border-[var(--brand-mid)] hover:shadow-md',
+            tab === 'quote' && 'border-[var(--brand)] bg-[var(--brand-lt)] shadow-sm',
+          )}
+        >
+          <div className="absolute left-0 right-0 top-0 h-[3px] rounded-t-2xl bg-[var(--brand)]" />
+          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--brand-lt)]">
+            <FileSpreadsheet className="h-[18px] w-[18px] text-[var(--brand)]" aria-hidden />
+          </div>
+          <div className="text-[28px] font-bold leading-none text-[var(--text-heading)]">{kpiQuotesOpen}</div>
+          <div className="mt-0.5 text-xs font-semibold text-[var(--text-muted)]">Açık teklif</div>
+          <div className="mt-2 space-y-1.5">
+            <p className="text-[11px] leading-snug text-[var(--text-body)]">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--brand)] align-middle" aria-hidden />
+              {hubQuoteKpi.draft} taslak · {hubQuoteKpi.sent} gönderildi · {hubQuoteKpi.followUp} takipte
             </p>
-          ) : tab === 'order' ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                className="rounded-xl"
-                onClick={() => {
-                  router.push('/dashboard/sales/siparis?newReturn=1');
-                }}
-              >
-                <RotateCcw className="h-4 w-4" />
-                İade siparişi
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                className="rounded-xl"
-                onClick={() => {
-                  router.push(`/dashboard/sales/fatura?returnTo=${encodeURIComponent(orderReturnHref)}`);
-                }}
-              >
-                <RotateCcw className="h-4 w-4" />
-                Satış iadesi
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                className="rounded-xl"
-                onClick={() => {
-                  router.push('/dashboard/sales/siparis');
-                }}
-              >
-                <ShoppingCart className="h-4 w-4" />
-                Sipariş yarat
-              </Button>
+            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" aria-hidden />
+              <span>{formatCompactTry(hubQuoteKpi.totalTry)} toplam tutar</span>
+            </p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('order')}
+          className={cn(
+            'relative cursor-pointer rounded-2xl border-[1.5px] border-[var(--border)] bg-white p-4 text-left transition hover:border-[var(--brand-mid)] hover:shadow-md',
+            tab === 'order' && 'border-[var(--brand)] bg-[var(--brand-lt)] shadow-sm',
+          )}
+        >
+          <div className="absolute left-0 right-0 top-0 h-[3px] rounded-t-2xl bg-[var(--blue)]" />
+          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--blue-lt)]">
+            <ShoppingCart className="h-[18px] w-[18px] text-[var(--blue)]" aria-hidden />
+          </div>
+          <div className="text-[28px] font-bold leading-none text-[var(--text-heading)]">{kpiOrdersOpen}</div>
+          <div className="mt-0.5 text-xs font-semibold text-[var(--text-muted)]">Açık sipariş</div>
+          <div className="mt-2 space-y-1.5">
+            <p className="text-[11px] leading-snug text-[var(--text-body)]">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--blue)] align-middle" aria-hidden />
+              {hubOrderStatusLine}
+            </p>
+            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--blue)]" aria-hidden />
+              <span>
+                {hubKpiSummary
+                  ? `${formatCompactTry(Number(hubKpiSummary.open_orders.open_volume_try))} toplam hacim`
+                  : hubSnapLoading
+                    ? 'Toplam hacim yükleniyor…'
+                    : '—'}
+              </span>
+            </p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('delivery')}
+          className={cn(
+            'relative cursor-pointer rounded-2xl border-[1.5px] border-[var(--border)] bg-white p-4 text-left transition hover:border-[var(--brand-mid)] hover:shadow-md',
+            tab === 'delivery' && 'border-[var(--brand)] bg-[var(--brand-lt)] shadow-sm',
+          )}
+        >
+          {hubDeliveryBadgeCount > 0 ? (
+            <span className="absolute right-2.5 top-2.5 rounded-full bg-[var(--red)] px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {hubDeliveryBadgeCount}
+            </span>
+          ) : null}
+          <div className="absolute left-0 right-0 top-0 h-[3px] rounded-t-2xl bg-[var(--amber)]" />
+          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--amber-lt)]">
+            <Truck className="h-[18px] w-[18px] text-[var(--amber)]" aria-hidden />
+          </div>
+          <div className="text-[28px] font-bold leading-none text-[var(--text-heading)]">{kpiDeliveryPending}</div>
+          <div className="mt-0.5 text-xs font-semibold text-[var(--text-muted)]">Bekleyen teslimat</div>
+          <div className="mt-2 space-y-1.5">
+            <p className="text-[11px] leading-snug text-[var(--text-body)]">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--red)] align-middle" aria-hidden />
+              {hubDeliveryDateBuckets.overdue} süresi geçmiş · {hubDeliveryDateBuckets.today} bugün ·{' '}
+              {hubDeliveryDateBuckets.thisWeek} bu hafta
+            </p>
+            <p className="flex items-center gap-1 text-[11px] text-[var(--amber)]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>{kpiNeedInv} irsaliye fatura bekliyor</span>
+            </p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('invoice')}
+          className={cn(
+            'relative cursor-pointer rounded-2xl border-[1.5px] border-[var(--border)] bg-white p-4 text-left transition hover:border-[var(--brand-mid)] hover:shadow-md',
+            tab === 'invoice' && 'border-[var(--brand)] bg-[var(--brand-lt)] shadow-sm',
+          )}
+        >
+          <div className="absolute left-0 right-0 top-0 h-[3px] rounded-t-2xl bg-[var(--green)]" />
+          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--green-lt)]">
+            <ReceiptText className="h-[18px] w-[18px] text-[var(--green)]" aria-hidden />
+          </div>
+          <div className="text-[28px] font-bold leading-none text-[var(--text-heading)]">
+            {hubKpiSummary ? formatCompactTry(Number(hubKpiSummary.invoices.posted_total_try)) : kpiInvoicesPosted}
+          </div>
+          <div className="mt-0.5 text-xs font-semibold text-[var(--text-muted)]">
+            {hubKpiSummary ? 'Tahsil / dönem faturası' : 'Kesilen fatura (adet)'}
+          </div>
+          <div className="mt-2 space-y-1.5">
+            <p className="text-[11px] leading-snug text-[var(--text-body)]">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--green)] align-middle" aria-hidden />
+              {hubKpiSummary ? hubKpiSummary.invoices.posted_in_period_count : kpiInvoicesPosted} fatura ·{' '}
+              {hubEInvoiceCountDisplay} e-fatura
+            </p>
+            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-[var(--red)]" aria-hidden />
+              <span>
+                {hubKpiSummary
+                  ? `${formatCompactTry(Number(hubKpiSummary.invoices.overdue_amount_try))} gecikmiş (+${hubKpiSummary.invoices.overdue_days_threshold} gün)`
+                  : hubSnapLoading
+                    ? 'Vade özeti yükleniyor…'
+                    : '—'}
+              </span>
+            </p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('return')}
+          className={cn(
+            'relative col-span-2 cursor-pointer rounded-2xl border-[1.5px] border-[var(--border)] bg-white p-4 text-left transition hover:border-[var(--brand-mid)] hover:shadow-md sm:col-span-1',
+            tab === 'return' && 'border-[var(--brand)] bg-[var(--brand-lt)] shadow-sm',
+          )}
+        >
+          <div className="absolute left-0 right-0 top-0 h-[3px] rounded-t-2xl bg-[var(--red)]" />
+          <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--red-lt)]">
+            <RotateCcw className="h-[18px] w-[18px] text-[var(--red)]" aria-hidden />
+          </div>
+          <div className="text-[28px] font-bold leading-none text-[var(--text-heading)]">{kpiReturnOpen}</div>
+          <div className="mt-0.5 text-xs font-semibold text-[var(--text-muted)]">İade / kredi</div>
+          <div className="mt-2 space-y-1.5">
+            <p className="text-[11px] leading-snug text-[var(--text-body)]">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--red)] align-middle" aria-hidden />
+              {hubKpiSummary
+                ? `${hubKpiSummary.returns.return_orders_in_progress} işlemde · ${hubKpiSummary.returns.return_orders_draft} onay bekliyor`
+                : `${returnOrderHubRows.filter((r) => (r.status ?? '').toUpperCase() !== 'DRAFT').length} işlemde · ${returnOrderHubRows.filter((r) => (r.status ?? '').toUpperCase() === 'DRAFT').length} onay bekliyor`}
+            </p>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {hubKpiSummary
+                ? `${formatCompactTry(Number(hubKpiSummary.returns.return_amount_try))} iade tutarı`
+                : hubSnapLoading
+                  ? 'İade tutarı yükleniyor…'
+                  : '—'}
+            </p>
+          </div>
+        </button>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[1fr_330px] lg:items-start">
+        <div className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              {showBackHome ? (
+                <Link
+                  href="/dashboard/sales"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-white text-[var(--text-body)] shadow-sm transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
+                  aria-label="Satış panosuna dön"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Link>
+              ) : null}
+              <div>
+                <h2 className="text-lg font-semibold text-[var(--text-heading)]">Belge Listesi</h2>
+                <p className="mt-0.5 max-w-2xl text-sm text-[var(--text-muted)]">
+                  Tüm satış belgelerini sekmeler arasında geçiş yaparak görüntüleyin.
+                </p>
+              </div>
             </div>
-          ) : tab === 'invoice' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`${hubLinkBase}?tab=${tab}`}
+                className="text-xs font-semibold text-[var(--brand)] hover:underline"
+              >
+                {tab === 'delivery' ? 'Tüm belgeler →' : 'Tümünü gör →'}
+              </Link>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+          <div
+            className="flex w-full min-w-0 flex-wrap rounded-t-[14px] border-b border-[var(--border)] bg-[var(--card)]"
+            role="tablist"
+            aria-label="Belge türü"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'quote'}
+              onClick={() => setTab('quote')}
+              className={cn(
+                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
+                tab === 'quote'
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
+              )}
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              <span className="truncate">Teklif</span>
+              <span
+                className={cn(
+                  'inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold',
+                  tab === 'quote' ? 'bg-[var(--brand)] text-white' : 'bg-[var(--border)] text-[var(--text-muted)]',
+                )}
+              >
+                {kpiQuotesOpen}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'order'}
+              onClick={() => setTab('order')}
+              className={cn(
+                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
+                tab === 'order'
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
+              )}
+            >
+              <ShoppingCart className="h-4 w-4 shrink-0" />
+              <span className="truncate">Sipariş</span>
+              <span
+                className={cn(
+                  'inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold',
+                  tab === 'order' ? 'bg-[var(--brand)] text-white' : 'bg-[var(--border)] text-[var(--text-muted)]',
+                )}
+              >
+                {kpiOrdersOpen}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'delivery'}
+              onClick={() => setTab('delivery')}
+              className={cn(
+                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
+                tab === 'delivery'
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
+              )}
+            >
+              <Truck className="h-4 w-4 shrink-0" />
+              <span className="truncate">Teslimat</span>
+              <span
+                className={cn(
+                  'inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold',
+                  tab === 'delivery' ? 'bg-[var(--brand)] text-white' : 'bg-[var(--border)] text-[var(--text-muted)]',
+                )}
+              >
+                {filteredDeliveries.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'invoice'}
+              onClick={() => setTab('invoice')}
+              className={cn(
+                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
+                tab === 'invoice'
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
+              )}
+            >
+              <ReceiptText className="h-4 w-4 shrink-0" />
+              <span className="truncate">Fatura</span>
+              <span
+                className={cn(
+                  'inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold',
+                  tab === 'invoice' ? 'bg-[var(--brand)] text-white' : 'bg-[var(--border)] text-[var(--text-muted)]',
+                )}
+              >
+                {kpiInvoicesPosted}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'return'}
+              onClick={() => setTab('return')}
+              className={cn(
+                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
+                tab === 'return'
+                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
+              )}
+            >
+              <RotateCcw className="h-4 w-4 shrink-0" />
+              <span className="truncate">İade</span>
+              <span
+                className={cn(
+                  'inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold',
+                  tab === 'return' ? 'bg-[var(--brand)] text-white' : 'bg-[var(--border)] text-[var(--text-muted)]',
+                )}
+              >
+                {kpiReturnOpen}
+              </span>
+            </button>
+          </div>
+
+          {tab !== 'order' ? (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[var(--border)] bg-white px-3 py-2.5 sm:px-4">
+          {tab === 'invoice' ? (
             <div className="flex flex-wrap items-center justify-end gap-2">
               <Button
                 type="button"
@@ -1026,7 +1543,32 @@ export function TeklifSiparisHubScreen() {
                 Fatura yarat
               </Button>
             </div>
-          ) : (
+          ) : tab === 'return' ? (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="rounded-xl"
+                onClick={() => {
+                  router.push(`/dashboard/sales/fatura?returnTo=${encodeURIComponent(`${hubLinkBase}?tab=return`)}`);
+                }}
+              >
+                <ReceiptText className="h-4 w-4" />
+                İade faturası
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                className="rounded-xl"
+                onClick={() => {
+                  router.push('/dashboard/sales/siparis?newReturn=1');
+                }}
+              >
+                <RotateCcw className="h-4 w-4" />
+                İade siparişi
+              </Button>
+            </div>
+          ) : tab === 'quote' || tab === 'delivery' ? (
             <Button
               type="button"
               variant="primary"
@@ -1036,10 +1578,7 @@ export function TeklifSiparisHubScreen() {
                   router.push('/dashboard/sales/teklif');
                   return;
                 }
-                if (tab === 'delivery') {
-                  router.push('/dashboard/sales/teslimat');
-                  return;
-                }
+                router.push('/dashboard/sales/teslimat');
               }}
             >
               {tab === 'quote' ? (
@@ -1049,101 +1588,13 @@ export function TeklifSiparisHubScreen() {
               )}
               {tab === 'quote' ? 'Teklif yarat' : 'Teslimat / irsaliye'}
             </Button>
-          )}
+          ) : null}
         </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="rounded-2xl border-border bg-gradient-to-br from-primary-soft/90 to-white p-4 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Aktif teklif</p>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-primary">{activeQuoteCount}</p>
-          <p className="mt-1 text-xs text-text-muted">Taslak, gönderildi veya takipte (tüm kayıtlar)</p>
-        </Card>
-        <Card className="rounded-2xl border-border bg-white p-4 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Aktif sipariş</p>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-text-heading">
-            {activeOrderKpi === null ? '—' : activeOrderKpi}
-          </p>
-          <p className="mt-1 text-xs text-text-muted">Onaylı / teslim / kısmi fatura (API, en fazla 500 kayıt)</p>
-        </Card>
-        <Card className="rounded-2xl border-border bg-white p-4 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Liste</p>
-          <p className="mt-1 text-3xl font-bold tabular-nums text-text-heading">
-            {tab === 'quote'
-              ? filteredQuotes.length
-              : tab === 'order'
-                ? filteredOrders.length
-                : tab === 'delivery'
-                  ? filteredDeliveries.length
-                  : tab === 'efatura'
-                    ? filteredEfaturaRows.length
-                    : invoiceHubRows.length}
-          </p>
-          <p className="mt-1 text-xs text-text-muted">Seçili sekmeye göre filtrelenmiş satır sayısı</p>
-        </Card>
-      </div>
-
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-border bg-white/90 p-1.5 shadow-sm">
-        <button
-          type="button"
-          onClick={() => setTab('quote')}
-          className={cn(
-            'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition min-w-[140px]',
-            tab === 'quote' ? 'bg-primary text-white shadow-sm' : 'text-text-body hover:bg-slate-50',
-          )}
-        >
-          <FileSpreadsheet className="h-4 w-4" />
-          Teklif
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('order')}
-          className={cn(
-            'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition min-w-[120px]',
-            tab === 'order' ? 'bg-primary text-white shadow-sm' : 'text-text-body hover:bg-slate-50',
-          )}
-        >
-          <ShoppingCart className="h-4 w-4" />
-          Sipariş
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('delivery')}
-          className={cn(
-            'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition min-w-[120px]',
-            tab === 'delivery' ? 'bg-primary text-white shadow-sm' : 'text-text-body hover:bg-slate-50',
-          )}
-        >
-          <Truck className="h-4 w-4" />
-          Teslimat
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('invoice')}
-          className={cn(
-            'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition min-w-[120px]',
-            tab === 'invoice' ? 'bg-primary text-white shadow-sm' : 'text-text-body hover:bg-slate-50',
-          )}
-        >
-          <ReceiptText className="h-4 w-4" />
-          Fatura
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('efatura')}
-          className={cn(
-            'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition min-w-[120px]',
-            tab === 'efatura' ? 'bg-primary text-white shadow-sm' : 'text-text-body hover:bg-slate-50',
-          )}
-        >
-          <ScanLine className="h-4 w-4" />
-          E-Fatura
-        </button>
-      </div>
+          ) : null}
 
       {tab === 'quote' ? (
-        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
-          <div className="border-b border-border bg-slate-50/80 px-4 py-3">
+        <Card className="overflow-hidden rounded-none border-0 border-border shadow-none">
+          <div className="border-b border-border bg-background-strong/80 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wide text-text-muted">Teklif filtreleri</span>
               <div className="flex flex-wrap gap-2">
@@ -1239,29 +1690,23 @@ export function TeklifSiparisHubScreen() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1280px] border-separate border-spacing-0 text-left text-sm">
+            <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  <th className="whitespace-nowrap px-3 py-3 pl-4">Güncellendi</th>
-                  <th className="min-w-[140px] px-2 py-3">Teklif</th>
-                  <th className="whitespace-nowrap px-2 py-3">No</th>
-                  <th className="whitespace-nowrap px-2 py-3">Sürüm</th>
-                  <th className="min-w-[180px] px-2 py-3">Cari</th>
-                  <th className="whitespace-nowrap px-2 py-3">PB</th>
-                  <th className="whitespace-nowrap px-2 py-3 text-right">Kalem</th>
-                  <th className="whitespace-nowrap px-2 py-3 text-right">Net (hariç)</th>
-                  <th className="whitespace-nowrap px-2 py-3 text-right">ÖTV</th>
-                  <th className="whitespace-nowrap px-2 py-3 text-right">KDV</th>
-                  <th className="min-w-[100px] whitespace-nowrap px-2 py-3 text-right">Genel toplam</th>
-                  <th className="whitespace-nowrap px-2 py-3">Geçerlilik</th>
+                  <th className="min-w-[160px] whitespace-nowrap px-3 py-3 pl-4">Teklif no / Ref</th>
+                  <th className="min-w-[180px] px-2 py-3">Müşteri</th>
+                  <th className="whitespace-nowrap px-2 py-3">Tarih</th>
+                  <th className="min-w-[130px] whitespace-nowrap px-2 py-3">Geçerlilik</th>
+                  <th className="min-w-[110px] whitespace-nowrap px-2 py-3 text-right">Tutar</th>
                   <th className="whitespace-nowrap px-2 py-3">Durum</th>
-                  <th className="w-[1%] min-w-[280px] whitespace-nowrap px-3 py-3 pr-4 text-right">İşlem</th>
+                  <th className="whitespace-nowrap px-2 py-3">Akış</th>
+                  <th className="w-[1%] min-w-[140px] whitespace-nowrap px-3 py-3 pr-4 text-right">İşlem</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredQuotes.length === 0 ? (
                   <tr>
-                    <td colSpan={14} className="px-6 py-14 text-center text-sm text-text-muted">
+                    <td colSpan={8} className="px-6 py-14 text-center text-sm text-text-muted">
                       Kayıt yok.{' '}
                       <Link className="font-semibold text-primary underline" href="/dashboard/sales/teklif">
                         Yeni teklif
@@ -1280,12 +1725,11 @@ export function TeklifSiparisHubScreen() {
                     const cariCode = part?.code?.trim() || (r.snapshot.partner_id ? r.snapshot.partner_id.slice(0, 8) : '');
                     const cariTitle = [cariName, cariCode && `Kod: ${cariCode}`].filter(Boolean).join(' · ');
                     const quoteNo = r.quote_no?.trim() || r.snapshot.document_no?.trim() || '—';
-                    const d = new Date(r.updated_at);
+                    const refNo = r.snapshot.reference_no?.trim();
                     const validUntil = r.snapshot.quote_valid_until?.trim() || '';
                     const todayIso = todayIsoDate();
                     const validityExpired = Boolean(validUntil && validUntil < todayIso);
-                    const rootId = r.parent_quote_id ?? r.id;
-                    const chainLen = quoteRows.filter((x) => x.id === rootId || x.parent_quote_id === rootId).length;
+                    const validityUi = quoteValidityUi(validUntil, todayIso);
                     const cur = (r.snapshot.currency || 'TRY').toUpperCase();
                     const lineCount = countQuoteLinesWithMaterial(r.snapshot);
                     const totals = computeQuoteSnapshotTotals(r.snapshot);
@@ -1295,137 +1739,135 @@ export function TeklifSiparisHubScreen() {
                     const pid = r.snapshot.partner_id?.trim() ?? '';
                     const linkedOrderIdFromServer =
                       pid && qRefKey ? teklifOrderLinkMap[`${pid}:${qRefKey}`] : undefined;
-                    const serverSaysConverted = Boolean(linkedOrderIdFromServer);
-                    const effectiveConverted = r.status === 'CONVERTED' || serverSaysConverted;
+                    const effectiveConverted = quoteRowEffectiveConverted(r, teklifOrderLinkMap);
                     const quoteStatusLabel = effectiveConverted
                       ? QUOTE_STATUS_LABELS.CONVERTED
                       : QUOTE_STATUS_LABELS[r.status];
                     const quoteStatusPillTone = effectiveConverted
                       ? quoteStatusTone('CONVERTED')
                       : quoteStatusTone(r.status);
-                    const actionBtnClass =
-                      'inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition-colors';
+                    const flowDots = getQuoteFlowDotStates(r.status, effectiveConverted);
+                    const orderDateRaw = r.snapshot.order_date?.trim();
+                    const dateLabel = orderDateRaw
+                      ? (() => {
+                          const parsed = new Date(orderDateRaw);
+                          return Number.isNaN(parsed.getTime())
+                            ? orderDateRaw
+                            : parsed.toLocaleDateString('tr-TR', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              });
+                        })()
+                      : new Date(r.updated_at).toLocaleDateString('tr-TR', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        });
+                    const iconRound =
+                      'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-text-body transition-colors';
                     return (
-                      <tr key={r.id} className="border-b border-border/80 align-top transition-colors hover:bg-primary-soft/40">
-                        <td className="whitespace-nowrap px-3 py-3 pl-4 text-xs text-text-muted">
-                          {d.toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}
-                        </td>
-                        <td className="max-w-[200px] px-2 py-3 font-medium text-text-heading">
-                          <span className="line-clamp-2" title={r.name}>
-                            {r.name}
-                          </span>
-                        </td>
-                        <td className="px-2 py-3 font-mono text-xs text-text-body">{quoteNo}</td>
-                        <td className="whitespace-nowrap px-2 py-3 text-xs">
-                          <span className="font-mono font-semibold text-primary">v{r.version ?? 1}</span>
-                          {chainLen > 1 ? (
-                            <span className="ml-1 text-[10px] text-text-muted" title="Aynı köke bağlı sürümler">
-                              ({chainLen})
-                            </span>
-                          ) : null}
+                      <tr
+                        key={r.id}
+                        title={r.name}
+                        className="border-b border-border/80 align-top transition-colors hover:bg-primary-soft/40"
+                      >
+                        <td className="px-3 py-3 pl-4">
+                          <div className="font-semibold text-text-heading">{quoteNo}</div>
+                          <div className="mt-0.5 text-[11px] text-text-muted">
+                            Ref: {refNo || '—'}
+                          </div>
                         </td>
                         <td className="px-2 py-3">
-                          <div className="max-w-[200px]">
-                            <div
-                              className="truncate text-sm font-medium text-text-heading"
-                              title={cariTitle}
-                            >
+                          <div className="max-w-[220px]">
+                            <div className="truncate text-sm font-medium text-text-heading" title={cariTitle}>
                               {cariName}
                             </div>
                             {cariCode ? (
-                              <div
-                                className="truncate text-[11px] font-mono text-text-muted"
-                                title={cariCode}
-                              >
+                              <div className="truncate text-[11px] font-mono text-text-muted" title={cariCode}>
                                 {cariCode}
                               </div>
                             ) : null}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-2 py-3 text-xs font-semibold text-text-body">
-                          {cur}
-                        </td>
-                        <td className="px-2 py-3 text-right text-xs font-medium tabular-nums text-text-body">
-                          {lineCount}
-                        </td>
-                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
-                          {lineCount > 0 ? formatMoneyTr(totals.netExAfterHeader, cur) : '—'}
-                        </td>
-                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
-                          {lineCount > 0 ? formatMoneyTr(totals.otvTotal, cur) : '—'}
-                        </td>
-                        <td className="px-2 py-3 text-right text-xs tabular-nums text-text-body">
-                          {lineCount > 0 ? formatMoneyTr(totals.vatTotal, cur) : '—'}
-                        </td>
-                        <td className="px-2 py-3 text-right text-sm font-semibold tabular-nums text-text-heading">
-                          {lineCount > 0 ? formatMoneyTr(totals.grandIncVat, cur) : '—'}
-                        </td>
+                        <td className="whitespace-nowrap px-2 py-3 text-sm text-text-body">{dateLabel}</td>
                         <td className="whitespace-nowrap px-2 py-3 text-xs">
-                          {validUntil ? (
-                            <span className={validityExpired ? 'font-semibold text-error' : 'text-text-body'}>
-                              {validUntil}
-                              {validityExpired ? (
-                                <span className="ml-1.5 inline-flex rounded-md bg-error/10 px-1.5 py-0.5 text-[10px] font-bold text-error">
-                                  Süresi doldu
-                                </span>
-                              ) : null}
+                          {validityUi.kind === 'empty' ? (
+                            <span className="text-text-muted">—</span>
+                          ) : validityUi.kind === 'expired' ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-error">
+                              <MinusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                              Süresi doldu
+                            </span>
+                          ) : validityUi.kind === 'warn' ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-warning">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                              {validityUi.days} gün kaldı
                             </span>
                           ) : (
-                            <span className="text-text-muted">—</span>
+                            <span className="text-text-body">{validityUi.label}</span>
                           )}
+                        </td>
+                        <td className="px-2 py-3 text-right">
+                          <div className="text-base font-bold tabular-nums text-text-heading">
+                            {lineCount > 0 ? formatMoneyTr(totals.grandIncVat, cur) : '—'}
+                          </div>
+                          <div className="text-[10px] text-text-muted">KDV dahil</div>
+                          {lineCount > 0 ? (
+                            <div className="mt-0.5 text-[10px] tabular-nums text-text-muted">
+                              Net {formatMoneyTr(totals.netExAfterHeader, cur)}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="whitespace-nowrap px-2 py-3">
                           <StatusPill label={quoteStatusLabel} tone={quoteStatusPillTone} />
                         </td>
-                        <td className="px-3 py-2.5 pr-4 text-right">
+                        <td className="whitespace-nowrap px-2 py-3">
+                          <QuoteFlowDots states={flowDots} aria-label={`Akış: ${quoteStatusLabel}`} />
+                        </td>
+                        <td className="px-3 py-2.5 pr-4">
                           <div
-                            className="ml-auto flex w-full max-w-[400px] flex-col items-stretch justify-end gap-1.5 sm:ml-0 sm:inline-flex sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end"
+                            className="flex flex-wrap items-center justify-end gap-1"
                             role="group"
                             aria-label="Teklif işlemleri"
                           >
                             <Link
                               href={`/dashboard/sales/teklif?id=${encodeURIComponent(r.id)}&mode=view`}
-                              className={cn(
-                                actionBtnClass,
-                                'border border-border bg-white text-text-body shadow-sm hover:bg-slate-50',
-                              )}
+                              className={cn(iconRound, 'border-border bg-white shadow-sm hover:bg-[var(--border-lt)]')}
+                              aria-label="Görüntüle"
                             >
-                              <Eye className="h-3.5 w-3.5" />
-                              Görüntüle
+                              <Eye className="h-4 w-4" />
                             </Link>
                             {!effectiveConverted ? (
                               <Link
                                 href={`/dashboard/sales/teklif?id=${encodeURIComponent(r.id)}`}
-                                className={cn(
-                                  actionBtnClass,
-                                  'border border-primary/25 bg-primary-soft text-primary hover:bg-primary-soft/80',
-                                )}
+                                className={cn(iconRound, 'border-primary/25 bg-primary-soft text-primary hover:bg-primary-soft/80')}
+                                aria-label="Düzenle"
                               >
-                                <Pencil className="h-3.5 w-3.5" />
-                                Düzenle
+                                <Pencil className="h-4 w-4" />
                               </Link>
                             ) : null}
                             {linkedOrderIdFromServer ? (
                               <Link
                                 href={`/dashboard/sales/siparis?id=${encodeURIComponent(linkedOrderIdFromServer)}&mode=view`}
                                 className={cn(
-                                  actionBtnClass,
-                                  'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
+                                  iconRound,
+                                  'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)] hover:brightness-[0.97]',
                                 )}
+                                aria-label="Siparişi aç"
                               >
-                                <ShoppingCart className="h-3.5 w-3.5" />
-                                Sipariş
+                                <ShoppingCart className="h-4 w-4" />
                               </Link>
                             ) : QUOTE_ACTIVE_STATUSES.includes(r.status) && !validityExpired && !effectiveConverted ? (
                               <Link
                                 href={`/dashboard/sales/siparis?quoteId=${encodeURIComponent(r.id)}`}
                                 className={cn(
-                                  actionBtnClass,
-                                  'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
+                                  iconRound,
+                                  'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)] hover:brightness-[0.97]',
                                 )}
+                                aria-label="Siparişe dönüştür"
                               >
-                                <ShoppingCart className="h-3.5 w-3.5" />
-                                Siparişe dön
+                                <ShoppingCart className="h-4 w-4" />
                               </Link>
                             ) : null}
                             <button
@@ -1437,24 +1879,21 @@ export function TeklifSiparisHubScreen() {
                                   router.push(`/dashboard/sales/teklif?id=${encodeURIComponent(copied.id)}`);
                                 }
                               }}
-                              className={cn(actionBtnClass, 'border border-border bg-white text-text-body hover:bg-slate-50')}
-                              title="Teklifi kopyala"
+                              className={cn(iconRound, 'border-border bg-white hover:bg-[var(--border-lt)]')}
+                              aria-label="Teklifi kopyala"
+                              title="Kopyala"
                             >
-                              <Copy className="h-3.5 w-3.5" />
-                              Kopyala
+                              <Copy className="h-4 w-4" />
                             </button>
                             {!effectiveConverted ? (
                               <button
                                 type="button"
                                 onClick={() => setQuoteDeleteId(r.id)}
-                                className={cn(
-                                  actionBtnClass,
-                                  'border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100',
-                                )}
-                                title="Teklifi sil"
+                                className={cn(iconRound, 'border-error/25 bg-error/5 text-error hover:bg-error/10')}
+                                aria-label="Teklifi sil"
+                                title="Sil"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Sil
+                                <Trash2 className="h-4 w-4" />
                               </button>
                             ) : null}
                           </div>
@@ -1464,12 +1903,34 @@ export function TeklifSiparisHubScreen() {
                   })
                 )}
               </tbody>
+              {filteredQuotes.length > 0 ? (
+                <tfoot>
+                  <tr className="border-t border-border bg-background-strong/50">
+                    <td colSpan={8} className="px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+                        <p>
+                          <span className="font-semibold text-text-body">{quoteListFooter.open}</span> açık teklif ·{' '}
+                          <span className="font-semibold text-text-body">{quoteListFooter.wonWeek}</span> kazanılan ·{' '}
+                          <span className="font-semibold text-text-body">{quoteListFooter.lostWeek}</span> kaybedilen (bu
+                          hafta)
+                        </p>
+                        <Link
+                          href={`${hubLinkBase}?tab=quote`}
+                          className="shrink-0 font-semibold text-primary hover:underline"
+                        >
+                          Tümünü gör →
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                </tfoot>
+              ) : null}
             </table>
           </div>
         </Card>
       ) : tab === 'delivery' ? (
-        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
-          <div className="border-b border-border bg-slate-50/80 px-4 py-3">
+        <Card className="overflow-hidden rounded-none border-0 border-border shadow-none">
+          <div className="border-b border-border bg-background-strong/80 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wide text-text-muted">Teslimat filtreleri</span>
               <div className="flex flex-wrap gap-2">
@@ -1489,7 +1950,7 @@ export function TeklifSiparisHubScreen() {
               </div>
             </div>
             {deliveryError ? (
-              <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{deliveryError}</p>
+              <p className="mt-2 rounded-lg border border-error/25 bg-error/5 px-3 py-2 text-xs text-error">{deliveryError}</p>
             ) : null}
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
               <label className="text-xs font-medium text-text-muted">
@@ -1558,40 +2019,40 @@ export function TeklifSiparisHubScreen() {
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1000px] text-left text-sm">
+            <table className="w-full min-w-[880px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  <th className="px-4 py-3">İrsaliye</th>
-                  <th className="px-4 py-3">Durum</th>
-                  <th className="px-4 py-3">Ref / PO</th>
+                  <th className="px-4 py-3">İrsaliye no</th>
+                  <th className="px-4 py-3">Sipariş / Müşteri</th>
+                  <th className="px-4 py-3">Tarih</th>
+                  <th className="px-4 py-3">Kalemler</th>
                   <th className="px-4 py-3">Taşıma</th>
-                  <th className="px-4 py-3">Sipariş</th>
-                  <th className="px-4 py-3">Teslimat</th>
-                  <th className="px-4 py-3">Cari</th>
-                  <th className="px-4 py-3 text-right">Satır</th>
-                  <th className="px-4 py-3 text-right">Miktar</th>
-                  <th className="px-4 py-3 text-right">Fatura</th>
-                  <th className="px-4 py-3 text-right">Açık (üst sınır)</th>
-                  <th className="min-w-[400px] px-4 py-3">İşlem</th>
+                  <th className="px-4 py-3">Fatura</th>
+                  <th className="px-4 py-3">Durum</th>
+                  <th className="min-w-[200px] px-4 py-3 text-right">İşlem</th>
                 </tr>
               </thead>
               <tbody>
                 {deliveryLoading && deliveryRows.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-6 py-12 text-center text-sm text-text-muted">
+                    <td colSpan={8} className="px-6 py-12 text-center text-sm text-text-muted">
                       Yükleniyor…
                     </td>
                   </tr>
                 ) : filteredDeliveries.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-6 py-14 text-center text-sm text-text-muted">
+                    <td colSpan={8} className="px-6 py-14 text-center text-sm text-text-muted">
                       Teslimat kaydı yok veya filtre sonucu boş.
                     </td>
                   </tr>
                 ) : (
                   filteredDeliveries.map((r) => {
                     const part = partnerById.get(r.partner_id);
-                    const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
+                    const customerLabel = part ? partnerDisplayLabel(part) : r.partner_id.slice(0, 8);
+                    const flow = deliveryFlowByOrderId.get(r.sales_order_id);
+                    const orderDateUi = flow?.order_date ? formatTrDateFromIso(flow.order_date) : '—';
+                    const todayIso = deliveryHubTodayIsoLocal();
+                    const dateCell = deliveryHubDeliveryDateCell(r, flow, todayIso);
                     const isRetDel = hubDeliveryIsReturn(r);
                     const openDelU = deliveryUninvoicedQty(r);
                     const openDelC = hubDeliveryOpenCreditQty(r);
@@ -1603,118 +2064,154 @@ export function TeklifSiparisHubScreen() {
                       r.status === 'POSTED' &&
                       (isRetDel ? openDelC > 0 || openDelU > 0 : openDelU > 0 && r.linked_invoice_count === 0);
                     const hideNewDeliveryHub = hubDeliveryOrderComplete[r.sales_order_id] === true;
+                    const invIds = r.linked_posted_invoice_ids ?? [];
+                    const nInv = r.linked_invoice_count;
+                    let faturaIconHref: string | null = null;
+                    let faturaAria = 'Fatura';
+                    if (showInvoiceCta) {
+                      faturaIconHref = `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`;
+                      faturaAria = isRetDel ? 'İade faturasına aktar' : 'Faturaya aktar';
+                    } else if (nInv >= 1) {
+                      if (nInv === 1) {
+                        const onlyId = invIds[0];
+                        faturaIconHref = onlyId
+                          ? `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(onlyId)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`
+                          : `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`;
+                      } else {
+                        faturaIconHref = `/dashboard/sales/teklif-listesi?tab=invoice&focusOrderId=${encodeURIComponent(r.sales_order_id)}`;
+                      }
+                      faturaAria = nInv === 1 ? 'Faturayı aç' : 'Fatura listesini aç';
+                    }
+                    const teslimatViewHref = `/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryId=${encodeURIComponent(r.id)}&mode=view&returnTo=${encodeURIComponent(deliveryReturnHref)}`;
+                    const irsaliyeUst =
+                      r.status === 'DRAFT' && !r.document_no?.trim()
+                        ? '—'
+                        : (r.document_no?.trim() ?? r.id.slice(0, 8));
+                    const invPill = deliveryHubInvoicePill(r, {
+                      isReturn: isRetDel,
+                      openUninvoiced: openDelU,
+                      openCredit: openDelC,
+                    });
+                    const stPill = deliveryHubStatusPill(r.status);
+                    const kalemTxt = deliveryHubKalemSummary(r, flow);
+                    const iconRound =
+                      'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-text-body transition-colors';
                     return (
                       <tr key={r.id} className="border-b border-border/80 transition-colors hover:bg-primary-soft/35">
-                        <td className="px-4 py-3 font-mono text-xs font-semibold text-text-heading">
-                          {r.document_no ?? r.id.slice(0, 8)}
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-mono text-xs font-bold text-text-heading">{irsaliyeUst}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-text-muted">{r.order_document_no ?? '—'}</div>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-text-body">{r.status}</td>
-                        <td className="max-w-[120px] truncate px-4 py-3 text-xs text-text-body" title={r.reference_no ?? ''}>
-                          {r.reference_no?.trim() ? r.reference_no : '—'}
+                        <td className="max-w-[220px] px-4 py-3 align-top">
+                          <div className="truncate font-semibold text-text-heading" title={customerLabel}>
+                            {customerLabel}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-text-muted">{orderDateUi}</div>
                         </td>
-                        <td className="max-w-[130px] truncate px-4 py-3 text-xs text-text-body" title={deliveryTransportLabel(r.transport_method)}>
+                        <td className="whitespace-nowrap px-4 py-3 align-top">
+                          <div
+                            className={cn(
+                              'text-sm tabular-nums',
+                              deliveryHubDateTextClass(dateCell.tone),
+                              dateCell.tone !== 'muted' && 'font-semibold',
+                            )}
+                          >
+                            {dateCell.mainLabel}
+                          </div>
+                          {dateCell.subLine ? (
+                            <div className="mt-0.5 text-[11px] text-text-muted">{dateCell.subLine}</div>
+                          ) : null}
+                        </td>
+                        <td className="max-w-[140px] px-4 py-3 align-top text-xs text-text-body">{kalemTxt}</td>
+                        <td className="max-w-[130px] truncate px-4 py-3 align-top text-xs text-text-body" title={deliveryTransportLabel(r.transport_method)}>
                           {deliveryTransportLabel(r.transport_method)}
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-text-body">{r.order_document_no ?? '—'}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{r.delivery_date}</td>
-                        <td className="max-w-[180px] truncate px-4 py-3 text-xs text-text-body" title={cari}>
-                          {cari}
+                        <td className="px-4 py-3 align-top">
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                              deliveryHubInvoicePillClass(invPill.tone),
+                            )}
+                          >
+                            {invPill.label}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-right text-xs tabular-nums">{r.delivered_line_count}</td>
-                        <td className="px-4 py-3 text-right text-xs tabular-nums">{r.delivered_total_qty}</td>
-                        <td className="px-4 py-3 text-right text-xs">
-                          {(() => {
-                            const invIds = r.linked_posted_invoice_ids ?? [];
-                            const n = r.linked_invoice_count;
-                            if (n <= 0) {
-                              return <span className="tabular-nums text-text-muted">0</span>;
-                            }
-                            if (n === 1) {
-                              const onlyId = invIds[0];
-                              const href = onlyId
-                                ? `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(onlyId)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`
-                                : `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`;
-                              return (
-                                <Link
-                                  href={href}
-                                  className="inline-flex items-center justify-end gap-1 font-semibold text-primary hover:underline"
-                                  title="Faturayı aç"
-                                >
-                                  <ReceiptText className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
-                                  Fatura
-                                </Link>
-                              );
-                            }
-                            return (
-                              <Link
-                                href={`/dashboard/sales/teklif-listesi?tab=invoice&focusOrderId=${encodeURIComponent(r.sales_order_id)}`}
-                                className="inline-flex items-center justify-end gap-1 font-semibold text-primary hover:underline"
-                                title="Siparişe ait faturalar — belge listesi"
-                              >
-                                <FileStack className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
-                                Fatura listesi
-                              </Link>
-                            );
-                          })()}
+                        <td className="px-4 py-3 align-top">
+                          <StatusPill label={stPill.label} tone={stPill.tone} />
                         </td>
-                        <td className="px-4 py-3 text-right text-xs tabular-nums text-amber-800">{r.uninvoiced_open_total_qty}</td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                        <td className="px-4 py-3 align-top">
+                          <div className="flex flex-wrap items-center justify-end gap-1">
                             <Link
-                              href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryId=${encodeURIComponent(r.id)}&mode=view&returnTo=${encodeURIComponent(deliveryReturnHref)}`}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-text-body shadow-sm hover:bg-slate-50"
+                              href={teslimatViewHref}
+                              className={cn(iconRound, 'border-border bg-white shadow-sm hover:bg-[var(--border-lt)]')}
+                              aria-label="Teslimatı görüntüle"
                               title="Teslimatı görüntüle"
                             >
-                              <Eye className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                              Görüntüle
+                              <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
+                            </Link>
+                            {faturaIconHref ? (
+                              <Link
+                                href={faturaIconHref}
+                                className={cn(iconRound, 'border-primary/25 bg-primary-soft text-primary hover:bg-primary-soft/80')}
+                                aria-label={faturaAria}
+                                title={faturaAria}
+                              >
+                                <ReceiptText className="h-4 w-4" strokeWidth={2} aria-hidden />
+                              </Link>
+                            ) : (
+                              <span
+                                className={cn(iconRound, 'cursor-not-allowed border-border bg-background-strong/60 text-text-muted opacity-60')}
+                                aria-hidden
+                                title="Fatura bağlantısı yok"
+                              >
+                                <ReceiptText className="h-4 w-4" strokeWidth={2} />
+                              </span>
+                            )}
+                            <Link
+                              href={teslimatViewHref}
+                              className={cn(iconRound, 'border-border bg-white hover:bg-[var(--border-lt)]')}
+                              aria-label="Teslimat belgesi — yazdır veya önizle"
+                              title="Teslimat belgesi — yazdır veya önizle"
+                            >
+                              <Printer className="h-4 w-4" strokeWidth={2} aria-hidden />
+                            </Link>
+                            <Link
+                              href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.sales_order_id)}&mode=view`}
+                              className={cn(iconRound, 'border-border bg-white hover:bg-[var(--border-lt)]')}
+                              aria-label="Siparişi aç"
+                              title="Siparişi aç"
+                            >
+                              <FileText className="h-4 w-4" strokeWidth={2} aria-hidden />
                             </Link>
                             {canMutate ? (
                               <Link
                                 href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryId=${encodeURIComponent(r.id)}&mode=edit&returnTo=${encodeURIComponent(deliveryReturnHref)}`}
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-amber-950 shadow-sm hover:bg-amber-100"
+                                className={cn(iconRound, 'border-[var(--amber)]/35 bg-[var(--amber-lt)] text-[var(--amber)] hover:brightness-[0.97]')}
+                                aria-label="Teslimat başlığını düzenle"
                                 title="Başlık bilgileri (faturalanmamış teslimat)"
                               >
-                                <Pencil className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                Düzenle
+                                <Pencil className="h-4 w-4" strokeWidth={2} aria-hidden />
                               </Link>
                             ) : null}
                             {canMutate ? (
                               <button
                                 type="button"
                                 onClick={() => setDeliveryDeleteId(r.id)}
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-900 shadow-sm hover:bg-rose-100"
+                                className={cn(iconRound, 'border-error/25 bg-error/5 text-error hover:bg-error/10')}
+                                aria-label="Teslimatı sil"
                                 title="Stok çıkışı ve sipariş teslim miktarları geri alınır"
                               >
-                                <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                Sil
+                                <Trash2 className="h-4 w-4" strokeWidth={2} aria-hidden />
                               </button>
-                            ) : null}
-                            <Link
-                              href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.sales_order_id)}&mode=view`}
-                              className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-text-body shadow-sm hover:bg-slate-50"
-                            >
-                              Sipariş
-                            </Link>
-                            {showInvoiceCta ? (
-                              <Link
-                                href={
-                                  isRetDel
-                                    ? `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`
-                                    : `/dashboard/sales/fatura?orderId=${encodeURIComponent(r.sales_order_id)}&deliveryIds=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`
-                                }
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-primary/30 bg-primary-soft px-2.5 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/80"
-                              >
-                                <ReceiptText className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                {isRetDel ? 'İade faturasına aktar' : 'Faturaya aktar'}
-                              </Link>
                             ) : null}
                             {!hideNewDeliveryHub ? (
                               <Link
                                 href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.sales_order_id)}&returnTo=${encodeURIComponent(deliveryReturnHref)}`}
-                                className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
+                                className={cn(iconRound, 'border-[var(--teal-bd)] bg-[var(--teal-lt)] text-[var(--teal)] hover:brightness-[0.97]')}
+                                aria-label="Aynı siparişe yeni teslimat"
                                 title="Aynı siparişe ek teslimat"
                               >
-                                Yeni teslimat
+                                <Truck className="h-4 w-4" strokeWidth={2} aria-hidden />
                               </Link>
                             ) : null}
                           </div>
@@ -1724,158 +2221,142 @@ export function TeklifSiparisHubScreen() {
                   })
                 )}
               </tbody>
+              {filteredDeliveries.length > 0 ? (
+                <tfoot>
+                  <tr className="border-t border-border bg-background-strong/50">
+                    <td colSpan={8} className="px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+                        <p>
+                          <span className="font-semibold text-text-body">{deliveryFooterStats.bekleyenFatura}</span> fatura bekleyen ·{' '}
+                          <span className="font-semibold text-text-body">{deliveryFooterStats.süresiGeçmiş}</span> süresi geçmiş ·{' '}
+                          <span className="font-semibold text-text-body">{deliveryFooterStats.irsaliyeFaturaBekliyor}</span> irsaliye fatura
+                          bekliyor
+                        </p>
+                        <Link href="/dashboard/sales/teslimat" className="shrink-0 font-semibold text-primary hover:underline">
+                          Teslimat ekranına git →
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                </tfoot>
+              ) : null}
             </table>
           </div>
         </Card>
-      ) : tab === 'efatura' ? (
-        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
-          <div className="border-b border-border bg-slate-50/80 px-4 py-3">
+      ) : tab === 'return' ? (
+        <Card className="overflow-hidden rounded-none border-0 border-border shadow-none">
+          <div className="border-b border-border bg-background-strong/80 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wide text-text-muted">
-                e-Fatura — kesilmiş faturalar (POSTED)
+                İade siparişleri ve kredi notları · {hubRange.from} — {hubRange.to}
               </span>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="ghost" className="text-xs" onClick={clearEfaturaFilters}>
-                  Temizle
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="rounded-xl text-xs"
-                  disabled={efLoading}
-                  onClick={() => void loadEfaturaInvoices()}
-                >
-                  <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', efLoading && 'animate-spin')} />
-                  Yenile
-                </Button>
-              </div>
-            </div>
-            {efError ? (
-              <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{efError}</p>
-            ) : null}
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-              <label className="text-xs font-medium text-text-muted">
-                Fatura no
-                <Input
-                  className="mt-1 rounded-xl"
-                  value={efDoc}
-                  onChange={(e) => setEfDoc(e.target.value)}
-                  placeholder="İçerir…"
-                />
-              </label>
-              <label className="text-xs font-medium text-text-muted">
-                Sipariş no
-                <Input
-                  className="mt-1 rounded-xl"
-                  value={efOrderDoc}
-                  onChange={(e) => setEfOrderDoc(e.target.value)}
-                  placeholder="İçerir…"
-                />
-              </label>
-              <label className="text-xs font-medium text-text-muted">
-                Müşteri
-                <select
-                  className="mt-1 w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-text-body"
-                  value={efPartnerId}
-                  onChange={(e) => setEfPartnerId(e.target.value)}
-                >
-                  <option value="">Tümü</option>
-                  {customers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} — {partnerDisplayLabel(p)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-xs font-medium text-text-muted">
-                Fatura tarihi (başlangıç)
-                <Input type="date" className="mt-1 rounded-xl" value={efDateFrom} onChange={(e) => setEfDateFrom(e.target.value)} />
-              </label>
-              <label className="text-xs font-medium text-text-muted">
-                Fatura tarihi (bitiş)
-                <Input type="date" className="mt-1 rounded-xl" value={efDateTo} onChange={(e) => setEfDateTo(e.target.value)} />
-              </label>
-              <div className="sm:col-span-2 lg:col-span-3 xl:col-span-6 flex flex-wrap items-end gap-2">
-                <div className="min-w-[200px] flex-1">
-                  <label className="text-xs font-medium text-text-muted">Ara (no, irsaliye, cari, durum, UUID)</label>
-                  <Input
-                    className="mt-1 rounded-xl"
-                    value={efSearch}
-                    onChange={(e) => setEfSearch(e.target.value)}
-                    placeholder="İstemci tarafı süzme…"
-                  />
-                </div>
-                <Button type="button" variant="primary" className="rounded-xl" disabled={efLoading} onClick={() => void loadEfaturaInvoices()}>
-                  Filtrele
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="rounded-xl text-xs"
+                disabled={hubSnapLoading}
+                onClick={() => void refreshHubSnapshots()}
+              >
+                <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', hubSnapLoading && 'animate-spin')} />
+                Özet yenile
+              </Button>
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1240px] text-left text-sm">
+            <table className="w-full min-w-[720px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  <th className="px-4 py-3">Sipariş</th>
-                  <th className="px-4 py-3">Fatura</th>
-                  <th className="px-4 py-3">İrsaliye</th>
+                  <th className="px-4 py-3">Sipariş no</th>
                   <th className="px-4 py-3">Tarih</th>
                   <th className="px-4 py-3">Cari</th>
-                  <th className="px-4 py-3">e-Fatura</th>
-                  <th className="px-4 py-3">Gönderim</th>
-                  <th className="px-4 py-3">UUID</th>
-                  <th className="px-4 py-3 w-[160px]">İşlem</th>
+                  <th className="px-4 py-3">Durum</th>
+                  <th className="px-4 py-3">Kaynak Fatura</th>
+                  <th className="px-4 py-3 text-right">İşlem</th>
                 </tr>
               </thead>
               <tbody>
-                {efLoading && efRows.length === 0 ? (
+                {hubSnapLoading && returnOrderHubRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-12 text-center text-sm text-text-muted">
+                    <td colSpan={6} className="px-6 py-12 text-center text-sm text-text-muted">
                       Yükleniyor…
                     </td>
                   </tr>
-                ) : filteredEfaturaRows.length === 0 ? (
+                ) : returnOrderHubRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-14 text-center text-sm text-text-muted">
-                      Kayıt yok veya filtre sonucu boş.
+                    <td colSpan={6} className="px-6 py-10 text-center text-sm text-text-muted">
+                      Bu dönemde iade siparişi yok.
                     </td>
                   </tr>
                 ) : (
-                  filteredEfaturaRows.map((r) => {
+                  returnOrderHubRows.map((r) => {
                     const part = partnerById.get(r.partner_id);
                     const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
-                    const sent =
-                      r.e_invoice_sent_at && !Number.isNaN(Date.parse(r.e_invoice_sent_at))
-                        ? new Date(r.e_invoice_sent_at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })
-                        : '—';
-                    const irsaliye =
-                      (r.linked_delivery_document_nos ?? []).filter(Boolean).length > 0
-                        ? (r.linked_delivery_document_nos ?? []).join(', ')
-                        : '—';
+                    const stLabel = STATUS_LABELS[r.status] ?? r.status;
                     return (
-                      <tr key={r.id} className="border-b border-border/80 transition-colors hover:bg-primary-soft/25">
-                        <td className="px-4 py-3">
-                          <div className="font-mono text-xs font-semibold text-text-heading">{r.order_document_no ?? '—'}</div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-text-heading">{r.document_no ?? '—'}</td>
-                        <td className="max-w-[200px] px-4 py-3 font-mono text-[11px] text-text-body" title={irsaliye !== '—' ? irsaliye : undefined}>
-                          {irsaliye}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{r.invoice_date}</td>
+                      <tr key={r.id} className="border-b border-border/80 hover:bg-primary-soft/25">
+                        <td className="px-4 py-3 font-mono text-xs font-semibold text-text-heading">{r.document_no ?? '—'}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{r.order_date}</td>
                         <td className="max-w-[200px] truncate px-4 py-3 text-xs text-text-body" title={cari}>
                           {cari}
                         </td>
-                        <td className="px-4 py-3 text-xs text-text-body">{r.e_invoice_status?.trim() ? r.e_invoice_status : '—'}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{sent}</td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-text-muted" title={r.e_invoice_uuid ?? undefined}>
-                          {shortUuid(r.e_invoice_uuid)}
-                        </td>
                         <td className="px-4 py-3">
+                          <StatusPill label={stLabel} tone={orderStatusTone(r.status)} />
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[11px] text-text-muted">
+                          {r.source_invoice_id ? shortUuid(r.source_invoice_id) : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right">
                           <Link
-                            href={`/dashboard/sales/fatura?invoiceId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(efaturaReturnHref)}`}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft"
+                            href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&mode=view`}
+                            className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft"
                           >
-                            <Eye className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                            Faturayı görüntüle
+                            Görüntüle
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="border-t border-border bg-background-strong/50 px-4 py-2">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-text-muted">Kredi notları (POSTED)</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
+                  <th className="px-4 py-3">Belge no</th>
+                  <th className="px-4 py-3">Tarih</th>
+                  <th className="px-4 py-3">Cari</th>
+                  <th className="px-4 py-3 text-right">İşlem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hubCreditSnap.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-6 py-8 text-center text-sm text-text-muted">
+                      Kredi notu yok.
+                    </td>
+                  </tr>
+                ) : (
+                  hubCreditSnap.map((r) => {
+                    const part = partnerById.get(r.partner_id);
+                    const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
+                    return (
+                      <tr key={r.id} className="border-b border-border/80 hover:bg-primary-soft/25">
+                        <td className="px-4 py-3 font-mono text-xs font-semibold">{r.document_no ?? '—'}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{r.invoice_date}</td>
+                        <td className="max-w-[220px] truncate px-4 py-3 text-xs" title={cari}>
+                          {cari}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Link
+                            href={`/dashboard/sales/fatura?invoiceId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(`${hubLinkBase}?tab=return`)}`}
+                            className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft"
+                          >
+                            Aç
                           </Link>
                         </td>
                       </tr>
@@ -1886,54 +2367,69 @@ export function TeklifSiparisHubScreen() {
             </table>
           </div>
         </Card>
+      ) : tab === 'order' ? (
+        <SalesOrderHubOrderTab
+          filteredOrders={filteredOrders}
+          orderLoading={orderLoading}
+          orderError={orderError}
+          loadOrders={loadOrders}
+          clearOrderFilters={clearOrderFilters}
+          customers={customers}
+          partnerById={partnerById}
+          partnerDisplayLabel={partnerDisplayLabel}
+          oDoc={oDoc}
+          setODoc={setODoc}
+          oStatus={oStatus}
+          setOStatus={setOStatus}
+          oPartnerId={oPartnerId}
+          setOPartnerId={setOPartnerId}
+          oDateFrom={oDateFrom}
+          setODateFrom={setODateFrom}
+          oDateTo={oDateTo}
+          setODateTo={setODateTo}
+          oCurrency={oCurrency}
+          setOCurrency={setOCurrency}
+          oSearch={oSearch}
+          setOSearch={setOSearch}
+          orderReturnHref={orderReturnHref}
+          selectedFlowId={selectedFlowId}
+          setSelectedFlowId={setSelectedFlowId}
+          setOrderDeleteId={setOrderDeleteId}
+          statusLabels={STATUS_LABELS}
+          orderStatusTone={orderStatusTone}
+        />
       ) : (
-        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
-          <div className="border-b border-border bg-slate-50/80 px-4 py-3">
+        <Card className="overflow-hidden rounded-none border-0 border-border shadow-none">
+          <div className="border-b border-border bg-background-strong/80 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wide text-text-muted">
-                {tab === 'order' ? 'Sipariş filtreleri' : 'Fatura filtreleri'}
-              </span>
+              <span className="text-xs font-bold uppercase tracking-wide text-text-muted">Fatura filtreleri</span>
               <div className="flex flex-wrap gap-2">
-                {tab === 'order' ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    className="rounded-xl text-xs"
-                    onClick={() => {
-                      setOStatus(ORDER_ACTIVE_STATUSES);
-                    }}
-                  >
-                    Aktif siparişler
-                  </Button>
-                ) : null}
-                {tab === 'invoice' ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    className="rounded-xl text-xs"
-                    disabled={
-                      eInvoiceSendBusy ||
-                      !selectedInvoiceHubEntry ||
-                      !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="rounded-xl text-xs"
+                  disabled={
+                    eInvoiceSendBusy ||
+                    !selectedInvoiceHubEntry ||
+                    !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
+                  }
+                  title={
+                    !selectedInvoiceHubEntry
+                      ? 'Listeden bir fatura satırı seçin'
+                      : !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
+                        ? 'Bu fatura için e-Fatura zaten işlendi veya gönderilemez'
+                        : 'Seçili fatura için e-Fatura gönderim kaydı oluştur'
+                  }
+                  onClick={() => {
+                    const id = selectedInvoiceHubEntry?.invoice.id;
+                    if (id && selectedInvoiceHubEntry && hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)) {
+                      void sendHubEInvoice(id);
                     }
-                    title={
-                      !selectedInvoiceHubEntry
-                        ? 'Listeden bir fatura satırı seçin'
-                        : !hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)
-                          ? 'Bu fatura için e-Fatura zaten işlendi veya gönderilemez'
-                          : 'Seçili fatura için e-Fatura gönderim kaydı oluştur'
-                    }
-                    onClick={() => {
-                      const id = selectedInvoiceHubEntry?.invoice.id;
-                      if (id && selectedInvoiceHubEntry && hubPostedInvoiceRefCanSendEInvoice(selectedInvoiceHubEntry.invoice)) {
-                        void sendHubEInvoice(id);
-                      }
-                    }}
-                  >
-                    <Zap className={cn('mr-1.5 h-3.5 w-3.5', eInvoiceSendBusy && 'animate-pulse')} strokeWidth={2} aria-hidden />
-                    e-Fatura gönder
-                  </Button>
-                ) : null}
+                  }}
+                >
+                  <Zap className={cn('mr-1.5 h-3.5 w-3.5', eInvoiceSendBusy && 'animate-pulse')} strokeWidth={2} aria-hidden />
+                  e-Fatura gönder
+                </Button>
                 <Button type="button" variant="ghost" className="text-xs" onClick={clearOrderFilters}>
                   Temizle
                 </Button>
@@ -1950,18 +2446,18 @@ export function TeklifSiparisHubScreen() {
               </div>
             </div>
             {orderError ? (
-              <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <p className="mt-2 rounded-lg border border-error/25 bg-error/5 px-3 py-2 text-xs text-error">
                 {orderError}
               </p>
             ) : null}
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
               <label className="text-xs font-medium text-text-muted">
-                {tab === 'invoice' ? 'Sipariş belge no' : 'Belge no'}
+                Sipariş belge no
                 <Input
                   className="mt-1 rounded-xl"
                   value={oDoc}
                   onChange={(e) => setODoc(e.target.value)}
-                  placeholder={tab === 'invoice' ? 'Sipariş no (içerir)…' : 'İçerir…'}
+                  placeholder="Sipariş no (içerir)…"
                 />
               </label>
               <label className="text-xs font-medium text-text-muted">
@@ -2027,18 +2523,9 @@ export function TeklifSiparisHubScreen() {
             <table className="w-full min-w-[1100px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wide text-text-muted">
-                  {tab === 'invoice' ? (
-                    <>
-                      <th className="px-4 py-3">Fatura no</th>
-                      <th className="px-4 py-3">Sipariş</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className="px-4 py-3">Sipariş</th>
-                      <th className="px-4 py-3">Tarih</th>
-                    </>
-                  )}
-                  <th className="px-4 py-3">{tab === 'invoice' ? 'Fatura tarihi' : 'Tarih'}</th>
+                  <th className="px-4 py-3">Fatura no</th>
+                  <th className="px-4 py-3">Sipariş</th>
+                  <th className="px-4 py-3">Fatura tarihi</th>
                   <th className="px-4 py-3">Cari</th>
                   <th className="px-4 py-3">Durum</th>
                   <th className="px-4 py-3 min-w-[280px]">Süreç akışı</th>
@@ -2048,19 +2535,17 @@ export function TeklifSiparisHubScreen() {
               <tbody>
                 {orderLoading && flowRows.length === 0 ? (
                   <tr>
-                    <td colSpan={tab === 'invoice' ? 7 : 6} className="px-6 py-12 text-center text-sm text-text-muted">
+                    <td colSpan={7} className="px-6 py-12 text-center text-sm text-text-muted">
                       Yükleniyor…
                     </td>
                   </tr>
-                ) : (tab === 'invoice' ? invoiceHubRows.length : filteredOrders.length) === 0 ? (
+                ) : invoiceHubRows.length === 0 ? (
                   <tr>
-                    <td colSpan={tab === 'invoice' ? 7 : 6} className="px-6 py-14 text-center text-sm text-text-muted">
-                      {tab === 'invoice'
-                        ? 'Fatura akışına düşen kayıt yok veya filtre sonucu boş.'
-                        : 'Kayıt yok veya filtre sonucu boş. Filtreleri temizleyip yenileyin.'}
+                    <td colSpan={7} className="px-6 py-14 text-center text-sm text-text-muted">
+                      Fatura akışına düşen kayıt yok veya filtre sonucu boş.
                     </td>
                   </tr>
-                ) : tab === 'invoice' ? (
+                ) : (
                   invoiceHubRows.map((row) => {
                     if (row.source === 'standalone' || row.source === 'list-only') {
                       const inv = row.invoice;
@@ -2098,7 +2583,7 @@ export function TeklifSiparisHubScreen() {
                             <div className="font-mono text-sm font-bold text-text-heading">{inv.document_no?.trim() ? inv.document_no : '—'}</div>
                             {isCreditNote ? (
                               <div className="mt-0.5">
-                                <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                                <span className="rounded-md bg-[var(--amber-lt)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--amber)]">
                                   İade
                                 </span>
                               </div>
@@ -2160,7 +2645,7 @@ export function TeklifSiparisHubScreen() {
                                     ? `/dashboard/sales/fatura?sourceInvoiceId=${encodeURIComponent(inv.id)}&returnOrderId=${encodeURIComponent(orderIdForLink)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`
                                     : `/dashboard/sales/fatura?sourceInvoiceId=${encodeURIComponent(inv.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`
                                 }
-                                className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
+                                className="inline-flex h-8 items-center rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-3 text-xs font-semibold text-[var(--teal)] shadow-sm hover:brightness-[0.97]"
                               >
                                 İade başlat
                               </Link>
@@ -2168,7 +2653,7 @@ export function TeklifSiparisHubScreen() {
                               {hubPostedInvoiceRefCanSendEInvoice(inv) ? (
                                 <button
                                   type="button"
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-900 shadow-sm hover:bg-violet-100 disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--brand-mid)] bg-[var(--brand-lt)] px-3 text-xs font-semibold text-[var(--brand-text)] shadow-sm hover:brightness-[0.97] disabled:opacity-60"
                                   disabled={eInvoiceSendBusy}
                                   title="e-Fatura gönderim kaydı oluştur"
                                   onClick={() => void sendHubEInvoice(inv.id)}
@@ -2180,7 +2665,7 @@ export function TeklifSiparisHubScreen() {
                               {hubPostedInvoiceRefCanDelete(inv) ? (
                                 <button
                                   type="button"
-                                  className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
+                                  className="inline-flex h-8 items-center rounded-lg border border-error/25 bg-error/5 px-3 text-xs font-semibold text-error shadow-sm hover:bg-error/10"
                                   onClick={() => setInvoiceDeleteId(inv.id)}
                                 >
                                   Faturayı sil
@@ -2214,7 +2699,7 @@ export function TeklifSiparisHubScreen() {
                           <div className="font-mono text-sm font-bold text-text-heading">{inv.document_no?.trim() ? inv.document_no : '—'}</div>
                           {(inv.invoice_kind ?? 'STANDARD').toUpperCase() === 'CREDIT_NOTE' ? (
                             <div className="mt-0.5">
-                              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                              <span className="rounded-md bg-[var(--amber-lt)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--amber)]">
                                 İade
                               </span>
                             </div>
@@ -2269,7 +2754,7 @@ export function TeklifSiparisHubScreen() {
                                     return `/dashboard/sales/fatura?sourceInvoiceId=${encodeURIComponent(inv.id)}&returnOrderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(invoiceReturnHref)}`;
                                   })()
                                 }
-                                className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
+                                className="inline-flex h-8 items-center rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-3 text-xs font-semibold text-[var(--teal)] shadow-sm hover:brightness-[0.97]"
                               >
                                 İade başlat
                               </Link>
@@ -2277,7 +2762,7 @@ export function TeklifSiparisHubScreen() {
                             {hubPostedInvoiceRefCanSendEInvoice(inv) ? (
                               <button
                                 type="button"
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-900 shadow-sm hover:bg-violet-100 disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--brand-mid)] bg-[var(--brand-lt)] px-3 text-xs font-semibold text-[var(--brand-text)] shadow-sm hover:brightness-[0.97] disabled:opacity-60"
                                 disabled={eInvoiceSendBusy}
                                 title="e-Fatura gönderim kaydı oluştur"
                                 onClick={() => void sendHubEInvoice(inv.id)}
@@ -2289,111 +2774,10 @@ export function TeklifSiparisHubScreen() {
                             {hubPostedInvoiceRefCanDelete(inv) ? (
                               <button
                                 type="button"
-                                className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
+                                className="inline-flex h-8 items-center rounded-lg border border-error/25 bg-error/5 px-3 text-xs font-semibold text-error shadow-sm hover:bg-error/10"
                                 onClick={() => setInvoiceDeleteId(inv.id)}
                               >
                                 Faturayı sil
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  filteredOrders.map((r) => {
-                    const part = partnerById.get(r.partner_id);
-                    const cari = part ? `${part.code} — ${partnerDisplayLabel(part)}` : r.partner_id.slice(0, 8);
-                    const stLabel = STATUS_LABELS[r.status] ?? r.status;
-                    const isReturnListRow = (r.order_kind ?? 'NORMAL').toUpperCase() === 'RETURN';
-                    const hasPostedInvoice = r.posted_invoice_count > 0 || r.fatura_step === 'done';
-                    const pol = (r.delivery_note_policy || 'REQUIRED').trim().toUpperCase();
-                    const isIrsaliyePolicy = pol === 'REQUIRED';
-                    const isDirectInvoicePolicy = pol === 'NOT_USED';
-                    /** Sipariş miktarının tamamı teslimata yansımış (veya teslim tamam). */
-                    const orderFullyDelivered =
-                      r.teslimat_step === 'done' || r.delivery_ratio >= 0.999;
-                    /** İade siparişi: ana satış akışındaki teslim/fatura yönlendirmeleri uygun değil. */
-                    const showTeslimatAktarLink =
-                      !isReturnListRow &&
-                      !hasPostedInvoice &&
-                      isIrsaliyePolicy &&
-                      r.status !== 'CANCELLED' &&
-                      !orderFullyDelivered;
-                    /** Doğrudan fatura politikası: sonraki adım fatura ekranı. */
-                    const showFaturayaAktar =
-                      !isReturnListRow && !hasPostedInvoice && isDirectInvoicePolicy && r.status !== 'CANCELLED';
-                    return (
-                      <tr
-                        key={r.id}
-                        className={cn(
-                          'cursor-pointer border-b border-border/80 transition-colors hover:bg-primary-soft/35',
-                          selectedFlowId === r.id && 'bg-primary-soft/55',
-                        )}
-                        onClick={() => setSelectedFlowId(r.id)}
-                      >
-                        <td className="px-4 py-3">
-                          <div className="font-mono text-xs font-semibold text-text-heading">{r.document_no ?? '—'}</div>
-                          {isReturnListRow ? (
-                            <div className="mt-0.5">
-                              <span className="rounded-md bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-950">
-                                İade siparişi
-                              </span>
-                            </div>
-                          ) : r.quote_reference ? (
-                            <div className="mt-0.5 text-[11px] text-text-muted">Teklif: {r.quote_reference}</div>
-                          ) : null}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted">{r.order_date}</td>
-                        <td className="max-w-[200px] truncate px-4 py-3 text-xs text-text-body" title={cari}>
-                          {cari}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3">
-                          <StatusPill label={stLabel} tone={orderStatusTone(r.status)} />
-                        </td>
-                        <td className="px-4 py-3 align-top">
-                          <SalesFlowStepsRow row={r} returnTo={orderReturnHref} />
-                        </td>
-                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="ml-auto flex w-full max-w-[340px] flex-wrap justify-end gap-1.5">
-                            {hubOrderRowEditable(r) ? (
-                              <Link
-                                href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&editing=1`}
-                                className="inline-flex h-8 items-center rounded-lg border border-primary/25 bg-primary-soft px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/80"
-                              >
-                                Düzenle
-                              </Link>
-                            ) : null}
-                            <Link
-                              href={`/dashboard/sales/siparis?id=${encodeURIComponent(r.id)}&mode=view`}
-                              className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-text-body shadow-sm hover:bg-slate-50"
-                            >
-                              Görüntüle
-                            </Link>
-                            {showTeslimatAktarLink ? (
-                              <Link
-                                href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
-                                className="inline-flex h-8 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-900 shadow-sm hover:bg-teal-100"
-                              >
-                                Teslimata aktar
-                              </Link>
-                            ) : null}
-                            {showFaturayaAktar ? (
-                              <Link
-                                href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`}
-                                className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 shadow-sm hover:bg-emerald-100"
-                              >
-                                Faturaya aktar
-                              </Link>
-                            ) : null}
-                            {salesOrderFlowRowDeletable(r) ? (
-                              <button
-                                type="button"
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800 shadow-sm hover:bg-rose-100"
-                                onClick={() => setOrderDeleteId(r.id)}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                                Siparişi sil
                               </button>
                             ) : null}
                           </div>
@@ -2407,6 +2791,203 @@ export function TeklifSiparisHubScreen() {
           </div>
         </Card>
       )}
+      </div>
+
+      <Card className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between border-b border-[var(--border)] px-4 py-3">
+          <div>
+            <div className="text-sm font-bold text-[var(--text-heading)]">Aylık Satış Trendi</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Son 6 ay — kesilen fatura adedi (POSTED)</div>
+          </div>
+        </div>
+        <div className="px-4 py-4">
+          <div className="flex h-20 items-end gap-2">
+            {monthlyBuckets.map((b) => {
+              const maxCnt = Math.max(1, ...monthlyBuckets.map((x) => x.count));
+              const pct = maxCnt > 0 ? Math.round((b.count / maxCnt) * 100) : 0;
+              const barH = b.count > 0 ? Math.max(12, pct) : 2;
+              return (
+                <div key={b.key} className="flex flex-1 flex-col items-center gap-1">
+                  <div className="flex h-16 w-full flex-col justify-end rounded bg-[var(--border-lt)]">
+                    <div
+                      className="w-full rounded bg-[var(--brand-mid)] transition-[height]"
+                      style={{ height: `${barH}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-medium text-[var(--text-muted)]">{b.label}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-[var(--text-muted)]">
+            <span>
+              6 ay toplam:{' '}
+              <strong className="text-[var(--text-heading)]">{monthlyTotalCount}</strong> fatura
+            </span>
+            {monthlyGrowthPct !== null ? (
+              <span>
+                Büyüme (son ay / önceki):{' '}
+                <strong
+                  className={monthlyGrowthPct >= 0 ? 'text-[var(--green)]' : 'text-[var(--red)]'}
+                >
+                  {monthlyGrowthPct >= 0 ? '+' : ''}
+                  {monthlyGrowthPct}%
+                </strong>
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </Card>
+        </div>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-5">
+          <Card className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+            <div className="border-b border-[var(--border)] px-4 py-3">
+              <div className="text-sm font-bold text-[var(--text-heading)]">Hızlı işlem</div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 p-3">
+              <Link
+                href="/dashboard/sales/teklif"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <FileSpreadsheet className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                Yeni teklif
+              </Link>
+              <Link
+                href="/dashboard/sales/siparis"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <ShoppingCart className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                Yeni sipariş
+              </Link>
+              <Link
+                href="/dashboard/sales/teslimat"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <Truck className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                Teslimat
+              </Link>
+              <Link
+                href="/dashboard/sales/fatura"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <ReceiptText className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                Fatura
+              </Link>
+              <Link
+                href="/dashboard/sales/siparis?newReturn=1"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <RotateCcw className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                İade başlat
+              </Link>
+              <Link
+                href="/dashboard/accounting"
+                className="flex flex-col items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-2 py-3 text-center text-[11px] font-semibold text-[var(--text-body)] hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]"
+              >
+                <BarChart3 className="h-5 w-5 text-[var(--brand)]" aria-hidden />
+                Rapor
+              </Link>
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+            <div className="border-b border-[var(--border)] px-4 py-3">
+              <div className="text-sm font-bold text-[var(--text-heading)]">
+                Dikkat gerektiriyor{' '}
+                {hubAttentionItems.length > 0 ? (
+                  <span className="ml-1 rounded-full bg-[var(--red)] px-2 py-0.5 text-[10px] font-bold text-white">
+                    {hubAttentionItems.length}
+                  </span>
+                ) : null}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">Özet kurallarından üretildi</div>
+            </div>
+            <div className="max-h-[380px] divide-y divide-[var(--border)] overflow-y-auto">
+              {hubAttentionItems.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">Şimdilik uyarı yok.</div>
+              ) : (
+                hubAttentionItems.map((it) => (
+                  <div key={it.id} className="flex gap-3 px-4 py-3">
+                    <span
+                      className={cn(
+                        'mt-1 h-2 w-2 shrink-0 rounded-full',
+                        it.tone === 'red' && 'bg-[var(--red)]',
+                        it.tone === 'orange' && 'bg-[var(--amber)]',
+                        it.tone === 'blue' && 'bg-[var(--blue)]',
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[var(--text-body)]">{it.title}</div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">{it.sub}</div>
+                      <Link href={it.href} className="mt-1 inline-block text-[11px] font-semibold text-[var(--brand)] hover:underline">
+                        {it.linkLabel}
+                      </Link>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+              <span className="text-sm font-bold text-[var(--text-heading)]">İade özeti</span>
+              <Link href={`${hubLinkBase}?tab=return`} className="text-xs font-semibold text-[var(--brand)] hover:underline">
+                Tümü →
+              </Link>
+            </div>
+            <div className="divide-y divide-[var(--border)] text-sm">
+              <div className="flex justify-between px-4 py-2">
+                <span className="text-[var(--text-body)]">İade siparişi</span>
+                <span className="font-bold text-[var(--red)]">{returnOrderHubRows.length}</span>
+              </div>
+              <div className="flex justify-between px-4 py-2">
+                <span className="text-[var(--text-body)]">Kredi notu</span>
+                <span className="font-bold text-[var(--red)]">{hubCreditSnap.length}</span>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm">
+            <div className="border-b border-[var(--border)] px-4 py-3">
+              <div className="text-sm font-bold text-[var(--text-heading)]">Süreç hunisi</div>
+              <div className="text-[11px] text-[var(--text-muted)]">Seçili dönem akışı</div>
+            </div>
+            <div className="space-y-2 px-4 py-4">
+              {(() => {
+                const max = Math.max(
+                  1,
+                  funnelStats.teklifLinked,
+                  funnelStats.siparis,
+                  funnelStats.teslimat,
+                  funnelStats.fatura,
+                  funnelStats.iade,
+                );
+                const rows: { label: string; cnt: number; cls: string }[] = [
+                  { label: 'Teklif (bağlı)', cnt: funnelStats.teklifLinked, cls: 'bg-[var(--brand)]' },
+                  { label: 'Sipariş', cnt: funnelStats.siparis, cls: 'bg-[var(--blue)]' },
+                  { label: 'Teslimat ilerledi', cnt: funnelStats.teslimat, cls: 'bg-[var(--amber)]' },
+                  { label: 'Fatura', cnt: funnelStats.fatura, cls: 'bg-[var(--green)]' },
+                  { label: 'İade', cnt: funnelStats.iade, cls: 'bg-[var(--red)]' },
+                ];
+                return rows.map((row) => (
+                  <div key={row.label} className="flex items-center gap-2">
+                    <span className="w-[100px] shrink-0 text-xs text-[var(--text-body)]">{row.label}</span>
+                    <div className="h-[18px] flex-1 rounded-md bg-[var(--border-lt)]">
+                      <div
+                        className={cn('h-full rounded-md', row.cls)}
+                        style={{ width: `${Math.max(8, Math.round((row.cnt / max) * 100))}%` }}
+                      />
+                    </div>
+                    <span className="w-8 text-right text-xs font-bold tabular-nums">{row.cnt}</span>
+                  </div>
+                ));
+              })()}
+            </div>
+          </Card>
+        </aside>
+      </div>
 
       <ConfirmDialog
         open={quoteDeleteId != null}
