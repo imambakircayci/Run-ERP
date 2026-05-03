@@ -1229,17 +1229,17 @@ export default function FisGirisForm({
   }, [voucherType, entryCtx, loaded]);
 
   /**
-   * PI: Vade tarihi = Fatura tarihi + Ödeme koşulu (gün).
-   * Boşaltma davranışı: ödeme koşulu boşsa vade tarihi de boşaltılır (kullanıcı manuel girmediyse).
+   * PI: Vade tarihi = Belge tarihi + Ödeme koşulu (gün).
+   * Belge tarihi boşsa fiş üstündeki belge tarihi (`documentDate`) kullanılır (satınalma blok yardım metniyle uyumlu).
    */
   useEffect(() => {
     if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
-    const dStr = piSupplierInvoiceDate?.trim();
+    const baseYmd = piSupplierInvoiceDate?.trim() || documentDate?.trim();
     const dayStr = piPaymentTermDays?.trim();
-    if (!dStr || !dayStr) return;
+    if (!baseYmd || !dayStr) return;
     const days = Number.parseInt(dayStr, 10);
     if (!Number.isFinite(days) || days < 0) return;
-    const base = new Date(`${dStr}T00:00:00`);
+    const base = new Date(`${baseYmd}T00:00:00`);
     if (Number.isNaN(base.getTime())) return;
     base.setDate(base.getDate() + days);
     const yyyy = base.getFullYear().toString().padStart(4, '0');
@@ -1250,7 +1250,7 @@ export default function FisGirisForm({
     // piDueDate kasıtlı olarak deps'ten çıkartıldı; aksi takdirde manuel düzenleme sonrası
     // sürekli geri ezerdik. Sadece kaynak alanlar değişince yeniden hesaplanır.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voucherType, piSupplierInvoiceDate, piPaymentTermDays]);
+  }, [voucherType, piSupplierInvoiceDate, documentDate, piPaymentTermDays]);
 
   /**
    * PI: Brüt = matrah × (1 + KDV/100 + ÖTV/100) → Tutar bölümüne yaz.
