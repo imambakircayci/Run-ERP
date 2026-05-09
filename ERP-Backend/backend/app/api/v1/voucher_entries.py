@@ -1,6 +1,7 @@
 """KOBİ fiş girişi API — fi_documents dışında."""
 
 import uuid
+from collections.abc import Iterable
 from datetime import date
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -30,14 +31,36 @@ from app.schemas.voucher_entry import (
     VoucherEntryResponse,
     VoucherEntryUpdate,
 )
+from app.services.tcmb_bank_branch_service import list_public_branches_for_bank
 from app.services.user_bank_code_service import UserBankCodeService
 from app.services.voucher_entry_service import VoucherEntryService
 
 router = APIRouter()
 
 
-def _to_response(hdr) -> dict:
-    return VoucherEntryResponse.model_validate(hdr).model_dump(mode="json")
+async def _creator_display_map(session: AsyncSession, user_ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, str]:
+    ids = {u for u in user_ids if u is not None}
+    if not ids:
+        return {}
+    stmt = select(User.id, User.full_name, User.email).where(User.id.in_(ids))
+    result = await session.execute(stmt)
+    out: dict[uuid.UUID, str] = {}
+    for uid, full_name, email in result.all():
+        name = (full_name or "").strip()
+        if not name and email:
+            name = (email.split("@")[0] or "").strip() or email
+        out[uid] = name or str(uid)
+    return out
+
+
+def _to_response(hdr, creator_map: dict[uuid.UUID, str] | None = None) -> dict:
+    out = VoucherEntryResponse.model_validate(hdr).model_dump(mode="json")
+    uid = hdr.created_by
+    if uid and creator_map is not None:
+        out["created_by_display"] = creator_map.get(uid)
+    else:
+        out["created_by_display"] = None
+    return out
 
 
 # Meta uçları, `/{entry_id}` (UUID) ile çakışmasın diye önce tanımlanır.
@@ -143,11 +166,41 @@ async def list_general_bank_codes_for_tenant(
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
+    rows = await UserBankCodeService(session).list_general_templates()
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
+
+
+@router.get("/meta/user-bank-codes", response_model=APIResponse)
+async def list_user_bank_codes(
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await UserBankCodeService(session).list_all()
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
+
+
+@router.post("/meta/user-bank-codes", response_model=APIResponse)
+async def create_user_bank_code(
+    body: UserBankCodeCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
     row = await UserBankCodeService(session).create(body)
     return APIResponse(
         message="Banka uyarlaması eklendi.",
         data=row.model_dump(mode="json"),
     )
+
+
+@router.get("/meta/bank-branches", response_model=APIResponse)
+async def list_bank_branches_for_bank(
+    bankcode: str = Query(..., min_length=5, max_length=5),
+    bank: str = Query(..., min_length=1, max_length=4),
+    _session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await list_public_branches_for_bank(bankcode, bank)
+    return APIResponse(data=rows)
 
 
 @router.put("/meta/user-bank-codes", response_model=APIResponse)
@@ -189,6 +242,8 @@ async def list_voucher_entries(
     fiscal_year: int | None = Query(default=None, ge=2000, le=2100),
     document_date_from: date | None = None,
     document_date_to: date | None = None,
+    cash_journal_id: uuid.UUID | None = None,
+    bank_account_id: uuid.UUID | None = None,
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -201,8 +256,11 @@ async def list_voucher_entries(
         fiscal_year=fiscal_year,
         document_date_from=document_date_from,
         document_date_to=document_date_to,
+        cash_journal_id=cash_journal_id,
+        bank_account_id=bank_account_id,
     )
-    return APIResponse(data=[_to_response(r) for r in rows])
+    creator_map = await _creator_display_map(session, (r.created_by for r in rows))
+    return APIResponse(data=[_to_response(r, creator_map) for r in rows])
 
 
 @router.post("/draft", response_model=APIResponse)
@@ -215,7 +273,8 @@ async def create_voucher_draft(
         row = await VoucherEntryService(session).create_draft(body, user_id=current_user.id)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Taslak kaydedildi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Taslak kaydedildi.", data=_to_response(row, cm))
 
 
 @router.get("/{entry_id}", response_model=APIResponse)
@@ -227,7 +286,8 @@ async def get_voucher_entry(
     row = await VoucherEntryService(session).get(entry_id)
     if not row:
         raise ERPException(status_code=404, detail="Fiş bulunamadı.")
-    return APIResponse(data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(data=_to_response(row, cm))
 
 
 @router.post("", response_model=APIResponse)
@@ -240,7 +300,8 @@ async def create_voucher_entry(
         row = await VoucherEntryService(session).create_posted(body, user_id=current_user.id)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Belge kaydedildi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Belge kaydedildi.", data=_to_response(row, cm))
 
 
 @router.put("/{entry_id}", response_model=APIResponse)
@@ -254,7 +315,8 @@ async def update_voucher_entry(
         row = await VoucherEntryService(session).update_draft_and_post(entry_id, body)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Belge kaydedildi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Belge kaydedildi.", data=_to_response(row, cm))
 
 
 @router.patch("/{entry_id}/draft", response_model=APIResponse)
@@ -268,7 +330,8 @@ async def update_voucher_draft(
         row = await VoucherEntryService(session).update_draft(entry_id, body)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Taslak güncellendi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Taslak güncellendi.", data=_to_response(row, cm))
 
 
 @router.patch("/{entry_id}/header", response_model=APIResponse)
@@ -282,7 +345,8 @@ async def patch_voucher_entry_header(
         row = await VoucherEntryService(session).patch_posted_header(entry_id, body)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Belge başlığı güncellendi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Belge başlığı güncellendi.", data=_to_response(row, cm))
 
 
 @router.post("/{entry_id}/cancel", response_model=APIResponse)
@@ -295,7 +359,8 @@ async def cancel_voucher_entry(
         row = await VoucherEntryService(session).cancel(entry_id)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    return APIResponse(message="Fiş iptal edildi.", data=_to_response(row))
+    cm = await _creator_display_map(session, [row.created_by])
+    return APIResponse(message="Fiş iptal edildi.", data=_to_response(row, cm))
 
 
 @router.delete("/{entry_id}", response_model=APIResponse)

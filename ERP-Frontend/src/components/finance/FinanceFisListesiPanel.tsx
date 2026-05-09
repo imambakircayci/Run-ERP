@@ -7,8 +7,8 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { cn } from '@/utils/cn';
 
-import { listCashJournals, type CashJournalRow } from '@/features/finance/services/accountingSetupApi';
 import { listVoucherEntries, type VoucherEntryResponse } from '@/features/finance/services/voucherEntryApi';
+import { bankFisListesiTipMetni, getBankFisTipFilterGroups, rowMatchesBankaFisTipFilter } from '@/features/finance/utils/bankaFisTypes';
 import FisListPeriodFilters, {
   buildFisListQueryFilters,
   type FisListPeriodPreset,
@@ -48,14 +48,16 @@ function rowMatchesKasa(r: VoucherEntryResponse): boolean {
 function rowMatchesBanka(r: VoucherEntryResponse): boolean {
   if (r.voucher_type === 'BANK_PAYMENT') return true;
   if (r.voucher_type === 'CASH_RECEIPT') return false;
+  if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'BANK';
+  if (r.voucher_type === 'VIRMAN_CASH_BANK')
+    return Boolean(r.bank_account_id || r.counter_bank_account_id);
   if (
     r.voucher_type === 'PARTNER_DEBIT' ||
     r.voucher_type === 'PARTNER_CREDIT' ||
     r.voucher_type === 'PARTNER_VIRMAN'
-  )
-    return false;
-  if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'BANK';
-  if (r.voucher_type === 'VIRMAN_CASH_BANK') return Boolean(r.bank_account_id);
+  ) {
+    return Boolean(r.bank_account_id || r.counter_bank_account_id);
+  }
   return false;
 }
 
@@ -84,26 +86,19 @@ export default function FinanceFisListesiPanel({
   const [query, setQuery] = useState('');
   const [periodPreset, setPeriodPreset] = useState<FisListPeriodPreset>('all');
   const [fiscalYearStr, setFiscalYearStr] = useState('');
-  const [cashJournals, setCashJournals] = useState<CashJournalRow[]>([]);
+  /** Boş = tümü; bkz. `getBankFisTipFilterGroups` */
+  const [fisTipFilter, setFisTipFilter] = useState('');
 
   const load = useCallback(async () => {
     if (!canView) return;
     setLoading(true);
     try {
       const filters = buildFisListQueryFilters(periodPreset, fiscalYearStr);
-      const [v, cjRows] = await Promise.all([
-        listVoucherEntries({
-          limit: 800,
-          skip: 0,
-          ...filters,
-        }),
-        mode === 'kasa' ? listCashJournals() : Promise.resolve([] as CashJournalRow[]),
-      ]);
-      if (mode === 'kasa') {
-        setCashJournals(cjRows);
-      } else {
-        setCashJournals([]);
-      }
+      const v = await listVoucherEntries({
+        limit: 800,
+        skip: 0,
+        ...filters,
+      });
       const pred = mode === 'kasa' ? rowMatchesKasa : rowMatchesBanka;
       let list = v.filter((r) => r.status !== 'CANCELLED').filter(pred);
       const fcj = filterCashJournalId?.trim();
@@ -124,27 +119,29 @@ export default function FinanceFisListesiPanel({
     }
   }, [canView, mode, filterCashJournalId, filterBankAccountId, periodPreset, fiscalYearStr]);
 
+  const bankFisTipFilterGroups = useMemo(() => getBankFisTipFilterGroups(), []);
+
   useEffect(() => {
     void load();
   }, [load]);
 
-  const cashById = useMemo(() => new Map(cashJournals.map((c) => [c.id, c])), [cashJournals]);
-
   const filtered = useMemo(() => {
+    let list = rows;
+    if (mode === 'banka' && fisTipFilter) {
+      list = list.filter((r) => rowMatchesBankaFisTipFilter(r, fisTipFilter));
+    }
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => {
+    if (!q) return list;
+    return list.filter((r) => {
       const num = `${r.fiscal_year} ${r.document_number_10 ?? ''}`.toLowerCase();
       const t = (VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type).toLowerCase();
-      const gl =
-        mode === 'kasa' && r.cash_journal_id
-          ? (cashById.get(r.cash_journal_id)?.gl_account_code ?? '').toLowerCase()
-          : '';
-      return num.includes(q) || t.includes(q) || (gl.length > 0 && gl.includes(q));
+      const tipDetay = bankFisListesiTipMetni(r).toLowerCase();
+      const ctn = (r.cash_trans_type_num ?? '').trim().toLowerCase();
+      return num.includes(q) || t.includes(q) || tipDetay.includes(q) || ctn.includes(q);
     });
-  }, [rows, query, mode, cashById]);
+  }, [rows, query, mode, fisTipFilter]);
 
-  const colCount = mode === 'kasa' ? 7 : 6;
+  const colCount = 6;
 
   if (!canView) {
     return <p className="text-sm text-text-muted">Bu ekran şu anda kullanılamıyor.</p>;
@@ -196,20 +193,40 @@ export default function FinanceFisListesiPanel({
               />
             </div>
           </div>
-          <div className="relative w-full max-w-xl">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
-              placeholder={
-                mode === 'kasa'
-                  ? 'Belge no, fiş türü veya kasa GL hesabı ile süz'
-                  : 'Belge no veya fiş türü ile süz'
-              }
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Kayıtlarda ara"
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            {mode === 'banka' ? (
+              <label className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-md">
+                <span className="text-xs font-medium text-text-muted">Fiş tipi</span>
+                <select
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  value={fisTipFilter}
+                  disabled={loading}
+                  onChange={(e) => setFisTipFilter(e.target.value)}
+                >
+                  <option value="">Tüm fiş tipleri</option>
+                  {bankFisTipFilterGroups.map((g) => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.options.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <div className="relative w-full max-w-xl flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                placeholder="Belge no, kod veya fiş türü ile süz"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Kayıtlarda ara"
+              />
+            </div>
           </div>
         </div>
       </Card>
@@ -221,10 +238,7 @@ export default function FinanceFisListesiPanel({
               <tr>
                 <th className="px-4 py-3 font-semibold">Tarih</th>
                 <th className="px-4 py-3 font-semibold">Belge no</th>
-                <th className="px-4 py-3 font-semibold">Fiş türü</th>
-                {mode === 'kasa' ? (
-                  <th className="px-4 py-3 font-semibold">Kasa muhasebe hesabı</th>
-                ) : null}
+                <th className="px-4 py-3 font-semibold min-w-[12rem]">Fiş tipi / tür</th>
                 <th className="px-4 py-3 font-semibold text-right">Tutar</th>
                 <th className="px-4 py-3 font-semibold">Para birimi</th>
                 <th className="px-4 py-3 font-semibold w-[1%] whitespace-nowrap">İşlem</th>
@@ -250,14 +264,15 @@ export default function FinanceFisListesiPanel({
                     <td className="px-4 py-2 font-mono text-xs">
                       {r.fiscal_year} / {r.document_number_10 ?? '—'}
                     </td>
-                    <td className="px-4 py-2">{VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type}</td>
-                    {mode === 'kasa' ? (
-                      <td className="px-4 py-2 font-mono text-xs text-text-body">
-                        {r.cash_journal_id
-                          ? cashById.get(r.cash_journal_id)?.gl_account_code?.trim() || '—'
-                          : '—'}
-                      </td>
-                    ) : null}
+                    <td className="max-w-[340px] px-4 py-2 text-xs leading-snug text-text-body">
+                      <span className="font-medium text-text-heading">{bankFisListesiTipMetni(r)}</span>
+                      <span className="mt-0.5 block text-[11px] text-text-muted">
+                        {VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type}
+                        {(r.cash_trans_type_num ?? '').trim()
+                          ? ` · ${(r.cash_trans_type_num ?? '').trim()}`
+                          : null}
+                      </span>
+                    </td>
                     <td className="px-4 py-2 text-right font-mono tabular-nums">{formatTrAmount(r.amount_local)}</td>
                     <td className="px-4 py-2 font-mono text-xs">{r.currency_code}</td>
                     <td className="px-4 py-2">

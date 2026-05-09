@@ -17,7 +17,6 @@ from app.schemas.accounting import (
     BranchResponse,
     BranchUpdate,
     CashJournalCreate,
-    CashJournalResolveResponse,
     CashJournalResponse,
 )
 from app.schemas.common import APIResponse
@@ -28,10 +27,13 @@ router = APIRouter()
 
 
 async def _bank_account_to_response(session: AsyncSession, row: BankAccount) -> dict:
-    gl = await session.get(GlAccount, row.gl_account_id)
     d = BankAccountResponse.model_validate(row).model_dump(mode="json")
-    if gl and (gl.currency_restriction or "").strip():
-        d["gl_currency_restriction"] = gl.currency_restriction.strip().upper()
+    if row.gl_account_id is not None:
+        gl = await session.get(GlAccount, row.gl_account_id)
+        if gl and (gl.currency_restriction or "").strip():
+            d["gl_currency_restriction"] = gl.currency_restriction.strip().upper()
+        else:
+            d["gl_currency_restriction"] = None
     else:
         d["gl_currency_restriction"] = None
     return d
@@ -151,37 +153,16 @@ async def list_cash_journals(
     rows = await AccountingSetupService(session).list_cash_journals()
     out: list[dict] = []
     for r in rows:
-        gl = await session.get(GlAccount, r.gl_account_id)
         d = CashJournalResponse.model_validate(r).model_dump(mode="json")
-        d["gl_account_code"] = gl.code if gl else None
-        d["gl_account_name"] = gl.name if gl else None
+        if r.gl_account_id is not None:
+            gl = await session.get(GlAccount, r.gl_account_id)
+            d["gl_account_code"] = gl.code if gl else None
+            d["gl_account_name"] = gl.name if gl else None
+        else:
+            d["gl_account_code"] = None
+            d["gl_account_name"] = None
         out.append(d)
     return APIResponse(data=out)
-
-
-@router.get("/cash-journals/resolve-account", response_model=APIResponse)
-async def resolve_cash_journal_account(
-    company_code: str,
-    journal_number: str,
-    currency_code: str,
-    session: AsyncSession = Depends(get_tenant_session),
-    _user: User = Depends(get_current_user),
-) -> APIResponse:
-    try:
-        gl, ada = await AccountingSetupService(session).resolve_cash_journal_gl(
-            company_code,
-            journal_number,
-            currency_code,
-        )
-    except ValueError as e:
-        raise ERPException(status_code=400, detail=str(e)) from e
-    payload = CashJournalResolveResponse(
-        gl_account_id=gl.id,
-        gl_account_code=gl.code,
-        gl_account_name=gl.name,
-        adaptation_account_number=ada.account_number.strip(),
-    )
-    return APIResponse(data=payload.model_dump(mode="json"))
 
 
 @router.post("/cash-journals", response_model=APIResponse)
@@ -194,7 +175,7 @@ async def create_cash_journal(
         row = await AccountingSetupService(session).create_cash_journal(body)
     except ValueError as e:
         raise ERPException(status_code=400, detail=str(e)) from e
-    gl = await session.get(GlAccount, row.gl_account_id)
+    gl = await session.get(GlAccount, row.gl_account_id) if row.gl_account_id else None
     d = CashJournalResponse.model_validate(row).model_dump(mode="json")
     d["gl_account_code"] = gl.code if gl else None
     d["gl_account_name"] = gl.name if gl else None

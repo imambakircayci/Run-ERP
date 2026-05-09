@@ -1,6 +1,6 @@
 /**
  * Eski `/dashboard/finance/*` tanım sayfaları için ince uyumluluk katmanı.
- * Gerçek API: `/api/v1/gl-accounts`, `/api/v1/accounting/cash-journals`, `bank-accounts`.
+ * Kasa/banka: `/api/v1/accounting/cash-journals`, `bank-accounts`.
  */
 import api from '@/services/api';
 import type { APIResponse } from '@/types';
@@ -53,16 +53,8 @@ export async function listGlacc(): Promise<FiGlacc[]> {
   return rows.map(mapGl);
 }
 
-export async function createGlacc(payload: { code: string; name: string }): Promise<FiGlacc> {
-  const { data } = await api.post<APIResponse<GlAccountRow>>('/api/v1/gl-accounts', {
-    code: payload.code,
-    name: payload.name,
-    account_type: 'ASSET',
-    normal_balance: 'B',
-    is_postable: true,
-    is_active: true,
-  });
-  return mapGl(data.data!);
+export async function createGlacc(_payload: { code: string; name: string }): Promise<FiGlacc> {
+  throw new Error('Hesap planı oluşturma şu an kullanılamıyor.');
 }
 
 function mapKasa(r: CashJournalRow, waers: string): FiKasa {
@@ -83,7 +75,6 @@ export async function createKasa(payload: {
   code: string;
   name: string;
   waers: string;
-  glacc_id: string;
   /** Şube; verilmezse aktif şubelerden varsayılan (Merkez) seçilir. */
   branch_id?: string;
 }): Promise<FiKasa> {
@@ -112,7 +103,7 @@ function mapBnk(r: BankAccountRow): FiBnkacc {
     id: r.id,
     code: r.code,
     name: r.name,
-    waers: 'TRY',
+    waers: (r.currency_code || 'TRY').toUpperCase(),
   };
 }
 
@@ -125,14 +116,14 @@ export async function createBnkacc(payload: {
   code: string;
   name: string;
   waers: string;
-  glacc_id: string;
   branch_id: string;
 }): Promise<FiBnkacc> {
+  const waers = payload.waers.trim().toUpperCase().slice(0, 3);
   const { data } = await api.post<APIResponse<BankAccountRow>>('/api/v1/accounting/bank-accounts', {
     code: payload.code,
     name: payload.name,
-    gl_account_id: payload.glacc_id,
     branch_id: payload.branch_id,
+    currency_code: waers.length === 3 ? waers : null,
     is_active: true,
   });
   return mapBnk(data.data!);

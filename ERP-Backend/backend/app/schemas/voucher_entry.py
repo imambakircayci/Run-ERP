@@ -164,6 +164,10 @@ class VoucherEntryResponse(BaseModel):
     user_bank_acc_num: str | None
     bank_counterparty_label: str | None
     created_by: uuid.UUID | None
+    created_by_display: str | None = Field(
+        default=None,
+        description="Oluşturan kullanıcı (tam ad veya e-posta kısayolu); API tarafından doldurulur.",
+    )
     created_at: datetime
     updated_at: datetime
     lines: list[VoucherLineOut] = Field(default_factory=list)

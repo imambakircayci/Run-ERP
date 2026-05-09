@@ -558,6 +558,14 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            # Seed açıklamaları 30 karakteri aşabiliyor; eski şemalar varchar(30) ile kalmış olabilir.
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".cash_transaction_types '
+                    "ALTER COLUMN cash_trans_type TYPE VARCHAR(120)",
+                ),
+            )
+
             await _seed_cash_transaction_types(connection, schema_name)
             await _ensure_gl_accounts_for_kasa_adaptation_account_numbers(connection, schema_name)
 
@@ -858,7 +866,7 @@ class TenantSchemaSyncService:
 
 
 async def _seed_cash_transaction_types(connection: AsyncConnection, schema_name: str) -> None:
-    """Kasa işlem türleri (0001–0006)."""
+    """Kasa işlem türleri (cash_trans_type_num); yeni tipler ON CONFLICT ile eklenir."""
     rows = [
         ("0001", "KASA GİRİŞ/BORÇ HAREKETİ", "B"),
         ("0002", "KASA ÇIKIŞ/ALACAK HAREKETİ", "A"),
@@ -866,6 +874,21 @@ async def _seed_cash_transaction_types(connection: AsyncConnection, schema_name:
         ("0004", "MÜŞTERİ TAHSİLAT", "B"),
         ("0005", "MÜŞTERİ AVANS", "B"),
         ("0006", "SATICI AVANS", "A"),
+        ("0008", "PERAKENDE SATIŞ TAHSİLATI", "B"),
+        ("0009", "HİZMET GELİRİ TAHSİLATI", "B"),
+        ("0010", "KİRA / SABİT GELİR TAHSİLATI", "B"),
+        ("0011", "ÇEK / SENET / BONO TAHSİLATI", "B"),
+        ("0012", "DİĞER İŞLETME GİRİŞİ (KASA)", "B"),
+        ("0013", "MÜŞTERİ MAHSUP / ÖZEL TAHSİLAT", "B"),
+        ("0014", "SATICI İADE ALIMI (KASAYA GİRİŞ)", "B"),
+        ("0015", "DİĞER KASA ÇIKIŞI / GENEL ÖDEME", "A"),
+        ("0016", "PERAKENDE / İŞLETME GİDER ÖDEMESİ", "A"),
+        ("0017", "PERSONEL AVANSI / BÜRO GİDERİ", "A"),
+        ("0018", "VERGİ / HARÇ / RESMİ ÖDEME", "A"),
+        ("0019", "SGK / BAĞ-KUR / MUHTASAR ÖDEMESİ", "A"),
+        ("0020", "KASA VEZNE / GÜNLÜK DAĞITIM", "A"),
+        ("0021", "SATICI MAHSUP / FARK ÖDEMESİ", "A"),
+        ("0022", "MÜŞTERİYE İADE ÖDEMESİ", "A"),
     ]
     for num, desc, dc in rows:
         await connection.execute(

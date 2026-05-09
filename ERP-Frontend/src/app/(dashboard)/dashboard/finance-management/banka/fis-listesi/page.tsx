@@ -11,7 +11,7 @@ function BankaFisListesiInner() {
     <FinanceFisListesiPanel
       mode="banka"
       title="Banka fiş listesi"
-      description="Banka, banka gideri ve banka ayağı olan virman fiş kayıtları."
+      description="Tüm banka belge türleri (0001–0007), bankadan ödenen gider ve kasa–banka virman fişleri. Fiş tipi ile süzebilirsiniz."
       fisGirisHref="/dashboard/fis-giris?context=banka"
       filterBankAccountId={bankAccountId || undefined}
     />

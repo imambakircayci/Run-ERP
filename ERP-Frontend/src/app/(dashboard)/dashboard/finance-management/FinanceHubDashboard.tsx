@@ -1,15 +1,14 @@
 'use client';
 
 import { useMemo } from 'react';
-import Link from 'next/link';
-import { Landmark, LayoutDashboard, Settings2, Sparkles } from 'lucide-react';
+import { Landmark, LayoutDashboard, Sparkles } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCandidates';
 
 /**
- * Finans yönetimi özet panosu — modül kısayolları ve uyarlamalar.
+ * Finans yönetimi özet panosu — modül kısayolları.
  */
 export default function FinanceHubDashboard() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
@@ -21,8 +20,8 @@ export default function FinanceHubDashboard() {
 
   const tips = [
     'Belgeleriniz onaylandığında sistem tarafından numara verilir; hareketler defter kayıtlarına işlenir.',
-    'Kasa ve banka işlemleri için önce kurumsal tanımlarınızın tamamlanmış olması gerekir.',
-    'Virman işlemlerinde hareket yönünü ilgili ekrandan seçebilirsiniz.',
+    '«Kasa listesi» ve «Banka listesi»nde hesap seçin; fiş girişi ilgili defter ekranlarındadır. Yeni kayıt «Kasa tanımları» / «Banka tanımları»ndan.',
+    'Cari fiş girişi ve kayıtları Cari yönetimi altındaki menüden açılır.',
   ];
 
   return (
@@ -36,25 +35,8 @@ export default function FinanceHubDashboard() {
             </div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-[1.65rem]">Finans yönetimi</h1>
             <p className="max-w-2xl text-sm leading-relaxed text-white/85">
-              Kasa, banka ve virman işlemlerinizi yönetin; tanımlarınızı tamamladıktan sonra günlük finans
-              akışınıza devam edebilirsiniz.
+              Özet ve kısayollar bu ekranda toplanır; detay süreçler ilgili modül menülerinden yönetilir.
             </p>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:flex-col lg:items-stretch">
-            <Link
-              href="/dashboard/finance-management/uyarlamalar/kasa"
-              className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/22 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-white/18"
-            >
-              <Settings2 className="h-4 w-4 shrink-0" aria-hidden />
-              Kasa uyarlamaları
-            </Link>
-            <Link
-              href="/dashboard/finance-management/uyarlamalar/banka"
-              className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/22 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-white/18"
-            >
-              <Settings2 className="h-4 w-4 shrink-0" aria-hidden />
-              Banka uyarlamaları
-            </Link>
           </div>
           <div className="hidden h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 lg:flex">
             <Landmark className="h-7 w-7 text-white/90" aria-hidden />

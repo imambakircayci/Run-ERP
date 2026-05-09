@@ -28,6 +28,8 @@ import {
   type VoucherEntryResponse,
   type VoucherLineOut,
 } from '@/features/finance/services/voucherEntryApi';
+import { bankaFisBelgeTuruLabel } from '@/features/finance/utils/bankaFisTypes';
+import { kasaFisBelgeTuruLabel } from '@/features/finance/utils/kasaFisTypes';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import {
   getPartnerVoucherBalanceLines,
@@ -48,6 +50,39 @@ const FIS_FIELD =
 const PAGE_SIZE = 10;
 
 const CARI_TYPES = new Set(['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN']);
+
+/** Kasa fişinde cari seçilmiş kayıtlar — cari fiş listesinde de gösterilir. */
+const KASA_CARI_LIST_TYPES = new Set(['CASH_RECEIPT']);
+
+/** Banka fişinde cari seçilmiş kayıtlar (tahsilat/ödeme) — cari fiş listesinde de gösterilir. */
+const BANK_CARI_LIST_TYPES = new Set(['BANK_PAYMENT']);
+
+function isCariListVoucher(r: VoucherEntryResponse): boolean {
+  const vt = r.voucher_type;
+  if (!vt) return false;
+  if (CARI_TYPES.has(vt)) return true;
+  if (KASA_CARI_LIST_TYPES.has(vt) && r.partner_id?.trim()) return true;
+  if (BANK_CARI_LIST_TYPES.has(vt) && r.partner_id?.trim()) return true;
+  return false;
+}
+
+/** Kasa defteri listesiyle aynı: B → tahsilat (giren), A → ödeme (çıkan). */
+function kasaCariListeHareket(r: VoucherEntryResponse): 'tahsilat' | 'odeme' | null {
+  if (r.voucher_type !== 'CASH_RECEIPT' || !r.partner_id?.trim()) return null;
+  const dc = (r.dc_indicator ?? '').trim();
+  if (dc === 'A') return 'odeme';
+  if (dc === 'B') return 'tahsilat';
+  return 'tahsilat';
+}
+
+/** Kasa ile aynı: başlık B/A — cari hareket tutarı partner bakiyesindeki borç/alacak yönüyle uyumlu. */
+function bankaCariListeHareket(r: VoucherEntryResponse): 'tahsilat' | 'odeme' | null {
+  if (r.voucher_type !== 'BANK_PAYMENT' || !r.partner_id?.trim()) return null;
+  const dc = (r.dc_indicator ?? '').trim();
+  if (dc === 'A') return 'odeme';
+  if (dc === 'B') return 'tahsilat';
+  return 'tahsilat';
+}
 
 function normId(s: string): string {
   return s.trim().toLowerCase();
@@ -239,10 +274,20 @@ function statusTr(s: VoucherEntryResponse['status']): 'Taslak' | 'Onaylandı' | 
   return 'Onaylandı';
 }
 
-function toTip(vt: string): 'CB' | 'CA' | 'CV' | null {
+function toTip(vt: string, r?: VoucherEntryResponse): 'CB' | 'CA' | 'CV' | null {
   if (vt === 'PARTNER_DEBIT') return 'CB';
   if (vt === 'PARTNER_CREDIT') return 'CA';
   if (vt === 'PARTNER_VIRMAN') return 'CV';
+  if (r && vt === 'CASH_RECEIPT') {
+    const h = kasaCariListeHareket(r);
+    if (h === 'odeme') return 'CA';
+    if (h === 'tahsilat') return 'CB';
+  }
+  if (r && vt === 'BANK_PAYMENT') {
+    const h = bankaCariListeHareket(r);
+    if (h === 'odeme') return 'CA';
+    if (h === 'tahsilat') return 'CB';
+  }
   return null;
 }
 
@@ -289,7 +334,7 @@ function listRowVoucherDocumentAmountCell(
   r: VoucherEntryResponse,
   leg: CariFisListLeg,
 ): string {
-  const tip = toTip(r.voucher_type);
+  const tip = toTip(r.voucher_type, r);
   if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
     return formatVoucherDocumentAmountCell(r, 'CB');
   }
@@ -300,7 +345,7 @@ function listRowVoucherDocumentAmountCell(
 }
 
 function listRowTutarTryCell(r: VoucherEntryResponse, leg: CariFisListLeg): string {
-  const tip = toTip(r.voucher_type);
+  const tip = toTip(r.voucher_type, r);
   const n = listRowTryAmountN({ entry: r, leg });
   const s = formatAmountComputed(n);
   if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'borc') {
@@ -345,8 +390,8 @@ function sortCariFisListRows(
     }
     if (sortKey === 'tip') {
       const t =
-        String(toTip(ra.voucher_type) ?? '').localeCompare(
-          String(toTip(rb.voucher_type) ?? ''),
+        String(toTip(ra.voucher_type, ra) ?? '').localeCompare(
+          String(toTip(rb.voucher_type, rb) ?? ''),
           'tr',
         ) * mul;
       if (t !== 0) return t;
@@ -387,6 +432,23 @@ function compareBelgeNumber10(a: VoucherEntryResponse, b: VoucherEntryResponse):
   return na.localeCompare(nb, 'tr', { numeric: true });
 }
 
+/** Kasa / banka defterinden cari satırlı fişe git; aksi halde genel fiş girişi. */
+function fisKayitlariEntryHref(r: VoucherEntryResponse, partnerId: string | null | undefined): string {
+  if (r.voucher_type === 'CASH_RECEIPT' && r.cash_journal_id?.trim()) {
+    const q = new URLSearchParams();
+    q.set('cash_journal_id', r.cash_journal_id.trim());
+    q.set('entry_id', r.id);
+    return `/dashboard/finance-management/kasa/defter?${q.toString()}`;
+  }
+  if (r.voucher_type === 'BANK_PAYMENT' && r.bank_account_id?.trim()) {
+    const q = new URLSearchParams();
+    q.set('bank_account_id', r.bank_account_id.trim());
+    q.set('entry_id', r.id);
+    return `/dashboard/finance-management/banka/defter?${q.toString()}`;
+  }
+  return cariFisGirisEntryHref(r.id, partnerId);
+}
+
 /** Cari fiş listesinden fiş açarken `context=cari` zorunlu; aksi halde fiş girişi kasa varsayılanına düşer. */
 function cariFisGirisEntryHref(entryId: string, partnerId: string | null | undefined): string {
   const q = new URLSearchParams();
@@ -394,6 +456,17 @@ function cariFisGirisEntryHref(entryId: string, partnerId: string | null | undef
   q.set('entry_id', entryId);
   if (partnerId?.trim()) q.set('partner_id', partnerId.trim());
   return `/dashboard/fis-giris?${q.toString()}`;
+}
+
+/** Bakiye kırılımı satırından fiş aç (kasa cari → kasa defteri; diğer → fiş girişi). */
+function partnerBalLineEntryHref(line: PartnerVoucherBalanceLine, filterPartnerId: string | undefined): string {
+  if (line.voucher_type === 'CASH_RECEIPT' && line.cash_journal_id?.trim()) {
+    const q = new URLSearchParams();
+    q.set('cash_journal_id', line.cash_journal_id.trim());
+    q.set('entry_id', line.voucher_id);
+    return `/dashboard/finance-management/kasa/defter?${q.toString()}`;
+  }
+  return cariFisGirisEntryHref(line.voucher_id, filterPartnerId);
 }
 
 function periodBadgeLabel(preset: FisListPeriodPreset): string {
@@ -509,7 +582,7 @@ async function exportCariFisExcel(
   for (const listRow of rows) {
     const r = listRow.entry;
     const leg = listRow.leg;
-    const tip = toTip(r.voucher_type);
+    const tip = toTip(r.voucher_type, r);
     const kumulPid = listRowPartnerId(listRow);
     const pr = kumulPid ? partnerById.get(kumulPid) : undefined;
     const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
@@ -526,8 +599,22 @@ async function exportCariFisExcel(
     const linesArr = r.lines ?? [];
     const bakStr = kumulPid ? bakiyeForPartnerId(balanceRows, kumulPid) : '0';
     const bakNum = Number(formatAmountComputed(Number(String(bakStr).trim()) || 0));
+    const kh = r.voucher_type === 'CASH_RECEIPT' && r.partner_id?.trim() ? kasaCariListeHareket(r) : null;
+    const bh = r.voucher_type === 'BANK_PAYMENT' && r.partner_id?.trim() ? bankaCariListeHareket(r) : null;
+    const kasaBelgeLabel = kasaFisBelgeTuruLabel(r.cash_trans_type_num, r.series_code);
+    const bankaBelgeLabel = bankaFisBelgeTuruLabel(r.cash_trans_type_num, r.series_code);
     const tipCell =
-      tip === 'CV' && (leg === 'borc' || leg === 'alacak') ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}` : (tip ?? '');
+      tip === 'CV' && (leg === 'borc' || leg === 'alacak')
+        ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}`
+        : kh === 'odeme'
+          ? `Kasa · ${kasaBelgeLabel}`
+          : kh === 'tahsilat'
+            ? `Kasa · ${kasaBelgeLabel}`
+            : bh === 'odeme'
+              ? `Banka · ${bankaBelgeLabel}`
+              : bh === 'tahsilat'
+                ? `Banka · ${bankaBelgeLabel}`
+                : tip ?? '';
     sheet1.addRow([
       r.id,
       r.branch_id,
@@ -836,29 +923,47 @@ function CariFisKayitlariInner() {
   ]);
 
   const cariRows = useMemo(
-    () => rows.filter((r) => r.voucher_type && CARI_TYPES.has(r.voucher_type)),
+    () => rows.filter(isCariListVoucher),
     [rows],
   );
 
   const summary = useMemo(() => {
-    let cbCount = 0;
-    let caCount = 0;
+    let pureCb = 0;
+    let pureCa = 0;
     let cvCount = 0;
+    let kasaTahsilat = 0;
+    let kasaOdeme = 0;
+    let bankaTahsilat = 0;
+    let bankaOdeme = 0;
     let pending = 0;
     for (const r of cariRows) {
-      if (r.voucher_type === 'PARTNER_DEBIT') cbCount += 1;
-      else if (r.voucher_type === 'PARTNER_CREDIT') caCount += 1;
+      if (r.voucher_type === 'PARTNER_DEBIT') pureCb += 1;
+      else if (r.voucher_type === 'PARTNER_CREDIT') pureCa += 1;
       else if (r.voucher_type === 'PARTNER_VIRMAN') cvCount += 1;
+      else if (r.voucher_type === 'CASH_RECEIPT' && r.partner_id?.trim()) {
+        const k = kasaCariListeHareket(r);
+        if (k === 'tahsilat') kasaTahsilat += 1;
+        else if (k === 'odeme') kasaOdeme += 1;
+      } else if (r.voucher_type === 'BANK_PAYMENT' && r.partner_id?.trim()) {
+        const k = bankaCariListeHareket(r);
+        if (k === 'tahsilat') bankaTahsilat += 1;
+        else if (k === 'odeme') bankaOdeme += 1;
+      }
       if (r.status === 'DRAFT') pending += 1;
     }
     return {
       count: cariRows.length,
-      cbCount,
-      caCount,
+      pureCb,
+      pureCa,
       cvCount,
+      kasaTahsilat,
+      kasaOdeme,
+      bankaTahsilat,
+      bankaOdeme,
       pending,
     };
   }, [cariRows]);
+
 
   /**
    * Fiş oluşturma (CariFisShell) ile aynı kaynak: onaylı kümülatif cari borç / alacak (TRY).
@@ -895,7 +1000,7 @@ function CariFisKayitlariInner() {
     const b10 = adv.belgeNo10.trim().toLowerCase();
     const u = adv.ustAciklama.trim().toLowerCase();
     return cariRows.filter((r) => {
-      const tip = toTip(r.voucher_type);
+      const tip = toTip(r.voucher_type, r);
       if (fTip && tip !== fTip) return false;
       const st = statusTr(r.status);
       if (fDurum && st !== fDurum) return false;
@@ -1064,7 +1169,19 @@ function CariFisKayitlariInner() {
             <div className="text-[11px] text-[#888780]">Toplam fiş</div>
             <div className="text-lg font-medium tabular-nums text-[#1a1a18]">{loading ? '—' : summary.count}</div>
             <div className="mt-0.5 text-[11px] text-[#5f5e5a]">
-              {periodBadgeLabel(periodPreset)} · {summary.cbCount} CB, {summary.caCount} CA, {summary.cvCount} CV
+              {periodBadgeLabel(periodPreset)} · {summary.pureCb} CB, {summary.pureCa} CA, {summary.cvCount} CV
+              {(summary.kasaTahsilat > 0 || summary.kasaOdeme > 0) && (
+                <>
+                  {' '}
+                  · {summary.kasaTahsilat} ↑ kasa tahsilat, {summary.kasaOdeme} ↓ kasa ödeme
+                </>
+              )}
+              {(summary.bankaTahsilat > 0 || summary.bankaOdeme > 0) && (
+                <>
+                  {' '}
+                  · {summary.bankaTahsilat} ↑ banka tahsilat, {summary.bankaOdeme} ↓ banka ödeme
+                </>
+              )}
             </div>
           </div>
           <div className="rounded-lg bg-slate-50/80 p-3 pr-4">
@@ -1289,8 +1406,8 @@ function CariFisKayitlariInner() {
         <div className="min-h-0 flex-1 overflow-x-auto overflow-y-auto">
           <table className="w-full min-w-[1440px] table-fixed border-collapse text-[13px]">
             <colgroup>
-              <col className="w-[7%]" />
-              <col className="w-[5%]" />
+              <col className="w-[10%]" />
+              <col className="w-[8%]" />
               <col className="w-[5%]" />
               <col className="w-[4%]" />
               <col className="w-[11%]" />
@@ -1300,20 +1417,25 @@ function CariFisKayitlariInner() {
               <col className="w-[7%]" />
               <col className="w-[7%]" />
               <col className="w-[7%]" />
-              <col className="w-[29%]" />
+              <col className="w-[23%]" />
             </colgroup>
             <thead className="sticky top-0 z-[1]">
               <tr className="border-b border-slate-200/90 bg-slate-50/90 text-left text-[11px] font-medium text-[#5f5e5a]">
                 <th
-                  className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
+                  className="min-w-0 cursor-pointer select-none overflow-hidden px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
                   onClick={() => onSort('no')}
                 >
-                  <span className="whitespace-nowrap">
+                  <span className="block truncate whitespace-nowrap">
                     Fiş no {sortKey === 'no' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
                   </span>
                 </th>
-                <th className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3" onClick={() => onSort('tip')}>
-                  <span className="whitespace-nowrap">Tip {sortKey === 'tip' ? (sortDir > 0 ? '↑' : '↓') : '↕'}</span>
+                <th
+                  className="min-w-0 cursor-pointer select-none overflow-hidden px-2 py-2.5 hover:text-[#1a1a18] sm:px-3"
+                  onClick={() => onSort('tip')}
+                >
+                  <span className="block truncate whitespace-nowrap">
+                    Tip {sortKey === 'tip' ? (sortDir > 0 ? '↑' : '↓') : '↕'}
+                  </span>
                 </th>
                 <th className="cursor-pointer select-none px-2 py-2.5 hover:text-[#1a1a18] sm:px-3" onClick={() => onSort('tarih')}>
                   <span className="whitespace-nowrap">Tarih {sortKey === 'tarih' ? (sortDir > 0 ? '↑' : '↓') : '↕'}</span>
@@ -1389,7 +1511,7 @@ function CariFisKayitlariInner() {
                 pageRows.map((row, idx) => {
                   const r = row.entry;
                   const leg = row.leg;
-                  const tip = toTip(r.voucher_type);
+                  const tip = toTip(r.voucher_type, r);
                   const prPid = listRowPartnerId(row);
                   const pr = prPid ? partnerById.get(prPid) : undefined;
                   const sube = r.branch_id ? branchById.get(r.branch_id)?.code ?? '—' : '—';
@@ -1400,7 +1522,7 @@ function CariFisKayitlariInner() {
                       : st === 'Onaylandı'
                         ? 'bg-[#EAF3DE] text-[#27500A]'
                         : 'bg-[#FCEBEB] text-[#791F1F]';
-                  const entryHref = cariFisGirisEntryHref(r.id, prPid);
+                  const entryHref = fisKayitlariEntryHref(r, prPid);
                   const kumulPartnerId = prPid;
                   const kumBorcAlac = partnerKumulBorcAlacakCells(
                     kumulPartnerId,
@@ -1408,12 +1530,22 @@ function CariFisKayitlariInner() {
                     balanceSummaryError,
                     loading,
                   );
+                  const kasaH = kasaCariListeHareket(r);
+                  const bankH = bankaCariListeHareket(r);
+                  const partnerHareket = kasaH ?? bankH;
+                  const kasaBelgeLabel = kasaFisBelgeTuruLabel(r.cash_trans_type_num, r.series_code);
+                  const bankaBelgeLabel = bankaFisBelgeTuruLabel(r.cash_trans_type_num, r.series_code);
+                  const partnerBelgeLabel = kasaH ? kasaBelgeLabel : bankH ? bankaBelgeLabel : null;
                   const docColor =
-                    leg === 'borc' || tip === 'CB'
-                      ? 'text-[#791F1F]'
-                      : leg === 'alacak' || tip === 'CA'
-                        ? 'text-[#27500A]'
-                        : 'text-[#1a1a18]';
+                    partnerHareket === 'tahsilat'
+                      ? 'text-[#1B873A]'
+                      : partnerHareket === 'odeme'
+                        ? 'text-[#C0392B]'
+                        : leg === 'borc' || tip === 'CB'
+                          ? 'text-[#791F1F]'
+                          : leg === 'alacak' || tip === 'CA'
+                            ? 'text-[#27500A]'
+                            : 'text-[#1a1a18]';
                   const rowKey = leg ? `${r.id}-${leg}` : r.id;
                   return (
                     <tr
@@ -1424,21 +1556,59 @@ function CariFisKayitlariInner() {
                       )}
                       onClick={() => router.push(entryHref)}
                     >
-                      <td className="max-w-none whitespace-nowrap px-3 py-2.5 align-top text-xs font-medium tabular-nums text-[#185FA5]">
-                        {fisNo(r)}
+                      <td className="min-w-0 overflow-hidden px-2 py-2.5 align-top sm:px-3">
+                        <div
+                          className="truncate text-xs font-medium tabular-nums text-[#185FA5]"
+                          title={fisNo(r)}
+                        >
+                          {fisNo(r)}
+                        </div>
                       </td>
-                      <td className="px-3 py-2.5">
-                        {tip === 'CB' ? (
-                          <span className="inline-block rounded-full bg-[#FAEEDA] px-1.5 py-0.5 text-[11px] font-medium text-[#633806]">
+                      <td className="min-w-0 overflow-hidden px-2 py-2.5 align-top sm:px-3">
+                        {partnerHareket === 'tahsilat' && partnerBelgeLabel ? (
+                          <span
+                            className="inline-flex max-w-full items-center gap-1"
+                            title={partnerBelgeLabel}
+                          >
+                            <span className="shrink-0 rounded-full bg-[#EBF7EE] px-1.5 py-0.5 text-[11px] font-semibold text-[#1B873A]">
+                              ↑
+                            </span>
+                            <span className="min-w-0 truncate text-[11px] font-medium leading-snug text-[#1B873A]">
+                              {partnerBelgeLabel}
+                            </span>
+                          </span>
+                        ) : partnerHareket === 'odeme' && partnerBelgeLabel ? (
+                          <span
+                            className="inline-flex max-w-full items-center gap-1"
+                            title={partnerBelgeLabel}
+                          >
+                            <span className="shrink-0 rounded-full bg-[#FDF0EE] px-1.5 py-0.5 text-[11px] font-semibold text-[#C0392B]">
+                              ↓
+                            </span>
+                            <span className="min-w-0 truncate text-[11px] font-medium leading-snug text-[#C0392B]">
+                              {partnerBelgeLabel}
+                            </span>
+                          </span>
+                        ) : tip === 'CB' ? (
+                          <span
+                            className="inline-block max-w-full truncate rounded-full bg-[#FAEEDA] px-1.5 py-0.5 text-[11px] font-medium text-[#633806]"
+                            title="CB – Borç"
+                          >
                             CB – Borç
                           </span>
                         ) : tip === 'CA' ? (
-                          <span className="inline-block rounded-full bg-[#E1F5EE] px-1.5 py-0.5 text-[11px] font-medium text-[#085041]">
+                          <span
+                            className="inline-block max-w-full truncate rounded-full bg-[#E1F5EE] px-1.5 py-0.5 text-[11px] font-medium text-[#085041]"
+                            title="CA – Alacak"
+                          >
                             CA – Alacak
                           </span>
                         ) : tip === 'CV' ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-block rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-900">
+                          <div className="min-w-0 space-y-0.5">
+                            <span
+                              className="inline-block max-w-full truncate rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-900"
+                              title="CV – Virman"
+                            >
                               CV – Virman
                             </span>
                             {leg === 'borc' ? (
@@ -1690,7 +1860,7 @@ function CariFisKayitlariInner() {
                           </td>
                           <td className="px-2 py-2">
                             <Link
-                              href={cariFisGirisEntryHref(r.voucher_id, filterPartner?.id)}
+                              href={partnerBalLineEntryHref(r, filterPartner?.id)}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-[#185FA5] hover:bg-slate-50"
                               onClick={() => setBalLinesMode(null)}
                             >

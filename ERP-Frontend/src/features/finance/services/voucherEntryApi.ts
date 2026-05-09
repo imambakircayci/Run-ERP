@@ -94,6 +94,8 @@ export type VoucherEntryResponse = {
   user_bank_acc_num?: string | null;
   bank_counterparty_label?: string | null;
   created_by: string | null;
+  /** API: tam ad veya e-posta kısayolu */
+  created_by_display?: string | null;
   created_at: string;
   updated_at: string;
   lines: VoucherLineOut[];
@@ -135,6 +137,10 @@ export async function listVoucherEntries(params?: {
   /** Belge tarihi aralığı (YYYY-MM-DD) */
   document_date_from?: string;
   document_date_to?: string;
+  /** Kasa defteri (fiş başlığı `cash_journal_id`) */
+  cash_journal_id?: string;
+  /** Banka hesabı (fiş başlığı `bank_account_id`) */
+  bank_account_id?: string;
 }): Promise<VoucherEntryResponse[]> {
   const { data } = await api.get<APIResponse<VoucherEntryResponse[]>>('/api/v1/voucher-entries', {
     params,
@@ -270,9 +276,28 @@ export type UserBankCodeRow = {
   country_code?: string | null;
 };
 
+export type BankBranchListItem = {
+  branch: string;
+  display_label: string;
+};
+
 export async function listGeneralBankCodeTemplates(): Promise<GeneralBankCodeTemplateRow[]> {
   const { data } = await api.get<APIResponse<GeneralBankCodeTemplateRow[]>>(
     '/api/v1/voucher-entries/meta/general-bank-codes',
+  );
+  return data.data ?? [];
+}
+
+/** Şube önerileri: backend TCMB `bankaSubeTumListe.xml` (kamuya açık), sunucuda önbellekli. */
+export async function listBankBranchesForBank(
+  bankcode: string,
+  bank: string,
+): Promise<BankBranchListItem[]> {
+  const { data } = await api.get<APIResponse<BankBranchListItem[]>>(
+    '/api/v1/voucher-entries/meta/bank-branches',
+    {
+      params: { bankcode: bankcode.trim().toUpperCase(), bank: bank.trim() },
+    },
   );
   return data.data ?? [];
 }

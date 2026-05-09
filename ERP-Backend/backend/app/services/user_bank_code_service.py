@@ -5,6 +5,7 @@ from app.core.exceptions import ERPException
 from app.models.finance.user_bank_code import UserBankCode
 from app.models.general_bank_code import GeneralBankCode
 from app.schemas.general_bank_code import GeneralBankCodeResponse as GeneralBankCodeListItem
+from app.schemas.general_bank_code import _norm_bank, _norm_bankcode
 from app.schemas.user_bank_code import (
     UserBankCodeCreate,
     UserBankCodePutBody,
@@ -63,6 +64,29 @@ class UserBankCodeService:
         )
         rows = result.scalars().all()
         return [GeneralBankCodeListItem.model_validate(r) for r in rows]
+
+    async def list_distinct_branches_for_bank(self, bankcode: str, bank: str) -> list[dict[str, str]]:
+        """Tenant uyarlamalarındaki (user_bank_codes) ilgili banka için benzersiz şube kodları."""
+        try:
+            bc = _norm_bankcode(bankcode)
+            bk = _norm_bank(bank)
+        except ValueError:
+            return []
+        result = await self._session.execute(
+            select(UserBankCode.branch, UserBankCode.city, UserBankCode.district)
+            .where(UserBankCode.bankcode == bc, UserBankCode.bank == bk)
+            .order_by(UserBankCode.branch),
+        )
+        seen: set[str] = set()
+        out: list[dict[str, str]] = []
+        for br, city, district in result.all():
+            if br in seen:
+                continue
+            seen.add(br)
+            loc = ", ".join(x for x in (district or "", city or "") if x)
+            label = f"{br} — {loc}" if loc else br
+            out.append({"branch": br, "display_label": label})
+        return out
 
     async def list_all(self) -> list[UserBankCodeResponse]:
         result = await self._session.execute(

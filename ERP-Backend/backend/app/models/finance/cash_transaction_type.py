@@ -12,5 +12,5 @@ class CashTransactionTypeRow(TenantBase):
     __tablename__ = "cash_transaction_types"
 
     cash_trans_type_num: Mapped[str] = mapped_column(String(4), primary_key=True)
-    cash_trans_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    cash_trans_type: Mapped[str] = mapped_column(String(120), nullable=False)
     dc_indicator: Mapped[str] = mapped_column(String(1), nullable=False)

@@ -1,0 +1,57 @@
+/**
+ * Türkiye bankaları — kamuya açık kaynaklardan derlenmiş statik liste.
+ * Kaynak: https://github.com/emnsen/bankalar (bankalar.json; özgün veri TBB tabanlı).
+ * ERP içi alanlar: EFT kodu → `bank` (4 hane), SWIFT ilk 5 karakter → `bankcode` (SWIFT yoksa `bank` 5 haneye pad).
+ */
+
+import type { GeneralBankCodeTemplateRow } from '@/features/finance/services/voucherEntryApi';
+
+export const TR_STANDARD_BANKS: GeneralBankCodeTemplateRow[] = [
+  { bankcode: "ADABT", bank: "0100", bankdesc: "Adabank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ADABTRIS" },
+  { bankcode: "AKBKT", bank: "0046", bankdesc: "Akbank T.A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "AKBKTRIS" },
+  { bankcode: "CAYTT", bank: "0143", bankdesc: "Aktif Yatırım Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "CAYTTRIS" },
+  { bankcode: "ALFBT", bank: "0124", bankdesc: "Alternatifbank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ALFBTRIS" },
+  { bankcode: "ANDLT", bank: "0135", bankdesc: "Anadolubank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ANDLTRIS" },
+  { bankcode: "ATUBT", bank: "0091", bankdesc: "Arap Türk Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ATUBTRIS" },
+  { bankcode: "BKMTT", bank: "0094", bankdesc: "Bank Mellat", bankacc: null, currency: 'TRY', checkacc: null, swift: "BKMTTRIS" },
+  { bankcode: "BOTKT", bank: "0147", bankdesc: "Bank of Tokyo-Mitsubishi UFJ Turkey A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BOTKTRIS" },
+  { bankcode: "BPTRT", bank: "0142", bankdesc: "BankPozitif Kredi ve Kalkınma Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BPTRTRIS" },
+  { bankcode: "BAYDT", bank: "0029", bankdesc: "Birleşik Fon Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BAYDTRIS" },
+  { bankcode: "TEKFT", bank: "0125", bankdesc: "Burgan Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TEKFTRIS" },
+  { bankcode: "CITIT", bank: "0092", bankdesc: "Citibank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "CITITRIX" },
+  { bankcode: "DENIT", bank: "0134", bankdesc: "Denizbank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "DENITRIS" },
+  { bankcode: "BKTRT", bank: "0115", bankdesc: "Deutsche Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BKTRTRIS" },
+  { bankcode: "DYAKT", bank: "0138", bankdesc: "Diler Yatırım Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "DYAKTRIS" },
+  { bankcode: "FBHLT", bank: "0103", bankdesc: "Fibabanka A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "FBHLTRIS" },
+  { bankcode: "FNNBT", bank: "0111", bankdesc: "Finans Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "FNNBTRIS" },
+  { bankcode: "GSDBT", bank: "0139", bankdesc: "GSD Yatırım Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "GSDBTRIS" },
+  { bankcode: "HSBCT", bank: "0123", bankdesc: "HSBC Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "HSBCTRIX" },
+  { bankcode: "HABBT", bank: "0097", bankdesc: "Habib Bank Limited", bankacc: null, currency: 'TRY', checkacc: null, swift: "HABBTRIS" },
+  { bankcode: "INGBT", bank: "0099", bankdesc: "ING Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "INGBTRIS" },
+  { bankcode: "BCITT", bank: "0148", bankdesc: "Intesa Sanpaolo S.p.A.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BCITTRIS" },
+  { bankcode: "CHAST", bank: "0098", bankdesc: "JPMorgan Chase Bank N.A.", bankacc: null, currency: 'TRY', checkacc: null, swift: "CHASTRIS" },
+  { bankcode: "MEYYT", bank: "0129", bankdesc: "Merrill Lynch Yatırım Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "MEYYTRISXXX" },
+  { bankcode: "NUROT", bank: "0141", bankdesc: "Nurol Yatırım Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "NUROTRIS" },
+  { bankcode: "ODEAT", bank: "0146", bankdesc: "Odea Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ODEATRIS" },
+  { bankcode: "TAIBT", bank: "0116", bankdesc: "Pasha Yatırım Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TAIBTRIS" },
+  { bankcode: "RABOT", bank: "0137", bankdesc: "Rabobank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "RABOTRIS" },
+  { bankcode: "SOGET", bank: "0122", bankdesc: "Société Générale (SA)", bankacc: null, currency: 'TRY', checkacc: null, swift: "SOGETRIS" },
+  { bankcode: "BSUIT", bank: "0121", bankdesc: "Standard Chartered Yatırım Bankası Türk A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "BSUITRIS" },
+  { bankcode: "TEKBT", bank: "0109", bankdesc: "Tekstil Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TEKBTRIS" },
+  { bankcode: "ABNAT", bank: "0088", bankdesc: "The Royal Bank of Scotland Plc.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ABNATRIS" },
+  { bankcode: "TUBAT", bank: "0096", bankdesc: "Turkish Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TUBATRIS" },
+  { bankcode: "TBNKT", bank: "0108", bankdesc: "Turkland Bank A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TBNKTRIS" },
+  { bankcode: "TEBUT", bank: "0032", bankdesc: "Türk Ekonomi Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TEBUTRIS" },
+  { bankcode: "TIKBT", bank: "0016", bankdesc: "Türk Eximbank", bankacc: null, currency: 'TRY', checkacc: null, swift: "TIKBTR2A" },
+  { bankcode: "TCZBT", bank: "0010", bankdesc: "Türkiye Cumhuriyeti Ziraat Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TCZBTR2A" },
+  { bankcode: "TGBAT", bank: "0062", bankdesc: "Türkiye Garanti Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TGBATRIS" },
+  { bankcode: "TRHBT", bank: "0012", bankdesc: "Türkiye Halk Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TRHBTR2A" },
+  { bankcode: "TKBNT", bank: "0017", bankdesc: "Türkiye Kalkınma Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TKBNTR2A" },
+  { bankcode: "TSKBT", bank: "0014", bankdesc: "Türkiye Sınai Kalkınma Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TSKBTRIS" },
+  { bankcode: "TVBAT", bank: "0015", bankdesc: "Türkiye Vakıflar Bankası T.A.O.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TVBATR2A" },
+  { bankcode: "ISBKT", bank: "0064", bankdesc: "Türkiye İş Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "ISBKTRIS" },
+  { bankcode: "YAPIT", bank: "0067", bankdesc: "Yapı ve Kredi Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "YAPITRISFEX" },
+  { bankcode: "00004", bank: "0004", bankdesc: "İller Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: null },
+  { bankcode: "TVSBT", bank: "0132", bankdesc: "İstanbul Takas ve Saklama Bankası A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "TVSBTRIS" },
+  { bankcode: "SEKET", bank: "0059", bankdesc: "Şekerbank T.A.Ş.", bankacc: null, currency: 'TRY', checkacc: null, swift: "SEKETR2A" },
+];

@@ -26,7 +26,7 @@ function normPartnerId(s: string): string {
   return s.trim().toLowerCase();
 }
 
-function findPartnerVoucherBalanceRow(
+export function findPartnerVoucherBalanceRow(
   rows: PartnerVoucherBalanceRow[],
   partnerId: string,
 ): PartnerVoucherBalanceRow | null {
@@ -37,7 +37,7 @@ function findPartnerVoucherBalanceRow(
   return null;
 }
 
-function emptyPartnerVoucherBalance(partnerId: string): PartnerVoucherBalanceRow {
+export function emptyPartnerVoucherBalance(partnerId: string): PartnerVoucherBalanceRow {
   return {
     partner_id: partnerId.trim(),
     borc_total: '0',
@@ -65,7 +65,7 @@ export type CariPresetCurrency = 'TRY' | 'USD' | 'EUR' | 'GBP';
 
 export const CARI_PRESET_CURRENCIES: readonly CariPresetCurrency[] = ['TRY', 'USD', 'EUR', 'GBP'];
 
-const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
+export const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_DEBIT: 'Cari borç',
   PARTNER_CREDIT: 'Cari alacak',
   PARTNER_VIRMAN: 'Cari virman',
@@ -339,7 +339,7 @@ export function partnerQuickFilterRows(rows: PartnerResponse[], query: string, l
   return filtered.slice(0, limit);
 }
 
-function cariSectionShell(n: number, title: string, hint: string | undefined, children: ReactNode) {
+export function cariSectionShell(n: number, title: string, hint: string | undefined, children: ReactNode) {
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">

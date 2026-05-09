@@ -113,6 +113,10 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
     if (ctxInHref === 'virman') return fisContext === 'virman';
     return fisContext === ctxInHref;
   }
+  /** Kasa listesi rotası; alt yollar (defter, tanımlar, …) ayrı menü sekmeleri. */
+  if (hrefPath === '/dashboard/finance-management/kasa') {
+    return pathname === '/dashboard/finance-management/kasa';
+  }
   return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
 }
 
@@ -137,8 +141,27 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     pathNorm === '/dashboard/cari/fis-kayitlari' || pathNorm.startsWith('/dashboard/cari/fis-kayitlari/');
   const fisGirisWorkspace =
     pathNorm === '/dashboard/fis-giris' || pathNorm.startsWith('/dashboard/fis-giris/');
+  /** Kasa listesi, defter ve tanımlar: ana alan tam genişlik, padding sayfada. */
+  const kasaEntryWorkspace =
+    pathNorm === '/dashboard/finance-management/kasa' ||
+    pathNorm === '/dashboard/finance-management/kasa/defter' ||
+    pathNorm === '/dashboard/finance-management/kasa/tanimlar';
+  /** Banka hub: kasa ile aynı tam genişlik ana alan. */
+  const bankaEntryWorkspace =
+    pathNorm === '/dashboard/finance-management/banka' ||
+    pathNorm === '/dashboard/finance-management/banka/defter' ||
+    pathNorm === '/dashboard/finance-management/banka/tanimlar';
   const fullWidthWorkspace =
-    materialsWorkspace || salesWorkspace || cariFisListWorkspace || fisGirisWorkspace;
+    materialsWorkspace ||
+    salesWorkspace ||
+    cariFisListWorkspace ||
+    fisGirisWorkspace ||
+    kasaEntryWorkspace ||
+    bankaEntryWorkspace;
+  /** Kasa/banka liste: tablo gövdesi içerde kayar; sayfalama görünür alanın altında sabitlenir. */
+  const financeListeViewportStretch =
+    pathNorm === '/dashboard/finance-management/kasa' ||
+    pathNorm === '/dashboard/finance-management/banka';
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
@@ -776,7 +799,10 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'flex-1 overflow-y-auto',
+            'min-h-0 flex-1',
+            financeListeViewportStretch
+              ? 'flex flex-col overflow-hidden'
+              : 'overflow-y-auto',
             fullWidthWorkspace
               ? 'p-0'
               : 'p-4 sm:p-6 lg:p-8',

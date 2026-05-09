@@ -40,7 +40,9 @@ class SubledgerPostingService:
         FiPostingService.assert_gl_postable(counter)
         cash_gl = await self._session.get(GlAccount, cash.gl_account_id)
         if not cash_gl:
-            raise ValueError("Kasa hesap planı kaydı bulunamadı.")
+            raise ValueError(
+                "Kasa defterinde muhasebe hesabı tanımlı değil; muhasebe mahsup fişi üretilemez.",
+            )
         FiPostingService.assert_gl_postable(cash_gl)
 
         amt_loc = _local_amount(body.amount_doc, body.fx_rate)
@@ -111,7 +113,9 @@ class SubledgerPostingService:
         FiPostingService.assert_gl_postable(counter)
         bank_gl = await self._session.get(GlAccount, bank.gl_account_id)
         if not bank_gl:
-            raise ValueError("Banka hesap planı kaydı bulunamadı.")
+            raise ValueError(
+                "Banka hesabında muhasebe hesabı tanımlı değil; muhasebe mahsup fişi üretilemez.",
+            )
         FiPostingService.assert_gl_postable(bank_gl)
 
         amt_loc = _local_amount(body.amount_doc, body.fx_rate)
@@ -196,7 +200,9 @@ class SubledgerPostingService:
             bank_id = body.bank_account_id
 
         if not liquid_gl:
-            raise ValueError("Kasa/banka muhasebe hesabı bulunamadı.")
+            raise ValueError(
+                "Seçilen kasa veya banka için muhasebe hesabı tanımlı değil; cari mahsup fişi üretilemez.",
+            )
         FiPostingService.assert_gl_postable(liquid_gl)
 
         amt_loc = _local_amount(body.amount_doc, body.fx_rate)

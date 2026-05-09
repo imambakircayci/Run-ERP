@@ -1,9 +1,9 @@
-"""Banka hesabı — 102 grubu GL ile eşlenir."""
+"""Banka hesabı — GL bağlantısı isteğe bağlıdır."""
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,13 +26,20 @@ class BankAccount(TenantBase):
     )
     code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    gl_account_id: Mapped[uuid.UUID] = mapped_column(
+    gl_account_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("gl_accounts.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     iban: Mapped[str | None] = mapped_column(String(34), nullable=True)
+    bank_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    bank_branch_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    bank_branch_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    account_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    swift_bic: Mapped[str | None] = mapped_column(String(11), nullable=True)
+    currency_code: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true",
     )

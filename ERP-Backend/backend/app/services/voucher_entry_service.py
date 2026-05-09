@@ -60,6 +60,17 @@ def _partner_cari_fis_gross_line_sum_try_subquery():
     ).subquery()
 
 
+# Kasa `cash_trans_type_num` — cari gerektiren / gerektirmeyen tipler (UI ile uyumlu)
+_KASA_CASH_ONLY_IN: frozenset[str] = frozenset(
+    {"0001", "0008", "0009", "0010", "0011", "0012"},
+)
+_KASA_CASH_ONLY_OUT: frozenset[str] = frozenset(
+    {"0002", "0015", "0016", "0017", "0018", "0019", "0020"},
+)
+_KASA_WITH_CUSTOMER: frozenset[str] = frozenset({"0004", "0005", "0013", "0022"})
+_KASA_WITH_SUPPLIER: frozenset[str] = frozenset({"0003", "0006", "0014", "0021"})
+
+
 def _validate_voucher_rules(
     voucher_type: str,
     *,
@@ -98,11 +109,11 @@ def _validate_voucher_rules(
         if not cash_journal_id:
             raise ValueError("Kasa fişi için kasa defteri zorunludur.")
         num = (cash_trans_type_num or "").strip()
-        if num in ("0001", "0002"):
+        if num in _KASA_CASH_ONLY_IN or num in _KASA_CASH_ONLY_OUT:
             pass
-        elif num in ("0003", "0004", "0005", "0006"):
+        elif num in _KASA_WITH_CUSTOMER | _KASA_WITH_SUPPLIER:
             if not partner_id:
-                raise ValueError("Bu işlem türü (0003–0006) için cari (partner) seçimi zorunludur.")
+                raise ValueError("Bu işlem türü için cari (partner) seçimi zorunludur.")
         else:
             if not partner_id:
                 raise ValueError("Kasa tahsilat için cari ve kasa zorunludur.")
@@ -163,9 +174,9 @@ async def _ensure_partner_roles_for_fis(
         raise ValueError("Partner bulunamadı.")
     num = (cash_trans_type_num or "").strip()
     if voucher_type == "CASH_RECEIPT":
-        if num in ("0003", "0006") and not p.is_supplier:
+        if num in _KASA_WITH_SUPPLIER and not p.is_supplier:
             raise ValueError("Bu kasa işlem türü için satıcı (tedarikçi) cari seçilmelidir.")
-        if num in ("0004", "0005") and not p.is_customer:
+        if num in _KASA_WITH_CUSTOMER and not p.is_customer:
             raise ValueError("Bu kasa işlem türü için müşteri cari seçilmelidir.")
     elif voucher_type == "BANK_PAYMENT":
         if num in ("0003", "0006") and not p.is_supplier:
@@ -190,7 +201,8 @@ def _validate_money(tm: TotalMoneyIn) -> None:
 
 
 def _kasa_partner_split_num(num: str | None) -> bool:
-    return (num or "").strip() in ("0003", "0004", "0005", "0006")
+    n = (num or "").strip()
+    return n in _KASA_WITH_CUSTOMER or n in _KASA_WITH_SUPPLIER
 
 
 def _bank_partner_split_num(num: str | None) -> bool:
@@ -327,13 +339,15 @@ class VoucherEntryService:
         ba = await self._session.get(BankAccount, bank_account_id)
         if not ba or not ba.is_active:
             raise ValueError(f"{label} bulunamadı veya pasif.")
+        if ba.gl_account_id is None:
+            return
         gl = await self._session.get(GlAccount, ba.gl_account_id)
         if not gl or not gl.is_active:
-            raise ValueError(f"{label} için hesap planı kaydı bulunamadı veya pasif.")
+            raise ValueError(f"{label} için tanımlı banka muhasebe hesabı bulunamadı veya pasif.")
         rest = (gl.currency_restriction or "").strip().upper()
         if rest and rest != cur:
             raise ValueError(
-                f"Para birimi ({cur}), {label} için hesap planı para birimi kısıtı ({rest}) ile aynı olmalıdır.",
+                f"Para birimi ({cur}), {label} için muhasebe hesabı para birimi kısıtı ({rest}) ile aynı olmalıdır.",
             )
 
     async def _validate_user_bank_currency_matches(
@@ -867,8 +881,19 @@ class VoucherEntryService:
         fiscal_year: int | None = None,
         document_date_from: date | None = None,
         document_date_to: date | None = None,
+        cash_journal_id: uuid.UUID | None = None,
+        bank_account_id: uuid.UUID | None = None,
     ) -> list[VoucherEntryHeader]:
         q = select(VoucherEntryHeader).options(selectinload(VoucherEntryHeader.lines))
+        if cash_journal_id is not None:
+            q = q.where(VoucherEntryHeader.cash_journal_id == cash_journal_id)
+        if bank_account_id is not None:
+            q = q.where(
+                or_(
+                    VoucherEntryHeader.bank_account_id == bank_account_id,
+                    VoucherEntryHeader.counter_bank_account_id == bank_account_id,
+                ),
+            )
         if status:
             q = q.where(VoucherEntryHeader.status == status)
         if partner_id is not None:
@@ -1096,6 +1121,7 @@ class VoucherEntryService:
                 VoucherEntryHeader.header_text,
                 VoucherEntryHeader.currency_code,
                 VoucherEntryHeader.amount_local,
+                VoucherEntryHeader.cash_journal_id,
                 borc_expr,
                 alacak_expr,
             )
@@ -1128,6 +1154,7 @@ class VoucherEntryService:
                 hdr_text,
                 ccy,
                 amt,
+                cash_journal_id,
                 borc,
                 alacak,
             ) = row
@@ -1147,6 +1174,7 @@ class VoucherEntryService:
                     "header_text": hdr_text,
                     "currency_code": ccy,
                     "amount_local": amt,
+                    "cash_journal_id": cash_journal_id,
                     "borc_local": b,
                     "alacak_local": a,
                     "net_local": net,

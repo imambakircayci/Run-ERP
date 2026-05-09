@@ -14,7 +14,13 @@ import {
   type AccountingBranch,
   type CashJournalRow,
 } from '@/features/finance/services/accountingSetupApi';
-import { getPartners } from '@/features/partners/services/partnerApi';
+import {
+  getPartnerVoucherBalanceLines,
+  getPartnerVoucherBalanceSummary,
+  getPartners,
+  type PartnerVoucherBalanceLine,
+  type PartnerVoucherBalanceRow,
+} from '@/features/partners/services/partnerApi';
 import type { ExchangeRateDatePayload, PartnerResponse } from '@/types';
 import {
   cancelVoucherEntry,
@@ -22,11 +28,9 @@ import {
   createVoucherEntry,
   deleteVoucherEntry,
   getVoucherEntry,
-  listUserBankCodes,
   patchVoucherEntryHeader,
   updateVoucherDraft,
   updateVoucherEntry,
-  type UserBankCodeRow,
   type VoucherEntryCreatePayload,
   type VoucherEntryResponse,
   type VoucherLineIn,
@@ -43,6 +47,7 @@ import {
   ChevronRight,
   CircleDollarSign,
   Copy,
+  Eye,
   FileText,
   FolderOpen,
   Info,
@@ -57,50 +62,62 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
+  BALANCE_LINE_VTYPE_LABEL,
   CariFisShell,
   CARI_PRESET_CURRENCIES,
+  cariPartnerInputLine,
   cariPartnerQuerySuffix,
+  cariSectionShell,
+  emptyPartnerVoucherBalance,
+  findPartnerVoucherBalanceRow,
+  normQuickQuery,
+  partnerQuickFilterRows,
+  PartnerQuickPickTable,
   type CariPresetCurrency,
 } from '@/components/finance/CariFisShell';
+import PartnerPickModal from '@/components/finance/PartnerPickModal';
 import VoucherDraftPickModal from '@/components/finance/VoucherDraftPickModal';
 import Button from '@/components/ui/Button';
 import FormattedAmountInput from '@/components/ui/FormattedAmountInput';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import MessageDialog from '@/components/ui/MessageDialog';
+import { printKasaFisSlip, kasaFisAmountWords } from '@/features/finance/utils/kasaFisPrint';
+import { KASA_FIS_TYPES } from '@/features/finance/utils/kasaFisTypes';
+import { BANK_FIS_TYPES } from '@/features/finance/utils/bankaFisTypes';
 import { decimalStringForApi, formatAmountComputed } from '@/utils/amountInput';
 import { cn } from '@/utils/cn';
 
-/** Kasa hareket türleri; belge türü seçime bağlıdır. */
-const KASA_FIS_TYPES = [
-  { num: '0001', label: 'KASA GİRİŞ/BORÇ HAREKETİ', dc: 'B' as const, belgeTuru: 'KB' },
-  { num: '0002', label: 'KASA ÇIKIŞ/ALACAK HAREKETİ', dc: 'A' as const, belgeTuru: 'KA' },
-  { num: '0003', label: 'SATICIYA ÖDEME', dc: 'A' as const, belgeTuru: 'KS' },
-  { num: '0004', label: 'MÜŞTERİ TAHSİLAT', dc: 'B' as const, belgeTuru: 'MT' },
-  { num: '0005', label: 'MÜŞTERİ AVANS', dc: 'B' as const, belgeTuru: 'MA' },
-  { num: '0006', label: 'SATICI AVANS', dc: 'A' as const, belgeTuru: 'SA' },
-] as const;
+/** Banka fiş türleri — `bankaFisTypes` modülünde tutulur. */
 
-/** Banka fiş türleri — `cash_trans_type_num` ile saklanır (BANK_PAYMENT). */
-const BANK_FIS_TYPES = [
-  { num: '0001', label: 'BANKA GİRİŞ / BORÇ HAREKETİ', dc: 'B' as const, belgeTuru: 'BG' },
-  { num: '0002', label: 'BANKA ÇIKIŞ / ALACAK HAREKETİ', dc: 'A' as const, belgeTuru: 'BC' },
-  { num: '0003', label: 'BANKADAN SATICI ÖDEMESİ', dc: 'A' as const, belgeTuru: 'SO' },
-  { num: '0004', label: 'BANKADAN MÜŞTERİ TAHSİLAT', dc: 'B' as const, belgeTuru: 'BT' },
-  { num: '0005', label: 'BANKADAN MÜŞTERİ AVANS', dc: 'B' as const, belgeTuru: 'BM' },
-  { num: '0006', label: 'BANKADAN SATICI AVANS', dc: 'A' as const, belgeTuru: 'BA' },
-  { num: '0007', label: 'BANKADAN BANKAYA VİRMAN', dc: 'B' as const, belgeTuru: 'BB' },
-] as const;
+const KASA_FIS_CUSTOMER_TYPES = new Set<string>(['0004', '0005', '0013', '0022']);
+const KASA_FIS_SUPPLIER_TYPES = new Set<string>(['0003', '0006', '0014', '0021']);
 
 function kasaRequiresPartner(num: string): boolean {
-  return ['0003', '0004', '0005', '0006'].includes(num.trim());
+  const n = num.trim();
+  return KASA_FIS_CUSTOMER_TYPES.has(n) || KASA_FIS_SUPPLIER_TYPES.has(n);
 }
 
 function kasaPartnerLabel(num: string): string {
   const n = num.trim();
-  if (n === '0003' || n === '0006') return 'Satıcı (cari)';
-  if (n === '0004' || n === '0005') return 'Müşteri (cari)';
+  if (KASA_FIS_SUPPLIER_TYPES.has(n)) return 'Satıcı (cari)';
+  if (KASA_FIS_CUSTOMER_TYPES.has(n)) return 'Müşteri (cari)';
   return 'Cari';
+}
+
+/** Kasa çalışma alanı: sekme yönüne göre fiş tipi listesi. */
+function kasaFisTypesForWorkspaceMovement(mov: 'tahsilat' | 'odeme' | null | undefined) {
+  if (mov === 'tahsilat') return KASA_FIS_TYPES.filter((t) => t.dc === 'B');
+  if (mov === 'odeme') return KASA_FIS_TYPES.filter((t) => t.dc === 'A');
+  return [...KASA_FIS_TYPES];
+}
+
+/** Banka çalışma alanı: sekme yönü + listeyi sadeleştirme (bankadan bankaya virman ayrı akış). */
+function bankFisTypesForWorkspaceMovement(mov: 'tahsilat' | 'odeme' | null | undefined) {
+  const noBankVirman = (t: (typeof BANK_FIS_TYPES)[number]) => t.num !== '0007';
+  if (mov === 'tahsilat') return BANK_FIS_TYPES.filter((t) => t.dc === 'B' && noBankVirman(t));
+  if (mov === 'odeme') return BANK_FIS_TYPES.filter((t) => t.dc === 'A');
+  return BANK_FIS_TYPES.filter(noBankVirman);
 }
 
 function kasaFisTitle(num: string): string {
@@ -122,10 +139,6 @@ function bankPartnerLabel(num: string): string {
 function bankFisTitle(num: string): string {
   const row = BANK_FIS_TYPES.find((x) => x.num === num);
   return row ? `${row.num} — ${row.label}` : 'Banka fişi';
-}
-
-function bankIsBankToBank(num: string): boolean {
-  return num.trim() === '0007';
 }
 
 function kasaKasaLegLabel(dc: 'B' | 'A'): string {
@@ -177,7 +190,7 @@ function listPathAfterVoucherDelete(ctx: EntryContext): string {
     case 'cari':
       return '/dashboard/cari/fis-kayitlari';
     case 'kasa':
-      return '/dashboard/finance-management/kasa/fis-listesi';
+      return '/dashboard/finance-management/kasa/defter';
     case 'banka':
       return '/dashboard/finance-management/banka/fis-listesi';
     case 'virman':
@@ -409,6 +422,32 @@ function formatDateTr(value: string | null | undefined): string {
   return new Intl.DateTimeFormat('tr-TR').format(d);
 }
 
+function ymdToTrDots(ymd: string): string {
+  const p = ymd.trim().split('-');
+  if (p.length !== 3) return ymd.trim() || '—';
+  const [y, m, d] = p;
+  if (!y || !m || !d) return ymd.trim() || '—';
+  return `${d.padStart(2, '0')}.${m.padStart(2, '0')}.${y}`;
+}
+
+function donemFromYmd(ymd: string): string {
+  const p = ymd.trim().split('-').map(Number);
+  if (p.length < 2 || !p[0] || !p[1]) return '—';
+  const dt = new Date(p[0], p[1] - 1, p[2] || 1);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+}
+
+function formatVoucherDocTime(v: VoucherEntryResponse | null): string {
+  const t = v?.document_time?.trim();
+  if (t) {
+    const m = t.match(/(\d{1,2}):(\d{2})/);
+    if (m) return `${m[1]!.padStart(2, '0')}:${m[2]}`;
+  }
+  const n = new Date();
+  return `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`;
+}
+
 function contextToDefaultType(ctx: string | null): VoucherType {
   switch (ctx?.trim().toLowerCase()) {
     case 'cari':
@@ -502,12 +541,8 @@ function matchPartnerIdFromSorumluLine(line: string, partnerList: PartnerRespons
   return hit?.id ?? '';
 }
 
-function userBankKeyFromRow(r: UserBankCodeRow): string {
-  return [r.company_code, r.bankcode, r.bank, r.branch, r.bank_acc_num].join('|');
-}
-
-/** GL hesabında para birimi kısıtı varsa fiş PB alanını buna çeker. */
-function applyBankGlCurrencyFromId(
+/** Tanımlı hesap para birimi varsa fiş PB alanını buna çeker. */
+function applyBankCurrencyFromAccountId(
   bankAccounts: BankAccountRow[],
   accountId: string,
   setCurrency: (c: string) => void,
@@ -515,8 +550,19 @@ function applyBankGlCurrencyFromId(
   const id = accountId.trim();
   if (!id) return;
   const b = bankAccounts.find((x) => x.id === id);
-  const r = b?.gl_currency_restriction?.trim();
+  const r = b?.currency_code?.trim();
   if (r) setCurrency(r.toUpperCase());
+}
+
+function cariPresetStateFromCurrency(loadedCur: string): {
+  preset: CariPresetCurrency | 'OTHER';
+  other: string;
+} {
+  const cur = loadedCur.trim().toUpperCase();
+  if (CARI_PRESET_CURRENCIES.includes(cur as CariPresetCurrency)) {
+    return { preset: cur as CariPresetCurrency, other: '' };
+  }
+  return { preset: 'OTHER', other: cur.slice(0, 3) };
 }
 
 function buildDraftPatchPayload(p: VoucherEntryCreatePayload): Record<string, unknown> {
@@ -568,6 +614,10 @@ export default function FisGirisForm({
   initialPartnerId,
   initialCashJournalId,
   initialBankAccountId,
+  embedInKasaWorkspace,
+  hideWorkspaceKasaFisTypeSelect,
+  workspaceKasaMovement,
+  onWorkspaceDataChange,
 }: {
   searchContext?: string | null;
   /** URL `entry_id` — fiş listesinden görüntüleme */
@@ -578,6 +628,20 @@ export default function FisGirisForm({
   initialCashJournalId?: string | null;
   /** URL `bank_account_id` — banka hesap listesinden */
   initialBankAccountId?: string | null;
+  /** Kasa sayfasında sol sütunda: üst banner ve kasa defteri seçimi üst bileşende */
+  embedInKasaWorkspace?: boolean;
+  /**
+   * Kasa çalışma alanı (mock düzeni): üst sekmelerde tahsilat / ödeme seçilirken
+   * ayrıntılı fiş tipi açılır listesini gizle.
+   */
+  hideWorkspaceKasaFisTypeSelect?: boolean;
+  /**
+   * Yeni fişte varsayılan kasa hareket yönü: tahsilat ≈ 0001 (B), ödeme ≈ 0002 (A).
+   * Kayıtlı fiş açıkken yok sayılır.
+   */
+  workspaceKasaMovement?: 'tahsilat' | 'odeme' | null;
+  /** Kasa çalışma alanı: liste / özet yenilensin (belge kaydı, silme, taslak vb.) */
+  onWorkspaceDataChange?: (opts?: { clearPickedEntry?: boolean }) => void;
 }) {
   const canView = true;
   const canManage = true;
@@ -587,7 +651,6 @@ export default function FisGirisForm({
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [cashJournals, setCashJournals] = useState<CashJournalRow[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccountRow[]>([]);
-  const [userBankRows, setUserBankRows] = useState<UserBankCodeRow[]>([]);
   const [userBankKey, setUserBankKey] = useState('');
   const [bankCounterpartyLabel, setBankCounterpartyLabel] = useState('');
   const [loading, setLoading] = useState(true);
@@ -642,6 +705,16 @@ export default function FisGirisForm({
   const [cashTransTypeNum, setCashTransTypeNum] = useState('');
   const [dcIndicator, setDcIndicator] = useState<'B' | 'A'>('B');
   const [draftPickerOpen, setDraftPickerOpen] = useState(false);
+  /** Kasa/banka fişinde cari: CariFisShell ile aynı gelişmiş arama (F4 + modal). */
+  const [embedPartnerPickOpen, setEmbedPartnerPickOpen] = useState(false);
+  const [embedPartnerVoucherBal, setEmbedPartnerVoucherBal] = useState<PartnerVoucherBalanceRow | null>(null);
+  const [embedPartnerVoucherBalLoading, setEmbedPartnerVoucherBalLoading] = useState(false);
+  const [embedPartnerVoucherBalError, setEmbedPartnerVoucherBalError] = useState(false);
+  const [embedBalLinesMode, setEmbedBalLinesMode] = useState<'net' | 'borc' | 'alacak' | null>(null);
+  const [embedBalModalPartnerId, setEmbedBalModalPartnerId] = useState<string | null>(null);
+  const [embedBalLines, setEmbedBalLines] = useState<PartnerVoucherBalanceLine[]>([]);
+  const [embedBalLinesLoading, setEmbedBalLinesLoading] = useState(false);
+  const [embedBalLinesError, setEmbedBalLinesError] = useState(false);
   /** Başarılı «Belge oluştur» sonrası kopya kaynağı (form sıfırlansa da tutulur). */
   const [lastPostedBelge, setLastPostedBelge] = useState<VoucherEntryResponse | null>(null);
   /** Cari fiş: Geri / Esc ile çıkıştan önce onay. */
@@ -660,14 +733,10 @@ export default function FisGirisForm({
     setDocumentDate(normalizeVoucherDateForInput(v.document_date as unknown as string));
     const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
     setCurrencyCode(loadedCur);
-    if (vCtx === 'cari') {
-      if (CARI_PRESET_CURRENCIES.includes(loadedCur as CariPresetCurrency)) {
-        setCariCurrencyPreset(loadedCur as CariPresetCurrency);
-        setCariCurrencyOther('');
-      } else {
-        setCariCurrencyPreset('OTHER');
-        setCariCurrencyOther(loadedCur);
-      }
+    if (vCtx === 'cari' || vCtx === 'kasa' || vCtx === 'banka') {
+      const { preset, other } = cariPresetStateFromCurrency(loadedCur);
+      setCariCurrencyPreset(preset);
+      setCariCurrencyOther(other);
       setAmountTryManual(false);
       setFxRateUserTouched(true);
     }
@@ -718,14 +787,10 @@ export default function FisGirisForm({
       setDocumentDate(normalizeVoucherDateForInput(v.document_date as unknown as string));
       const loadedCur = (v.currency_code ?? 'TRY').trim().toUpperCase();
       setCurrencyCode(loadedCur);
-      if (vCtx === 'cari') {
-        if (CARI_PRESET_CURRENCIES.includes(loadedCur as CariPresetCurrency)) {
-          setCariCurrencyPreset(loadedCur as CariPresetCurrency);
-          setCariCurrencyOther('');
-        } else {
-          setCariCurrencyPreset('OTHER');
-          setCariCurrencyOther(loadedCur);
-        }
+      if (vCtx === 'cari' || vCtx === 'kasa' || vCtx === 'banka') {
+        const { preset, other } = cariPresetStateFromCurrency(loadedCur);
+        setCariCurrencyPreset(preset);
+        setCariCurrencyOther(other);
         setAmountTryManual(false);
         setFxRateUserTouched(true);
       }
@@ -862,6 +927,8 @@ export default function FisGirisForm({
       setBankAccountId('');
       setFiscalYear(new Date().getFullYear());
       setCurrencyCode('TRY');
+      setCariCurrencyPreset('TRY');
+      setCariCurrencyOther('');
       return;
     }
     if (ctx === 'banka') {
@@ -873,6 +940,8 @@ export default function FisGirisForm({
       setCashJournalId('');
       setFiscalYear(new Date().getFullYear());
       setCurrencyCode('TRY');
+      setCariCurrencyPreset('TRY');
+      setCariCurrencyOther('');
       return;
     }
     setVoucherType('VIRMAN_CASH_BANK');
@@ -921,18 +990,16 @@ export default function FisGirisForm({
     if (!canView) return;
     setLoading(true);
     try {
-      const [br, p, cj, ba, ub] = await Promise.all([
+      const [br, p, cj, ba] = await Promise.all([
         listBranches(),
         getPartners(),
         listCashJournals(),
         listBankAccounts(),
-        listUserBankCodes().catch(() => [] as UserBankCodeRow[]),
       ]);
       setBranches(br);
       setPartners(p);
       setCashJournals(cj);
       setBankAccounts(ba);
-      setUserBankRows(ub);
       if (br.length > 0) {
         const def = br.find((x) => x.is_default) ?? br[0];
         setBranchId((prev) => prev || def.id);
@@ -973,7 +1040,11 @@ export default function FisGirisForm({
     if (cj) {
       setCashJournalId(id);
       if (cj.currency_code) {
-        setCurrencyCode(cj.currency_code.trim().toUpperCase());
+        const c = cj.currency_code.trim().toUpperCase();
+        setCurrencyCode(c);
+        const { preset, other } = cariPresetStateFromCurrency(c);
+        setCariCurrencyPreset(preset);
+        setCariCurrencyOther(other);
       }
     }
   }, [initialCashJournalId, cashJournals, loaded]);
@@ -985,7 +1056,12 @@ export default function FisGirisForm({
     const b = bankAccounts.find((x) => x.id === id);
     if (b) {
       setBankAccountId(id);
-      applyBankGlCurrencyFromId(bankAccounts, id, setCurrencyCode);
+      applyBankCurrencyFromAccountId(bankAccounts, id, (c) => {
+        setCurrencyCode(c);
+        const { preset, other } = cariPresetStateFromCurrency(c);
+        setCariCurrencyPreset(preset);
+        setCariCurrencyOther(other);
+      });
     }
   }, [initialBankAccountId, bankAccounts, loaded]);
 
@@ -995,6 +1071,27 @@ export default function FisGirisForm({
     }
     return normalizeEntryContext(searchContext ?? null) ?? 'kasa';
   }, [loaded, searchContext]);
+
+  const applyGlRestraintCurrency = useCallback(
+    (accountId: string) => {
+      applyBankCurrencyFromAccountId(bankAccounts, accountId, (c) => {
+        setCurrencyCode(c);
+        const { preset, other } = cariPresetStateFromCurrency(c);
+        setCariCurrencyPreset(preset);
+        setCariCurrencyOther(other);
+      });
+    },
+    [bankAccounts],
+  );
+
+  const kasaBankaRatesHint = useMemo(() => {
+    if (entryCtx !== 'kasa' && entryCtx !== 'banka') return undefined;
+    if (generalRatesData) {
+      return `Kur tarihi: ${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ' (fallback)' : ''}`;
+    }
+    if (generalRatesLoading) return 'Kurlar yükleniyor…';
+    return undefined;
+  }, [entryCtx, generalRatesData, generalRatesLoading]);
 
   const lastCariVoucherType = useRef<VoucherType | null>(null);
   useEffect(() => {
@@ -1034,6 +1131,26 @@ export default function FisGirisForm({
 
   const voucherTypeOptions = useMemo(() => voucherTypesForEntry(entryCtx), [entryCtx]);
   const banner = useMemo(() => bannerForEntry(entryCtx), [entryCtx]);
+
+  const workspaceKasaFisTypeOptions = useMemo(() => {
+    if (!(embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect)) return null;
+    if (entryCtx === 'kasa') {
+      if (loaded) return [...KASA_FIS_TYPES];
+      return kasaFisTypesForWorkspaceMovement(workspaceKasaMovement);
+    }
+    if (entryCtx === 'banka') {
+      if (loaded) return [...BANK_FIS_TYPES];
+      return bankFisTypesForWorkspaceMovement(workspaceKasaMovement);
+    }
+    return null;
+  }, [embedInKasaWorkspace, hideWorkspaceKasaFisTypeSelect, entryCtx, loaded, workspaceKasaMovement]);
+
+  const workspaceKasaFisTypeNeedsExplicitPick = Boolean(
+    embedInKasaWorkspace &&
+      hideWorkspaceKasaFisTypeSelect &&
+      (entryCtx === 'kasa' || entryCtx === 'banka') &&
+      !loaded,
+  );
 
   useEffect(() => {
     if (loaded) return;
@@ -1082,9 +1199,10 @@ export default function FisGirisForm({
     }
   }, [amountForeign, fxRate, currencyCode, amountTryManual]);
 
-  /** Cari: belge tarihine göre TCMB tablosu */
+  /** Cari / kasa / banka: belge tarihine göre TCMB tablosu */
   useEffect(() => {
-    if (entryCtx !== 'cari' || !documentDate?.trim()) return;
+    if (entryCtx !== 'cari' && entryCtx !== 'kasa' && entryCtx !== 'banka') return;
+    if (!documentDate?.trim()) return;
     const locked = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
     if (locked) return;
     let cancelled = false;
@@ -1117,12 +1235,12 @@ export default function FisGirisForm({
   );
 
   useEffect(() => {
-    if (entryCtx !== 'cari') return;
+    if (entryCtx !== 'cari' && entryCtx !== 'kasa' && entryCtx !== 'banka') return;
     setFxRateUserTouched(false);
   }, [entryCtx, documentDate]);
 
   useEffect(() => {
-    if (entryCtx !== 'cari') return;
+    if (entryCtx !== 'cari' && entryCtx !== 'kasa' && entryCtx !== 'banka') return;
     if (currencyCode.toUpperCase() === 'TRY') return;
     if (fxRateUserTouched) return;
     const r = generalRatesByCurrency.get(currencyCode.toUpperCase());
@@ -1262,12 +1380,13 @@ export default function FisGirisForm({
   useEffect(() => {
     if (loaded) return;
     if (entryCtx !== 'banka') return;
+    if (embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect) return;
     if (cashTransTypeNum) return;
     const first = BANK_FIS_TYPES[0];
     setCashTransTypeNum(first.num);
     setDcIndicator(first.dc);
     setSeriesCode(first.belgeTuru);
-  }, [entryCtx, cashTransTypeNum, loaded]);
+  }, [entryCtx, cashTransTypeNum, loaded, embedInKasaWorkspace, hideWorkspaceKasaFisTypeSelect]);
 
   useEffect(() => {
     if (loaded) return;
@@ -1288,12 +1407,83 @@ export default function FisGirisForm({
   useEffect(() => {
     if (loaded) return;
     if (entryCtx !== 'kasa') return;
+    if (embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect) return;
     if (cashTransTypeNum) return;
     const first = KASA_FIS_TYPES[0];
     setCashTransTypeNum(first.num);
     setDcIndicator(first.dc);
     setSeriesCode(first.belgeTuru);
-  }, [entryCtx, cashTransTypeNum, loaded]);
+  }, [entryCtx, cashTransTypeNum, loaded, embedInKasaWorkspace, hideWorkspaceKasaFisTypeSelect]);
+
+  useEffect(() => {
+    if (!embedInKasaWorkspace || !hideWorkspaceKasaFisTypeSelect) return;
+    if (loaded) return;
+    if (entryCtx !== 'kasa') return;
+    const mov = workspaceKasaMovement;
+    if (!mov) return;
+    const allowed = new Set<string>(kasaFisTypesForWorkspaceMovement(mov).map((t) => t.num));
+    if (cashTransTypeNum && !allowed.has(cashTransTypeNum)) {
+      setCashTransTypeNum('');
+    }
+  }, [
+    embedInKasaWorkspace,
+    hideWorkspaceKasaFisTypeSelect,
+    workspaceKasaMovement,
+    loaded,
+    entryCtx,
+    cashTransTypeNum,
+  ]);
+
+  useEffect(() => {
+    if (entryCtx !== 'kasa') return;
+    if (loaded) return;
+    if (!(embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect)) return;
+    if (cashTransTypeNum.trim()) return;
+    if (workspaceKasaMovement === 'odeme') setDcIndicator('A');
+    else if (workspaceKasaMovement === 'tahsilat') setDcIndicator('B');
+  }, [
+    entryCtx,
+    loaded,
+    embedInKasaWorkspace,
+    hideWorkspaceKasaFisTypeSelect,
+    cashTransTypeNum,
+    workspaceKasaMovement,
+  ]);
+
+  useEffect(() => {
+    if (!embedInKasaWorkspace || !hideWorkspaceKasaFisTypeSelect) return;
+    if (loaded) return;
+    if (entryCtx !== 'banka') return;
+    const mov = workspaceKasaMovement;
+    if (!mov) return;
+    const allowed = new Set<string>(bankFisTypesForWorkspaceMovement(mov).map((t) => t.num));
+    if (cashTransTypeNum && !allowed.has(cashTransTypeNum)) {
+      setCashTransTypeNum('');
+    }
+  }, [
+    embedInKasaWorkspace,
+    hideWorkspaceKasaFisTypeSelect,
+    workspaceKasaMovement,
+    loaded,
+    entryCtx,
+    cashTransTypeNum,
+  ]);
+
+  useEffect(() => {
+    if (entryCtx !== 'banka') return;
+    if (loaded) return;
+    if (!(embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect)) return;
+    if (cashTransTypeNum.trim()) return;
+    if (workspaceKasaMovement === 'odeme') setDcIndicator('A');
+    else if (workspaceKasaMovement === 'tahsilat') setDcIndicator('B');
+  }, [
+    entryCtx,
+    loaded,
+    embedInKasaWorkspace,
+    hideWorkspaceKasaFisTypeSelect,
+    cashTransTypeNum,
+    workspaceKasaMovement,
+  ]);
 
   const linesPayload = useMemo(() => buildLinesForApi(lineDrafts), [lineDrafts]);
   const selectedPartner = useMemo(
@@ -1325,13 +1515,6 @@ export default function FisGirisForm({
   const headerAmountTry = useMemo(() => parseDecimalInput(amountLocal), [amountLocal]);
   const hasLineTotals = lineDrafts.some((row) => parseDecimalInput(row.amount_local) > 0);
   const hasAmountMismatch = hasLineTotals && Math.abs(headerAmountDoc - lineGrossTotal) > 0.009;
-  const nearestMaturityDate = useMemo(() => {
-    const validDates = lineDrafts
-      .map((row) => row.maturity_date?.trim())
-      .filter(Boolean)
-      .sort() as string[];
-    return validDates[0] ?? null;
-  }, [lineDrafts]);
   const partnerRoles = useMemo(() => {
     if (!selectedPartner) return [];
     const roles: string[] = [];
@@ -1461,10 +1644,60 @@ export default function FisGirisForm({
     [cashJournals, branchId],
   );
 
+  const activeCashJournalRow = useMemo(
+    () => cashJournals.find((c) => c.id === cashJournalId),
+    [cashJournals, cashJournalId],
+  );
+
+  const activeBankAccountRow = useMemo(
+    () => bankAccounts.find((b) => b.id === bankAccountId),
+    [bankAccounts, bankAccountId],
+  );
+
+  /** Kasa: PB yalnızca defterden gelir; yeni fişte seçili defterle senkron tutulur. */
+  useEffect(() => {
+    if (entryCtx !== 'kasa' || loaded) return;
+    const cj = cashJournals.find((c) => c.id === cashJournalId);
+    const code = cj?.currency_code?.trim().toUpperCase();
+    if (!code) return;
+    if (currencyCode.toUpperCase() === code) return;
+    setCurrencyCode(code);
+    const { preset, other } = cariPresetStateFromCurrency(code);
+    setCariCurrencyPreset(preset);
+    setCariCurrencyOther(other);
+    setFxRateUserTouched(false);
+  }, [entryCtx, loaded, cashJournalId, cashJournals, currencyCode]);
+
+  /** Banka çalışma alanı: PB seçili banka hesabından gelir. */
+  useEffect(() => {
+    if (entryCtx !== 'banka' || loaded) return;
+    if (!embedInKasaWorkspace) return;
+    const b = bankAccounts.find((x) => x.id === bankAccountId);
+    const code = b?.currency_code?.trim().toUpperCase();
+    if (!code) return;
+    if (currencyCode.toUpperCase() === code) return;
+    setCurrencyCode(code);
+    const { preset, other } = cariPresetStateFromCurrency(code);
+    setCariCurrencyPreset(preset);
+    setCariCurrencyOther(other);
+    setFxRateUserTouched(false);
+  }, [entryCtx, loaded, embedInKasaWorkspace, bankAccountId, bankAccounts, currencyCode]);
+
   const bankAccountsForBranch = useMemo(
     () => (branchId ? bankAccounts.filter((b) => b.branch_id === branchId) : bankAccounts),
     [bankAccounts, branchId],
   );
+
+  /** Yeni fişte bankadan bankaya virman (0007) listelenmez; kayıtlı 0007 fişi açılırsa seçenek eklenir. */
+  const bankFisTypeOptions = useMemo(() => {
+    const base = BANK_FIS_TYPES.filter((t) => t.num !== '0007');
+    const n = (cashTransTypeNum || '').trim();
+    if (n === '0007') {
+      const extra = BANK_FIS_TYPES.find((t) => t.num === '0007');
+      if (extra) return [...base, extra];
+    }
+    return base;
+  }, [cashTransTypeNum]);
 
   useEffect(() => {
     if (!branchId) return;
@@ -1490,8 +1723,8 @@ export default function FisGirisForm({
     }
     const n = cashTransTypeNum.trim();
     if (entryCtx === 'kasa' && kasaRequiresPartner(n)) {
-      if (n === '0003' || n === '0006') return base.filter((p) => p.roles?.is_supplier);
-      if (n === '0004' || n === '0005') return base.filter((p) => p.roles?.is_customer);
+      if (KASA_FIS_SUPPLIER_TYPES.has(n)) return base.filter((p) => p.roles?.is_supplier);
+      if (KASA_FIS_CUSTOMER_TYPES.has(n)) return base.filter((p) => p.roles?.is_customer);
     }
     if (entryCtx === 'banka' && bankRequiresPartner(n)) {
       if (n === '0003' || n === '0006') return base.filter((p) => p.roles?.is_supplier);
@@ -1499,6 +1732,180 @@ export default function FisGirisForm({
     }
     return base;
   }, [partners, partnerQuery, entryCtx, cashTransTypeNum]);
+
+  const showPartnerForQuickPick = useMemo(() => {
+    if (entryCtx === 'kasa') return kasaRequiresPartner(cashTransTypeNum);
+    if (entryCtx === 'banka') return bankRequiresPartner(cashTransTypeNum);
+    return (
+      ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'CASH_RECEIPT', 'BANK_PAYMENT'].includes(voucherType) ||
+      (voucherType === 'EXPENSE' && expenseSettlement === 'PARTNER')
+    );
+  }, [entryCtx, cashTransTypeNum, voucherType, expenseSettlement]);
+
+  const embedPartnerInLinesFlag = entryCtx !== 'cari';
+
+  const embedPartnerQuickPickRows = useMemo(
+    () =>
+      showPartnerForQuickPick && embedPartnerInLinesFlag
+        ? partnerQuickFilterRows(partnersForPartnerSelect, partnerQuery)
+        : [],
+    [showPartnerForQuickPick, embedPartnerInLinesFlag, partnersForPartnerSelect, partnerQuery],
+  );
+  const embedPartnerQuickPickSuppressed = useMemo(
+    () =>
+      !showPartnerForQuickPick ||
+      !embedPartnerInLinesFlag ||
+      Boolean(
+        selectedPartner &&
+          partnerId === selectedPartner.id &&
+          normQuickQuery(partnerQuery) === cariPartnerInputLine(selectedPartner),
+      ),
+    [showPartnerForQuickPick, embedPartnerInLinesFlag, selectedPartner, partnerId, partnerQuery],
+  );
+
+  useEffect(() => {
+    const docLockedNow = loaded?.status === 'APPROVED' || loaded?.status === 'CANCELLED';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F4') return;
+      if (!showPartnerForQuickPick || !embedPartnerInLinesFlag) return;
+      if (docLockedNow || loading || submitting || successDialogOpen || embedPartnerPickOpen || embedBalLinesMode)
+        return;
+      const raw = document.activeElement;
+      if (!raw || !(raw instanceof Element)) return;
+      if (!raw.closest('[data-f4-scope="cari-borc"]')) return;
+      e.preventDefault();
+      setEmbedPartnerPickOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    loaded?.status,
+    showPartnerForQuickPick,
+    embedPartnerInLinesFlag,
+    loading,
+    submitting,
+    successDialogOpen,
+    embedPartnerPickOpen,
+    embedBalLinesMode,
+  ]);
+
+  useEffect(() => {
+    const id = selectedPartner?.id?.trim();
+    const active = showPartnerForQuickPick && embedPartnerInLinesFlag;
+    if (!id || !active) {
+      setEmbedPartnerVoucherBal(null);
+      setEmbedPartnerVoucherBalError(false);
+      setEmbedPartnerVoucherBalLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setEmbedPartnerVoucherBal(null);
+    setEmbedPartnerVoucherBalLoading(true);
+    setEmbedPartnerVoucherBalError(false);
+    void getPartnerVoucherBalanceSummary(id)
+      .then((rows) => {
+        if (cancelled) return;
+        const hit = findPartnerVoucherBalanceRow(rows, id);
+        setEmbedPartnerVoucherBal(hit ?? emptyPartnerVoucherBalance(id));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEmbedPartnerVoucherBal(null);
+          setEmbedPartnerVoucherBalError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setEmbedPartnerVoucherBalLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPartner?.id, showPartnerForQuickPick, embedPartnerInLinesFlag]);
+
+  useEffect(() => {
+    setEmbedBalLinesMode(null);
+    setEmbedBalModalPartnerId(null);
+  }, [selectedPartner?.id]);
+
+  useEffect(() => {
+    if (!embedBalLinesMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEmbedBalLinesMode(null);
+        setEmbedBalModalPartnerId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [embedBalLinesMode]);
+
+  useEffect(() => {
+    const id = embedBalModalPartnerId?.trim();
+    if (!embedBalLinesMode || !id) return;
+    let cancelled = false;
+    setEmbedBalLinesLoading(true);
+    setEmbedBalLinesError(false);
+    void getPartnerVoucherBalanceLines(id)
+      .then((rows) => {
+        if (!cancelled) setEmbedBalLines(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEmbedBalLines([]);
+          setEmbedBalLinesError(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setEmbedBalLinesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [embedBalLinesMode, embedBalModalPartnerId]);
+
+  const embedBalModalPartnerRow = useMemo(
+    () => (selectedPartner?.id === embedBalModalPartnerId ? selectedPartner : null),
+    [selectedPartner, embedBalModalPartnerId],
+  );
+
+  const fmtEmbedVoucherAmt = useCallback(
+    (field: 'borc_total' | 'alacak_total' | 'bakiye') => {
+      if (embedPartnerVoucherBalLoading) return '…';
+      if (embedPartnerVoucherBalError) return '—';
+      const v = embedPartnerVoucherBal?.[field] ?? '0';
+      return formatTrAmount(v, 'TRY');
+    },
+    [embedPartnerVoucherBalLoading, embedPartnerVoucherBalError, embedPartnerVoucherBal],
+  );
+
+  const openEmbedBalModal = useCallback((mode: 'net' | 'borc' | 'alacak', pid: string | null | undefined) => {
+    const id = pid?.trim();
+    if (!id) return;
+    setEmbedBalModalPartnerId(id);
+    setEmbedBalLinesMode(mode);
+  }, []);
+
+  const closeEmbedBalModal = useCallback(() => {
+    setEmbedBalLinesMode(null);
+    setEmbedBalModalPartnerId(null);
+  }, []);
+
+  const embedBalLinesDisplayed = useMemo(() => {
+    if (embedBalLinesMode === 'borc') return embedBalLines.filter((r) => Number(r.borc_local) !== 0);
+    if (embedBalLinesMode === 'alacak') return embedBalLines.filter((r) => Number(r.alacak_local) !== 0);
+    return embedBalLines;
+  }, [embedBalLines, embedBalLinesMode]);
+
+  const embedBalLinesModalTitle =
+    embedBalLinesMode === 'net'
+      ? 'Güncel bakiye — onaylı fiş dökümü'
+      : embedBalLinesMode === 'borc'
+        ? 'Cari borç — ilgili fişler'
+        : embedBalLinesMode === 'alacak'
+          ? 'Cari alacak — ilgili fişler'
+          : '';
+
+  const embedBalanceCardDisabled = !selectedPartner?.id?.trim();
 
   /** Başlık (voucher_entry_headers) + kalemler (voucher_entry_lines) tek istekte kesinleşir. */
   async function handleBelgeOlustur() {
@@ -1514,6 +1921,11 @@ export default function FisGirisForm({
           setSubmitting(false);
           return;
         }
+        if (!cashTransTypeNum.trim()) {
+          setErr('Fiş tipi seçimi zorunludur.');
+          setSubmitting(false);
+          return;
+        }
         if (kasaRequiresPartner(cashTransTypeNum) && !partnerId.trim()) {
           setErr(`${kasaPartnerLabel(cashTransTypeNum)} seçimi zorunludur.`);
           setSubmitting(false);
@@ -1522,18 +1934,18 @@ export default function FisGirisForm({
       }
       if (entryCtx === 'banka') {
         const n = cashTransTypeNum.trim();
-        if (!userBankKey.trim() && !bankAccountId.trim()) {
-          setErr('Banka satırı veya GL banka hesabı seçin.');
+        if (!bankAccountId.trim()) {
+          setErr('Banka hesabı bağlı değil. Banka defterinden veya adres çubuğuna bank_account_id ekleyerek açın.');
+          setSubmitting(false);
+          return;
+        }
+        if (!n) {
+          setErr('Fiş tipi seçimi zorunludur.');
           setSubmitting(false);
           return;
         }
         if (bankRequiresPartner(n) && !partnerId.trim()) {
           setErr(`${bankPartnerLabel(n)} seçimi zorunludur.`);
-          setSubmitting(false);
-          return;
-        }
-        if (bankIsBankToBank(n) && !counterBankId.trim()) {
-          setErr('Karşı banka hesabını seçin.');
           setSubmitting(false);
           return;
         }
@@ -1563,6 +1975,9 @@ export default function FisGirisForm({
         `Mali yıl / belge no: ${saved.fiscal_year} / ${saved.document_number_10 ?? '—'}`,
       );
       setSuccessDialogOpen(true);
+      if (embedInKasaWorkspace && (entryCtx === 'kasa' || entryCtx === 'banka')) {
+        onWorkspaceDataChange?.({ clearPickedEntry: true });
+      }
     } catch (e: unknown) {
       setErr(apiErrMessage(e));
     } finally {
@@ -1582,7 +1997,6 @@ export default function FisGirisForm({
         ? bankRequiresPartner(cashTransTypeNum)
         : ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'CASH_RECEIPT', 'BANK_PAYMENT'].includes(voucherType) ||
           (voucherType === 'EXPENSE' && expenseSettlement === 'PARTNER');
-  const showCounterBank = entryCtx === 'banka' && bankIsBankToBank(cashTransTypeNum);
   const showCash =
     voucherType === 'CASH_RECEIPT' ||
     voucherType === 'VIRMAN_CASH_BANK' ||
@@ -1599,7 +2013,9 @@ export default function FisGirisForm({
     entryCtx === 'cari' || entryCtx === 'kasa' || entryCtx === 'banka' || entryCtx === 'virman';
   const headerFisPill =
     entryCtx === 'kasa'
-      ? kasaFisTitle(cashTransTypeNum.trim() || KASA_FIS_TYPES[0].num)
+      ? cashTransTypeNum.trim()
+        ? kasaFisTitle(cashTransTypeNum.trim())
+        : 'Kasa fişi'
       : entryCtx === 'banka'
         ? bankFisTitle(cashTransTypeNum.trim() || BANK_FIS_TYPES[0].num)
         : voucherTypeTitle(voucherType);
@@ -1633,6 +2049,11 @@ export default function FisGirisForm({
   );
 
   const embedPartnerInLines = entryCtx !== 'cari';
+  const hideKasaLineItemsUi = Boolean(
+    entryCtx === 'virman' ||
+      (embedInKasaWorkspace && (entryCtx === 'kasa' || entryCtx === 'banka')),
+  );
+  const showLinesPartnerCard = !hideKasaLineItemsUi || (showPartner && embedPartnerInLines);
   const cariOnayStep =
     Boolean(partnerId.trim()) &&
     (voucherType !== 'PARTNER_VIRMAN' || Boolean(counterpartyPartnerId.trim())) &&
@@ -1650,6 +2071,10 @@ export default function FisGirisForm({
           setErr('Kasa defteri seçin.');
           return;
         }
+        if (!cashTransTypeNum.trim()) {
+          setErr('Fiş tipi seçimi zorunludur.');
+          return;
+        }
         if (kasaRequiresPartner(cashTransTypeNum) && !partnerId.trim()) {
           setErr(`${kasaPartnerLabel(cashTransTypeNum)} seçimi zorunludur.`);
           return;
@@ -1657,16 +2082,16 @@ export default function FisGirisForm({
       }
       if (entryCtx === 'banka') {
         const n = cashTransTypeNum.trim();
-        if (!userBankKey.trim() && !bankAccountId.trim()) {
-          setErr('Banka satırı veya GL banka hesabı seçin.');
+        if (!bankAccountId.trim()) {
+          setErr('Banka hesabı bağlı değil. Banka defterinden veya adres çubuğuna bank_account_id ekleyerek açın.');
+          return;
+        }
+        if (!n) {
+          setErr('Fiş tipi seçimi zorunludur.');
           return;
         }
         if (bankRequiresPartner(n) && !partnerId.trim()) {
           setErr(`${bankPartnerLabel(n)} seçimi zorunludur.`);
-          return;
-        }
-        if (bankIsBankToBank(n) && !counterBankId.trim()) {
-          setErr('Karşı banka hesabını seçin.');
           return;
         }
       }
@@ -1694,6 +2119,9 @@ export default function FisGirisForm({
         );
       }
       setSuccessDialogOpen(true);
+      if (embedInKasaWorkspace && (entryCtx === 'kasa' || entryCtx === 'banka')) {
+        onWorkspaceDataChange?.();
+      }
     } catch (e: unknown) {
       setErr(apiErrMessage(e));
     } finally {
@@ -1767,6 +2195,9 @@ export default function FisGirisForm({
       setSuccessDialogTitle('Belge iptal edildi');
       setSuccessDialogDescription('Belge durumu iptal olarak güncellendi.');
       setSuccessDialogOpen(true);
+      if (embedInKasaWorkspace && (entryCtx === 'kasa' || entryCtx === 'banka')) {
+        onWorkspaceDataChange?.();
+      }
     } catch (e: unknown) {
       setErr(apiErrMessage(e));
     } finally {
@@ -1789,7 +2220,11 @@ export default function FisGirisForm({
       } else {
         resetFormForNewDocument();
       }
-      router.push(listPathAfterVoucherDelete(entryCtx));
+      if (embedInKasaWorkspace && (entryCtx === 'kasa' || entryCtx === 'banka')) {
+        onWorkspaceDataChange?.({ clearPickedEntry: true });
+      } else {
+        router.push(listPathAfterVoucherDelete(entryCtx));
+      }
     } catch (e: unknown) {
       setErr(apiErrMessage(e));
     } finally {
@@ -1834,6 +2269,62 @@ export default function FisGirisForm({
     const fxFmt = fx.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 6 });
     return `${formatTrAmount(String(amt), cur)} × ${fxFmt} = ${formatTrAmount(String(tryN), 'TRY')}`;
   })();
+
+  function handleVoucherPrint() {
+    if (entryCtx !== 'kasa') {
+      window.print();
+      return;
+    }
+    const dcRaw = loaded?.dc_indicator ?? dcIndicator;
+    const dc = dcRaw === 'A' || dcRaw === 'B' ? dcRaw : 'B';
+    const isTahsilat = dc === 'B';
+    const br = branches.find((b) => b.id === branchId);
+    const companyName = br?.name?.trim() || 'Firma / şube (tanımlı değil)';
+    const companyDetailLines = [
+      br ? `${br.code} — ${br.name}` : '',
+      br?.description?.trim() ?? '',
+    ].filter(Boolean);
+    const docNum = loaded?.document_number_10?.trim();
+    const fisNo = docNum ? `${fiscalYear}/${seriesCode}/${docNum}` : `Taslak — ${seriesCode} / ${fiscalYear}`;
+    const docTime = formatVoucherDocTime(loaded);
+    const docDateTr = ymdToTrDots(documentDate);
+    const partnerLbl =
+      selectedPartner?.search_name?.trim() ||
+      selectedPartner?.legal_name?.trim() ||
+      selectedPartner?.code ||
+      '—';
+    const kasaRow = activeCashJournalRow;
+    const kasaHesap = kasaRow
+      ? `${kasaRow.name} — ${(kasaRow.currency_code ?? '').toUpperCase() || '—'}`
+      : '—';
+    const kasiyer =
+      loaded?.created_by_display?.trim() ||
+      authUser?.full_name?.trim() ||
+      authUser?.email?.trim() ||
+      '—';
+    const olusturFooter = `${docDateTr} ${docTime} · Kopya 1 / 1`;
+    printKasaFisSlip({
+      companyName,
+      companyDetailLines: companyDetailLines.length ? companyDetailLines : ['—'],
+      isTahsilat,
+      fisNoDisplay: fisNo,
+      documentDateTr: docDateTr,
+      documentTime: docTime,
+      tutarEtiket: isTahsilat ? 'Tahsil Edilen Tutar' : 'Ödenen Tutar',
+      tutarYazi: kasaFisAmountWords(headerAmountDoc, currencyCode),
+      tutarRakam: formatTrAmount(String(headerAmountDoc), currencyCode),
+      ilgiliKisi: partnerLbl,
+      belgeTarihi: docDateTr,
+      odemeSekli: 'Nakit',
+      fisNoTablo: fisNo,
+      kasaHesap,
+      donem: donemFromYmd(documentDate),
+      kasiyer,
+      aciklama: headerText.trim() || '—',
+      footerLeft: `${companyName} · ${kasaHesap}`,
+      footerRight: `Oluşturulma: ${olusturFooter}`,
+    });
+  }
 
   if (entryCtx === 'cari') {
     return (
@@ -1974,7 +2465,14 @@ export default function FisGirisForm({
 
   return (
     <>
-    <div className="min-h-[calc(100dvh-4rem)] w-full min-w-0 max-w-none space-y-6 px-4 py-2 sm:min-h-[calc(100dvh-3.5rem)] sm:px-5 lg:px-6">
+    <div
+      className={
+        embedInKasaWorkspace
+          ? 'w-full min-w-0 space-y-4'
+          : 'min-h-[calc(100dvh-4rem)] w-full min-w-0 max-w-none space-y-6 px-4 py-2 sm:min-h-[calc(100dvh-3.5rem)] sm:px-5 lg:px-6'
+      }
+    >
+      {!embedInKasaWorkspace ? (
       <div className="page-banner relative overflow-hidden rounded-[1.4rem] p-5 text-white sm:p-6">
         <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
@@ -2001,75 +2499,197 @@ export default function FisGirisForm({
           </div>
         </div>
       </div>
+      ) : null}
 
       {loading ? (
         <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-5 py-12 text-center text-sm text-text-muted">
           Yükleniyor…
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className={embedInKasaWorkspace ? 'space-y-4' : 'space-y-6'}>
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
             <FisSectionTitle icon={Receipt} title="Fiş başlığı" subtitle="Şube, belge türü ve tarih bilgileri" />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {entryCtx === 'kasa' ? (
-                <label className="space-y-1 text-sm">
-                  <span className="text-text-muted">Fiş tipi</span>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={cashTransTypeNum || KASA_FIS_TYPES[0].num}
-                    disabled={docLocked}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setCashTransTypeNum(v);
-                      const row = KASA_FIS_TYPES.find((x) => x.num === v);
-                      if (row) {
-                        setSeriesCode(row.belgeTuru);
-                        setDcIndicator(row.dc);
-                      }
-                    }}
-                  >
-                    {KASA_FIS_TYPES.map((t) => (
-                      <option key={t.num} value={t.num}>
-                        {t.num} — {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="block text-xs text-text-muted">
-                    Borç / alacak yönü seçilen hareket türüne göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
-                  </span>
-                </label>
+                embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect ? (
+                  <div className="space-y-2 text-sm sm:col-span-2 lg:col-span-3">
+                    <div className="space-y-1">
+                      <span className="text-text-muted">Hareket türü</span>
+                      <div
+                        className={cn(
+                          'rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-2.5 text-sm font-semibold text-text-heading shadow-[0_1px_2px_rgba(15,23,42,0.04)]',
+                        )}
+                      >
+                        {workspaceKasaFisTypeNeedsExplicitPick && !cashTransTypeNum.trim()
+                          ? workspaceKasaMovement === 'odeme'
+                            ? 'Kasa ödeme (çıkan) — fiş tipini seçin'
+                            : workspaceKasaMovement === 'tahsilat'
+                              ? 'Kasa tahsilat (giren) — fiş tipini seçin'
+                              : 'Fiş tipini seçin'
+                          : dcIndicator === 'B'
+                            ? 'Kasa tahsilat (giren)'
+                            : 'Kasa ödeme (çıkan)'}
+                      </div>
+                      <span className="block text-xs text-text-muted">
+                        Üstteki sekmeler tahsilat / ödeme yönünü belirler. Ayrıntılı hareket için fiş tipini aşağıdan
+                        seçmeniz gerekir.
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200/80 bg-white/80 px-3 py-3">
+                      <label className="block space-y-1 text-sm">
+                        <span className="text-text-muted">
+                          Fiş tipi <span className="text-red-500">*</span>
+                        </span>
+                        <select
+                          className={cn('w-full', FIS_FIELD)}
+                          value={cashTransTypeNum}
+                          disabled={docLocked}
+                          required={workspaceKasaFisTypeNeedsExplicitPick}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setCashTransTypeNum(v);
+                            const row = KASA_FIS_TYPES.find((x) => x.num === v);
+                            if (row) {
+                              setSeriesCode(row.belgeTuru);
+                              setDcIndicator(row.dc);
+                            }
+                          }}
+                        >
+                          {workspaceKasaFisTypeNeedsExplicitPick ? (
+                            <option value="">— Fiş tipini seçin —</option>
+                          ) : null}
+                          {(workspaceKasaFisTypeOptions ?? [...KASA_FIS_TYPES]).map((t) => (
+                            <option key={t.num} value={t.num}>
+                              {t.num} — {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="block text-xs text-text-muted">
+                          Borç / alacak yönü seçilen türe göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">
+                      Fiş tipi <span className="text-red-500">*</span>
+                    </span>
+                    <select
+                      className={cn('w-full', FIS_FIELD)}
+                      value={cashTransTypeNum || KASA_FIS_TYPES[0].num}
+                      disabled={docLocked}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setCashTransTypeNum(v);
+                        const row = KASA_FIS_TYPES.find((x) => x.num === v);
+                        if (row) {
+                          setSeriesCode(row.belgeTuru);
+                          setDcIndicator(row.dc);
+                        }
+                      }}
+                    >
+                      {KASA_FIS_TYPES.map((t) => (
+                        <option key={t.num} value={t.num}>
+                          {t.num} — {t.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="block text-xs text-text-muted">
+                      Borç / alacak yönü seçilen hareket türüne göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
+                    </span>
+                  </label>
+                )
               ) : entryCtx === 'banka' ? (
-                <label className="space-y-1 text-sm">
-                  <span className="text-text-muted">Fiş tipi</span>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={cashTransTypeNum || BANK_FIS_TYPES[0].num}
-                    disabled={docLocked}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setCashTransTypeNum(v);
-                      const row = BANK_FIS_TYPES.find((x) => x.num === v);
-                      if (row) {
-                        setSeriesCode(row.belgeTuru);
-                        setDcIndicator(row.dc);
-                      }
-                      if (bankIsBankToBank(v)) {
-                        setPartnerId('');
-                      } else {
+                embedInKasaWorkspace && hideWorkspaceKasaFisTypeSelect ? (
+                  <div className="space-y-2 text-sm sm:col-span-2 lg:col-span-3">
+                    <div className="space-y-1">
+                      <span className="text-text-muted">Hareket türü</span>
+                      <div
+                        className={cn(
+                          'rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-2.5 text-sm font-semibold text-text-heading shadow-[0_1px_2px_rgba(15,23,42,0.04)]',
+                        )}
+                      >
+                        {workspaceKasaFisTypeNeedsExplicitPick && !cashTransTypeNum.trim()
+                          ? workspaceKasaMovement === 'odeme'
+                            ? 'Banka ödeme (çıkan) — fiş tipini seçin'
+                            : workspaceKasaMovement === 'tahsilat'
+                              ? 'Banka tahsilat (giren) — fiş tipini seçin'
+                              : 'Fiş tipini seçin'
+                          : dcIndicator === 'B'
+                            ? 'Banka tahsilat (giren)'
+                            : 'Banka ödeme (çıkan)'}
+                      </div>
+                      <span className="block text-xs text-text-muted">
+                        Üstteki sekmeler tahsilat / ödeme yönünü belirler. Ayrıntılı hareket için fiş tipini aşağıdan
+                        seçmeniz gerekir.
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200/80 bg-white/80 px-3 py-3">
+                      <label className="block space-y-1 text-sm">
+                        <span className="text-text-muted">
+                          Fiş tipi <span className="text-red-500">*</span>
+                        </span>
+                        <select
+                          className={cn('w-full', FIS_FIELD)}
+                          value={cashTransTypeNum}
+                          disabled={docLocked}
+                          required={workspaceKasaFisTypeNeedsExplicitPick}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setCashTransTypeNum(v);
+                            const row = BANK_FIS_TYPES.find((x) => x.num === v);
+                            if (row) {
+                              setSeriesCode(row.belgeTuru);
+                              setDcIndicator(row.dc);
+                            }
+                            setCounterBankId('');
+                          }}
+                        >
+                          {workspaceKasaFisTypeNeedsExplicitPick ? (
+                            <option value="">— Fiş tipini seçin —</option>
+                          ) : null}
+                          {(workspaceKasaFisTypeOptions ?? bankFisTypeOptions).map((t) => (
+                            <option key={t.num} value={t.num}>
+                              {t.num} — {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="block text-xs text-text-muted">
+                          Borç / alacak yönü seçilen türe göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">Fiş tipi</span>
+                    <select
+                      className={cn('w-full', FIS_FIELD)}
+                      value={cashTransTypeNum || BANK_FIS_TYPES[0].num}
+                      disabled={docLocked}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setCashTransTypeNum(v);
+                        const row = BANK_FIS_TYPES.find((x) => x.num === v);
+                        if (row) {
+                          setSeriesCode(row.belgeTuru);
+                          setDcIndicator(row.dc);
+                        }
                         setCounterBankId('');
-                      }
-                    }}
-                  >
-                    {BANK_FIS_TYPES.map((t) => (
-                      <option key={t.num} value={t.num}>
-                        {t.num} — {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="block text-xs text-text-muted">
-                    Borç / alacak yönü seçilen hareket türüne göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
-                  </span>
-                </label>
+                      }}
+                    >
+                      {bankFisTypeOptions.map((t) => (
+                        <option key={t.num} value={t.num}>
+                          {t.num} — {t.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="block text-xs text-text-muted">
+                      Borç / alacak yönü seçilen hareket türüne göre belirlenir: {kasaKasaLegLabel(dcIndicator)}.
+                    </span>
+                  </label>
+                )
               ) : (
                 <label className="space-y-1 text-sm">
                   <span className="text-text-muted">Fiş tipi</span>
@@ -2169,91 +2789,269 @@ export default function FisGirisForm({
           </Card>
 
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
-            <FisSectionTitle icon={CircleDollarSign} title="Tutar ve para birimi" subtitle="İşlem para birimi ve ulusal para (TRY) tutarı" />
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Para birimi</span>
-                <input
-                  className={cn('w-full uppercase', FIS_FIELD)}
-                  value={currencyCode}
-                  disabled={docLocked}
-                  onChange={(e) => setCurrencyCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))}
-                  maxLength={3}
-                  inputMode="text"
-                  autoComplete="off"
-                  spellCheck={false}
+            {entryCtx === 'kasa' || entryCtx === 'banka' ? (
+              <>
+                {cariSectionShell(
+                  5,
+                  'Tutar',
+                  kasaBankaRatesHint,
+                  <div className="space-y-4">
+                    {generalRatesError ? (
+                      <p className="text-xs text-amber-700">{generalRatesError}</p>
+                    ) : null}
+                    <div className="grid grid-cols-12 gap-3">
+                      {entryCtx === 'kasa' ? (
+                        <div className="col-span-6 space-y-1 text-sm md:col-span-3">
+                          <span className="text-text-muted">Para birimi</span>
+                          <div
+                            className={cn(
+                              'flex min-h-[42px] items-center rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 font-semibold tabular-nums text-text-heading shadow-[0_1px_2px_rgba(15,23,42,0.04)]',
+                            )}
+                          >
+                            {currencyCode.toUpperCase()}
+                          </div>
+                          <p className="text-[11px] leading-snug text-text-muted">
+                            {embedInKasaWorkspace
+                              ? 'Seçili kasa defterinin para birimidir; değiştirilemez.'
+                              : 'Seçilen kasa defterine göre belirlenir. Değiştirmek için üstte başka defter seçin.'}
+                          </p>
+                        </div>
+                      ) : embedInKasaWorkspace ? (
+                        <div className="col-span-6 space-y-1 text-sm md:col-span-3">
+                          <span className="text-text-muted">Para birimi</span>
+                          <div
+                            className={cn(
+                              'flex min-h-[42px] items-center rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 font-semibold tabular-nums text-text-heading shadow-[0_1px_2px_rgba(15,23,42,0.04)]',
+                            )}
+                          >
+                            {currencyCode.toUpperCase()}
+                          </div>
+                          <p className="text-[11px] leading-snug text-text-muted">
+                            Seçili banka hesabının para birimidir; değiştirilemez. Hesabı sağ panelden
+                            değiştirebilirsiniz.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                            <span className="text-text-muted">Döviz türü</span>
+                            <select
+                              className={cn('w-full uppercase', FIS_FIELD)}
+                              value={cariCurrencyPreset}
+                              disabled={docLocked}
+                              onChange={(e) => {
+                                const v = e.target.value as CariPresetCurrency | 'OTHER';
+                                setCariCurrencyPreset(v);
+                                setFxRateUserTouched(false);
+                                if (v === 'OTHER') {
+                                  const o = cariCurrencyOther.trim().toUpperCase().slice(0, 3) || 'USD';
+                                  setCariCurrencyOther(o);
+                                  setCurrencyCode(o);
+                                } else {
+                                  setCurrencyCode(v);
+                                  setCariCurrencyOther('');
+                                }
+                              }}
+                            >
+                              {CARI_PRESET_CURRENCIES.map((c) => (
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
+                              ))}
+                              <option value="OTHER">Diğer (ISO)</option>
+                            </select>
+                          </label>
+                          {cariCurrencyPreset === 'OTHER' ? (
+                            <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                              <span className="text-text-muted">ISO kod</span>
+                              <input
+                                className={cn('w-full uppercase', FIS_FIELD)}
+                                value={cariCurrencyOther}
+                                disabled={docLocked}
+                                maxLength={3}
+                                onChange={(e) => {
+                                  const t = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+                                  setCariCurrencyOther(t);
+                                  if (t.length === 3) {
+                                    setCurrencyCode(t);
+                                    setFxRateUserTouched(false);
+                                  }
+                                }}
+                              />
+                            </label>
+                          ) : null}
+                        </>
+                      )}
+                      <label className="col-span-6 space-y-1 text-sm md:col-span-3">
+                        <span className="text-text-muted">Kur (→ TRY)</span>
+                        <input
+                          className={cn('w-full tabular-nums', FIS_FIELD)}
+                          value={fxRate}
+                          disabled={docLocked || currencyCode.toUpperCase() === 'TRY'}
+                          onChange={(e) => {
+                            setFxRateUserTouched(true);
+                            setFxRate(e.target.value);
+                          }}
+                        />
+                      </label>
+                      <label className="col-span-12 space-y-1 text-sm md:col-span-6">
+                        <span className="text-text-muted">
+                          Tutar ({currencyCode.toUpperCase()}) <span className="text-red-500">*</span>
+                        </span>
+                        <FormattedAmountInput
+                          className="w-full"
+                          size="large"
+                          currencyCode={currencyCode}
+                          value={currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign}
+                          disabled={docLocked}
+                          onChange={(v) => {
+                            if (currencyCode.toUpperCase() === 'TRY') {
+                              setAmountLocal(v);
+                            } else {
+                              setAmountForeign(v);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {currencyCode.toUpperCase() !== 'TRY' ? (
+                      <div className="space-y-3 rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                              TRY karşılığı
+                            </p>
+                            <p className="mt-1 text-[11px] text-text-muted">
+                              Döviz × kur; &quot;Elle düzenle&quot; ile TRY tutarını doğrudan yazabilirsiniz.
+                            </p>
+                          </div>
+                          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-text-heading">
+                            <input
+                              type="checkbox"
+                              className="rounded border-slate-300"
+                              checked={amountTryManual}
+                              disabled={docLocked}
+                              onChange={(e) => setAmountTryManual(e.target.checked)}
+                            />
+                            Elle düzenle (TRY)
+                          </label>
+                        </div>
+                        <div>
+                          <span className="mb-1 block text-sm text-text-muted">Tutar (TRY)</span>
+                          <FormattedAmountInput
+                            className="w-full"
+                            size="large"
+                            currencyCode="TRY"
+                            value={amountLocal}
+                            readOnly={!amountTryManual || docLocked}
+                            disabled={docLocked && !amountTryManual}
+                            onChange={(v) => setAmountLocal(v)}
+                          />
+                          <p className="mt-1 text-[11px] text-text-muted">{tryEquivFormula}</p>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>,
+                )}
+                {entryCtx === 'kasa' ? (
+                  <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                      Kayıt yönü (kasa)
+                    </p>
+                    <p className="text-lg font-semibold tabular-nums text-text-heading">
+                      {kasaKasaLegLabel(dcIndicator)}
+                    </p>
+                    <p className="text-sm leading-relaxed text-text-heading/90">
+                      {kasaKasaLegExplanation(dcIndicator)}
+                    </p>
+                    {cashTransTypeNum.trim() && kasaPartnerLegNote(cashTransTypeNum) ? (
+                      <p className="text-sm text-text-muted border-t border-slate-200/90 pt-3 mt-1 leading-relaxed">
+                        {kasaPartnerLegNote(cashTransTypeNum)}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                      Kayıt yönü (banka)
+                    </p>
+                    <p className="text-lg font-semibold tabular-nums text-text-heading">
+                      {kasaKasaLegLabel(dcIndicator)}
+                    </p>
+                    <p className="text-sm leading-relaxed text-text-heading/90">
+                      {bankBankLegExplanation(dcIndicator)}
+                    </p>
+                    {bankPartnerLegNote(cashTransTypeNum || BANK_FIS_TYPES[0].num) ? (
+                      <p className="text-sm text-text-muted border-t border-slate-200/90 pt-3 mt-1 leading-relaxed">
+                        {bankPartnerLegNote(cashTransTypeNum || BANK_FIS_TYPES[0].num)}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <FisSectionTitle
+                  icon={CircleDollarSign}
+                  title="Tutar ve para birimi"
+                  subtitle="İşlem para birimi ve ulusal para (TRY) tutarı"
                 />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Kur {currencyCode === 'TRY' ? '(TRY = 1)' : ''}</span>
-                <input
-                  className={cn('w-full', FIS_FIELD)}
-                  value={fxRate}
-                  disabled={docLocked || currencyCode === 'TRY'}
-                  onChange={(e) => setFxRate(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Tutar ({currencyCode.toUpperCase() === 'TRY' ? 'TRY' : currencyCode.toUpperCase()})</span>
-                <FormattedAmountInput
-                  className="w-full"
-                  currencyCode={currencyCode}
-                  value={currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign}
-                  disabled={docLocked}
-                  onChange={(v) => {
-                    if (currencyCode.toUpperCase() === 'TRY') {
-                      setAmountLocal(v);
-                    } else {
-                      setAmountForeign(v);
-                    }
-                  }}
-                />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span className="text-text-muted">Ulusal para tutarı (TRY)</span>
-                <FormattedAmountInput
-                  className="w-full"
-                  currencyCode="TRY"
-                  value={amountLocal}
-                  readOnly
-                  disabled />
-              </label>
-            </div>
-            {entryCtx === 'kasa' ? (
-              <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                  Kayıt yönü (kasa)
-                </p>
-                <p className="text-lg font-semibold tabular-nums text-text-heading">
-                  {kasaKasaLegLabel(dcIndicator)}
-                </p>
-                <p className="text-sm leading-relaxed text-text-heading/90">
-                  {kasaKasaLegExplanation(dcIndicator)}
-                </p>
-                {kasaPartnerLegNote(cashTransTypeNum || KASA_FIS_TYPES[0].num) ? (
-                  <p className="text-sm text-text-muted border-t border-slate-200/90 pt-3 mt-1 leading-relaxed">
-                    {kasaPartnerLegNote(cashTransTypeNum || KASA_FIS_TYPES[0].num)}
-                  </p>
-                ) : null}
-              </div>
-            ) : entryCtx === 'banka' ? (
-              <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50/95 to-white p-4 ring-1 ring-slate-200/50 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                  Kayıt yönü (banka)
-                </p>
-                <p className="text-lg font-semibold tabular-nums text-text-heading">
-                  {kasaKasaLegLabel(dcIndicator)}
-                </p>
-                <p className="text-sm leading-relaxed text-text-heading/90">
-                  {bankBankLegExplanation(dcIndicator)}
-                </p>
-                {bankPartnerLegNote(cashTransTypeNum || BANK_FIS_TYPES[0].num) ? (
-                  <p className="text-sm text-text-muted border-t border-slate-200/90 pt-3 mt-1 leading-relaxed">
-                    {bankPartnerLegNote(cashTransTypeNum || BANK_FIS_TYPES[0].num)}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">Para birimi</span>
+                    <input
+                      className={cn('w-full uppercase', FIS_FIELD)}
+                      value={currencyCode}
+                      disabled={docLocked}
+                      onChange={(e) =>
+                        setCurrencyCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3))
+                      }
+                      maxLength={3}
+                      inputMode="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">Kur {currencyCode === 'TRY' ? '(TRY = 1)' : ''}</span>
+                    <input
+                      className={cn('w-full', FIS_FIELD)}
+                      value={fxRate}
+                      disabled={docLocked || currencyCode === 'TRY'}
+                      onChange={(e) => setFxRate(e.target.value)}
+                    />
+                  </label>
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">
+                      Tutar ({currencyCode.toUpperCase() === 'TRY' ? 'TRY' : currencyCode.toUpperCase()})
+                    </span>
+                    <FormattedAmountInput
+                      className="w-full"
+                      currencyCode={currencyCode}
+                      value={currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign}
+                      disabled={docLocked}
+                      onChange={(v) => {
+                        if (currencyCode.toUpperCase() === 'TRY') {
+                          setAmountLocal(v);
+                        } else {
+                          setAmountForeign(v);
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1 text-sm">
+                    <span className="text-text-muted">Ulusal para tutarı (TRY)</span>
+                    <FormattedAmountInput
+                      className="w-full"
+                      currencyCode="TRY"
+                      value={amountLocal}
+                      readOnly
+                      disabled
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </Card>
 
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
@@ -2266,8 +3064,7 @@ export default function FisGirisForm({
                 </span>
                 <span className="text-xs text-text-muted">Tutar bu yönde kasa hesabına yansır.</span>
               </div>
-            ) : null}
-            {entryCtx === 'banka' ? (
+            ) : entryCtx === 'banka' ? (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <span className="text-text-muted">Banka satırı:</span>
                 <span className="font-semibold tabular-nums text-text-heading">
@@ -2296,117 +3093,81 @@ export default function FisGirisForm({
             )}
             {showCash && (
               <div className="space-y-3 max-w-xl">
-                <label className="space-y-1 text-sm block">
-                  <span className="text-text-muted">Kasa defteri</span>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={cashJournalId}
-                    disabled={docLocked}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setCashJournalId(id);
-                      const cj = cashJournals.find((c) => c.id === id);
-                      if (cj?.currency_code) {
-                        setCurrencyCode(cj.currency_code.trim().toUpperCase());
-                      }
-                    }}
-                  >
-                    <option value="">—</option>
-                    {cashJournalsForBranch.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {[c.company_code, c.journal_number, c.currency_code].filter(Boolean).join(' · ')} —{' '}
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="block text-xs text-text-muted">
-                    Para birimi, seçtiğiniz kasa defterinin para birimine göre doldurulur.
-                  </span>
-                </label>
-              </div>
-            )}
-            {showBank && entryCtx === 'banka' && (
-              <div className="space-y-3 max-w-xl">
-                <label className="space-y-1 text-sm block">
-                  <span className="text-text-muted">
-                    {showCounterBank ? 'Kaynak banka (uyarlama)' : 'Banka satırı (uyarlama)'}
-                  </span>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={userBankKey}
-                    disabled={docLocked}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setUserBankKey(v);
-                      setBankAccountId('');
-                      const hit = userBankRows.find((r) => userBankKeyFromRow(r) === v);
-                      if (hit?.currency) setCurrencyCode(hit.currency.toUpperCase());
-                    }}
-                  >
-                    <option value="">— Seçin —</option>
-                    {userBankRows.map((r) => (
-                      <option key={userBankKeyFromRow(r)} value={userBankKeyFromRow(r)}>
-                        {r.bank_key} · {r.bankdesc || '—'} · {r.currency}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1 text-sm block">
-                  <span className="text-text-muted">GL banka hesabı (isteğe bağlı)</span>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={bankAccountId}
-                    disabled={docLocked}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setBankAccountId(v);
-                      if (v) setUserBankKey('');
-                      applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
-                    }}
-                  >
-                    <option value="">—</option>
-                    {bankAccountsForBranch.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.code} — {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {showCounterBank ? (
+                {embedInKasaWorkspace && entryCtx === 'kasa' ? (
+                  <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2.5 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                    <span className="text-text-muted">Kasa defteri</span>
+                    <p className="mt-1 font-semibold text-text-heading">
+                      {activeCashJournalRow?.name ?? '—'}
+                      <span className="ml-1.5 text-xs font-normal tabular-nums text-text-muted">
+                        (
+                        {activeCashJournalRow
+                          ? [activeCashJournalRow.company_code, activeCashJournalRow.journal_number, activeCashJournalRow.currency_code]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : '—'}
+                        )
+                      </span>
+                    </p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      Kasa seçimini sağ panelden değiştirebilirsiniz. Para birimi deftere göre ayarlanır.
+                    </p>
+                  </div>
+                ) : (
                   <label className="space-y-1 text-sm block">
-                    <span className="text-text-muted">Karşı banka hesabı (GL)</span>
+                    <span className="text-text-muted">Kasa defteri</span>
                     <select
                       className={cn('w-full', FIS_FIELD)}
-                      value={counterBankId}
+                      value={cashJournalId}
                       disabled={docLocked}
                       onChange={(e) => {
-                        const v = e.target.value;
-                        setCounterBankId(v);
-                        applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
+                        const id = e.target.value;
+                        setCashJournalId(id);
+                        const cj = cashJournals.find((c) => c.id === id);
+                        if (cj?.currency_code) {
+                          const c = cj.currency_code.trim().toUpperCase();
+                          setCurrencyCode(c);
+                          const { preset, other } = cariPresetStateFromCurrency(c);
+                          setCariCurrencyPreset(preset);
+                          setCariCurrencyOther(other);
+                        }
                       }}
                     >
-                      <option value="">— Seçin —</option>
-                      {bankAccountsForBranch.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.code} — {b.name}
+                      <option value="">—</option>
+                      {cashJournalsForBranch.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {[c.company_code, c.journal_number, c.currency_code].filter(Boolean).join(' · ')} —{' '}
+                          {c.name}
                         </option>
                       ))}
                     </select>
+                    <span className="block text-xs text-text-muted">
+                      Para birimi, seçtiğiniz kasa defterinin para birimine göre doldurulur.
+                    </span>
                   </label>
-                ) : null}
-                <label className="space-y-1 text-sm block">
-                  <span className="text-text-muted">Karşı taraf / ek etiket</span>
-                  <input
-                    className={cn('w-full', FIS_FIELD)}
-                    value={bankCounterpartyLabel}
-                    disabled={docLocked}
-                    onChange={(e) => setBankCounterpartyLabel(e.target.value)}
-                    placeholder="Örn. karşı banka, hesap, cari notu"
-                  />
-                </label>
-                <p className="text-xs text-text-muted">
-                  Para birimi, banka uyarlaması veya GL banka hesabının hesap planı kısıtına göre ayarlanır.
-                </p>
+                )}
+              </div>
+            )}
+            {showBank && entryCtx === 'banka' && (
+              <div className="space-y-2 max-w-xl">
+                {bankAccountId ? (
+                  <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                    <span className="text-text-muted">Banka hesabı</span>
+                    <p className="mt-1 font-semibold text-text-heading">
+                      {activeBankAccountRow?.name ?? bankAccountsForBranch.find((b) => b.id === bankAccountId)?.name ?? '—'}
+                    </p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      {embedInKasaWorkspace
+                        ? 'Banka seçimini sağ panelden değiştirebilirsiniz. Para birimi hesaba göre ayarlanır.'
+                        : 'Hesap banka defteri veya fiş giriş bağlamından gelir; burada değiştirilmez.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-amber-200/90 bg-amber-50/80 px-3 py-2.5 text-sm text-amber-950">
+                    Banka hesabı bağlı değil.{' '}
+                    <strong className="font-semibold">Banka</strong> ekranından defter seçerek açın veya URL&apos;ye{' '}
+                    <code className="rounded bg-white/80 px-1 text-xs">bank_account_id=…</code> ekleyin.
+                  </div>
+                )}
               </div>
             )}
             {showBank && entryCtx !== 'banka' && (
@@ -2419,18 +3180,19 @@ export default function FisGirisForm({
                   onChange={(e) => {
                     const v = e.target.value;
                     setBankAccountId(v);
-                    applyBankGlCurrencyFromId(bankAccounts, v, setCurrencyCode);
+                    applyGlRestraintCurrency(v);
                   }}
                 >
                   <option value="">—</option>
                   {bankAccountsForBranch.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.code} — {b.name}
+                      {b.name}
+                      {b.currency_code ? ` · ${b.currency_code}` : ''}
                     </option>
                   ))}
                 </select>
                 <span className="block text-xs text-text-muted mt-1">
-                  Para birimi, hesabın GL hesap planı kısıtına göre doldurulur (tanımlıysa).
+                  Para birimi, banka tanımına göre doldurulur.
                 </span>
               </label>
             )}
@@ -2472,7 +3234,9 @@ export default function FisGirisForm({
             </label>
           </Card>
 
+          {showLinesPartnerCard ? (
           <Card className={cn(FIS_CARD_CLASS, 'space-y-4')}>
+            {!hideKasaLineItemsUi ? (
             <div className="flex flex-col gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary shadow-inner">
@@ -2496,90 +3260,192 @@ export default function FisGirisForm({
                 Satır ekle
               </button>
             </div>
-            {showPartner && embedPartnerInLines ? (
-              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
-                <div className="space-y-1">
-                  <span className="text-sm text-text-muted">
-                    {entryCtx === 'kasa'
-                      ? kasaPartnerLabel(cashTransTypeNum)
-                      : entryCtx === 'banka'
-                        ? bankPartnerLabel(cashTransTypeNum)
-                        : 'Cari hesap'}
-                  </span>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                    <input
-                      className={cn('w-full py-2 pl-3 pr-10', FIS_FIELD)}
-                      placeholder="Cari ara…"
-                      value={partnerQuery}
-                      disabled={docLocked}
-                      onChange={(e) => setPartnerQuery(e.target.value)}
-                      aria-label="Cari ara"
-                    />
-                  </div>
-                  <select
-                    className={cn('w-full', FIS_FIELD)}
-                    value={partnerId}
-                    disabled={docLocked}
-                    onChange={(e) => setPartnerId(e.target.value)}
-                  >
-                    <option value="">— Seçin —</option>
-                    {partnersForPartnerSelect.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} — {p.search_name ?? p.legal_name ?? '—'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {selectedPartner ? (
-                  <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white to-slate-50 p-4 ring-1 ring-slate-200/50">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Partner kartı</p>
-                        <p className="mt-1 text-sm font-semibold text-text-heading">
-                          {selectedPartner.code} — {selectedPartner.search_name ?? selectedPartner.legal_name ?? '—'}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {partnerRoles.length > 0 ? (
-                          partnerRoles.map((role) => (
-                            <span
-                              key={role}
-                              className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700"
-                            >
-                              {role}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700">
-                            Rol belirtilmedi
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-                        <p className="text-[11px] uppercase tracking-wide text-text-muted">Son bakiye</p>
-                        <p className="mt-1 text-sm font-semibold text-text-heading">Henüz yok</p>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-                        <p className="text-[11px] uppercase tracking-wide text-text-muted">En yakın vade</p>
-                        <p className="mt-1 text-sm font-semibold text-text-heading">{formatDateTr(nearestMaturityDate)}</p>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-                        <p className="text-[11px] uppercase tracking-wide text-text-muted">Ödeme terimi</p>
-                        <p className="mt-1 text-sm font-semibold text-text-heading">
-                          {selectedPartner.customer?.sales_term_days ??
-                            selectedPartner.supplier?.purchase_term_days ??
-                            'Tanımsız'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
             ) : null}
-            <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/40 shadow-inner">
+            {showPartner && embedPartnerInLines
+              ? cariSectionShell(
+                  2,
+                  'Cari seçimi',
+                  'F4: gelişmiş cari arama',
+                  <div className="space-y-4">
+                    <div data-f4-scope="cari-borc">
+                      <span className="mb-1 block text-sm text-text-muted">
+                        C/H ünvanı <span className="text-red-500">*</span>
+                      </span>
+                      <div className="flex gap-2">
+                        <input
+                          className={cn('min-w-0 flex-1 py-2 pl-3 pr-3', FIS_FIELD)}
+                          placeholder="Cari ara (kod, arama adı, ünvan, VKN)…"
+                          value={partnerQuery}
+                          disabled={docLocked}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setPartnerQuery(v);
+                            if (!v.trim()) setPartnerId('');
+                          }}
+                          aria-label="Borç cari ara"
+                        />
+                        <button
+                          type="button"
+                          disabled={docLocked}
+                          onClick={() => setEmbedPartnerPickOpen(true)}
+                          className={cn(
+                            'inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50',
+                          )}
+                          aria-label="Gelişmiş cari arama"
+                          title="Gelişmiş arama (F4): VKN, ünvan, arama adı, şube, sıralama"
+                        >
+                          <Search className="h-4 w-4" aria-hidden />
+                        </button>
+                      </div>
+                      {!docLocked &&
+                      partnerQuery.trim().length > 0 &&
+                      !embedPartnerQuickPickSuppressed ? (
+                        <div className="mt-2 max-h-64 overflow-auto rounded-xl border border-slate-200/90 bg-slate-50/50 text-sm shadow-inner">
+                          <PartnerQuickPickTable
+                            rows={embedPartnerQuickPickRows}
+                            branches={branches}
+                            activeId={partnerId}
+                            emptyMessage="Kriterlere uygun kayıt yok."
+                            showCapHint={embedPartnerQuickPickRows.length >= 60}
+                            onPick={(x) => {
+                              setPartnerId(x.id);
+                              setPartnerQuery(`${x.code} ${cariPartnerQuerySuffix(x)}`.trim());
+                            }}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                    {selectedPartner ? (
+                      <div className="rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/5 to-white p-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+                              {(selectedPartner.search_name ?? selectedPartner.code)
+                                .slice(0, 2)
+                                .toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-text-heading">
+                                {selectedPartner.search_name ?? selectedPartner.legal_name ?? '—'}
+                              </p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+                                <span className="font-mono">{selectedPartner.code}</span>
+                                {partnerRoles.map((role) => (
+                                  <span
+                                    key={role}
+                                    className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium"
+                                  >
+                                    {role}
+                                  </span>
+                                ))}
+                                <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px]">
+                                  {currencyCode.toUpperCase()}
+                                </span>
+                                {selectedPartner.tax_id ? (
+                                  <span className="text-text-muted">· VKN {selectedPartner.tax_id}</span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                          <Link
+                            href={`/dashboard/cari/goruntule/${selectedPartner.id}`}
+                            className="text-xs font-medium text-primary hover:underline"
+                          >
+                            Kartı aç →
+                          </Link>
+                        </div>
+                        <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+                          <button
+                            type="button"
+                            disabled={embedBalanceCardDisabled}
+                            onClick={() => openEmbedBalModal('net', selectedPartner?.id)}
+                            className={cn(
+                              'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                              'hover:border-primary/40 hover:shadow-sm',
+                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                              'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                            )}
+                            aria-label="Güncel bakiyeyi oluşturan fişleri göster"
+                          >
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                              Güncel bakiye
+                            </p>
+                            <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                              {fmtEmbedVoucherAmt('bakiye')}
+                            </p>
+                            <p className="text-[10px] text-text-muted">Onaylı fişler (net) · Tıkla</p>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={embedBalanceCardDisabled}
+                            onClick={() => openEmbedBalModal('borc', selectedPartner?.id)}
+                            className={cn(
+                              'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                              'hover:border-primary/40 hover:shadow-sm',
+                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                              'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                            )}
+                            aria-label="Cari borç bakiyesine giren fişleri göster"
+                          >
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                              Cari borç bakiye
+                            </p>
+                            <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                              {fmtEmbedVoucherAmt('borc_total')}
+                            </p>
+                            <p className="text-[10px] text-text-muted">Borç fişleri · Tıkla</p>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={embedBalanceCardDisabled}
+                            onClick={() => openEmbedBalModal('alacak', selectedPartner?.id)}
+                            className={cn(
+                              'rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition',
+                              'hover:border-primary/40 hover:shadow-sm',
+                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
+                              'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:shadow-none',
+                            )}
+                            aria-label="Cari alacak bakiyesine giren fişleri göster"
+                          >
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                              Cari alacak bakiye
+                            </p>
+                            <p className="mt-0.5 text-sm font-semibold tabular-nums text-text-heading">
+                              {fmtEmbedVoucherAmt('alacak_total')}
+                            </p>
+                            <p className="text-[10px] text-text-muted">Alacak fişleri · Tıkla</p>
+                          </button>
+                          <div
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                            title="Onaylı fişlerde net cari: borç toplamı − alacak toplamı (TRY)."
+                          >
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                              Cari toplam (net)
+                            </p>
+                            <p className="mt-0.5 text-sm font-bold tabular-nums text-text-heading">
+                              {fmtEmbedVoucherAmt('bakiye')}
+                            </p>
+                            <p className="text-[10px] text-text-muted">Borç − alacak, onaylı</p>
+                          </div>
+                          <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                              Ödeme / vade günü
+                            </p>
+                            <p className="mt-0.5 text-sm font-semibold text-text-heading">
+                              {selectedPartner.customer?.sales_term_days ??
+                                selectedPartner.supplier?.purchase_term_days ??
+                                '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>,
+                )
+              : null}
+            {!hideKasaLineItemsUi ? (
+              <>
+                <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/40 shadow-inner">
               <table className="w-full min-w-[860px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200/90 bg-slate-50/90 text-xs text-text-muted">
@@ -2731,7 +3597,10 @@ export default function FisGirisForm({
                 Kalemler: {formatTrAmount(String(lineGrossTotal), currencyCode)}
               </div>
             ) : null}
+              </>
+            ) : null}
           </Card>
+          ) : null}
 
           {loaded?.status && (
             <p className="text-xs uppercase tracking-wide text-text-muted">Durum: {loaded.status}</p>
@@ -2766,7 +3635,7 @@ export default function FisGirisForm({
                 <FolderOpen className="h-4 w-4" />
                 Taslak çağır
               </Button>
-              <Button type="button" variant="ghost" disabled={submitting} onClick={() => window.print()}>
+              <Button type="button" variant="ghost" disabled={submitting} onClick={handleVoucherPrint}>
                 <Printer className="h-4 w-4" />
                 Yazdır
               </Button>
@@ -2846,7 +3715,12 @@ export default function FisGirisForm({
               </div>
               <Info className="mt-0.5 h-4 w-4 text-slate-500" />
             </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div
+              className={cn(
+                'mt-4 grid gap-3',
+                hideKasaLineItemsUi ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4',
+              )}
+            >
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                 <p className="text-[11px] uppercase tracking-wide text-text-muted">Belge no</p>
                 <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">{belgeNoTop}</p>
@@ -2857,16 +3731,20 @@ export default function FisGirisForm({
                   {formatTrAmount(String(headerAmountTry), 'TRY')}
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <p className="text-[11px] uppercase tracking-wide text-text-muted">Kalem toplamı</p>
-                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">
-                  {formatTrAmount(String(lineGrossTotal), currencyCode)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <p className="text-[11px] uppercase tracking-wide text-text-muted">Satır sayısı</p>
-                <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">{lineDrafts.length}</p>
-              </div>
+              {!hideKasaLineItemsUi ? (
+                <>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] uppercase tracking-wide text-text-muted">Kalem toplamı</p>
+                    <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">
+                      {formatTrAmount(String(lineGrossTotal), currencyCode)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                    <p className="text-[11px] uppercase tracking-wide text-text-muted">Satır sayısı</p>
+                    <p className="mt-1 text-sm font-semibold tabular-nums text-text-heading">{lineDrafts.length}</p>
+                  </div>
+                </>
+              ) : null}
             </div>
           </Card>
         </div>
@@ -2890,6 +3768,125 @@ export default function FisGirisForm({
       formatTrAmount={formatTrAmount}
       formatDateTr={formatDateTr}
     />
+    <PartnerPickModal
+      open={embedPartnerPickOpen}
+      onClose={() => setEmbedPartnerPickOpen(false)}
+      title="Cari ara"
+      partners={partnersForPartnerSelect}
+      branches={branches}
+      currentBranchId={branchId}
+      fieldClass={FIS_FIELD}
+      disabled={docLocked}
+      initialSearchSeed={partnerQuery}
+      onSelect={(row) => {
+        setPartnerId(row.id);
+        setPartnerQuery(`${row.code} ${cariPartnerQuerySuffix(row)}`.trim());
+        setEmbedPartnerPickOpen(false);
+      }}
+    />
+    {embedBalLinesMode && embedBalModalPartnerId ? (
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
+        role="presentation"
+        onClick={closeEmbedBalModal}
+      >
+        <div
+          className="flex max-h-[min(90vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-[1.25rem] border border-border/80 bg-white shadow-xl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="embed-cari-bal-lines-title"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div className="min-w-0">
+              <h2 id="embed-cari-bal-lines-title" className="text-base font-semibold text-text-heading">
+                {embedBalLinesModalTitle}
+              </h2>
+              <p className="mt-1 truncate text-xs text-text-muted">
+                {embedBalModalPartnerRow
+                  ? `${embedBalModalPartnerRow.code} — ${
+                      embedBalModalPartnerRow.search_name ?? embedBalModalPartnerRow.legal_name ?? '—'
+                    }`
+                  : embedBalModalPartnerId}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Link
+                href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(embedBalModalPartnerId)}`}
+                className="text-xs font-medium text-primary hover:underline"
+                onClick={closeEmbedBalModal}
+              >
+                Tüm fiş kayıtları →
+              </Link>
+              <Button type="button" variant="secondary" className="!text-xs" onClick={closeEmbedBalModal}>
+                Kapat
+              </Button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto px-3 py-3 sm:px-5">
+            {embedBalLinesLoading ? (
+              <p className="py-12 text-center text-sm text-text-muted">Yükleniyor…</p>
+            ) : embedBalLinesError ? (
+              <p className="py-12 text-center text-sm text-error">Liste yüklenemedi.</p>
+            ) : embedBalLinesDisplayed.length === 0 ? (
+              <p className="py-12 text-center text-sm text-text-muted">Bu görünüm için kayıt yok.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[880px] text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                    <tr>
+                      <th className="px-2 py-2.5">Tarih</th>
+                      <th className="px-2 py-2.5">Belge no</th>
+                      <th className="px-2 py-2.5">Tür</th>
+                      <th className="px-2 py-2.5 text-right">Fiş tutarı</th>
+                      <th className="px-2 py-2.5 text-right">Borç (cari)</th>
+                      <th className="px-2 py-2.5 text-right">Alacak (cari)</th>
+                      <th className="px-2 py-2.5 text-right">Net</th>
+                      <th className="px-2 py-2.5 whitespace-nowrap">İşlem</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {embedBalLinesDisplayed.map((r) => (
+                      <tr key={r.voucher_id} className="border-b border-slate-100/90">
+                        <td className="px-2 py-2 tabular-nums text-text-body">{r.document_date}</td>
+                        <td className="px-2 py-2 font-mono text-xs">
+                          {r.fiscal_year} / {r.document_number_10 ?? '—'}
+                        </td>
+                        <td className="px-2 py-2">
+                          {BALANCE_LINE_VTYPE_LABEL[r.voucher_type] ?? r.voucher_type}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                          {formatTrAmount(r.amount_local, r.currency_code)}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                          {Number(r.borc_local) === 0 ? '—' : formatTrAmount(r.borc_local, 'TRY')}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums text-text-body">
+                          {Number(r.alacak_local) === 0 ? '—' : formatTrAmount(r.alacak_local, 'TRY')}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono tabular-nums font-medium text-text-heading">
+                          {formatTrAmount(r.net_local, 'TRY')}
+                        </td>
+                        <td className="px-2 py-2">
+                          <Link
+                            href={`/dashboard/fis-giris?entry_id=${encodeURIComponent(r.voucher_id)}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-primary hover:bg-slate-50"
+                            onClick={closeEmbedBalModal}
+                          >
+                            <Eye className="h-3 w-3 shrink-0" aria-hidden />
+                            Aç
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    ) : null}
     <ConfirmDialog
       open={cancelBelgeOpen}
       title="Belge iptali"
