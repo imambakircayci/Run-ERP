@@ -459,7 +459,9 @@ class BomService:
 
         finished_uom = finished.stock_unit_of_measure_id or finished.base_unit_of_measure_id
 
-        movements_spec: list[tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None]] = []
+        movements_spec: list[
+            tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None, uuid.UUID | None],
+        ] = []
 
         for leaf_id, need in acc.items():
             if need <= 0:
@@ -480,12 +482,12 @@ class BomService:
                     detail=f"Yetersiz stok: malzeme {leaf_mat.material_number} için gerekli {need}, kullanılabilir {available}.",
                 )
             movements_spec.append(
-                ("261", leaf_id, need, leaf_uom, header.id, "BOM_PRODUCTION"),
+                ("261", leaf_id, need, leaf_uom, header.id, "BOM_PRODUCTION", None),
             )
 
         if finished.stock_management_enabled:
             movements_spec.append(
-                ("131", header.material_id, output_quantity, finished_uom, header.id, "BOM_PRODUCTION"),
+                ("131", header.material_id, output_quantity, finished_uom, header.id, "BOM_PRODUCTION", None),
             )
 
         return await self._stock.apply_internal_movements(movements_spec, user_id=user_id)
@@ -539,7 +541,9 @@ class BomService:
             for k, v in sub.items():
                 acc[k] += v
 
-        movements_spec: list[tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None]] = []
+        movements_spec: list[
+            tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None, uuid.UUID | None],
+        ] = []
 
         for leaf_id, need in acc.items():
             if need <= 0:
@@ -560,7 +564,7 @@ class BomService:
                     detail=f"Yetersiz stok: malzeme {leaf_mat.material_number} için gerekli {need}, kullanılabilir {available}.",
                 )
             movements_spec.append(
-                ("261", leaf_id, need, leaf_uom, header.id, "BUNDLE_SALE"),
+                ("261", leaf_id, need, leaf_uom, header.id, "BUNDLE_SALE", None),
             )
 
         return await self._stock.apply_internal_movements(movements_spec, user_id=user_id)

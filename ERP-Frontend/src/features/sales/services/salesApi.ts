@@ -23,6 +23,9 @@ export type SalesSettingsPatchPayload = Partial<
 >;
 
 export type SalesOrderLineInput = {
+  line_key?: string | null;
+  parent_key?: string | null;
+  line_kind?: 'NORMAL' | 'PACKAGE_ROOT' | 'PACKAGE_COMPONENT' | null;
   material_id: string;
   unit_of_measure_id: string;
   quantity: number;
@@ -492,9 +495,9 @@ export async function deleteSalesOrder(id: string): Promise<void> {
   await api.delete(`/api/v1/sales/orders/${encodeURIComponent(id)}`);
 }
 
-export async function postSalesDelivery(body: SalesDeliveryCreatePayload): Promise<unknown> {
-  const { data } = await api.post<APIResponse<unknown>>('/api/v1/sales/deliveries', body);
-  return data.data;
+export async function postSalesDelivery(body: SalesDeliveryCreatePayload): Promise<SalesDeliveryHeaderResponse> {
+  const { data } = await api.post<APIResponse<SalesDeliveryHeaderResponse>>('/api/v1/sales/deliveries', body);
+  return data.data!;
 }
 
 export async function listSalesDeliveries(params?: ListSalesDeliveriesParams): Promise<SalesDeliveryListItem[]> {
@@ -682,7 +685,9 @@ export async function postSalesInvoice(body: SalesInvoiceCreatePayload): Promise
 }
 
 export async function getSalesInvoice(invoiceId: string): Promise<SalesInvoiceHeaderResponse> {
-  const { data } = await api.get<APIResponse<SalesInvoiceHeaderResponse>>(`/api/v1/sales/invoices/${invoiceId}`);
+  const { data } = await api.get<APIResponse<SalesInvoiceHeaderResponse>>(
+    `/api/v1/sales/invoices/${encodeURIComponent(invoiceId)}`,
+  );
   return data.data!;
 }
 
@@ -716,6 +721,14 @@ export async function postStandaloneSalesInvoice(invoiceId: string): Promise<Sal
 export type SalesInvoiceReturnableLine = {
   source_invoice_line_id: string;
   sales_order_line_id?: string | null;
+  parent_sales_order_line_id?: string | null;
+  line_kind?: string;
+  parent_material_id?: string | null;
+  parent_material_number_snapshot?: string | null;
+  parent_material_name_snapshot?: string | null;
+  parent_unit_of_measure_id?: string | null;
+  parent_order_quantity?: string | null;
+  component_order_quantity?: string | null;
   material_id?: string | null;
   material_number_snapshot?: string | null;
   material_name_snapshot?: string | null;

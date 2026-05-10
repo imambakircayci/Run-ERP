@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -54,8 +53,27 @@ import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/feature
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { PartnerAddressDto, PartnerResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { cn } from '@/utils/cn';
 import type { AxiosError } from 'axios';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
+import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
+import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
+import { SalesFlowLinks, type SalesFlowNavMode } from '@/features/sales/components/workspace/SalesFlowLinks';
+import { SalesWorkspaceFlowModalTrigger } from '@/features/sales/components/workspace/SalesWorkspaceFlowModalTrigger';
+import { SalesViewBannerStack } from '@/features/sales/components/workspace/SalesViewBannerStack';
+import {
+  SalesFlowActionPopup,
+  type SalesFlowPopupAction,
+} from '@/features/sales/components/workspace/SalesFlowActionPopup';
+import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
+import {
+  SalesFooterListLink,
+  SalesFooterPrintPdfButton,
+  SalesFooterProfitabilityButton,
+  WorkspaceFooterActionsSection,
+  WorkspaceFooterTotalsSection,
+} from '@/features/sales/components/workspace/SalesFooterPresetButtons';
+import { SALES_VIEW_TABLE_CLASS } from '@/features/sales/components/workspace/salesViewLineTableClasses';
 
 const pageVars: CSSProperties = {
   '--brand': '#0066cc',
@@ -85,9 +103,6 @@ const pageVars: CSSProperties = {
   '--text-xs': '#6b7280',
   '--text-xxs': '#94a3b8',
 } as CSSProperties;
-
-const teslimatFlowNavBtnClass =
-  'inline-flex h-8 shrink-0 items-center rounded-lg border border-[var(--border)] bg-white px-2.5 text-[11px] font-bold text-[var(--text-sm)] shadow-sm transition hover:bg-slate-50';
 
 function todayIsoDate(): string {
   const d = new Date();
@@ -260,6 +275,7 @@ export default function SalesDeliveryPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
+  const [flowPopup, setFlowPopup] = useState<{ message: string; actions: SalesFlowPopupAction[] } | null>(null);
 
   const [recordDelivery, setRecordDelivery] = useState<SalesDeliveryDetailResponse | null>(null);
   const [recordDeliveryLoading, setRecordDeliveryLoading] = useState(false);
@@ -743,7 +759,9 @@ export default function SalesDeliveryPage() {
     if (isRet) {
       const src = detail.source_invoice_id?.trim();
       if (src) p.set('sourceInvoiceId', src);
-      return `/dashboard/sales/iade-siparisi?${p.toString()}`;
+      p.set('creditFlow', '1');
+      p.set('entry', 'credit');
+      return `/dashboard/sales/fatura?${p.toString()}`;
     }
     if (did) p.set('deliveryIds', did);
     return `/dashboard/sales/fatura?${p.toString()}`;
@@ -755,6 +773,89 @@ export default function SalesDeliveryPage() {
     recordDelivery,
     recordUninvoicedQty,
     returnToTeslimatSelf,
+  ]);
+
+  const buildDeliveryFlowPopupActions = useCallback(
+    (nextOrderId: string, nextDeliveryId: string) => {
+      const actions: SalesFlowPopupAction[] = [
+        {
+          label: 'Teslimatı aç',
+          href: buildTeslimatHref({ orderId: nextOrderId, deliveryId: nextDeliveryId, mode: 'view' }),
+        },
+      ];
+      const isReturn = isReturnDeliveryOrder;
+      if (isReturn) {
+        const q = new URLSearchParams({ orderId: nextOrderId, deliveryIds: nextDeliveryId, creditFlow: '1', entry: 'credit' });
+        const src = detail?.source_invoice_id?.trim();
+        if (src) q.set('sourceInvoiceId', src);
+        q.set('returnTo', returnToTeslimatSelf);
+        actions.push({ label: 'İade faturasına aktar', href: `/dashboard/sales/fatura?${q.toString()}`, variant: 'primary' });
+      } else {
+        const q = new URLSearchParams({ orderId: nextOrderId, deliveryIds: nextDeliveryId, returnTo: returnToTeslimatSelf });
+        actions.push({ label: 'Faturaya aktar', href: `/dashboard/sales/fatura?${q.toString()}`, variant: 'primary' });
+      }
+      return actions;
+    },
+    [buildTeslimatHref, detail?.source_invoice_id, isReturnDeliveryOrder, returnToTeslimatSelf],
+  );
+
+  const teslimatFlowLinksRow = useMemo(() => {
+    const rt = returnToTeslimatSelf;
+
+    const quoteStep: SalesFlowNavMode = quoteRecordForToolbar
+      ? {
+          kind: 'href',
+          href: `/dashboard/sales/teklif?id=${encodeURIComponent(quoteRecordForToolbar.id)}&mode=view&returnTo=${encodeURIComponent(rt)}`,
+        }
+      : { kind: 'disabled', title: 'Bağlı teklif bulunamadı' };
+
+    const orderStep: SalesFlowNavMode = detail
+      ? {
+          kind: 'href',
+          href: `/dashboard/sales/siparis?id=${encodeURIComponent(detail.id)}&mode=view&returnTo=${encodeURIComponent(rt)}`,
+        }
+      : { kind: 'disabled', title: 'Sipariş seçilmedi' };
+
+    const deliveryStep: SalesFlowNavMode = detail ? { kind: 'current' } : { kind: 'disabled', title: '—' };
+
+    let invoiceStep: SalesFlowNavMode;
+    if (!detail) {
+      invoiceStep = { kind: 'disabled', title: '—' };
+    } else if (toolbarOrderFlow?.latest_posted_invoice_id) {
+      invoiceStep = {
+        kind: 'href',
+        href: `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(toolbarOrderFlow.latest_posted_invoice_id)}&returnTo=${encodeURIComponent(rt)}`,
+      };
+    } else if (faturaAktarToolbarHref) {
+      invoiceStep = {
+        kind: 'href',
+        href: faturaAktarToolbarHref,
+        label: isReturnDeliveryOrder ? 'İade faturası' : 'Fatura',
+      };
+    } else {
+      invoiceStep = { kind: 'disabled', title: 'Faturalanacak açık miktar yok veya belge kapalı' };
+    }
+
+    const creditStep: SalesFlowNavMode = detail
+      ? {
+          kind: 'href',
+          href: `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(rt)}`,
+          label: 'Satış iadesi',
+        }
+      : { kind: 'disabled', title: '—' };
+
+    return (
+      <SalesWorkspaceFlowModalTrigger>
+        <SalesFlowLinks quote={quoteStep} order={orderStep} delivery={deliveryStep} invoice={invoiceStep} credit={creditStep} />
+      </SalesWorkspaceFlowModalTrigger>
+    );
+  }, [
+    returnToTeslimatSelf,
+    quoteRecordForToolbar,
+    detail,
+    toolbarOrderFlow?.latest_posted_invoice_id,
+    faturaAktarToolbarHref,
+    isReturnDeliveryOrder,
   ]);
 
   const recordWarehouseLabel = useMemo(() => {
@@ -782,6 +883,82 @@ export default function SalesDeliveryPage() {
       allOk: hasLines && hasDate && hasAddress && warehouseOk,
     };
   }, [linesForSubmit.length, deliveryDate, shipSnapshot, warehouseOk]);
+
+  const teslimatSubmitDisabled =
+    busy ||
+    !canPost ||
+    !checklist.allOk ||
+    isDeliveryDocumentView ||
+    (!isDeliveryLineEditMode && deliveryFullyComplete);
+
+  const teslimatFooterHint = isDeliveryLineEditMode
+    ? !checklist.allOk
+      ? 'Hazırlık listesindeki eksikleri tamamlayın.'
+      : isReturnDeliveryOrder
+        ? 'İrsaliye güncellenir; iade teslimatta stok (603) satır farkına göre düzeltilir.'
+        : 'İrsaliye güncellenir; stok çıkışı ve sipariş teslim miktarları satır farkına göre düzeltilir.'
+    : deliveryFullyComplete
+      ? 'Tüm kalemler teslimata bağlandı; yeni irsaliye kaydı açılamaz.'
+      : !checklist.allOk
+        ? 'Hazırlık listesindeki eksikleri tamamlayın.'
+        : isReturnDeliveryOrder
+          ? 'İade teslimatı: çıkış / rezerv kontrolü yapılmaz; kayıt stok girişi (603) oluşturur.'
+          : 'Kayıt stok çıkışı ve rezerv düşümü (601) oluşturur.';
+  const deliveryBadgeDocumentNo = queryDeliveryId
+    ? recordDelivery?.document_no ?? (recordDelivery ? recordDelivery.id.slice(0, 8) : '')
+    : detail?.document_no ?? (detail ? detail.id.slice(0, 8) : '');
+  const deliveryViewBannerItems = useMemo(() => {
+    const items: { id: string; tone: 'info' | 'warning' | 'success' | 'error'; content: ReactNode }[] = [];
+    if (msg) {
+      items.push({
+        id: 'success-msg',
+        tone: 'success',
+        content: (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{msg}</span>
+            {detail ? (
+              <Link
+                href={
+                  isReturnDeliveryOrder
+                    ? (() => {
+                        const p = new URLSearchParams({
+                          orderId: detail.id,
+                          returnTo: backHref,
+                        });
+                        const src = detail.source_invoice_id?.trim();
+                        if (src) p.set('sourceInvoiceId', src);
+                        p.set('creditFlow', '1');
+                        p.set('entry', 'credit');
+                        return `/dashboard/sales/fatura?${p.toString()}`;
+                      })()
+                    : `/dashboard/sales/fatura?orderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(backHref)}`
+                }
+                className="text-xs font-bold underline underline-offset-2"
+              >
+                {isReturnDeliveryOrder ? 'İade faturasına geç →' : 'Faturaya geç →'}
+              </Link>
+            ) : null}
+          </div>
+        ),
+      });
+    }
+    if (error) items.push({ id: 'error-msg', tone: 'error', content: error });
+    if (detail && deliveryFullyComplete && !isDeliveryLineEditMode) {
+      items.push({
+        id: 'complete',
+        tone: 'success',
+        content: 'Teslimat tamam. İrsaliye giriş satırlarında açık miktar kalmadı; bu siparişe yeni teslimat oluşturulamaz.',
+      });
+    }
+    if (isDeliveryDocumentView) {
+      items.push({
+        id: 'readonly',
+        tone: 'info',
+        content: 'Kayıtlı irsaliye salt okunur görünümde. Düzenleme için "Düzenle" akışına geçin.',
+      });
+    }
+    return items;
+  }, [msg, error, detail, deliveryFullyComplete, isDeliveryLineEditMode, isDeliveryDocumentView]);
 
   const fillAllOpen = () => {
     if (!detail) return;
@@ -870,6 +1047,10 @@ export default function SalesDeliveryPage() {
         const refreshed = await getSalesDelivery(recordDelivery.id);
         setRecordDelivery(refreshed);
         setMsg('Teslimat güncellendi.');
+        setFlowPopup({
+          message: 'Teslimat güncellendi.',
+          actions: buildDeliveryFlowPopupActions(refreshed.sales_order_id, refreshed.id),
+        });
         await loadDetail(detail.id);
         await loadList();
         const p = new URLSearchParams();
@@ -896,7 +1077,7 @@ export default function SalesDeliveryPage() {
     }
     setBusy(true);
     try {
-      await postSalesDelivery({
+      const created = await postSalesDelivery({
         sales_order_id: detail.id,
         delivery_date: deliveryDate,
         document_no: documentNo.trim() || null,
@@ -915,6 +1096,10 @@ export default function SalesDeliveryPage() {
         lines: linesForSubmit.map(({ ln, q }) => ({ sales_order_line_id: ln.id, quantity: q })),
       });
       setMsg('Teslimat kaydedildi. İsterseniz aynı siparişten kısmi teslimata devam edebilirsiniz.');
+      setFlowPopup({
+        message: 'Teslimat kaydedildi.',
+        actions: buildDeliveryFlowPopupActions(created.sales_order_id, created.id),
+      });
       await loadDetail(detail.id);
       await loadList();
       setDocumentNo('');
@@ -962,112 +1147,42 @@ export default function SalesDeliveryPage() {
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
         <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain pb-4">
-            <div className="sticky top-2 z-[60] mb-1 flex min-h-[52px] flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 py-1.5 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
-              <Link
-                href={backHref}
-                aria-label="Geri"
-                className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-              <Truck className="h-5 w-5 text-[var(--brand)]" />
-              <span className="text-[15px] font-bold">Satış teslimatı</span>
-              <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--teal)]">
-                {isReturnDeliveryOrder ? 'İade teslim · stok girişi (603)' : 'İrsaliye / stok çıkışı (601)'}
-              </span>
-              {detail && deliveryFullyComplete && !isDeliveryLineEditMode ? (
-                <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-[var(--green-bd)] bg-[var(--green-lt)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--green)]">
-                  Teslimat tamam
-                </span>
-              ) : null}
-              <span className="flex-1" />
-              {detail ? (
-                <div className="mr-1 flex max-w-[min(56vw,480px)] flex-wrap items-center justify-end gap-1">
-                  {quoteRecordForToolbar ? (
-                    <Link
-                      href={`/dashboard/sales/teklif?id=${encodeURIComponent(quoteRecordForToolbar.id)}&mode=view&returnTo=${encodeURIComponent(returnToTeslimatSelf)}`}
-                      className={teslimatFlowNavBtnClass}
-                    >
-                      Teklif
-                    </Link>
+            <WorkspaceTopbar
+              title="Satış teslimatı"
+              subtitle="İrsaliye ve sevk; sonraki belge adımları üst şeritte."
+              backHref={backHref}
+              backLabel="Teslimat listesine dön"
+              badges={
+                <>
+                  <StatusPill
+                    label={isReturnDeliveryOrder ? 'İade teslim · stok girişi (603)' : 'İrsaliye / stok çıkışı (601)'}
+                    tone="info"
+                  />
+                  {deliveryBadgeDocumentNo ? <StatusPill label={`Belge: ${deliveryBadgeDocumentNo}`} /> : null}
+                  {detail && deliveryFullyComplete && !isDeliveryLineEditMode ? (
+                    <StatusPill label="Teslimat tamam" tone="success" />
                   ) : null}
-                  <Link
-                    href={`/dashboard/sales/siparis?id=${encodeURIComponent(detail.id)}&mode=view&returnTo=${encodeURIComponent(returnToTeslimatSelf)}`}
-                    className={teslimatFlowNavBtnClass}
-                  >
-                    Sipariş
-                  </Link>
-                  {toolbarOrderFlow?.latest_posted_invoice_id ? (
-                    <Link
-                      href={`/dashboard/sales/fatura?invoiceId=${encodeURIComponent(toolbarOrderFlow.latest_posted_invoice_id)}&returnTo=${encodeURIComponent(returnToTeslimatSelf)}`}
-                      className={`${teslimatFlowNavBtnClass} border-[var(--teal-bd)] bg-[var(--teal-lt)] text-[var(--teal)]`}
-                    >
-                      Fatura görüntüle
-                    </Link>
-                  ) : null}
-                  {faturaAktarToolbarHref ? (
-                    <Link href={faturaAktarToolbarHref} className={teslimatFlowNavBtnClass}>
-                      {isReturnDeliveryOrder ? 'İade faturasına aktar' : 'Faturaya aktar'}
-                    </Link>
-                  ) : null}
-                </div>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  void loadList();
-                  if (orderId) void loadDetail(orderId);
-                }}
-                className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-                title="Yenile"
-                aria-label="Yenile"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </button>
-            </div>
+                </>
+              }
+              flowLinks={teslimatFlowLinksRow}
+              utilityActions={
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadList();
+                    if (orderId) void loadDetail(orderId);
+                  }}
+                  className="grid h-8 w-8 place-items-center rounded-lg border border-border text-text-muted transition hover:bg-primary-soft/80 hover:text-primary"
+                  title="Yenile"
+                  aria-label="Yenile"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </button>
+              }
+              className="top-2 z-[60] mb-1 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
+            />
 
-            {msg ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-[var(--green)]">
-                <Check className="h-4 w-4 shrink-0" />
-                <span className="flex-1">{msg}</span>
-                {detail ? (
-                  <Link
-                    href={
-                      isReturnDeliveryOrder
-                        ? (() => {
-                            const p = new URLSearchParams({
-                              orderId: detail.id,
-                              returnTo: backHref,
-                            });
-                            const src = detail.source_invoice_id?.trim();
-                            if (src) p.set('sourceInvoiceId', src);
-                            return `/dashboard/sales/iade-siparisi?${p.toString()}`;
-                          })()
-                        : `/dashboard/sales/fatura?orderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(backHref)}`
-                    }
-                    className="text-xs font-bold underline underline-offset-2"
-                  >
-                    {isReturnDeliveryOrder ? 'İade faturasına geç →' : 'Faturaya geç →'}
-                  </Link>
-                ) : null}
-              </div>
-            ) : null}
-            {error ? (
-              <div className="flex items-center gap-2 rounded-lg border border-rose-300 bg-[var(--red-lt)] px-3.5 py-2 text-sm text-[var(--red)]">
-                <TriangleAlert className="h-4 w-4" />
-                {error}
-              </div>
-            ) : null}
-
-            {detail && deliveryFullyComplete && !isDeliveryLineEditMode ? (
-              <div className="flex items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-emerald-900">
-                <Check className="h-4 w-4 shrink-0 text-[var(--green)]" />
-                <span>
-                  <span className="font-bold">Teslimat tamam.</span> İrsaliye giriş satırlarında açık miktar kalmadı; bu siparişe yeni teslimat
-                  oluşturulamaz.
-                </span>
-              </div>
-            ) : null}
+            <SalesViewBannerStack items={deliveryViewBannerItems} />
 
             {queryDeliveryId ? (
               <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
@@ -1164,7 +1279,9 @@ export default function SalesDeliveryPage() {
                                     });
                                     const src = detail.source_invoice_id?.trim();
                                     if (src) p.set('sourceInvoiceId', src);
-                                    return `/dashboard/sales/iade-siparisi?${p.toString()}`;
+                                    p.set('creditFlow', '1');
+                                    p.set('entry', 'credit');
+                                    return `/dashboard/sales/fatura?${p.toString()}`;
                                   })()
                                 : `/dashboard/sales/fatura?orderId=${encodeURIComponent(recordDelivery.sales_order_id)}&deliveryIds=${encodeURIComponent(recordDelivery.id)}&returnTo=${encodeURIComponent(backHref)}`
                             }
@@ -1808,7 +1925,7 @@ export default function SalesDeliveryPage() {
                         )}
                       </div>
                       <div className="overflow-x-auto p-3 sm:p-4">
-                        <table className="w-full min-w-[520px] text-left text-sm">
+                        <table className={cn('w-full min-w-[520px] text-left text-sm', isDeliveryDocumentView && SALES_VIEW_TABLE_CLASS)}>
                           <thead>
                             <tr className="border-b border-[var(--border)] text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xs)]">
                               <th className="py-2 pr-3">Ürün / satır</th>
@@ -1974,48 +2091,6 @@ export default function SalesDeliveryPage() {
                         </table>
                       </div>
                     </section>
-
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="submit"
-                        disabled={
-                          busy ||
-                          !canPost ||
-                          !checklist.allOk ||
-                          isDeliveryDocumentView ||
-                          (!isDeliveryLineEditMode && deliveryFullyComplete)
-                        }
-                        className="min-w-[180px]"
-                      >
-                        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Teslimatı kaydet'}
-                      </Button>
-                      {isDeliveryLineEditMode ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="min-w-[200px] rounded-xl"
-                          disabled={busy}
-                          onClick={goNewDeliveryFromEdit}
-                        >
-                          Yeni teslimat oluştur
-                        </Button>
-                      ) : null}
-                      <p className="flex items-center text-[11px] text-[var(--text-xs)]">
-                        {isDeliveryLineEditMode
-                          ? !checklist.allOk
-                            ? 'Hazırlık listesindeki eksikleri tamamlayın.'
-                            : isReturnDeliveryOrder
-                              ? 'İrsaliye güncellenir; iade teslimatta stok (603) satır farkına göre düzeltilir.'
-                              : 'İrsaliye güncellenir; stok çıkışı ve sipariş teslim miktarları satır farkına göre düzeltilir.'
-                          : deliveryFullyComplete
-                            ? 'Tüm kalemler teslimata bağlandı; yeni irsaliye kaydı açılamaz.'
-                            : !checklist.allOk
-                              ? 'Hazırlık listesindeki eksikleri tamamlayın.'
-                              : isReturnDeliveryOrder
-                                ? 'İade teslimatı: çıkış / rezerv kontrolü yapılmaz; kayıt stok girişi (603) oluşturur.'
-                                : 'Kayıt stok çıkışı ve rezerv düşümü (601) oluşturur.'}
-                      </p>
-                    </div>
 
                     <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                       <button
@@ -2238,6 +2313,55 @@ export default function SalesDeliveryPage() {
               </aside>
             </div>
           </div>
+
+          <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full shrink-0 rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
+            <WorkspaceFooterTotalsSection
+              metrics={
+                <>
+                  <span>
+                    Bu sevk satırı: <strong>{linesForSubmit.length}</strong>
+                  </span>
+                  <span>
+                    Sevk miktarı (toplam):{' '}
+                    <strong className="tabular-nums">{thisShipmentQty}</strong>
+                  </span>
+                </>
+              }
+              rightSlot={
+                <SalesFooterProfitabilityButton
+                  disabled
+                  title="Kârlılık teklif ve sipariş ekranlarında kullanılabilir"
+                />
+              }
+            />
+            <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-xs)]">{teslimatFooterHint}</p>
+            <WorkspaceFooterActionsSection
+              secondary={
+                <>
+                  <SalesFooterPrintPdfButton onClick={() => window.print()} disabled={!detail} />
+                  <SalesFooterListLink href={backHref} label="Teslimat listesi" />
+                </>
+              }
+              primary={
+                <>
+                  {isDeliveryLineEditMode ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="min-w-[200px] shrink-0 rounded-xl"
+                      disabled={busy}
+                      onClick={goNewDeliveryFromEdit}
+                    >
+                      Yeni teslimat oluştur
+                    </Button>
+                  ) : null}
+                  <Button type="submit" disabled={teslimatSubmitDisabled} className="min-w-[180px] shrink-0">
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Teslimatı kaydet'}
+                  </Button>
+                </>
+              }
+            />
+          </WorkspaceFooter>
         </form>
       </SalesWorkspaceBody>
       <SalesOrderDeliverySearchHelpDialog
@@ -2255,6 +2379,12 @@ export default function SalesDeliveryPage() {
         listLoading={loadingList}
         onOpen={() => void loadList()}
         currentOrderId={orderId || undefined}
+      />
+      <SalesFlowActionPopup
+        open={flowPopup != null}
+        message={flowPopup?.message ?? ''}
+        actions={flowPopup?.actions ?? []}
+        onClose={() => setFlowPopup(null)}
       />
     </SalesWorkspaceShell>
   );

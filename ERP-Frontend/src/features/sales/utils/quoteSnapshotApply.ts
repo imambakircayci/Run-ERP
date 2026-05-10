@@ -15,6 +15,9 @@ export type QuoteWorkspaceLineDraft = {
   /** Sunucu / yerel paket yapısı; alt bileşen satırları API’ye gönderilmez. */
   line_kind?: string;
   parent_key?: string | null;
+  /** Sipariş ekranında API’den gelen teslim / fatura miktarları (teklifte boş). */
+  delivered_quantity?: string;
+  invoiced_quantity?: string;
   source_invoice_line_id?: string | null;
   return_source_invoice_quantity?: string | null;
   return_already_returned_quantity?: string | null;
@@ -44,6 +47,8 @@ export function emptyQuoteLine(): QuoteWorkspaceLineDraft {
     otv_rate: '',
     line_kind: 'NORMAL',
     parent_key: null,
+    delivered_quantity: '',
+    invoiced_quantity: '',
   };
 }
 
@@ -124,6 +129,8 @@ export function snapshotFromState(args: {
       otv_rate: l.otv_rate,
       ...(l.line_kind && l.line_kind !== 'NORMAL' ? { line_kind: l.line_kind } : {}),
       ...(l.parent_key != null && l.parent_key !== '' ? { parent_key: l.parent_key } : {}),
+      ...((l.delivered_quantity ?? '').trim() !== '' ? { delivered_quantity: l.delivered_quantity } : {}),
+      ...((l.invoiced_quantity ?? '').trim() !== '' ? { invoiced_quantity: l.invoiced_quantity } : {}),
     })),
   };
 }
@@ -162,6 +169,8 @@ export function applyQuoteSnapshot(s: QuoteSnapshot, setters: QuoteSnapshotApply
           otv_rate: l.otv_rate ?? '',
           line_kind: l.line_kind ?? 'NORMAL',
           parent_key: l.parent_key ?? null,
+          delivered_quantity: l.delivered_quantity ?? '',
+          invoiced_quantity: l.invoiced_quantity ?? '',
         }))
       : [emptyQuoteLine()],
   );

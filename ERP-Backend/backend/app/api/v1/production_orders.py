@@ -1,0 +1,121 @@
+"""Üretim emirleri API."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, Query
+
+from app.api.deps import get_current_user, get_production_service
+from app.core.exceptions import ERPException
+from app.models.user import User
+from app.schemas.common import APIResponse
+from app.schemas.production import (
+    ProductionBulkConfirm,
+    ProductionOrderConfirm,
+    ProductionOrderCreateManual,
+)
+from app.services.production_service import ProductionService
+
+router = APIRouter()
+
+
+@router.get("", response_model=APIResponse)
+async def list_production_orders(
+    status: str | None = Query(None, description="PLANNED, RELEASED, PARTIALLY_CONFIRMED, COMPLETED, CANCELLED"),
+    skip: int = 0,
+    limit: int = 200,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await service.list_orders(status=status, skip=skip, limit=limit)
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
+
+
+@router.post("", response_model=APIResponse)
+async def create_production_order_manual(
+    body: ProductionOrderCreateManual,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.create_manual(body, user_id=current_user.id)
+    return APIResponse(message="Üretim emri oluşturuldu.", data=res.model_dump(mode="json"))
+
+
+@router.get("/by-barcode/{token}", response_model=APIResponse)
+async def get_production_order_by_barcode(
+    token: str,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.get_by_barcode(token)
+    if not res:
+        raise ERPException(status_code=404, detail="Barkod ile emir bulunamadı.")
+    return APIResponse(data=res.model_dump(mode="json"))
+
+
+@router.post("/plan-from-sales-order/{sales_order_id}", response_model=APIResponse)
+async def plan_production_from_sales_order(
+    sales_order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.plan_from_sales_order(sales_order_id, user_id=current_user.id)
+    return APIResponse(
+        message="Siparişten üretim planı çalıştırıldı.",
+        data=res.model_dump(mode="json"),
+    )
+
+
+@router.post("/bulk-confirm-remaining", response_model=APIResponse)
+async def bulk_confirm_production_remaining(
+    body: ProductionBulkConfirm,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await service.bulk_confirm_remaining(body, user_id=current_user.id)
+    return APIResponse(
+        message=f"{len(rows)} emir için kalan miktar teyit edildi.",
+        data=[r.model_dump(mode="json") for r in rows],
+    )
+
+
+@router.get("/{order_id}", response_model=APIResponse)
+async def get_production_order(
+    order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.get_order(order_id)
+    if not res:
+        raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
+    return APIResponse(data=res.model_dump(mode="json"))
+
+
+@router.post("/{order_id}/release", response_model=APIResponse)
+async def release_production_order(
+    order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.release_order(order_id, user_id=current_user.id)
+    return APIResponse(message="Emir serbest bırakıldı.", data=res.model_dump(mode="json"))
+
+
+@router.post("/{order_id}/confirm", response_model=APIResponse)
+async def confirm_production_order(
+    order_id: uuid.UUID,
+    body: ProductionOrderConfirm,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.confirm_order(order_id, body, user_id=current_user.id)
+    return APIResponse(message="Üretim teyitlendi; stok hareketleri oluşturuldu.", data=res.model_dump(mode="json"))
+
+
+@router.post("/{order_id}/cancel", response_model=APIResponse)
+async def cancel_production_order(
+    order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.cancel_order(order_id)
+    return APIResponse(message="Üretim emri iptal edildi.", data=res.model_dump(mode="json"))

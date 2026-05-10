@@ -639,10 +639,32 @@ class TenantSchemaSyncService:
                 "ADD COLUMN IF NOT EXISTS user_bank_acc_num VARCHAR(34)",
                 "ADD COLUMN IF NOT EXISTS bank_counterparty_label VARCHAR(255)",
                 "ADD COLUMN IF NOT EXISTS counterparty_partner_id UUID REFERENCES partners(id) ON DELETE SET NULL",
+                "ADD COLUMN IF NOT EXISTS supplier_invoice_no VARCHAR(64)",
+                "ADD COLUMN IF NOT EXISTS supplier_invoice_date DATE",
+                "ADD COLUMN IF NOT EXISTS supplier_invoice_doc_kind VARCHAR(20)",
+                "ADD COLUMN IF NOT EXISTS payment_term_days INTEGER",
+                "ADD COLUMN IF NOT EXISTS due_date DATE",
+                "ADD COLUMN IF NOT EXISTS taxable_amount NUMERIC(23,2)",
+                "ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS otv_rate NUMERIC(5,2)",
+                "ADD COLUMN IF NOT EXISTS gross_amount NUMERIC(23,2)",
+                "ADD COLUMN IF NOT EXISTS linked_purchase_receipt_id UUID",
             ):
                 await connection.execute(
                     text(f'ALTER TABLE "{schema_name}".voucher_entry_headers {ddl}'),
                 )
+            await connection.execute(
+                text(
+                    f"CREATE INDEX IF NOT EXISTS ix_veh_supplier_invoice_no "
+                    f'ON "{schema_name}".voucher_entry_headers (supplier_invoice_no)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f"CREATE INDEX IF NOT EXISTS ix_veh_linked_purchase_receipt "
+                    f'ON "{schema_name}".voucher_entry_headers (linked_purchase_receipt_id)',
+                ),
+            )
 
             await connection.execute(
                 text(f'SET search_path TO "{schema_name}", public'),

@@ -27,6 +27,8 @@ export type QuoteLinePersist = {
   otv_rate?: string;
   line_kind?: string;
   parent_key?: string | null;
+  delivered_quantity?: string;
+  invoiced_quantity?: string;
 };
 
 export type QuoteSnapshot = {

@@ -26,6 +26,7 @@ from app.schemas.sales import (
     SalesInvoiceStandaloneUpsert,
 )
 from app.services.sales_invoice_service import SalesInvoiceService
+from app.services.sales_return_invoice_service import SalesReturnInvoiceService
 
 router = APIRouter()
 
@@ -61,6 +62,13 @@ def get_sales_invoice_service(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> SalesInvoiceService:
     return SalesInvoiceService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_sales_return_invoice_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> SalesReturnInvoiceService:
+    return SalesReturnInvoiceService(session, tenant_id=get_tenant_uuid(request))
 
 
 def _invoice_to_response(h: SalesInvoiceHeader, *, return_coverage: str = "NONE") -> dict:
@@ -194,7 +202,7 @@ async def post_standalone_sales_invoice(
 @router.get("/{invoice_id}/returnable-lines", response_model=APIResponse)
 async def get_invoice_returnable_lines(
     invoice_id: uuid.UUID,
-    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    svc: SalesReturnInvoiceService = Depends(get_sales_return_invoice_service),
     _current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     rows = await svc.get_returnable_lines(invoice_id)
@@ -207,7 +215,7 @@ async def get_invoice_returnable_lines(
 async def create_sales_credit_note_draft(
     body: SalesCreditNoteDraftCreate,
     session: AsyncSession = Depends(get_tenant_session),
-    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    svc: SalesReturnInvoiceService = Depends(get_sales_return_invoice_service),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.create_credit_note_draft(body, user_id=current_user.id)
@@ -220,7 +228,7 @@ async def update_sales_credit_note_draft(
     invoice_id: uuid.UUID,
     body: SalesCreditNoteDraftUpsert,
     session: AsyncSession = Depends(get_tenant_session),
-    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    svc: SalesReturnInvoiceService = Depends(get_sales_return_invoice_service),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     await svc.update_credit_note_draft(invoice_id, body, user_id=current_user.id)
@@ -232,7 +240,7 @@ async def update_sales_credit_note_draft(
 async def post_sales_credit_note(
     invoice_id: uuid.UUID,
     session: AsyncSession = Depends(get_tenant_session),
-    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    svc: SalesReturnInvoiceService = Depends(get_sales_return_invoice_service),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     await svc.post_credit_note(invoice_id, user_id=current_user.id)

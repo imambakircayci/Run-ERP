@@ -60,9 +60,30 @@ export function hubPostedInvoiceRefCanSendEInvoice(ref: FlowPostedDocumentRef | 
   } as SalesInvoiceHeaderResponse);
 }
 
-/** Akış özetindeki tek bir POSTED fatura ref — silinebilir mi (e-Fatura kilitli değilse). */
-export function hubPostedInvoiceRefCanDelete(ref: FlowPostedDocumentRef | null | undefined): boolean {
+/**
+ * POSTED standart satış faturasında iade süreci başlamış veya tamamlanmış
+ * (`return_coverage`: PARTIAL | FULL) — kaynak belge silinmemeli / düzenleme akışına dönülmemeli.
+ */
+export function postedStandardSalesInvoiceReturnLocksMutation(returnCoverage: string | null | undefined): boolean {
+  const c = (returnCoverage ?? 'NONE').toUpperCase();
+  return c === 'PARTIAL' || c === 'FULL';
+}
+
+type HubInvoiceDeleteOpts = {
+  /** Liste API `return_coverage`; akış satırında yoksa `postedInvoiceList` eşlemesi ile doldurulur. */
+  returnCoverage?: string | null;
+};
+
+/** Akış özetindeki tek bir POSTED fatura ref — silinebilir mi (e-Fatura ve iade kapsamı uygunsa). */
+export function hubPostedInvoiceRefCanDelete(
+  ref: FlowPostedDocumentRef | null | undefined,
+  opts?: HubInvoiceDeleteOpts,
+): boolean {
   if (!ref?.id?.trim()) return false;
+  const kind = (ref.invoice_kind ?? 'STANDARD').toUpperCase();
+  if (kind === 'STANDARD' && postedStandardSalesInvoiceReturnLocksMutation(opts?.returnCoverage)) {
+    return false;
+  }
   return !isSalesInvoiceEInvoiceLocked({
     e_invoice_uuid: ref.e_invoice_uuid,
     e_invoice_sent_at: ref.e_invoice_sent_at,

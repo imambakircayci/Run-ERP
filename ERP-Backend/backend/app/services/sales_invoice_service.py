@@ -130,7 +130,7 @@ class SalesInvoiceService:
         return str(max_no + 1)
 
     @staticmethod
-    def _line_total_for_voucher(
+    def _line_amount_breakdown_for_voucher(
         *,
         quantity: Decimal,
         unit_price: Decimal | None,
@@ -138,7 +138,8 @@ class SalesInvoiceService:
         discount_amount: Decimal | None,
         otv_rate: Decimal | None,
         vat_rate: Decimal | None,
-    ) -> Decimal:
+    ) -> tuple[Decimal, Decimal, Decimal]:
+        """Fiş satırı için (matrah, vergi toplamı, brüt toplam)."""
         gross = quantity * (unit_price or Decimal("0"))
         net = gross
         if discount_percent and discount_percent > 0:
@@ -153,7 +154,29 @@ class SalesInvoiceService:
         vat = Decimal("0")
         if vat_rate and vat_rate > 0:
             vat = (net + otv) * (vat_rate / Decimal("100"))
-        return net + otv + vat
+        tax_total = otv + vat
+        total = net + tax_total
+        return net, tax_total, total
+
+    @staticmethod
+    def _line_total_for_voucher(
+        *,
+        quantity: Decimal,
+        unit_price: Decimal | None,
+        discount_percent: Decimal | None,
+        discount_amount: Decimal | None,
+        otv_rate: Decimal | None,
+        vat_rate: Decimal | None,
+    ) -> Decimal:
+        _, _, total = SalesInvoiceService._line_amount_breakdown_for_voucher(
+            quantity=quantity,
+            unit_price=unit_price,
+            discount_percent=discount_percent,
+            discount_amount=discount_amount,
+            otv_rate=otv_rate,
+            vat_rate=vat_rate,
+        )
+        return total
 
     async def _auto_post_partner_debit_voucher(
         self,
@@ -454,6 +477,12 @@ class SalesInvoiceService:
         if (inv.invoice_kind or "STANDARD").strip().upper() != "STANDARD":
             raise ERPException(status_code=400, detail="Kaynak belge normal satış faturası olmalıdır.")
 
+        order_line_by_id: dict[uuid.UUID, SalesOrderLine] = {}
+        if inv.sales_order_id is not None:
+            ol_stmt = select(SalesOrderLine).where(SalesOrderLine.header_id == inv.sales_order_id)
+            order_lines = (await self._session.execute(ol_stmt)).scalars().all()
+            order_line_by_id = {ol.id: ol for ol in order_lines}
+
         posted = await self._already_returned_qty_by_source_line(inv.id)
         allocated = await self._allocated_return_qty_by_source_line(inv.id)
         lines = sorted(inv.lines, key=lambda x: (x.line_no, x.created_at))
@@ -465,10 +494,32 @@ class SalesInvoiceService:
             max_r = inv_q - blocked
             if max_r < 0:
                 max_r = Decimal("0")
+            order_line = order_line_by_id.get(ln.sales_order_line_id) if ln.sales_order_line_id else None
+            parent_line = (
+                order_line_by_id.get(order_line.parent_line_id)
+                if order_line is not None and order_line.parent_line_id is not None
+                else None
+            )
             out.append(
                 SalesInvoiceReturnableLine(
                     source_invoice_line_id=ln.id,
                     sales_order_line_id=ln.sales_order_line_id,
+                    parent_sales_order_line_id=parent_line.id if parent_line is not None else None,
+                    line_kind=order_line.line_kind if order_line is not None else "NORMAL",
+                    parent_material_id=parent_line.material_id if parent_line is not None else None,
+                    parent_material_number_snapshot=(
+                        parent_line.material_number_snapshot if parent_line is not None else None
+                    ),
+                    parent_material_name_snapshot=(
+                        parent_line.material_name_snapshot if parent_line is not None else None
+                    ),
+                    parent_unit_of_measure_id=parent_line.unit_of_measure_id if parent_line is not None else None,
+                    parent_order_quantity=(
+                        Decimal(str(parent_line.quantity or 0)) if parent_line is not None else None
+                    ),
+                    component_order_quantity=(
+                        Decimal(str(order_line.quantity or 0)) if order_line is not None else None
+                    ),
                     material_id=ln.material_id,
                     material_number_snapshot=ln.material_number_snapshot,
                     material_name_snapshot=ln.material_name_snapshot,
@@ -636,7 +687,10 @@ class SalesInvoiceService:
         policy_req = (getattr(return_order, "delivery_note_policy", None) or "").strip().upper() == "REQUIRED"
         out: dict[uuid.UUID, Decimal] = {}
         for ln in return_order.lines:
-            if (ln.line_kind or "") != "NORMAL" or ln.source_invoice_line_id is None:
+            if ln.source_invoice_line_id is None:
+                continue
+            # RETURN paket yapısında kaynak fatura satırı bileşenlerde (PACKAGE_COMPONENT); NORMAL ile aynı akış tavanı.
+            if (ln.line_kind or "") not in ("NORMAL", "PACKAGE_COMPONENT"):
                 continue
             sid = ln.source_invoice_line_id
             invoiced = Decimal(str(ln.invoiced_quantity or 0))
@@ -940,7 +994,7 @@ class SalesInvoiceService:
         voucher_total = Decimal("0")
         voucher_line_rows: list[VoucherLineIn] = []
         credit_no = (inv.document_no or "").strip() or str(inv.id)[:8]
-        # İade onayında 603 stok girişi yok; miktar tavanı yalnızca kaynak fatura doğrulamasındadır.
+        # İade onayında miktar tavanı kaynak fatura doğrulamasından gelir.
         for il in lines_sorted:
             if il.source_invoice_line_id is None:
                 raise ERPException(status_code=400, detail="İade satırında kaynak fatura satırı eksik.")
@@ -953,7 +1007,7 @@ class SalesInvoiceService:
             if il.unit_price is None:
                 raise ERPException(status_code=400, detail="İade satırında birim fiyatı eksik.")
 
-            line_total = self._line_total_for_voucher(
+            line_net, line_tax, line_total = self._line_amount_breakdown_for_voucher(
                 quantity=il.quantity,
                 unit_price=il.unit_price,
                 discount_percent=il.line_discount_percent,
@@ -964,41 +1018,79 @@ class SalesInvoiceService:
             voucher_total += line_total
             material_code = (il.material_number_snapshot or "").strip() or str(il.material_id)[:8]
             material_name = (il.material_name_snapshot or "").strip() or "Malzeme"
-            voucher_line_rows.append(
-                VoucherLineIn(
-                    line_no=len(voucher_line_rows) + 1,
-                    description=(
-                        f"İade | Malzeme: {material_code} - {material_name} | Miktar: {il.quantity} | "
-                        f"İade faturası: {credit_no}"
-                    )[:500],
-                    vat_rate=il.vat_rate,
-                    amount_local=line_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-                    maturity_date=inv.due_date,
-                ),
-            )
+            if line_net > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"İade | Malzeme matrah: {material_code} - {material_name} | "
+                            f"Miktar: {il.quantity} | İade faturası: {credit_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=inv.due_date,
+                    ),
+                )
+            if line_tax > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"İade | Vergi (KDV/OTV): {material_code} - {material_name} | "
+                            f"Miktar: {il.quantity} | İade faturası: {credit_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=inv.due_date,
+                    ),
+                )
 
         line_map_order = {ln.id: ln for ln in orig_order.lines} if orig_order else {}
+        linked_is_return_order = (
+            linked_order is not None and (linked_order.order_kind or "").strip().upper() == "RETURN"
+        )
         post_stock_here = (
-            (orig_order.delivery_note_policy or "").strip().upper() == "NOT_USED"
-            if orig_order
-            else False
+            not linked_is_return_order
+            or (
+                (orig_order.delivery_note_policy or "").strip().upper() == "NOT_USED"
+                if orig_order
+                else False
+            )
+        )
+        wh_id = (
+            (getattr(orig_order, "warehouse_id", None) if orig_order is not None else None)
+            or inv.warehouse_id
+            or await self._stock.get_default_warehouse_id()
         )
 
         for il in lines_sorted:
             src_ln = line_map[il.source_invoice_line_id]
             oid = src_ln.sales_order_line_id
-            if oid is None or orig_order is None:
-                continue
-            ol = line_map_order.get(oid)
-            if not ol:
-                continue
             qret = Decimal(str(il.quantity or 0))
-            prev = Decimal(str(ol.invoiced_quantity or Decimal("0")))
-            next_qty = prev - qret
-            ol.invoiced_quantity = next_qty if next_qty > 0 else Decimal("0")
-            mat = await self._mat_repo.get_by_id(ol.material_id)
-            if post_stock_here and mat and mat.stock_management_enabled:
-                await self._restore_reservation_for_invoice_line(order_line_id=ol.id, restore_qty=qret)
+            stock_material_id = il.material_id
+            stock_uom_id = il.unit_of_measure_id
+            restore_order_line_id: uuid.UUID | None = None
+            if oid is not None and orig_order is not None:
+                ol = line_map_order.get(oid)
+                if ol:
+                    prev = Decimal(str(ol.invoiced_quantity or Decimal("0")))
+                    next_qty = prev - qret
+                    ol.invoiced_quantity = next_qty if next_qty > 0 else Decimal("0")
+                    stock_material_id = ol.material_id
+                    stock_uom_id = getattr(ol, "unit_of_measure_id", None) or il.unit_of_measure_id
+                    restore_order_line_id = ol.id
+            mat = await self._mat_repo.get_by_id(stock_material_id) if stock_material_id is not None else None
+            if post_stock_here and mat and mat.stock_management_enabled and stock_material_id and stock_uom_id:
+                if restore_order_line_id is not None:
+                    await self._restore_reservation_for_invoice_line(order_line_id=restore_order_line_id, restore_qty=qret)
+                await self._stock.post_sales_credit_note_603(
+                    material_id=stock_material_id,
+                    quantity=qret,
+                    unit_of_measure_id=stock_uom_id,
+                    warehouse_id=wh_id,
+                    reference_id=inv.id,
+                    user_id=user_id,
+                )
 
         inv.status = "POSTED"
         voucher_total = voucher_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -1198,7 +1290,7 @@ class SalesInvoiceService:
                         detail="Fatura miktarı seçilen teslimatlardaki teslim miktarını aşamaz.",
                     )
 
-            line_total = self._line_total_for_voucher(
+            line_net, line_tax, line_total = self._line_amount_breakdown_for_voucher(
                 quantity=li.quantity,
                 unit_price=ol.unit_price,
                 discount_percent=ol.line_discount_percent,
@@ -1213,18 +1305,32 @@ class SalesInvoiceService:
             delivery_ref = line_delivery_label
             material_code = (ol.material_number_snapshot or "").strip() or str(ol.material_id)[:8]
             material_name = (ol.material_name_snapshot or "").strip() or "Malzeme"
-            voucher_line_rows.append(
-                VoucherLineIn(
-                    line_no=len(voucher_line_rows) + 1,
-                    description=(
-                        f"Malzeme: {material_code} - {material_name} | Miktar: {li.quantity} | "
-                        f"Sipariş: {order_no} | Teslimat: {delivery_ref} | Fatura: {invoice_no}"
-                    )[:500],
-                    vat_rate=ol.vat_rate,
-                    amount_local=line_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-                    maturity_date=order.due_date,
+            if line_net > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"Malzeme matrah: {material_code} - {material_name} | Miktar: {li.quantity} | "
+                            f"Sipariş: {order_no} | Teslimat: {delivery_ref} | Fatura: {invoice_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=order.due_date,
+                    )
                 )
-            )
+            if line_tax > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"Vergi (KDV/OTV): {material_code} - {material_name} | Miktar: {li.quantity} | "
+                            f"Sipariş: {order_no} | Teslimat: {delivery_ref} | Fatura: {invoice_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=order.due_date,
+                    )
+                )
 
             mat = await self._mat_repo.get_by_id(ol.material_id)
             if post_stock_here and mat and mat.stock_management_enabled:
@@ -1501,7 +1607,7 @@ class SalesInvoiceService:
                 raise ERPException(status_code=400, detail="Satır malzeme ve birim eksik.")
             if il.unit_price is None:
                 raise ERPException(status_code=400, detail="Satır birim fiyatı gerekli.")
-            line_total = self._line_total_for_voucher(
+            line_net, line_tax, line_total = self._line_amount_breakdown_for_voucher(
                 quantity=il.quantity,
                 unit_price=il.unit_price,
                 discount_percent=il.line_discount_percent,
@@ -1512,18 +1618,32 @@ class SalesInvoiceService:
             voucher_total += line_total
             material_code = (il.material_number_snapshot or "").strip() or str(il.material_id)[:8]
             material_name = (il.material_name_snapshot or "").strip() or "Malzeme"
-            voucher_line_rows.append(
-                VoucherLineIn(
-                    line_no=len(voucher_line_rows) + 1,
-                    description=(
-                        f"Malzeme: {material_code} - {material_name} | Miktar: {il.quantity} | "
-                        f"Serbest fatura | Fatura: {invoice_no}"
-                    )[:500],
-                    vat_rate=il.vat_rate,
-                    amount_local=line_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-                    maturity_date=inv.due_date,
+            if line_net > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"Malzeme matrah: {material_code} - {material_name} | Miktar: {il.quantity} | "
+                            f"Serbest fatura | Fatura: {invoice_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=inv.due_date,
+                    )
                 )
-            )
+            if line_tax > Decimal("0"):
+                voucher_line_rows.append(
+                    VoucherLineIn(
+                        line_no=len(voucher_line_rows) + 1,
+                        description=(
+                            f"Vergi (KDV/OTV): {material_code} - {material_name} | Miktar: {il.quantity} | "
+                            f"Serbest fatura | Fatura: {invoice_no}"
+                        )[:500],
+                        vat_rate=None,
+                        amount_local=line_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                        maturity_date=inv.due_date,
+                    )
+                )
             mat = await self._mat_repo.get_by_id(il.material_id)
             if mat and mat.stock_management_enabled:
                 await self._stock.post_sales_delivery_601(
