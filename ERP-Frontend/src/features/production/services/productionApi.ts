@@ -26,6 +26,19 @@ export interface ProductionConfirmationDTO {
   created_at: string;
 }
 
+export interface ProductionOrderUnitDTO {
+  id: string;
+  production_order_id: string;
+  unit_index: number;
+  quantity: string;
+  barcode_value: string;
+  status: string;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  note: string | null;
+  created_at: string;
+}
+
 export interface ProductionOrderDTO {
   id: string;
   order_no: string;
@@ -51,8 +64,26 @@ export interface ProductionOrderDTO {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  parent_production_order_id?: string | null;
+  root_production_order_id?: string | null;
+  production_level?: number;
+  sales_order_document_no_snapshot?: string | null;
+  sales_order_line_no_snapshot?: number | null;
   components: ProductionOrderComponentDTO[];
   confirmations: ProductionConfirmationDTO[];
+  units?: ProductionOrderUnitDTO[];
+}
+
+export interface ProductionPlanNodeDTO {
+  order_id: string;
+  parent_production_order_id: string | null;
+  children_ids: string[];
+}
+
+export interface SalesOrderProductionPlanDTO {
+  sales_order_id: string;
+  orders: ProductionOrderDTO[];
+  tree: ProductionPlanNodeDTO[];
 }
 
 export interface PlanFromSalesResultDTO {
@@ -94,6 +125,20 @@ export async function createProductionOrderManual(body: {
   return res.data.data;
 }
 
+export async function getSalesOrderProductionPlan(salesOrderId: string): Promise<SalesOrderProductionPlanDTO> {
+  const res = await api.get<APIResponse<SalesOrderProductionPlanDTO>>(
+    `${BASE}/sales-order/${encodeURIComponent(salesOrderId)}/plan`,
+  );
+  if (!res.data.data) throw new Error(res.data.message || 'Plan yüklenemedi.');
+  return res.data.data;
+}
+
+export async function confirmProductionUnit(body: { unit_barcode: string; note?: string | null }): Promise<ProductionOrderDTO> {
+  const res = await api.post<APIResponse<ProductionOrderDTO>>(`${BASE}/confirm-unit`, body);
+  if (!res.data.data) throw new Error(res.data.message || 'Teyit edilemedi.');
+  return res.data.data;
+}
+
 export async function planProductionFromSalesOrder(salesOrderId: string): Promise<PlanFromSalesResultDTO> {
   const res = await api.post<APIResponse<PlanFromSalesResultDTO>>(
     `${BASE}/plan-from-sales-order/${salesOrderId}`,
@@ -111,7 +156,7 @@ export async function releaseProductionOrder(orderId: string): Promise<Productio
 
 export async function confirmProductionOrder(
   orderId: string,
-  body: { quantity: string; note?: string | null },
+  body: { quantity: string; note?: string | null; unit_barcode?: string | null },
 ): Promise<ProductionOrderDTO> {
   const res = await api.post<APIResponse<ProductionOrderDTO>>(`${BASE}/${orderId}/confirm`, body);
   if (!res.data.data) throw new Error(res.data.message || 'Teyit edilemedi.');

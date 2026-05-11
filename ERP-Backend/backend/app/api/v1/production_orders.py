@@ -10,6 +10,7 @@ from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.production import (
     ProductionBulkConfirm,
+    ProductionConfirmUnitBody,
     ProductionOrderConfirm,
     ProductionOrderCreateManual,
 )
@@ -50,6 +51,33 @@ async def get_production_order_by_barcode(
     if not res:
         raise ERPException(status_code=404, detail="Barkod ile emir bulunamadı.")
     return APIResponse(data=res.model_dump(mode="json"))
+
+
+@router.get("/sales-order/{sales_order_id}/plan", response_model=APIResponse)
+async def get_production_plan_for_sales_order(
+    sales_order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.get_sales_order_plan(sales_order_id)
+    return APIResponse(data=res.model_dump(mode="json"))
+
+
+@router.post("/confirm-unit", response_model=APIResponse)
+async def confirm_production_unit(
+    body: ProductionConfirmUnitBody,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.confirm_unit_by_barcode(
+        body.unit_barcode,
+        user_id=current_user.id,
+        note=body.note,
+    )
+    return APIResponse(
+        message="Birim teyitlendi.",
+        data=res.model_dump(mode="json"),
+    )
 
 
 @router.post("/plan-from-sales-order/{sales_order_id}", response_model=APIResponse)

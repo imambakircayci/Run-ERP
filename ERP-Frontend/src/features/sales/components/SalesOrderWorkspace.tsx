@@ -82,6 +82,7 @@ import {
 } from '@/features/sales/utils/salesOrderLineTree';
 import { loadQuoteIndex, type SavedQuoteRecord } from '@/features/sales/utils/quoteStorage';
 import { QuoteSearchHelpDialog } from '@/features/sales/components/QuoteSearchHelpDialog';
+import { SalesOrderProductionPanel } from '@/features/sales/components/SalesOrderProductionPanel';
 import { MaterialSearchHelpDialog } from '@/features/sales/components/MaterialSearchHelpDialog';
 import { ReturnableInvoiceSearchHelpDialog } from '@/features/sales/components/ReturnableInvoiceSearchHelpDialog';
 import { listBalances } from '@/features/stock/services/stockApi';
@@ -2053,6 +2054,10 @@ export function SalesOrderWorkspace({
       ) : null}
       <SalesViewBannerStack items={orderViewBannerItems} className="mb-4" />
 
+      {loadedOrderId && orderStatus === 'CONFIRMED' && (loadedOrderHeader?.order_kind ?? 'NORMAL').toUpperCase() !== 'RETURN' ? (
+        <SalesOrderProductionPanel salesOrderId={loadedOrderId} orderKind={loadedOrderHeader?.order_kind} />
+      ) : null}
+
       {(linkedQuoteSource || persistedQuoteRef) ? (
         <div className="mb-4 rounded-xl border border-primary/20 bg-primary-soft/40 p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3459,7 +3464,7 @@ export function SalesOrderWorkspace({
         open={quoteSearchOpen}
         onClose={() => setQuoteSearchOpen(false)}
         partners={partners}
-        onSelect={(rec) => {
+        onSelect={(rec: SavedQuoteRecord) => {
           applyLinkedQuoteRecord(rec);
           setQuoteSearchOpen(false);
         }}

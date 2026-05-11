@@ -14,7 +14,7 @@ from app.core.exceptions import ERPException
 from app.core.inventory_constants import ProcurementType
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.models.inventory.material_master import MaterialMaster
-from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent
+from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent, ProductionOrderUnit
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.repositories.bom_header_repository import BomHeaderRepository
@@ -30,12 +30,17 @@ from app.schemas.production import (
     ProductionOrderConfirm,
     ProductionOrderCreateManual,
     ProductionOrderResponse,
+    ProductionOrderUnitResponse,
+    ProductionPlanNodeResponse,
+    SalesOrderProductionPlanResponse,
 )
 from app.services.bom_service import BomService
 from app.services.stock_service import StockService
 
 _REF_PRODUCTION = "PRODUCTION_ORDER"
 _Q4 = Decimal("0.0001")
+_MAX_PLAN_DEPTH = 30
+_MAX_UNITS_PER_ORDER = 10000
 
 
 class ProductionService:
@@ -94,6 +99,9 @@ class ProductionService:
                 ),
             )
         conf_models = [ProductionConfirmationResponse.model_validate(x) for x in sorted(order.confirmations, key=lambda z: z.created_at)]
+        unit_models = [
+            ProductionOrderUnitResponse.model_validate(x) for x in sorted(order.units or [], key=lambda z: z.unit_index)
+        ]
         return ProductionOrderResponse(
             id=order.id,
             order_no=order.order_no,
@@ -119,8 +127,14 @@ class ProductionService:
             completed_at=order.completed_at,
             created_at=order.created_at,
             updated_at=order.updated_at,
+            parent_production_order_id=order.parent_production_order_id,
+            root_production_order_id=order.root_production_order_id,
+            production_level=order.production_level,
+            sales_order_document_no_snapshot=order.sales_order_document_no_snapshot,
+            sales_order_line_no_snapshot=order.sales_order_line_no_snapshot,
             components=comp_lines,
             confirmations=conf_models,
+            units=unit_models,
         )
 
     async def _build_components_for_bom(
@@ -129,40 +143,81 @@ class ProductionService:
         bom_id: uuid.UUID,
         planned_quantity: Decimal,
     ) -> list[ProductionOrderComponent]:
+        """BOM’un birinci seviye bileşenleri (çok seviyeli üretim için yaprak yerine doğrudan satırlar)."""
         header = await self._bom_repo.get_by_id(bom_id)
         if not header:
             raise ERPException(status_code=404, detail="BOM bulunamadı.")
         lines = await self._bom_line_repo.list_by_bom(bom_id)
-        acc = await self._bom.leaf_requirements_for_output(header, lines, planned_quantity)
+        if header.base_quantity == 0:
+            raise ERPException(status_code=400, detail="BOM baz miktarı sıfır olamaz.")
+        factor = planned_quantity / header.base_quantity
         out: list[ProductionOrderComponent] = []
         ln = 1
-        for leaf_id in sorted(acc.keys(), key=lambda x: str(x)):
-            need = self._quantize_qty(acc[leaf_id])
+        for line in sorted(lines, key=lambda x: x.line_number):
+            need = self._quantize_qty(
+                factor * line.quantity * (Decimal("1") + line.scrap_rate / Decimal("100")),
+            )
             if need <= 0:
                 continue
-            leaf_mat = await self._mat_repo.get_by_id(leaf_id)
-            if not leaf_mat:
+            comp_mat = await self._mat_repo.get_by_id(line.component_material_id)
+            if not comp_mat:
                 continue
-            uom = leaf_mat.stock_unit_of_measure_id or leaf_mat.base_unit_of_measure_id
+            uom = comp_mat.stock_unit_of_measure_id or comp_mat.base_unit_of_measure_id
             if uom is None:
                 raise ERPException(
                     status_code=400,
-                    detail=f"Bileşen için stok birimi yok: {leaf_mat.material_number or leaf_id}",
+                    detail=f"Bileşen için stok birimi yok: {comp_mat.material_number or line.component_material_id}",
                 )
             out.append(
                 ProductionOrderComponent(
                     line_number=ln,
-                    component_material_id=leaf_id,
+                    component_material_id=line.component_material_id,
                     required_quantity=need,
                     issued_quantity=Decimal("0"),
                     unit_of_measure_id=uom,
-                    scrap_rate=Decimal("0"),
-                    is_critical=False,
-                    note=None,
+                    scrap_rate=line.scrap_rate,
+                    is_critical=bool(line.is_critical),
+                    note=line.note,
                 ),
             )
             ln += 1
         return out
+
+    async def _sync_units_for_order(self, order: ProductionOrder) -> None:
+        """Tam sayı plan miktarı için birim barkod satırları (URE-...-001)."""
+        qty = order.planned_quantity
+        try:
+            n = int(qty)
+        except Exception:
+            n = 0
+        if n < 1:
+            return
+        n = min(n, _MAX_UNITS_PER_ORDER)
+        for idx in range(1, n + 1):
+            barcode = self._format_unit_barcode(order.order_no, idx)
+            for _ in range(16):
+                if not await self._repo.unit_barcode_exists(barcode):
+                    break
+                barcode = f"{barcode}-{secrets.token_hex(2)}"
+            else:
+                raise ERPException(status_code=500, detail="Birim barkodu üretilemedi.")
+            self._session.add(
+                ProductionOrderUnit(
+                    id=uuid.uuid4(),
+                    production_order_id=order.id,
+                    unit_index=idx,
+                    quantity=Decimal("1"),
+                    barcode_value=barcode[:80],
+                    status="PENDING",
+                ),
+            )
+
+    @staticmethod
+    def _format_unit_barcode(order_no: str, unit_index: int) -> str:
+        base = f"{order_no}-{unit_index:03d}"
+        if len(base) <= 80:
+            return base
+        return f"{order_no[:40]}-{unit_index:03d}-{secrets.token_hex(4)}"[:80]
 
     async def _validate_finished_for_production(self, mat: MaterialMaster) -> None:
         if getattr(mat, "bundle_type", None) == "DYNAMIC":
@@ -188,8 +243,9 @@ class ProductionService:
 
         wh_id = data.warehouse_id or await self._stock.get_default_warehouse_id()
 
+        oid = uuid.uuid4()
         order = ProductionOrder(
-            id=uuid.uuid4(),
+            id=oid,
             order_no=await self._next_order_no(),
             barcode_token=await self._new_barcode_token(),
             source_type="MANUAL",
@@ -208,19 +264,198 @@ class ProductionService:
             created_by=user_id,
             released_at=None,
             completed_at=None,
+            parent_production_order_id=None,
+            root_production_order_id=oid,
+            production_level=0,
+            sales_order_document_no_snapshot=None,
+            sales_order_line_no_snapshot=None,
         )
         order.components = await self._build_components_for_bom(
             bom_id=bom.id,
             planned_quantity=order.planned_quantity,
         )
         if not order.components:
-            raise ERPException(status_code=400, detail="BOM yaprak ihtiyacı hesaplanamadı (boş reçete?).")
+            raise ERPException(status_code=400, detail="BOM bileşenleri hesaplanamadı (boş reçete?).")
 
         await self._repo.create(order)
+        await self._sync_units_for_order(order)
+        await self._session.flush()
         loaded = await self._repo.get_by_id_with_children(order.id)
         if not loaded:
             raise ERPException(status_code=500, detail="Üretim emri oluşturulamadı.")
         return await self._order_to_response(loaded)
+
+    async def _expand_child_production_orders(
+        self,
+        parent: ProductionOrder,
+        *,
+        root_id: uuid.UUID,
+        sales_line: SalesOrderLine,
+        hdr: SalesOrderHeader,
+        wh_id: uuid.UUID,
+        user_id: uuid.UUID | None,
+        created_ids: list[uuid.UUID],
+        skipped: list[str],
+        depth: int,
+    ) -> None:
+        if depth >= _MAX_PLAN_DEPTH:
+            skipped.append(
+                f"Satır {sales_line.line_no}: plan derinliği sınırı ({_MAX_PLAN_DEPTH}).",
+            )
+            return
+        header = await self._bom_repo.get_by_id(parent.bom_header_id_snapshot)
+        if not header or header.base_quantity <= 0:
+            return
+        lines = await self._bom_line_repo.list_by_bom(parent.bom_header_id_snapshot)
+        factor = parent.planned_quantity / header.base_quantity
+        doc_snap = (hdr.document_no or "").strip() or None
+
+        for bom_line in sorted(lines, key=lambda x: x.line_number):
+            comp_need = self._quantize_qty(
+                factor * bom_line.quantity * (Decimal("1") + bom_line.scrap_rate / Decimal("100")),
+            )
+            if comp_need <= 0:
+                continue
+
+            mat = await self._mat_repo.get_by_id(bom_line.component_material_id)
+            if not mat:
+                continue
+            if mat.procurement_type not in (ProcurementType.PRODUCTION, ProcurementType.BOTH):
+                continue
+            try:
+                await self._validate_finished_for_production(mat)
+            except ERPException:
+                continue
+
+            sub_bom = await self._bom_repo.get_active_for_material(bom_line.component_material_id)
+            if not sub_bom or sub_bom.status != "ACTIVE" or not sub_bom.is_active:
+                continue
+
+            existing = await self._repo.list_open_for_parent_and_material(
+                parent.id,
+                bom_line.component_material_id,
+            )
+            if existing:
+                child_e = existing[0]
+                await self._expand_child_production_orders(
+                    child_e,
+                    root_id=root_id,
+                    sales_line=sales_line,
+                    hdr=hdr,
+                    wh_id=wh_id,
+                    user_id=user_id,
+                    created_ids=created_ids,
+                    skipped=skipped,
+                    depth=depth + 1,
+                )
+                continue
+
+            bal = await self._stock.fetch_balance_entity(bom_line.component_material_id, warehouse_id=wh_id)
+            on_hand = bal.on_hand_quantity if bal else Decimal("0")
+            reserved = bal.reserved_quantity if bal else Decimal("0")
+            available = on_hand - reserved
+            shortfall = self._quantize_qty(comp_need - available)
+            if shortfall <= 0:
+                continue
+
+            child_id = uuid.uuid4()
+            child = ProductionOrder(
+                id=child_id,
+                order_no=await self._next_order_no(),
+                barcode_token=await self._new_barcode_token(),
+                source_type="SALES_ORDER",
+                source_sales_order_id=hdr.id,
+                source_sales_order_line_id=sales_line.id,
+                material_id=bom_line.component_material_id,
+                bom_header_id_snapshot=sub_bom.id,
+                planned_quantity=shortfall,
+                confirmed_quantity=Decimal("0"),
+                scrap_quantity=Decimal("0"),
+                status="PLANNED",
+                priority=0,
+                target_date=hdr.due_date,
+                warehouse_id=wh_id,
+                notes=None,
+                created_by=user_id,
+                released_at=None,
+                completed_at=None,
+                parent_production_order_id=parent.id,
+                root_production_order_id=root_id,
+                production_level=parent.production_level + 1,
+                sales_order_document_no_snapshot=doc_snap,
+                sales_order_line_no_snapshot=sales_line.line_no,
+            )
+            child.components = await self._build_components_for_bom(
+                bom_id=sub_bom.id,
+                planned_quantity=shortfall,
+            )
+            if not child.components:
+                skipped.append(
+                    f"Satır {sales_line.line_no} alt reçete boş: {mat.material_number or bom_line.component_material_id}.",
+                )
+                continue
+            await self._repo.create(child)
+            await self._sync_units_for_order(child)
+            await self._session.flush()
+            created_ids.append(child.id)
+            await self._expand_child_production_orders(
+                child,
+                root_id=root_id,
+                sales_line=sales_line,
+                hdr=hdr,
+                wh_id=wh_id,
+                user_id=user_id,
+                created_ids=created_ids,
+                skipped=skipped,
+                depth=depth + 1,
+            )
+
+    async def get_sales_order_plan(self, sales_order_id: uuid.UUID) -> SalesOrderProductionPlanResponse:
+        hdr = await self._session.get(SalesOrderHeader, sales_order_id)
+        if not hdr:
+            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
+        rows = await self._repo.list_by_sales_order(sales_order_id)
+        responses = [await self._order_to_response(r) for r in rows]
+        children: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for r in rows:
+            if r.parent_production_order_id:
+                children.setdefault(r.parent_production_order_id, []).append(r.id)
+        tree = [
+            ProductionPlanNodeResponse(
+                order_id=r.id,
+                parent_production_order_id=r.parent_production_order_id,
+                children_ids=children.get(r.id, []),
+            )
+            for r in rows
+        ]
+        return SalesOrderProductionPlanResponse(
+            sales_order_id=sales_order_id,
+            orders=responses,
+            tree=tree,
+        )
+
+    async def confirm_unit_by_barcode(
+        self,
+        unit_barcode: str,
+        *,
+        user_id: uuid.UUID | None,
+        note: str | None = None,
+    ) -> ProductionOrderResponse:
+        u = await self._repo.get_unit_by_barcode(unit_barcode)
+        if not u:
+            raise ERPException(status_code=404, detail="Birim barkodu bulunamadı.")
+        if (u.status or "").upper() != "PENDING":
+            raise ERPException(status_code=400, detail="Bu birim zaten teyit edilmiş.")
+        o = await self._repo.get_by_id_with_children(u.production_order_id)
+        if not o:
+            raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
+        qty = self._quantize_qty(u.quantity)
+        res = await self.confirm_order(
+            o.id,
+            ProductionOrderConfirm(quantity=qty, note=note, unit_barcode=u.barcode_value),
+            user_id=user_id,
+        )
+        return res
 
     async def plan_from_sales_order(
         self,
@@ -271,9 +506,9 @@ class ProductionService:
                 skipped.append(f"Satır {line.line_no}: etkin BOM yok.")
                 continue
 
-            existing = await self._repo.list_open_for_sales_line(line.id)
-            if existing:
-                skipped.append(f"Satır {line.line_no}: açık üretim emri zaten var.")
+            existing_root = await self._repo.list_open_root_for_sales_line(line.id)
+            if existing_root:
+                skipped.append(f"Satır {line.line_no}: açık kök üretim emri zaten var.")
                 continue
 
             bal = await self._stock.fetch_balance_entity(line.material_id, warehouse_id=wh_id)
@@ -285,8 +520,10 @@ class ProductionService:
                 skipped.append(f"Satır {line.line_no}: mamul stoku yeterli (plan gerekmiyor).")
                 continue
 
+            oid = uuid.uuid4()
+            doc_snap = (hdr.document_no or "").strip() or None
             order = ProductionOrder(
-                id=uuid.uuid4(),
+                id=oid,
                 order_no=await self._next_order_no(),
                 barcode_token=await self._new_barcode_token(),
                 source_type="SALES_ORDER",
@@ -305,13 +542,31 @@ class ProductionService:
                 created_by=user_id,
                 released_at=None,
                 completed_at=None,
+                parent_production_order_id=None,
+                root_production_order_id=oid,
+                production_level=0,
+                sales_order_document_no_snapshot=doc_snap,
+                sales_order_line_no_snapshot=line.line_no,
             )
             order.components = await self._build_components_for_bom(bom_id=bom.id, planned_quantity=shortfall)
             if not order.components:
                 skipped.append(f"Satır {line.line_no}: BOM bileşenleri boş.")
                 continue
             await self._repo.create(order)
+            await self._sync_units_for_order(order)
+            await self._session.flush()
             created_ids.append(order.id)
+            await self._expand_child_production_orders(
+                order,
+                root_id=oid,
+                sales_line=line,
+                hdr=hdr,
+                wh_id=wh_id,
+                user_id=user_id,
+                created_ids=created_ids,
+                skipped=skipped,
+                depth=0,
+            )
 
         return PlanFromSalesOrderResponse(created_order_ids=created_ids, skipped_lines=skipped)
 
@@ -332,7 +587,12 @@ class ProductionService:
         return await self._order_to_response(row)
 
     async def get_by_barcode(self, token: str) -> ProductionOrderResponse | None:
-        row = await self._repo.get_by_barcode_token(token)
+        t = (token or "").strip()
+        if not t:
+            return None
+        row = await self._repo.get_by_barcode_token(t)
+        if not row:
+            row = await self._repo.get_order_by_unit_barcode(t)
         if not row:
             return None
         return await self._order_to_response(row)
@@ -460,7 +720,17 @@ class ProductionService:
         if order.status == "COMPLETED":
             raise ERPException(status_code=400, detail="Emir zaten tamamlanmış.")
 
-        qty = self._quantize_qty(body.quantity)
+        unit_barcode_norm: str | None = (body.unit_barcode or "").strip() or None
+
+        if unit_barcode_norm:
+            unit_row = await self._repo.get_unit_by_barcode(unit_barcode_norm)
+            if not unit_row or unit_row.production_order_id != order_id:
+                raise ERPException(status_code=404, detail="Birim barkodu bu emre ait değil.")
+            if (unit_row.status or "").upper() != "PENDING":
+                raise ERPException(status_code=400, detail="Bu birim zaten teyit edilmiş.")
+            qty = self._quantize_qty(unit_row.quantity)
+        else:
+            qty = self._quantize_qty(body.quantity)
         if qty <= 0:
             raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
 
@@ -488,6 +758,13 @@ class ProductionService:
             order.completed_at = datetime.now(timezone.utc)
         else:
             order.status = "PARTIALLY_CONFIRMED"
+
+        if unit_barcode_norm:
+            u_mark = await self._repo.get_unit_by_barcode(unit_barcode_norm)
+            if u_mark:
+                u_mark.status = "CONFIRMED"
+                u_mark.confirmed_at = datetime.now(timezone.utc)
+                u_mark.confirmed_by = user_id
 
         await self._session.flush()
         await self._session.refresh(order)

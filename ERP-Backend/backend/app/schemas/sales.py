@@ -573,6 +573,13 @@ class SalesOrderFlowSummaryItem(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    production_step: Literal["pending", "partial", "done", "not_applicable"] = Field(
+        default="not_applicable",
+        description="Üretim emirleri özet adımı (satış listesi).",
+    )
+    production_order_total: int = Field(default=0, ge=0)
+    production_open_count: int = Field(default=0, ge=0)
+
     delivery_note_policy: str = Field(
         default="REQUIRED",
         description="REQUIRED: irsaliye ile sevk; NOT_USED: doğrudan faturada stok çıkışı.",

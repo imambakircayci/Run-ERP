@@ -59,7 +59,16 @@ function ProductionTerminalInner() {
     setErr(null);
     setOk(null);
     try {
-      await confirmProductionOrder(order.id, { quantity: qty.replace(',', '.') });
+      const t = scan.trim();
+      const unitMatch = order.units?.find((u) => u.barcode_value === t);
+      if (unitMatch && (unitMatch.status || '').toUpperCase() === 'PENDING') {
+        await confirmProductionOrder(order.id, {
+          quantity: String(unitMatch.quantity).replace(',', '.'),
+          unit_barcode: unitMatch.barcode_value,
+        });
+      } else {
+        await confirmProductionOrder(order.id, { quantity: qty.replace(',', '.') });
+      }
       setOk('Teyit kaydedildi');
       await loadByToken(order.barcode_token);
     } catch (e: unknown) {
@@ -79,7 +88,7 @@ function ProductionTerminalInner() {
         </Link>
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
           <h1 className="text-center text-2xl font-bold text-[#1E293B]">Saha terminali</h1>
-          <p className="mt-2 text-center text-base text-[#64748B]">Barkodu okutun veya yapıştırın</p>
+          <p className="mt-2 text-center text-base text-[#64748B]">Üretim emri barkodu veya birim barkodu (URE-…-001)</p>
           <input
             value={scan}
             onChange={(e) => setScan(e.target.value)}

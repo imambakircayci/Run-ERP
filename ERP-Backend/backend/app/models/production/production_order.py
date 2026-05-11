@@ -82,6 +82,22 @@ class ProductionOrder(TenantBase):
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    parent_production_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("production_orders.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    root_production_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("production_orders.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    production_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sales_order_document_no_snapshot: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sales_order_line_no_snapshot: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -100,4 +116,21 @@ class ProductionOrder(TenantBase):
         back_populates="order",
         cascade="all, delete-orphan",
         order_by="ProductionConfirmation.created_at",
+    )
+    units: Mapped[list["ProductionOrderUnit"]] = relationship(
+        "ProductionOrderUnit",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        order_by="ProductionOrderUnit.unit_index",
+    )
+    parent_order: Mapped["ProductionOrder | None"] = relationship(
+        "ProductionOrder",
+        remote_side="ProductionOrder.id",
+        foreign_keys=[parent_production_order_id],
+        back_populates="child_orders",
+    )
+    child_orders: Mapped[list["ProductionOrder"]] = relationship(
+        "ProductionOrder",
+        foreign_keys=[parent_production_order_id],
+        back_populates="parent_order",
     )

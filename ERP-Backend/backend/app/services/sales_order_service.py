@@ -20,6 +20,7 @@ from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
+from app.repositories.production_order_repository import ProductionOrderRepository
 from app.repositories.sales_order_repository import SalesOrderRepository
 from app.repositories.sales_stock_reservation_repository import SalesStockReservationRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
@@ -38,6 +39,7 @@ from app.schemas.sales import (
     SalesReturnOrderDraftCreate,
 )
 from app.services.bom_service import BomService
+from app.services.production_service import ProductionService
 from app.services.sales_invoice_service import SalesInvoiceService
 from app.services.sales_order_money import header_grand_total_inc_vat
 from app.services.sales_settings_service import SalesSettingsService
@@ -1097,6 +1099,10 @@ class SalesOrderService:
 
         header.status = "CONFIRMED"
         await self._session.flush()
+
+        prod = ProductionService(self._session, tenant_id=self._tenant_id)
+        await prod.plan_from_sales_order(order_id, user_id=user_id)
+
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
 
@@ -1446,6 +1452,7 @@ class SalesOrderService:
         *,
         posted_credit_notes: list[FlowPostedDocumentRef] | None = None,
         linked_return_orders: list[FlowReturnOrderRef] | None = None,
+        production_stats: tuple[int, int, int] | None = None,
     ) -> SalesOrderFlowSummaryItem:
         lines = self._flow_quantity_lines(header)
         total_qty = sum((ln.quantity for ln in lines), start=Decimal("0"))
@@ -1626,6 +1633,17 @@ class SalesOrderService:
             )
         merged_credit_note_refs.sort(key=lambda r: (r.document_date or date.min, r.id), reverse=True)
 
+        total_po, _open_po, _completed_po = production_stats if production_stats else (0, 0, 0)
+        order_kind_up = (header.order_kind or "NORMAL").strip().upper() or "NORMAL"
+        if header.status in ("DRAFT", "CANCELLED") or order_kind_up == "RETURN":
+            production_step = "not_applicable"
+        elif total_po <= 0:
+            production_step = "not_applicable"
+        elif _open_po > 0:
+            production_step = "pending"
+        else:
+            production_step = "done"
+
         return SalesOrderFlowSummaryItem(
             id=header.id,
             partner_id=header.partner_id,
@@ -1662,6 +1680,9 @@ class SalesOrderService:
             linked_return_orders=list(linked_return_orders or []),
             order_kind=(header.order_kind or "NORMAL").strip().upper() or "NORMAL",
             source_invoice_id=getattr(header, "source_invoice_id", None),
+            production_step=production_step,
+            production_order_total=total_po,
+            production_open_count=_open_po,
         )
 
     def _collect_flow_credit_note_refs(
@@ -1808,6 +1829,10 @@ class SalesOrderService:
         cn_by_source = await self._credit_notes_by_source_invoice_ids(list({*all_std_ids}))
         ro_by_source = await self._return_orders_by_source_invoice_ids(list({*all_std_ids}))
 
+        po_repo = ProductionOrderRepository(self._session)
+        combined_headers = rows + return_rows
+        stats_map = await po_repo.list_production_status_for_sales_orders([h.id for h in combined_headers])
+
         summaries: list[SalesOrderFlowSummaryItem] = []
         for h in rows:
             std_ids = [
@@ -1823,6 +1848,7 @@ class SalesOrderService:
                     h,
                     posted_credit_notes=cn_refs,
                     linked_return_orders=ro_refs,
+                    production_stats=stats_map.get(h.id, (0, 0, 0)),
                 ),
             )
         for h in return_rows:
@@ -1838,6 +1864,7 @@ class SalesOrderService:
                     h,
                     posted_credit_notes=cn_refs,
                     linked_return_orders=[],
+                    production_stats=stats_map.get(h.id, (0, 0, 0)),
                 ),
             )
         summaries.sort(key=lambda s: (s.order_date, s.created_at), reverse=True)

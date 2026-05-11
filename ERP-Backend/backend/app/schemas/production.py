@@ -36,6 +36,21 @@ class ProductionConfirmationResponse(BaseModel):
     created_at: datetime
 
 
+class ProductionOrderUnitResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    production_order_id: uuid.UUID
+    unit_index: int
+    quantity: Decimal
+    barcode_value: str
+    status: str
+    confirmed_at: datetime | None = None
+    confirmed_by: uuid.UUID | None = None
+    note: str | None = None
+    created_at: datetime
+
+
 class ProductionOrderResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -63,8 +78,28 @@ class ProductionOrderResponse(BaseModel):
     completed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    parent_production_order_id: uuid.UUID | None = None
+    root_production_order_id: uuid.UUID | None = None
+    production_level: int = 0
+    sales_order_document_no_snapshot: str | None = None
+    sales_order_line_no_snapshot: int | None = None
     components: list[ProductionOrderComponentResponse] = Field(default_factory=list)
     confirmations: list[ProductionConfirmationResponse] = Field(default_factory=list)
+    units: list[ProductionOrderUnitResponse] = Field(default_factory=list)
+
+
+class ProductionPlanNodeResponse(BaseModel):
+    """Plan ağacı — kök ve alt emirler; mamul detayı `orders` listesinde."""
+
+    order_id: uuid.UUID
+    parent_production_order_id: uuid.UUID | None = None
+    children_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class SalesOrderProductionPlanResponse(BaseModel):
+    sales_order_id: uuid.UUID
+    orders: list[ProductionOrderResponse]
+    tree: list[ProductionPlanNodeResponse] = Field(default_factory=list)
 
 
 class ProductionOrderCreateManual(BaseModel):
@@ -78,6 +113,12 @@ class ProductionOrderCreateManual(BaseModel):
 
 class ProductionOrderConfirm(BaseModel):
     quantity: Decimal = Field(..., gt=0)
+    note: str | None = Field(None, max_length=2000)
+    unit_barcode: str | None = Field(None, max_length=80, description="Verilirse ilgili birim teyit edilir; quantity o birim miktarına ayarlanır.")
+
+
+class ProductionConfirmUnitBody(BaseModel):
+    unit_barcode: str = Field(..., min_length=2, max_length=80)
     note: str | None = Field(None, max_length=2000)
 
 

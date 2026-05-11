@@ -61,6 +61,7 @@ export default function ProductionCockpitPage() {
   const [salesOrderId, setSalesOrderId] = useState('');
   const [planMsg, setPlanMsg] = useState<string | null>(null);
   const [confirmQty, setConfirmQty] = useState('');
+  const [filterQ, setFilterQ] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,18 +81,30 @@ export default function ProductionCockpitPage() {
     void load();
   }, [load]);
 
+  const filteredRows = useMemo(() => {
+    const q = filterQ.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (o) =>
+        (o.order_no || '').toLowerCase().includes(q) ||
+        (o.material_name || '').toLowerCase().includes(q) ||
+        (o.material_number || '').toLowerCase().includes(q) ||
+        (o.source_sales_order_id || '').toLowerCase().includes(q),
+    );
+  }, [rows, filterQ]);
+
   const { todo, doing, done } = useMemo(() => {
     const a: ProductionOrderDTO[] = [];
     const b: ProductionOrderDTO[] = [];
     const d: ProductionOrderDTO[] = [];
-    for (const o of rows) {
+    for (const o of filteredRows) {
       const k = bucketFor(o);
       if (k === 'todo') a.push(o);
       else if (k === 'doing') b.push(o);
       else d.push(o);
     }
     return { todo: a, doing: b, done: d };
-  }, [rows]);
+  }, [filteredRows]);
 
   const openDetail = (o: ProductionOrderDTO) => {
     setSelected(o);
@@ -189,7 +202,13 @@ export default function ProductionCockpitPage() {
                   <div className="font-semibold text-[#1E293B]">{o.material_name || o.material_number || 'Mamul'}</div>
                   <div className="text-xs text-[#64748B]">
                     {o.order_no} · Barkod {o.barcode_token.slice(0, 8)}…
+                    {(o.production_level ?? 0) > 0 ? (
+                      <span className="ml-1 rounded bg-amber-50 px-1 text-[10px] text-amber-900">L{o.production_level}</span>
+                    ) : null}
                   </div>
+                  {o.source_sales_order_id ? (
+                    <div className="text-[10px] text-[#94A3B8]">Sipariş bağlantılı</div>
+                  ) : null}
                 </div>
                 <span className={cn('shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-bold', statusStyle(o.status))}>
                   {o.status}
@@ -238,6 +257,11 @@ export default function ProductionCockpitPage() {
                   Yeni emir
                 </Button>
               </Link>
+              <Link href="/dashboard/production/planlama">
+                <Button type="button" variant="secondary">
+                  Plan ekranı
+                </Button>
+              </Link>
               <Link href="/dashboard/production/terminal">
                 <Button type="button" variant="secondary">
                   Saha terminali
@@ -273,6 +297,16 @@ export default function ProductionCockpitPage() {
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
         )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={filterQ}
+            onChange={(e) => setFilterQ(e.target.value)}
+            className="min-w-[220px] flex-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#1E293B] outline-none focus:border-[#1B6CF2]"
+            placeholder="Filtrele: emir no, mamul, sipariş UUID…"
+            aria-label="Üretim emirlerinde ara"
+          />
+        </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Column title="Bekleyenler" tone="slate" items={todo} />
@@ -313,6 +347,19 @@ export default function ProductionCockpitPage() {
               <div className="text-lg font-bold text-[#1E293B]">{selected.material_name}</div>
               <div className="text-sm text-[#64748B]">
                 {selected.order_no} · {selected.source_type}
+                {selected.source_sales_order_id ? (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <Link
+                      href={`/dashboard/production/planlama?salesOrderId=${encodeURIComponent(selected.source_sales_order_id)}`}
+                      className="text-[#1B6CF2] hover:underline"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Sipariş planı
+                    </Link>
+                  </>
+                ) : null}
               </div>
               <div className="mt-2 text-sm">
                 <span className={cn('rounded-md border px-2 py-0.5 text-xs font-semibold', statusStyle(selected.status))}>
@@ -332,7 +379,7 @@ export default function ProductionCockpitPage() {
               </div>
             </div>
             <div>
-              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#94A3B8]">Reçete (yaprak)</div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#94A3B8]">BOM bileşenleri (doğrudan)</div>
               <ul className="space-y-2 text-sm">
                 {selected.components.map((c) => (
                   <li key={c.id} className="rounded-lg border border-[#E2E8F0] px-2 py-1.5">

@@ -1,0 +1,66 @@
+﻿No;Başlık;Süreç;Senaryo;Beklenti (doğrulanacak çıktı / durum);Belge / kanıt;Durum;Notlar
+1;Malzeme;Malzeme yaratma;Satınalma malzemesi oluşturma;Malzeme ana verisi kayıtlı. Malzeme türü satınalma/hammadde ile uyumlu. Satınalma görünürlüğü (satıcı atamasına uygunluk) açık. Stok yönetimi ve değerleme bölgeleri tanımlı. Birim (temel/alınan) tutarlı. Status aktif/uygun.;Malzeme master ekran çıktısı veya ID;;Üretim malzemesinden farklı alanların doldurulduğu doğrulanır
+2;Malzeme;Malzeme yaratma;Üretim malzemesi (yarı mamul / mamul) oluşturma;Üretim görünürlüğü açık. BOM ve rota bağlanabilir durumda (gerekliyse üretim tipi). Maliyet hesaplaması için maliyet tahsisi yapılabiliyor.;Malzeme master;;MRP/üretim emri öncesi zorunlu alanlar kontrol listesi
+3;Malzeme;BOM yaratma;Üretim için ürün ağacı oluşturma;BOM versiyonu geçerli. Bileşen miktarları ve birimleri doğru. Geçerlilik tarihi / alternatif BOM varsa kural net. BOM maliyet tahmini güncelleniyor veya üretim emrinden çekilebiliyor.;BOM görüntüleme + üretim emri ön izleme;Tüketim bileşenleri ve fire yüzdeleri şirket politikasına uygun
+4;Malzeme;Paket;Dinamik paket (satışta stok hareketli bileşenli paket) oluşturma;Sipariş/teklif satırında paket açılınca bileşen stok rezervasyonu veya tüketim kuralı beklenen şekilde tetikleniyor. Paket fiyatı ile bileşen fiyatı tutarlılığı (tanımlıysa) sağlanıyor.;Satış siparişi + stok hareket kalemleri;;Dinamikta BOM’dan fark: satış anı kuralı
+5;Malzeme;Paket;Statik paket (raf / sabit üretim seti) oluşturma;Paket bir malzeme kodu olarak tanımlı. Bileşenler sabit. Üretim veya depo hareketinde bileşenler tek işlemle veya tahsis kuralına göre düşülüyor.;Paket malzemesi + montaj/üretim belgesi;;İstasyon/raf senaryosu üretim siparişi ile bağlanabilir
+6;Malzeme;Stok;Referanssız stok giriş-çıkışı (sayım farkı vb.);Hareket tipi sayım/düzeltme olarak izlenebilir. Miktar ve değer muhasebe entegrasyonuna yansıyor (beklenen hesap atamaları). Referans dokümanı yoksa onay akışı tamamlanmış olmalı.;Stok hareket fişi / envanter raporu;;Yetki ve onay kuralı varsa red senaryosu da yazılmalı
+7;Malzeme;Mal kabul;SAS / sipariş ilişkisiz mal girişi;Mal kabul belgesi oluşuyor. Parti/seri/lot (varsa) yakalanıyor. Stok artışı doğru depo ve değerleme ile. Ortalama maliyet güncelleniyor (yöntem: hareket ortalaması vb.).;Mal kabul belgesi + stok kaydı;;Siparişsiz girişte vergi ve fatura süreci ayrı senaryo
+8;Malzeme;Değerleme;Mal kabul sonrası ortalama alış fiyatı güncellenmesi;Yeni birim maliyet beklenen formül ile hesaplanmış. Geçmiş hareketlerde düzeltme politikasına uygun (geçmişe dönük yeniden değerleme yoksa yeni hareketlerden itibaren). Raporlarda eski/yeni maliyet görünür.;Malzeme maliyet raporu / hareket analizi;;Standart maliyet kullanılıyorsa ayrı kural
+9;Malzeme;Stok;Depolar arası transfer;Çıkış ve giriş çift kaydı veya transit hesabı ile dengeli. Parti takibi bozulmuyor. Transfer süresi varsa transit stokta görünüyor.;Transfer emri / iki depo stok raporu;;
+10;Malzeme;Stok;Rezervasyon ve rezerv iptali;Satış/üretim kaynaklı rezervasyon stoğu bloke ediyor. İptalde miktar serbest kalıyor. Çifte rezervasyon engelleniyor veya uyarı veriliyor.;Rezervasyon listesi;;
+11;Malzeme;Malzeme yaratma;Malzeme bloke / silinemez kuralları;Aktif sipariş/BOM/stok varken silme engelli veya uyarılı. Blokajda yeni satınalma satış kapatılabiliyor.;Hata mesajı veya sistem davranışı;;
+12;Malzeme;Kalite;Kalite kullanım onayı (isteğe bağlı);Kalite durumuna göre kullanılabilir stok ayrımı (ör. QA hold). Kullanıma alındığında satış/üretime açılıyor.;Kalite lot durumu;;
+13;Satınalma;Talep;Satıcı ve malzeme üzerinden satınalma talebi;Talep satırı onay durumları uygun. Talep → sipariş dönüşümünde açık miktar azalıyor. Bütçe/kalem limiti varsa tetikleniyor.;SAT / talep belgesi;;Yazım: üzerinden
+14;Satınalma;Sipariş;Talepten sipariş oluşturma;Sipariş kalemleri taleple bağlantılı. Fiyat ve teslim tarihi taşınıyor. Sipariş onayından sonra satıcıya iletim (e-posta/EDI).;Satınalma siparişi;;
+15;Satınalma;Sipariş;Talep olmadan sipariş oluşturma (manuel);Manuel sipariş geçerli onay akışına giriyor. Maliyet merkezi / proje ataması (zorunluysa) dolu.;Sipariş belgesi;;
+16;Satınalma;Teslimat;Siparişe istinaden mal kabul (kısmi / tam);Kısmi kabulde açık sipariş miktarı güncelleniyor. Fazla kabul uyarısı veya engeli çalışıyor. İrsaliye girişi ile stok ve GR/IR (varsa) eşleşiyor.;Mal kabul + sipariş kalem durumu;;
+17;Satınalma;Fatura;Mal kabul istinaden irsaliye ile tedarikçi faturası;Fatura mal kabul referanslı. Miktar ve tutar üçlü eşleşme (PO-GR-IV) doğru. Muhasebe kaydı oluşuyor. Ödeme koşulları uygulanıyor.;Fatura belgesi + muhasebe fişi;;
+18;Satınalma;Tedarikçi;İade malzemesi / tedarikçi iade siparişi;Stok çıkışı veya iade irsaliyesi ile uyumlu. Borç/ alacak düzeltmesi.;İade belgeleri;;
+19;Satınalma;Sipariş;Sipariş iptali ve kapama;Açık miktar sıfırlanıyor veya iptal nedeni kayıtlı. Bağlı talepler serbest kalıyor (kurala göre).;Sipariş durumu raporu;;
+20;Satınalma;Ödeme;Ödeme çalıştırma (isteğe bağlı);Vade ve iskontolar doğru. Banka/ muhasebe ödeme kaydı.;Ödeme belgesi;;
+21;Satış;Teklif;Satış teklifi oluşturma ve onay;Teklif geçerlilik tarihi, fiyat listesi, iskonto kuralları uygulanıyor. Onaysız teklif siparişe dönüşemiyor (politikaysa).;Teklif PDF / belge no;;
+22;Satış;Sipariş;Tekliften sipariş oluşturma;Sipariş kalemleri teklifle bağlı. Fiyat sabitleme (teklif fiyatı korunuyor). Stok ATP kontrolü uyarı/engel davranışı.;Satış siparişi;;
+23;Satış;Sipariş;Teklifsiz satış siparişi;Kredi limiti ve fiyat kaynağı kontrolü. Zorunlu teslimat adresi / vergi bilgisi dolu.;Satış siparişi;;
+24;Satış;Teslimat;Siparişe bağlı teslimat / sevk;Teslimat miktarı sipariş açık miktarını aşmıyor (veya tolerans). Stok çıkışı ve teslimat belgesi oluşuyor. Parti/seri seçimi zorunluysa zorlanıyor.;Teslimat / irsaliye;;
+25;Satış;Fatura;Teslimat veya siparişe istinaden satış faturası;Fatura kalemleri teslimatla eşleşiyor. KDV/vergi doğru. Gelir/ stok COGS muhasebesi oluşuyor.;Fatura + muhasebe fişi;;
+26;Satış;e-Belge;e-Fatura / e-Arşiv gönderimi ve statü;Entegratörden UUID/ETTN dönüşü. Statü kabul/red görünür. Hatalı gönderimde yeniden gönderim.;e-Fatura portal yanıtı;;
+27;Satış;İade;İade siparişi (orijinal fatura/sipariş üzerinden);İade akışında stok girişi ve fiyat iade kuralı doğru. İade irsaliyesi ve iade faturası zinciri tam.;İade siparişi + iade faturası;;
+28;Satış;İade;İade faturası (direkt iade süreci);Satış iade faturası muhasebe kaydı ile ters kayıt veya iade hesabına uygun.;İade fatura belgesi;;
+29;Satış;Üretim bağlantısı;Satış siparişinden üretim emri / üretim talebi;Talep edilen mamul için planlanan üretim miktarı düşüyor. BOM tüketimi veya rezervasyon kuralı tetikleniyor.;Üretim emri + satış siparişi bağlantısı;;
+30;Satış;Fiyat;Fiyat listesi / kampanya / müşteri özel fiyatı;Doğru liste önceliği ve geçerlilik tarihi. Sipariş satırında beklenen net fiyat.;Fiyatlandırma günlüğü;;
+31;Satış;Lojistik;Kısmi teslimat ve kalan açık miktar;İlk sevk sonrası siparişte kalan miktar doğru. Kapanış kuralları.;Kalem durum raporu;;
+32;Üretim;Planlama;MRP / ihtiyaç hesabı (varsa);Açık satış ve BOM’dan bileşen ihtiyaçları oluşuyor. Önerilen satınalma/üretim belgeleri.;MRP listesi;;
+33;Üretim;Emir;Üretim emri oluşturma ve onay;Serbest bırakıldığında bileşen rezervasyonu veya tüketim beklenen yöntemde. Kapasite/rota ataması.;Üretim emri;;Malzeme BOM senaryosu ile entegre
+34;Üretim;Üretim;Malzeme tüketimi (bileşen çıkışı);Planlanan miktara göre tüketim fişi. Fire ve fazla tüketim uyarıları.;Üretim tüketim belgesi + stok;;
+35;Üretim;Üretim;Üretim onayı / mamul girişi (GR);Mamul stoğa giriyor. Maliyet kapanışı: planlanan vs gerçek fark.;Üretim giriş belgesi;;
+36;Üretim;Emir;Üretim emri iptal ve kapanış;Açık rezervasyonlar serbest. Yarı mamul durumunda uyarı.;Emir durumu;;
+37;Finans;Muhasebe;OTC otomatik muhasebe özetleri;Satış faturası, mal kabul, ödeme işlemlerinde doğru hesaplar ve maliyet merkezi.;GL fiş özeti;;
+38;Finans;Tahsilat;Müşteri tahsilatı ve mahsup;Açık kalemler kapanıyor. Kalan bakiye doğru.;Tahsilat belgesi;;
+39;Entegrasyon;Arayüz;(Varsa) dış sistemden malzeme / sipariş aktarımı;Hata kuyruğu ve yeniden işleme. Idempotent referanslar.;Arayüz logu;;
+40;Raporlama;Rapor;Stok yaşlandırma ve envanter;Transfer ve üretim sonrası bakiyeler raporla uyumlu.;Rapor çıktısı;;
+41;Cari;Cari kart;Müşteri (borçlu) ana kartı oluşturma;Vergi no/TC, unvan, adres, ödeme koşulu ve vade tanımlı. Fatura ve irsaliye ile uyumlu hesap ataması. Risk grubu/kredi limiti alanları dolu (kullanılıyorsa). Müşteri kodu benzersiz.;Müşteri master kaydı;;
+42;Cari;Cari kart;Satıcı (alacaklı) ana kartı oluşturma;Vergi bilgileri ve ödeme koşulları tanımlı. Satınalma ve fatura süreçlerinde seçilebilir. Çift kayıt engeli veya birleştirme kuralı çalışıyor.;Satıcı master kaydı;;
+43;Cari;Limit ve risk;Kredi limiti / risk tutarı ile satış engeli veya uyarı;Limit aşımında sipariş/teklif sistemin beklediği şekilde bloklanıyor veya onay akışına düşüyor. Limit güncellenince engel kalkıyor. Yaşlandırma ile tutarlı.;Satış denemesi + risk raporu;;
+44;Cari;Bakiye;Açılış bakiyesi — müşteri (borç/alacak);Açılış fişi cari bakiyesini doğru yönde artırıyor/azaltıyor. Dönem bazlı raporlarda görünüyor. Silme/ters kayıt yetkisi kontrolü.;Açılış fişi + cari ekstre;;
+45;Cari;Bakiye;Açılış bakiyesi — satıcı;Açılış alacak/borç yönü doğru. Sonraki fatura ve ödemelerle ekstre dengesi tutarlı.;Açılış fişi + satıcı ekstre;;
+46;Cari;Dekont;Cariye manuel borç/alacak dekontu (faturasız düzeltme);İşlem türü açıklamalı. Muhasebe hesapları (hesap kodu) doğru. Cari bakiye anında güncelleniyor.;Cari dekont / yevmiye;;
+47;Cari;Mahsup;Virman — cari hesaplar arası aktarım;Aynı veya farklı cari arası: kaynak ve hedef ters kayıtlar dengeli. Kapanacak açık kalem varsa referanslı (politikaysa).;Virman belgesi + iki cari ekstre;;
+48;Cari;Ekstre;Cari hesap ekstresi ve yaşlandırma;Fatura, tahsilat, iade, dekont sonrası bakiye = hareket toplamı. Vade tarihine göre kovalar doğru grupta.;Ekstre + yaşlandırma raporu;;
+49;Cari;Mutabakat;Cari mutabakat (müşteri/satıcı onayı);Mutabakat bakiye ve kalem listesi dışa aktarılabiliyor. Onay sonrası “mutabık” işareti veya not kaydı.;Mutabakat formu / ekran kaydı;;
+50;Cari;Avans;Müşteri avans / ön ödeme takibi;Avans mahsubu satış faturasında veya tahsilatta beklenen sırada düşülüyor. Kalan avans bakiyesi görünür.;Avans belgesi + fatura mahsubu;;
+51;Kasa;Tanım;Kasa hesabı ve kullanıcı yetkisi;Kasa kodu, bağlı muhasebe hesabı ve para birimi tanımlı. Kullanıcı sadece yetkili kasaya işlem yapabiliyor.;Kasa kartı + yetki testi;;
+52;Kasa;Tahsilat;Kasadan müşteri nakit tahsilatı;Tahsilat fişi cariyi borcu azaltıyor veya alacağı artırıyor (işleyişe göre). Kasa bakiyesi artıyor. Fatura/kredi kapanışı doğru.;Kasa tahsilat fişi + cari + kasa raporu;;
+53;Kasa;Ödeme;Kasadan nakit ödeme (gider / satıcı avansı vb.);Kasa bakiyesi azalıyor. Karşı hesap (gider/satıcı) doğru. Negatif kasa engeli veya uyarı çalışıyor (politikaysa).;Kasa ödeme fişi;;
+54;Kasa;Transfer;Kasadan bankaya nakit yatırma;Kasa çıkışı ve banka girişi çift kaydı dengeli. Valör/tarih tutarlı. Ekstrelerde görünür.;Kasa–banka transfer fişi;;
+55;Kasa;Transfer;Bankadan kasaya nakit çekme;Banka çıkışı kasa girişi ile eşleşiyor. Masraf (masraf komisyon) ayrı kalem (varsa).;Banka–kasa fişi;;
+56;Kasa;Gün sonu;Kasa açılış / günlük kapanış (sayım);Günlük kasa durumu raporu: açılış + tahsilat − ödeme = kapanış. Yetkisiz tarih düzeltmesi engeli.;Gün sonu / kasa defteri raporu;;
+57;Kasa;Sayım farkı;Kasa sayım farkı fişi;Fiziksel sayım ile sistem bakiyesi farkı gider/hedef hesaba yansıyor. Yetki/onay tamam.;Sayım farkı belgesi + GL;;
+58;Kasa;Düzeltme;Kasa işlem iptali veya ters kayıt;İptal sonrası kasa ve cari bakiyeleri önceki tutarlı duruma dönüyor. İzlenebilirlik (log) var.;İptal fişi / log;;
+59;Banka;Tanım;Banka hesabı (IBAN, şube, döviz);Hesap numarası benzersiz. Mutabakat için ekstre formatı parametresi (varsa). Ödeme yöntemi ile bağlantı.;Banka kartı;;
+60;Banka;Ödeme;Tedarikçiye havale / EFT;Ödeme belgesi tedarikçi carisini ve banka bakiyesini güncelliyor. Açık faturalarla mahsup (kısmi/tam) doğru.;Banka ödeme emri + cari;;
+61;Banka;Tahsilat;Gelen havale ile müşteri tahsilatı;Banka girişi müşteri carisine işleniyor. Fatura satırlarıyla eşleşme (manuel/otomatik) sonucu açık kalem kapanıyor.;Banka tahsilat + mahsup;;
+62;Banka;Ekstre;Banka ekstresi içe aktarma ve mutabakat;CSV/XML satırları eşleşiyor veya öneri listesi oluşuyor. Eşleşmeyenler kullanıcıya kalıyor. Bakiye banka defteri ile özet uyumlu.;Ekstre import + mutabakat ekranı;;
+63;Banka;POS;POS / kredi kartı tahsilatının bankaya yansıması;POS komisyonu ve net tutar ayrımı (tanımlıysa) doğru. Günlük özet banka hareketine düşüyor.;POS gün sonu + banka hareketi;;
+64;Banka;Döviz;Dövizli banka hareketi ve kur farkı;İşlem tarihi kuru ile kayıt tutarlı. Kur farkı gelir/gider hesabına yansıyor (politikaya göre).;Döviz banka fişi + kur farkı fişi;;
+65;Banka;Çek / Senet;(Varsa) Çıkan çek / alınan senet ile banka bağlantısı;Vade/portföy durumu güncelleniyor. Ödeme gerçekleşince banka ve cari hareket tamamlanıyor.;Çek-senet belgesi + banka;;

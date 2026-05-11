@@ -353,6 +353,10 @@ export type SalesOrderFlowSummaryItem = {
   order_kind?: string;
   /** RETURN siparişinde kaynak satış faturası id. */
   source_invoice_id?: string | null;
+  /** Üretim emirleri özeti (liste akışı). */
+  production_step?: 'pending' | 'partial' | 'done' | 'not_applicable';
+  production_order_total?: number;
+  production_open_count?: number;
 };
 
 export type ListSalesOrdersFlowSummaryParams = ListSalesOrdersParams;

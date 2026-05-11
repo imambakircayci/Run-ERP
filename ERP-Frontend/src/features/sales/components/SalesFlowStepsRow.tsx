@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ExternalLink, FileText, ReceiptText, RotateCcw, ShoppingCart, Truck, Waypoints, X, Zap } from 'lucide-react';
+import { ExternalLink, Factory, FileText, ReceiptText, RotateCcw, ShoppingCart, Truck, Waypoints, X, Zap } from 'lucide-react';
 
 import type { FlowPostedDocumentRef, FlowReturnOrderRef, SalesOrderFlowSummaryItem } from '@/features/sales/services/salesApi';
 import { cn } from '@/utils/cn';
@@ -762,6 +762,28 @@ export function SalesFlowStepsRow({
         <FlowStaticStep label="Sipariş iptal" short="Sipariş" Icon={ShoppingCart} tone={siparisTone} />
       ) : (
         <FlowLinkStep label="Siparişi aç" short="Sipariş" Icon={ShoppingCart} tone={siparisTone} href={siparisHref} />
+      ),
+  });
+
+  const ps = row.production_step ?? 'not_applicable';
+  let productionTone: StepTone = 'skip';
+  if (ps === 'pending') productionTone = 'progress';
+  else if (ps === 'partial') productionTone = 'partial';
+  else if (ps === 'done') productionTone = 'done';
+
+  const productionHref = `/dashboard/production/planlama?salesOrderId=${encodeURIComponent(orderId)}&returnTo=${ret}`;
+
+  steps.push({
+    key: 'uretim',
+    label: 'Üretim',
+    short: 'Üretim',
+    Icon: Factory,
+    tone: productionTone,
+    node:
+      ps === 'not_applicable' ? (
+        <FlowStaticStep label="Üretim — gerekli değil" short="Üretim" Icon={Factory} tone={productionTone} />
+      ) : (
+        <FlowLinkStep label="Üretim planını aç" short="Üretim" Icon={Factory} tone={productionTone} href={productionHref} />
       ),
   });
 
