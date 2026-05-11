@@ -5,7 +5,6 @@ from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
 from app.repositories.base import BaseRepository
@@ -51,17 +50,12 @@ def _request_date_range_clause(request_date_from: date | None, request_date_to: 
 
 
 def _eligible_for_po_exists():
-    """Onaylı talepte siparişe konu kalan miktarı olan en az bir talep satırı var mı (mükerrer sipariş önleme)."""
-    ord_for_line = (
-        select(func.coalesce(func.sum(PurchaseOrderLine.ordered_quantity), 0))
-        .where(PurchaseOrderLine.purchase_requisition_line_id == PurchaseRequisitionLine.id)
-        .scalar_subquery()
-    )
+    """Onaylı talepte pozitif miktarlı en az bir talep satırı var mı (aynı SAT üzerinden çoklu SAS serbest)."""
     return exists(
         select(1)
         .select_from(PurchaseRequisitionLine)
         .where(PurchaseRequisitionLine.header_id == PurchaseRequisitionHeader.id)
-        .where(PurchaseRequisitionLine.quantity > ord_for_line),
+        .where(PurchaseRequisitionLine.quantity > 0),
     )
 
 
@@ -139,18 +133,13 @@ class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
         return list(result.scalars().unique().all())
 
     async def header_has_remaining_po_capacity(self, header_id: uuid.UUID) -> bool:
-        """Talep satırlarından en az birinde talep miktarı, bu satıra bağlı SAS toplamından büyük mü."""
-        ord_for_line = (
-            select(func.coalesce(func.sum(PurchaseOrderLine.ordered_quantity), 0))
-            .where(PurchaseOrderLine.purchase_requisition_line_id == PurchaseRequisitionLine.id)
-            .scalar_subquery()
-        )
+        """Çoklu sipariş serbest; pozitif talep satırı varsa ek SAS açılabilir (kalan miktar zorunlu değil)."""
         stmt = select(
             exists(
                 select(1)
                 .select_from(PurchaseRequisitionLine)
                 .where(PurchaseRequisitionLine.header_id == header_id)
-                .where(PurchaseRequisitionLine.quantity > ord_for_line),
+                .where(PurchaseRequisitionLine.quantity > 0),
             ),
         )
         result = await self._session.execute(stmt)

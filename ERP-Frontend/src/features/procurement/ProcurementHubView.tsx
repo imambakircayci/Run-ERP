@@ -35,7 +35,7 @@ const TIP_LIBRARY: TipItem[] = [
     key: 'sat',
     title: 'Satın alma talebi',
     body:
-      'İhtiyaçlarınızı kayıt altına alır, yönetim onayından geçirir ve onaylandıktan sonra sipariş aşamasına hazır hale getirirsiniz. Tüm adımlar tek ekrandan izlenir.',
+      'İhtiyaçlarınızı kayıt altına alır ve tek adımda sipariş aşamasına hazır hale getirirsiniz. Tüm talepler tek ekrandan izlenir.',
     Icon: FilePenLine,
   },
   {
@@ -86,7 +86,6 @@ export default function ProcurementHubView({ summary, sumLoading, candidates }: 
   const s = summary;
   const draft = s?.purchase_requisitions_draft;
   const totalReq = s?.purchase_requisitions_total;
-  const submitted = s?.purchase_requisitions_submitted;
   const approved = s?.purchase_requisitions_approved;
   const openPo = s?.purchase_orders_open_pipeline;
   const postedMak = s?.purchase_receipts_posted;
@@ -222,8 +221,7 @@ export default function ProcurementHubView({ summary, sumLoading, candidates }: 
                   {showSatBlock ? (
                     <div className="mt-2 rounded-xl border border-slate-200/80 bg-gradient-to-b from-slate-50/90 to-white px-2 py-0.5">
                       <TipStatRow label="Hazırlanıyor" value={fmtNum(sumLoading, draft)} />
-                      <TipStatRow label="Onay bekleyen" value={fmtNum(sumLoading, submitted)} />
-                      <TipStatRow label="Onaylanan" value={fmtNum(sumLoading, approved)} />
+                      <TipStatRow label="Siparişe hazır" value={fmtNum(sumLoading, approved)} />
                       <TipStatRow label="Toplam" value={fmtNum(sumLoading, totalReq)} />
                     </div>
                   ) : null}

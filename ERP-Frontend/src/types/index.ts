@@ -178,6 +178,17 @@ export interface UserResponse {
   ui_layout?: UiLayoutState | null;
 }
 
+export interface TenantUserCreatePayload {
+  email: string;
+  full_name: string;
+  password: string;
+  is_active?: boolean;
+}
+
+export interface TenantUserCreateResponse {
+  user: UserResponse;
+}
+
 export interface ForgotPasswordRequest {
   email: string;
 }

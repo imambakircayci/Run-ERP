@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Calendar,
   Download,
@@ -13,10 +14,12 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_YENI_HREF,
+  procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_YENI_HREF,
   sasStatusLabel,
   sasStatusPillClass,
@@ -87,12 +90,43 @@ function formatPoGrandTotal(amount: number, currencyCode?: string | null): strin
   return cc === 'TRY' ? `₺${n}` : `${n} ${cc}`;
 }
 
-/** Bağlı talep için belge no; yoksa kısa SAT-etiketi. */
-function talepBelgeDisplay(o: PurchaseOrderHeaderResponse): string {
-  const d = o.purchase_requisition_document_no?.trim();
+/** Bağlı SAT listesi: API `linked_purchase_requisitions` veya tek alan fallback. */
+function linkedTalepMembers(o: PurchaseOrderHeaderResponse): { id: string; label: string }[] {
+  const refs = o.linked_purchase_requisitions;
+  if (refs != null && refs.length > 0) {
+    return refs.map((r) => ({
+      id: r.id,
+      label: talepLabelFromRef(r),
+    }));
+  }
+  if (o.purchase_requisition_id) {
+    const d = o.purchase_requisition_document_no?.trim();
+    const label =
+      d || `SAT-${shortSatLabel(o.purchase_requisition_id)}`;
+    return [{ id: o.purchase_requisition_id, label }];
+  }
+  return [];
+}
+
+function talepLabelFromRef(r: { id: string; document_no?: string | null }): string {
+  const d = r.document_no?.trim();
   if (d) return d;
-  if (o.purchase_requisition_id) return `SAT-${shortSatLabel(o.purchase_requisition_id)}`;
-  return '';
+  return `SAT-${shortSatLabel(r.id)}`;
+}
+
+/** Liste / arama özeti; birden fazla SAT → «N SAT» (fatura sekmesindeki «N MAK» gibi). */
+function talepBelgeDisplay(o: PurchaseOrderHeaderResponse): string {
+  const m = linkedTalepMembers(o);
+  if (m.length === 0) return '';
+  if (m.length === 1) return m[0].label;
+  return `${m.length} SAT`;
+}
+
+/** CSV için tüm bağlı talep numaraları. */
+function talepBelgeCsvCell(o: PurchaseOrderHeaderResponse): string {
+  const m = linkedTalepMembers(o);
+  if (m.length === 0) return '';
+  return m.map((x) => x.label).join(', ');
 }
 
 /** Liste hücresi: belge no veya kısa SAS etiketi (talepteki `belgeNoDisplay` ile aynı mantık). */
@@ -186,6 +220,7 @@ export default function PurchaseOrderListView({
   shellDebouncedQ,
   poListelerFromPage = null,
 }: PurchaseOrderListViewProps) {
+  const router = useRouter();
   const defRange = useMemo(() => procurementDefaultDateRange(), []);
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -201,6 +236,8 @@ export default function PurchaseOrderListView({
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [linkedTalepDialogOrder, setLinkedTalepDialogOrder] =
+    useState<PurchaseOrderHeaderResponse | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [listPage, setListPage] = useState(0);
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
@@ -283,6 +320,7 @@ export default function PurchaseOrderListView({
     const q = effectiveDebouncedQ.toLowerCase();
     if (q) {
       rows = rows.filter((o) => {
+        const members = linkedTalepMembers(o);
         const prNo = talepBelgeDisplay(o);
         const sup = supplierById.get(o.partner_id);
         const tot = formatPoGrandTotal(poHeaderGrandTotal(o), o.currency_code);
@@ -295,6 +333,7 @@ export default function PurchaseOrderListView({
           o.id,
           o.partner_id,
           o.purchase_requisition_id,
+          ...members.flatMap((t) => [t.id, t.label]),
           prNo,
           prNo ? prNo.replace(/^sat-/i, 'talep ') : '',
           sup?.code,
@@ -414,7 +453,7 @@ export default function PurchaseOrderListView({
           (supplierById.get(o.partner_id)?.legal_name ||
             supplierById.get(o.partner_id)?.search_name ||
             o.partner_id) ?? '',
-          talepBelgeDisplay(o),
+          talepBelgeCsvCell(o),
           o.branch_id ? branchById.get(o.branch_id)?.code ?? '' : '',
           o.warehouse_id ? warehouseById.get(o.warehouse_id)?.code ?? '' : '',
           String(o.lines?.length ?? 0),
@@ -447,7 +486,15 @@ export default function PurchaseOrderListView({
             </h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
               Tedarikçi siparişlerinizi tarih aralığı ve cariye göre izleyin. Yeni kayıt için{' '}
-              <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
+              <Link
+                href={PROCUREMENT_SIPARIS_YENI_HREF}
+                prefetch={false}
+                className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
+                onClick={(e) => {
+                  e.preventDefault();
+                  router.push(procurementSiparisYeniHrefWithFreshQuery());
+                }}
+              >
                 sipariş oluştur
               </Link>{' '}
               ekranına geçin. Listede göz simgesi mevcut siparişi aynı formda salt okunur açar.
@@ -463,7 +510,15 @@ export default function PurchaseOrderListView({
               {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               Verileri yenile
             </button>
-            <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20">
+            <Link
+              href={PROCUREMENT_SIPARIS_YENI_HREF}
+              prefetch={false}
+              className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20"
+              onClick={(e) => {
+                e.preventDefault();
+                router.push(procurementSiparisYeniHrefWithFreshQuery());
+              }}
+            >
               <Plus className="h-3.5 w-3.5" />
               Yeni sipariş
             </Link>
@@ -543,7 +598,7 @@ export default function PurchaseOrderListView({
                 emptyLabel="Tüm tedarikçiler"
                 emptyDescription="Süzümü kaldırır; seçili aralıktaki tüm siparişler kalır."
                 debounceMs={120}
-                searchHelp="Kod veya unvan ile listede arayın; sonuç sayısı üstte güncellenir."
+                searchHelp="Kod veya unvan; üstteki sayı anlık kayıt sayısıdır."
                 presentation="modal"
                 modalTitle="Tedarikçi seçin"
                 modalSubtitle="Siparişleri tedarikçi carisine göre daraltın."
@@ -661,7 +716,15 @@ export default function PurchaseOrderListView({
                           : 'Seçili tarih aralığı, tedarikçi veya arama kriterlerine uygun sipariş bulunmamaktadır.'}
                       </p>
                       {orders.length === 0 ? (
-                        <Link href={PROCUREMENT_SIPARIS_YENI_HREF} className="pr-btn pr-btn-primary mt-4 inline-flex">
+                        <Link
+                          href={PROCUREMENT_SIPARIS_YENI_HREF}
+                          prefetch={false}
+                          className="pr-btn pr-btn-primary mt-4 inline-flex"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            router.push(procurementSiparisYeniHrefWithFreshQuery());
+                          }}
+                        >
                           <Plus className="h-4 w-4" strokeWidth={2} />
                           Yeni sipariş
                         </Link>
@@ -680,7 +743,9 @@ export default function PurchaseOrderListView({
                     sup && supTitle
                       ? `${supCode ? `${supCode} · ` : ''}${supTitle}`
                       : `Cari (${shortSatLabel(o.partner_id)}…)`;
-                  const prLabel = talepBelgeDisplay(o);
+                  const talepMembers = linkedTalepMembers(o);
+                  const talepSummary = talepBelgeDisplay(o);
+                  const talepTitle = talepMembers.map((t) => t.label).join(', ');
                   const total = poHeaderGrandTotal(o);
                   const polForMak = firstPoLineIdForMalKabul(o);
                   const br = o.branch_id ? branchById.get(o.branch_id) : undefined;
@@ -694,17 +759,27 @@ export default function PurchaseOrderListView({
                       <div className="pr-title-main">{supMain}</div>
                     </td>
                     <td className="pr-c-no">
-                      {o.purchase_requisition_id && prLabel ? (
+                      {talepMembers.length === 0 ? (
+                        <span className="text-[var(--pr-ink-3)]">—</span>
+                      ) : talepMembers.length === 1 ? (
                         <Link
-                          href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(o.purchase_requisition_id)}`}
+                          href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(talepMembers[0].id)}`}
                           className="pr-ref pr-mono pr-belge-no underline-offset-2 hover:underline"
-                          aria-label={`Bağlı talep ${prLabel}`}
-                          title={`Talebi aç (${prLabel})`}
+                          aria-label={`Bağlı talep ${talepMembers[0].label}`}
+                          title={`Talebi aç (${talepMembers[0].label})`}
                         >
-                          {prLabel}
+                          {talepMembers[0].label}
                         </Link>
                       ) : (
-                        <span className="text-[var(--pr-ink-3)]">—</span>
+                        <button
+                          type="button"
+                          className="pr-ref pr-mono pr-belge-no block max-w-full truncate rounded-md px-0 text-left underline-offset-2 hover:underline"
+                          title={talepTitle}
+                          onClick={() => setLinkedTalepDialogOrder(o)}
+                          aria-label={`${talepSummary} bağlı talepleri göster`}
+                        >
+                          {talepSummary}
+                        </button>
                       )}
                     </td>
                     <td className="pr-c-branch text-[var(--pr-ink-2)]">{br ? br.code : '—'}</td>
@@ -723,9 +798,14 @@ export default function PurchaseOrderListView({
                       <div className="pr-act-cell">
                         <Link
                           href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(o.id)}`}
+                          prefetch={false}
                           className="pr-act-btn pr-act-btn-view"
                           title="Siparişi formda görüntüle (salt okunur)"
                           aria-label="Siparişi formda görüntüle"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            router.push(procurementSiparisYeniHrefWithFreshQuery({ id: o.id }));
+                          }}
                         >
                           <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                         </Link>
@@ -775,6 +855,65 @@ export default function PurchaseOrderListView({
           />
         ) : null}
       </div>
+      {linkedTalepDialogOrder ? (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm">
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-violet-50 to-white px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-violet-700">Bağlı talepler</div>
+                <h2 className="mt-0.5 text-base font-bold text-[var(--pr-ink)]">
+                  {sasBelgeNoDisplay(linkedTalepDialogOrder)}
+                </h2>
+                <p className="mt-1 text-xs text-[var(--pr-ink-3)]">
+                  Bu siparişe bağlanan {linkedTalepMembers(linkedTalepDialogOrder).length} talep (SAT).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-slate-800"
+                onClick={() => setLinkedTalepDialogOrder(null)}
+                aria-label="Bağlı talep penceresini kapat"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto bg-slate-50/70 p-3">
+              <div className="space-y-2">
+                {linkedTalepMembers(linkedTalepDialogOrder).map((t, idx) => (
+                  <Link
+                    key={t.id}
+                    href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(t.id)}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm shadow-sm transition hover:border-violet-300 hover:bg-violet-50"
+                    onClick={() => setLinkedTalepDialogOrder(null)}
+                  >
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-2">
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[10px] font-bold text-white">
+                          {idx + 1}
+                        </span>
+                        <span className="pr-mono font-bold text-[var(--pr-blue)]">{t.label}</span>
+                      </span>
+                      <span className="mt-1 block text-xs text-[var(--pr-ink-3)]">Satın alma talebi · talep formunu aç</span>
+                    </span>
+                    <span className="shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-800">
+                      Görüntüle
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end border-t border-slate-200 bg-white px-4 py-3">
+              <button
+                type="button"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                onClick={() => setLinkedTalepDialogOrder(null)}
+              >
+                Kapat
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <ProcurementConfirmDialog
         open={deleteTargetId != null}
         tone="danger"

@@ -261,11 +261,11 @@ class PurchaseRequisitionService:
         if row.status in (PR_STATUS_DRAFT, PR_STATUS_SUBMITTED):
             pass
         elif row.status == PR_STATUS_APPROVED:
-            n_po = await self._po_repo.count_by_purchase_requisition_id(row.id)
-            if n_po > 0:
+            linked = await self._po_repo.requisition_ids_with_linked_po([row.id])
+            if row.id in linked:
                 raise ERPException(
                     status_code=409,
-                    detail="Bu talebe bağlı satınalma siparişi (SAS) varken talep silinemez.",
+                    detail="Bu talebe bağlı satınalma siparişi (SAS) veya sipariş satırı referansı varken talep silinemez.",
                 )
         else:
             raise ERPException(status_code=409, detail="Bu durumdaki satınalma talebi silinemez.")
@@ -273,16 +273,24 @@ class PurchaseRequisitionService:
         await self._session.flush()
 
     async def submit(self, header_id: uuid.UUID) -> PurchaseRequisitionHeader:
-        """Hazırlanmakta olan kayıt onay kuyruğuna alınır (statü: submitted)."""
+        """Taslak veya (eski akış) onay bekleyen kayıt doğrudan siparişe hazır duruma alınır (approved)."""
         header = await self._repo.get_with_lines(header_id)
         if not header:
             raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
         await self.ensure_header_document_number(header)
+        if header.status == PR_STATUS_SUBMITTED:
+            header.status = PR_STATUS_APPROVED
+            await self._session.flush()
+            out = await self._repo.get_with_lines(header.id)
+            return out or header
         if header.status != PR_STATUS_DRAFT:
-            raise ERPException(status_code=409, detail="Yalnızca hazırlanmakta olan talepler onaya iletilebilir.")
+            raise ERPException(
+                status_code=409,
+                detail="Yalnızca hazırlanmakta olan talepler siparişe hazırlanabilir.",
+            )
         if not header.lines:
             raise ERPException(status_code=400, detail="Talep satırı bulunmuyor.")
-        header.status = PR_STATUS_SUBMITTED
+        header.status = PR_STATUS_APPROVED
         await self._session.flush()
         out = await self._repo.get_with_lines(header.id)
         return out or header

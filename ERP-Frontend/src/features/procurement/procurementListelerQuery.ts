@@ -2,6 +2,16 @@ import { PROCUREMENT_LISTELER_PATH } from '@/features/procurement/procurementUi'
 
 export type ListelerSira = 'date-desc' | 'date-asc' | 'updated-desc' | 'updated-asc';
 
+/** Kaynak SAF'a bağlı satınalma iade kayıtları (RETURN_INV veya eski RETURN). */
+export function isProcurementPurchaseReturnReceiptKind(kind: string | null | undefined): boolean {
+  const k = (kind || 'STANDARD').toUpperCase();
+  return k === 'RETURN' || k === 'RETURN_INV';
+}
+
+export function isProcurementStandardMakReceiptKind(kind: string | null | undefined): boolean {
+  return (kind || 'STANDARD').toUpperCase() === 'STANDARD';
+}
+
 export type ListelerSas = 'all' | 'open' | 'partial' | 'closed' | 'cancelled';
 
 /**
@@ -9,9 +19,10 @@ export type ListelerSas = 'all' | 'open' | 'partial' | 'closed' | 'cancelled';
  * — `acik`: stoğa işlenmemiş (status=draft)
  * — `kesin`: stoğa işlenmiş tümü
  * — `faturasiz` / `faturali`: kesin + tedarikçi fatura kaydı yok / var
+ * — `iade`: yalnızca eski ayrı MIA akışı (kind=RETURN); yeni iadeler (RETURN_INV) bu listede yok
  * Eski URL: `draft`→acik, `posted`→kesin
  */
-export type ListelerMakDurum = 'all' | 'acik' | 'kesin' | 'faturasiz' | 'faturali';
+export type ListelerMakDurum = 'all' | 'acik' | 'kesin' | 'faturasiz' | 'faturali' | 'iade';
 
 export const LISTELER_DEFAULT_SIRA: ListelerSira = 'date-desc';
 
@@ -37,13 +48,16 @@ export function parseListelerMakDurum(raw: string | null): ListelerMakDurum {
   if (v === 'posted' || v === 'kesin') return 'kesin';
   if (v === 'faturasiz' || v === 'fatura-yok') return 'faturasiz';
   if (v === 'faturali' || v === 'fatura-var') return 'faturali';
+  if (v === 'iade' || v === 'return') return 'iade';
   return 'all';
 }
 
+export type ProcurementListelerTur = 'sat' | 'siparis' | 'mak' | 'fatura' | 'iade';
+
 export function buildListelerHref(opts: {
-  tur: 'sat' | 'siparis' | 'mak' | 'fatura';
+  tur: ProcurementListelerTur;
   /** Talep: durum (URL `durum`) */
-  satDurum?: 'all' | 'draft' | 'submitted' | 'approved';
+  satDurum?: 'all' | 'draft' | 'approved';
   sira: ListelerSira;
   /** Sipariş: SAS (URL `sas`) */
   sas?: ListelerSas;

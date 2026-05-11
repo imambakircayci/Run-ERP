@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  Users,
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -27,6 +28,7 @@ import { cn } from '@/utils/cn';
 
 const SETTINGS_HUB_PATHS = [
   '/dashboard/settings',
+  '/dashboard/settings/kullanicilar',
   '/dashboard/settings/satis-paket',
   '/dashboard/security',
 ] as const;
@@ -45,10 +47,20 @@ function contextFromHref(href: string): string | null {
   return new URLSearchParams(href.slice(i + 1)).get('context')?.trim().toLowerCase() ?? null;
 }
 
+type QueryReader = {
+  get(name: string): string | null;
+};
+
 /** `context` query: fiş sayfası hem Finans hem Cari akışında kullanılır; menü vurgusu buna göre ayrılır. */
-function navItemActive(pathname: string, href: string, fisContext: string | null): boolean {
+function navItemActive(
+  pathname: string,
+  href: string,
+  fisContext: string | null,
+  currentQuery?: QueryReader,
+): boolean {
   const hrefPath = hrefPathOnly(href);
   const ctxInHref = contextFromHref(href);
+  const hrefQuery = href.includes('?') ? new URLSearchParams(href.slice(href.indexOf('?') + 1)) : null;
   const onFisPage = pathname === '/dashboard/fis-giris' || pathname.startsWith('/dashboard/fis-giris/');
   const isCariFis = fisContext === 'cari';
 
@@ -90,6 +102,12 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
       pathname.startsWith('/dashboard/materials/paketler')
     );
   }
+  if (hrefPath === '/dashboard/procurement/listeler') {
+    if (pathname !== hrefPath) return false;
+    const hrefTur = hrefQuery?.get('tur')?.trim().toLowerCase();
+    if (!hrefTur) return true;
+    return currentQuery?.get('tur')?.trim().toLowerCase() === hrefTur;
+  }
   if (hrefPath === '/dashboard/procurement') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
@@ -115,6 +133,10 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
     if (ctxInHref === 'banka') return fisContext === 'banka';
     if (ctxInHref === 'virman') return fisContext === 'virman';
     return fisContext === ctxInHref;
+  }
+  /** Ayarlar merkezi: yalnızca tam `/dashboard/settings`; alt yollarda yanlışlıkla seçili kalmasın. */
+  if (hrefPath === '/dashboard/settings') {
+    return pathname === '/dashboard/settings';
   }
   return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
 }
@@ -530,11 +552,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         <nav className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
           {primaryNavItems.map((item) => {
             const branches = getSectionNavBranches(item.href, effectiveRoutes);
-            const itemActive = navItemActive(pathname, item.href, fisContext);
+            const itemActive = navItemActive(pathname, item.href, fisContext, searchParams);
             const childActive = branches.some(
               (b) =>
-                navItemActive(pathname, b.route.href, fisContext) ||
-                b.children.some((c) => navItemActive(pathname, c.href, fisContext)),
+                navItemActive(pathname, b.route.href, fisContext, searchParams) ||
+                b.children.some((c) => navItemActive(pathname, c.href, fisContext, searchParams)),
             );
             const sectionExpanded = itemActive || childActive;
 
@@ -568,13 +590,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                   <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
                     {branches.map((branch) => {
                       const BranchIcon = branch.route.icon;
-                      const branchActive = navItemActive(pathname, branch.route.href, fisContext);
+                      const branchActive = navItemActive(pathname, branch.route.href, fisContext, searchParams);
                       const branchKey = branch.route.id;
                       const href = branch.route.href;
                       const hasNested = branch.children.length > 0;
                       const defaultNestedOpen =
                         branchActive ||
-                        branch.children.some((c) => navItemActive(pathname, c.href, fisContext));
+                        branch.children.some((c) => navItemActive(pathname, c.href, fisContext, searchParams));
                       const nestedOpen = hasNested
                         ? (nestedNavExpanded[branchKey] ?? defaultNestedOpen)
                         : true;
@@ -642,7 +664,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                               <div className={cn(SIDEBAR_LIST_BOX, 'space-y-0.5')}>
                                 {branch.children.map((child) => {
                                   const ChildIcon = child.icon;
-                                  const childItemActive = navItemActive(pathname, child.href, fisContext);
+                                  const childItemActive = navItemActive(pathname, child.href, fisContext, searchParams);
                                   return (
                                     <Link
                                       key={child.id}
@@ -719,7 +741,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                         href="/dashboard/settings"
                         className={cn(
                           'flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors',
-                          navItemActive(pathname, '/dashboard/settings', fisContext)
+                          navItemActive(pathname, '/dashboard/settings', fisContext, searchParams)
                             ? 'bg-primary-soft text-primary font-semibold'
                             : 'text-text-body hover:bg-slate-50 hover:text-primary',
                         )}
@@ -733,10 +755,26 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
                   <div className={SIDEBAR_LIST_BOX}>
                     <Link
+                      href="/dashboard/settings/kullanicilar"
+                      className={cn(
+                        'flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors',
+                        navItemActive(pathname, '/dashboard/settings/kullanicilar', fisContext, searchParams)
+                          ? 'bg-primary-soft text-primary font-semibold'
+                          : 'text-text-body hover:bg-slate-50 hover:text-primary',
+                      )}
+                      onClick={() => setSidebarOpen(false)}
+                    >
+                      <Users className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Kullanıcılar</span>
+                    </Link>
+                  </div>
+
+                  <div className={SIDEBAR_LIST_BOX}>
+                    <Link
                       href="/dashboard/security"
                       className={cn(
                         'flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors',
-                        navItemActive(pathname, '/dashboard/security', fisContext)
+                        navItemActive(pathname, '/dashboard/security', fisContext, searchParams)
                           ? 'bg-primary-soft text-primary font-semibold'
                           : 'text-text-body hover:bg-slate-50 hover:text-primary',
                       )}

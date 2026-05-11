@@ -6,10 +6,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Calendar,
   ClipboardList,
+  Download,
   ListFilter,
   PackageCheck,
   PanelTop,
   ReceiptText,
+  RefreshCw,
+  RotateCcw,
   Search,
   ShoppingBag,
 } from 'lucide-react';
@@ -20,15 +23,18 @@ import {
 } from '@/features/procurement/services/procurementApi';
 import type { PartnerResponse } from '@/types';
 import {
+  PROCUREMENT_FATURA_IADE_YENI_HREF,
   PROCUREMENT_FATURA_YENI_HREF,
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_YENI_HREF,
+  procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_YENI_HREF,
 } from '@/features/procurement/procurementUi';
 import PurchaseRequisitionListView from '@/features/procurement/PurchaseRequisitionListView';
 import PurchaseOrderListView from '@/features/procurement/PurchaseOrderListView';
 import MalKabulReceiptListView from '@/features/procurement/MalKabulReceiptListView';
 import ProcurementFaturaBelgeListView from '@/features/procurement/ProcurementFaturaBelgeListView';
+import ProcurementReturnInvoiceListView from '@/features/procurement/ProcurementReturnInvoiceListView';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { procurementDefaultDateRange } from '@/features/procurement/procurementListDateRange';
 import {
@@ -42,7 +48,7 @@ import {
 } from '@/features/procurement/procurementListelerQuery';
 import { cn } from '@/utils/cn';
 
-export type ProcurementListTur = 'sat' | 'siparis' | 'mak' | 'fatura';
+export type ProcurementListTur = 'sat' | 'siparis' | 'mak' | 'fatura' | 'iade';
 
 const SEGMENTS: {
   id: ProcurementListTur;
@@ -58,7 +64,7 @@ const SEGMENTS: {
       label: 'Talep',
       listTitle: 'Satın alma talepleri',
       listSub:
-        'Hazırlık, onay bekliyor ve onaylı talepler. Durum ve sıralama için üstteki filtre ve arama alanını kullanın.',
+        'Taslak ve siparişe hazır talepler. Durum ve sıralama için üstteki filtre ve arama alanını kullanın.',
       Icon: ClipboardList,
       newHref: PROCUREMENT_TALEP_YENI_HREF,
       newLabel: 'Yeni satın alma talebi',
@@ -91,19 +97,45 @@ const SEGMENTS: {
       newHref: PROCUREMENT_FATURA_YENI_HREF,
       newLabel: 'Yeni tedarikçi alış faturası',
     },
+    {
+      id: 'iade',
+      label: 'İade faturası',
+      listTitle: 'Satın alma iade faturaları',
+      listSub:
+        'Tedarikçi alış faturalarına bağlı iade kayıtları (SAFI; yeni akışta ayrı MIA yok). Yeni iade için kaynak faturayı seçerek ilerleyebilirsiniz.',
+      Icon: RotateCcw,
+      newHref: PROCUREMENT_FATURA_IADE_YENI_HREF,
+      newLabel: 'Yeni iade faturası',
+    },
   ];
 
 const SEARCH_DEBOUNCE_MS = 320;
 
+function downloadListTextFile(filename: string, text: string, mime: string) {
+  const blob = new Blob([`\uFEFF${text}`], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvEscapeCell(value: string): string {
+  if (/[",\n\r;]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
 function parseTur(raw: string | null): ProcurementListTur {
   const v = (raw || '').toLowerCase();
-  if (v === 'siparis' || v === 'mak' || v === 'fatura' || v === 'sat') return v;
+  if (v === 'siparis' || v === 'mak' || v === 'fatura' || v === 'sat' || v === 'iade') return v;
   return 'sat';
 }
 
-function parseDurum(raw: string | null): 'all' | 'draft' | 'submitted' | 'approved' {
+function parseDurum(raw: string | null): 'all' | 'draft' | 'approved' {
   const v = (raw || '').toLowerCase();
-  if (v === 'draft' || v === 'submitted' || v === 'approved') return v;
+  if (v === 'draft' || v === 'approved') return v;
+  if (v === 'submitted') return 'all';
   return 'all';
 }
 
@@ -145,7 +177,7 @@ export default function ProcurementProcessListsView() {
    * yalnızca searchParams’a bağlı controlled select sıçrar veya sıkışmış gibi okunur.
    * Yerel durum ile anında tepki verirken geri/tarayıcı ve dış güncellemede URL’den eşitleriz.
    */
-  const [durumUi, setDurumUi] = useState<'all' | 'draft' | 'submitted' | 'approved'>(durumFromUrl);
+  const [durumUi, setDurumUi] = useState<'all' | 'draft' | 'approved'>(durumFromUrl);
   const [siraUi, setSiraUi] = useState<ListelerSira>(siraFromUrl);
   const [sasUi, setSasUi] = useState<ListelerSas>(sasFromUrl);
   const [makDurumUi, setMakDurumUi] = useState<ListelerMakDurum>(makDurumFromUrl);
@@ -153,6 +185,21 @@ export default function ProcurementProcessListsView() {
   useEffect(() => setSiraUi(siraFromUrl), [siraFromUrl]);
   useEffect(() => setSasUi(sasFromUrl), [sasFromUrl]);
   useEffect(() => setMakDurumUi(makDurumFromUrl), [makDurumFromUrl]);
+
+  /** Eski `durum=submitted` yer imleri artık kullanılmıyor; adresi normalize et. */
+  useEffect(() => {
+    if ((durumRaw || '').toLowerCase() !== 'submitted') return;
+    void router.replace(
+      buildListelerHref({
+        tur: turFromUrl,
+        satDurum: 'all',
+        sira: siraFromUrl,
+        sas: turFromUrl === 'siparis' ? sasFromUrl : 'all',
+        makDurum: turFromUrl === 'mak' ? makDurumFromUrl : undefined,
+      }),
+      { scroll: false },
+    );
+  }, [durumRaw, turFromUrl, siraFromUrl, sasFromUrl, makDurumFromUrl, router]);
 
   const [tabFlash, setTabFlash] = useState<ProcurementListTur | null>(null);
   const tur = tabFlash !== null && tabFlash !== turFromUrl ? tabFlash : turFromUrl;
@@ -185,17 +232,19 @@ export default function ProcurementProcessListsView() {
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [talepWs, setTalepWs] = useState<ProcurementWorkspaceSummary | null>(null);
   const [talepWsLoading, setTalepWsLoading] = useState(true);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const [exportingVisibleCsv, setExportingVisibleCsv] = useState(false);
 
   const goListeler = useCallback(
     (patch: {
       tur?: ProcurementListTur;
-      satDurum?: 'all' | 'draft' | 'submitted' | 'approved';
+      satDurum?: 'all' | 'draft' | 'approved';
       sira?: ListelerSira;
       sas?: ListelerSas;
       makDurum?: ListelerMakDurum;
     }) => {
       const t = patch.tur ?? tur;
-      const nextSatDurum: 'all' | 'draft' | 'submitted' | 'approved' =
+      const nextSatDurum: 'all' | 'draft' | 'approved' =
         patch.satDurum !== undefined ? patch.satDurum : durumUi;
       const nextSira: ListelerSira = patch.sira !== undefined ? patch.sira : siraUi;
       const nextSas: ListelerSas = patch.sas !== undefined ? patch.sas : t === 'siparis' ? sasUi : 'all';
@@ -231,7 +280,7 @@ export default function ProcurementProcessListsView() {
     () => ({
       statusFilter: durumUi,
       sortKey: siraUi,
-      onStatusFilterChange: (s: 'all' | 'draft' | 'submitted' | 'approved') => {
+      onStatusFilterChange: (s: 'all' | 'draft' | 'approved') => {
         setDurumUi(s);
         goListeler({ satDurum: s });
       },
@@ -330,39 +379,90 @@ export default function ProcurementProcessListsView() {
   const partnerOptions = tur === 'sat' ? personnelSelectOptions : supplierSelectOptions;
   const activeMeta = SEGMENTS.find((s) => s.id === tur) ?? SEGMENTS[0];
   const sortDateRowLabel =
-    tur === 'sat' ? 'Talep' : tur === 'siparis' ? 'Sipariş' : tur === 'fatura' ? 'Fatura' : 'Belge';
+    tur === 'sat'
+      ? 'Talep'
+      : tur === 'siparis'
+        ? 'Sipariş'
+        : tur === 'fatura'
+          ? 'Fatura'
+          : tur === 'iade'
+            ? 'İade faturası'
+            : 'Belge';
+  const exportVisibleTableCsv = useCallback(() => {
+    setExportingVisibleCsv(true);
+    try {
+      const table = document.querySelector<HTMLTableElement>('.pr-listeler-list-slot table');
+      if (!table) return;
+      const rows = Array.from(table.querySelectorAll('tr'));
+      const csvRows = rows
+        .map((row) =>
+          Array.from(row.querySelectorAll('th,td'))
+            .map((cell) => csvEscapeCell((cell.textContent || '').replace(/\s+/g, ' ').trim()))
+            .join(';'),
+        )
+        .filter((row) => row.trim().length > 0);
+      if (!csvRows.length) return;
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadListTextFile(`satinalma-belge-listesi-${tur}-${stamp}.csv`, csvRows.join('\r\n'), 'text/csv;charset=utf-8');
+    } finally {
+      window.setTimeout(() => setExportingVisibleCsv(false), 250);
+    }
+  }, [tur]);
+
+  const ActiveIcon = activeMeta.Icon;
 
   return (
-    <div className="pr-page pr-listeler-compact max-w-full space-y-2 pb-3">
+    <div className="pr-page pr-listeler-compact pr-listeler-modern max-w-full min-w-0 space-y-3 pb-3">
       <section
-        className="relative overflow-hidden rounded-xl border border-slate-200/90 bg-gradient-to-br from-slate-50 via-white to-sky-50/40 p-2.5 shadow-md shadow-slate-200/40 sm:p-3"
+        className="pr-listeler-hero relative overflow-hidden rounded-[18px] border border-slate-200/90 bg-gradient-to-br from-white via-slate-50 to-sky-50/70 p-3 shadow-[0_18px_45px_-30px_rgba(15,23,42,0.45)] ring-1 ring-white/70 sm:p-4"
         aria-labelledby="proc-list-hero-title"
       >
         <div
-          className="pointer-events-none absolute -right-12 -top-12 h-24 w-24 rounded-full bg-sky-200/25 blur-2xl"
+          className="pointer-events-none absolute -right-16 -top-16 h-36 w-36 rounded-full bg-sky-300/25 blur-3xl"
           aria-hidden
         />
-        <div className="relative flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <div className="min-w-0 max-w-3xl space-y-1">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex h-5 items-center rounded border border-sky-200/80 bg-white/90 px-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-sky-800/90">
-                Satın alma
-              </span>
+        <div
+          className="pointer-events-none absolute -bottom-20 left-1/4 h-32 w-32 rounded-full bg-indigo-200/20 blur-3xl"
+          aria-hidden
+        />
+        <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/80 bg-white/85 text-sky-700 shadow-sm ring-1 ring-slate-200/70 sm:flex">
+              <ActiveIcon className="h-5 w-5" strokeWidth={2} aria-hidden />
             </div>
-            <h1
-              id="proc-list-hero-title"
-              className="text-lg font-bold leading-tight tracking-tight text-slate-900 sm:text-[1.15rem]"
-            >
-              {activeMeta.listTitle}
-            </h1>
-            <p className="line-clamp-2 text-[11px] leading-snug text-slate-500 sm:text-xs">
-              {activeMeta.listSub}
-            </p>
+            <div className="min-w-0 max-w-3xl space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex h-5 items-center rounded-full border border-sky-200/80 bg-white/90 px-2 text-[9px] font-extrabold uppercase tracking-[0.18em] text-sky-800/90 shadow-sm">
+                  Satın alma
+                </span>
+                <span className="inline-flex h-5 items-center rounded-full border border-slate-200/90 bg-slate-50/80 px-2 text-[10px] font-semibold text-slate-500">
+                  Belge listesi
+                </span>
+              </div>
+              <h1
+                id="proc-list-hero-title"
+                className="text-xl font-black leading-tight tracking-[-0.025em] text-slate-950 sm:text-2xl"
+              >
+                {activeMeta.listTitle}
+              </h1>
+              <p className="max-w-2xl text-[12px] leading-relaxed text-slate-500 sm:text-[13px]">
+                {activeMeta.listSub}
+              </p>
+            </div>
           </div>
           <div className="shrink-0">
             <Link
               href={activeMeta.newHref}
-              className="inline-flex w-full min-w-0 items-center justify-center gap-1.5 rounded-lg border border-slate-800/10 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-slate-900/15 transition hover:bg-slate-800 active:scale-[0.99] sm:min-w-[9rem] sm:text-[13px]"
+              prefetch={activeMeta.id === 'siparis' ? false : undefined}
+              className="inline-flex w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-slate-800/10 bg-slate-950 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-slate-900/15 transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-xl active:translate-y-0 sm:min-w-[10rem] sm:text-[13px]"
+              onClick={
+                activeMeta.id === 'siparis'
+                  ? (e) => {
+                      e.preventDefault();
+                      router.push(procurementSiparisYeniHrefWithFreshQuery());
+                    }
+                  : undefined
+              }
             >
               {activeMeta.newLabel}
             </Link>
@@ -371,7 +471,7 @@ export default function ProcurementProcessListsView() {
       </section>
 
       <section
-        className="rounded-2xl border border-slate-200/80 bg-gradient-to-b from-white via-slate-50/40 to-sky-50/25 p-2.5 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/60 sm:p-3"
+        className="pr-listeler-filter-card rounded-[18px] border border-slate-200/80 bg-white/90 p-3 shadow-[0_14px_42px_-30px_rgba(15,23,42,0.38)] ring-1 ring-white/80 backdrop-blur sm:p-3.5"
         aria-labelledby="proc-filters-heading"
       >
         <div className="mb-1 flex flex-col gap-0.5 sm:mb-1.5 sm:flex-row sm:items-end sm:justify-between">
@@ -392,7 +492,7 @@ export default function ProcurementProcessListsView() {
             </div>
           </div>
         </div>
-        <div className="pr-talep-filters-main flex flex-wrap items-end gap-3">
+        <div className="pr-talep-filters-main pr-listeler-filter-row">
           <div className="pr-talep-filter-field pr-talep-filter-field--dates min-w-[12rem]">
             <div className="pr-talep-filter-label-row">
               <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -442,6 +542,19 @@ export default function ProcurementProcessListsView() {
               emptyLabel="Tümü"
               emptyDescription="Filtre uygulanmaz."
               debounceMs={120}
+              searchHelp={
+                tur === 'sat'
+                  ? 'Personel kod veya adı; yazdıkça süzülür.'
+                  : 'Tedarikçi kod veya unvan; yazdıkça süzülür.'
+              }
+              presentation="modal"
+              modalTitle={tur === 'sat' ? 'Talep eden seçin' : 'Tedarikçi seçin'}
+              modalSubtitle={
+                tur === 'sat'
+                  ? 'Belge listesini talep eden personele göre daraltın.'
+                  : 'Belge listesini tedarikçi carisine göre daraltın.'
+              }
+              listMaxHeight="min(22rem, 58vh)"
               aria-label={`${partnerFieldLabel} filtresi`}
               className="w-full"
             />
@@ -476,7 +589,7 @@ export default function ProcurementProcessListsView() {
                   className="pr-talep-sort-select w-full min-w-0"
                   value={durumUi}
                   onChange={(e) => {
-                    const next = e.target.value as 'all' | 'draft' | 'submitted' | 'approved';
+                    const next = e.target.value as 'all' | 'draft' | 'approved';
                     setDurumUi(next);
                     goListeler({ satDurum: next });
                   }}
@@ -490,20 +603,16 @@ export default function ProcurementProcessListsView() {
                     Hazırlanıyor (
                     {talepWsLoading ? '…' : talepWs ? talepWs.purchase_requisitions_draft : '—'})
                   </option>
-                  <option value="submitted">
-                    Onay bekliyor (
-                    {talepWsLoading ? '…' : talepWs ? talepWs.purchase_requisitions_submitted : '—'})
-                  </option>
                   <option value="approved">
-                    Onaylandı (
+                    Siparişe hazır (
                     {talepWsLoading ? '…' : talepWs ? talepWs.purchase_requisitions_approved : '—'})
                   </option>
                 </select>
               </div>
-              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-0 sm:w-auto sm:min-w-[10.5rem]">
+              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-[11.5rem] sm:w-auto sm:min-w-[12.5rem]">
                 <div className="pr-talep-filter-label-row">
                   <span className="inline-block h-1 w-1 rounded-full bg-slate-400/80" aria-hidden />
-                  <span className="text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
+                  <span className="whitespace-nowrap text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
@@ -552,10 +661,10 @@ export default function ProcurementProcessListsView() {
                   <option value="cancelled">İptal</option>
                 </select>
               </div>
-              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-0 sm:w-auto sm:min-w-[10.5rem]">
+              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-[11.5rem] sm:w-auto sm:min-w-[12.5rem]">
                 <div className="pr-talep-filter-label-row">
                   <span className="inline-block h-1 w-1 rounded-full bg-slate-400/80" aria-hidden />
-                  <span className="text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
+                  <span className="whitespace-nowrap text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
@@ -580,7 +689,7 @@ export default function ProcurementProcessListsView() {
             </>
           ) : null}
 
-          {tur === 'mak' || tur === 'fatura' ? (
+          {tur === 'mak' || tur === 'fatura' || tur === 'iade' ? (
             <>
               <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-0 sm:w-auto sm:min-w-[8.5rem]">
                 <div className="pr-talep-filter-label-row">
@@ -603,6 +712,16 @@ export default function ProcurementProcessListsView() {
                     <option value="kesin">Kesinleşmiş (stoğa işlendi, tümü)</option>
                     <option value="faturasiz">Tedarikçi faturası girilmedi</option>
                     <option value="faturali">Tedarikçi faturası girildi</option>
+                    <option value="iade">Eski iade mal kabulleri (MIA)</option>
+                  </select>
+                ) : tur === 'iade' ? (
+                  <select
+                    className="pr-talep-sort-select w-full min-w-0"
+                    value="posted"
+                    disabled
+                    aria-label="İade durumu"
+                  >
+                    <option value="posted">Kayıtlı / işlendi (liste)</option>
                   </select>
                 ) : (
                   <select
@@ -615,10 +734,10 @@ export default function ProcurementProcessListsView() {
                   </select>
                 )}
               </div>
-              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-0 sm:w-auto sm:min-w-[10.5rem]">
+              <div className="pr-talep-filter-field pr-talep-filter-field--sort w-full min-w-[11.5rem] sm:w-auto sm:min-w-[12.5rem]">
                 <div className="pr-talep-filter-label-row">
                   <span className="inline-block h-1 w-1 rounded-full bg-slate-400/80" aria-hidden />
-                  <span className="text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
+                  <span className="whitespace-nowrap text-[10px] font-bold uppercase tracking-wider">Sıralama</span>
                 </div>
                 <select
                   className="pr-talep-sort-select w-full min-w-0"
@@ -645,25 +764,46 @@ export default function ProcurementProcessListsView() {
         </div>
       </section>
 
-      <section className="space-y-1" aria-labelledby="proc-segments-heading">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/90 bg-slate-50/90 text-slate-700">
-            <PanelTop className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+      <section className="space-y-2" aria-labelledby="proc-segments-heading">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-700 shadow-sm">
+              <PanelTop className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            </div>
+            <div>
+              <h2
+                id="proc-segments-heading"
+                className="text-xs font-bold tracking-tight text-slate-900 sm:text-[13px]"
+              >
+                Belge türü
+              </h2>
+              <p className="line-clamp-1 text-[10px] text-slate-500 sm:text-[11px]">
+                Sekmeyi seçin; altında doğrudan ALV liste açılır.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2
-              id="proc-segments-heading"
-              className="text-xs font-bold tracking-tight text-slate-900 sm:text-[13px]"
+          <div className="pr-listeler-tools flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950"
+              onClick={() => setRefreshSeq((n) => n + 1)}
             >
-              Belge türü
-            </h2>
-            <p className="line-clamp-1 text-[10px] text-slate-500 sm:text-[11px]">
-              Sekme ile listeyi seçin; yukarıdaki filtreler aynen uygulanır.
-            </p>
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              Yenile
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 shadow-sm transition hover:border-sky-300 hover:bg-sky-100"
+              onClick={exportVisibleTableCsv}
+              disabled={exportingVisibleCsv}
+            >
+              <Download className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              {exportingVisibleCsv ? 'Hazırlanıyor…' : 'CSV'}
+            </button>
           </div>
         </div>
         <div
-          className="relative z-20 flex w-full max-w-full min-w-0 flex-wrap gap-0.5 rounded-lg border border-slate-300/80 bg-slate-100/80 p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+          className="pr-listeler-tabs relative z-20 grid w-full max-w-full min-w-0 grid-cols-2 gap-1 rounded-2xl border border-slate-200/90 bg-white/80 p-1 shadow-sm ring-1 ring-white/80 sm:grid-cols-5"
           role="tablist"
           aria-label="Belge türü"
         >
@@ -683,14 +823,14 @@ export default function ProcurementProcessListsView() {
                   void router.replace(href, { scroll: false });
                 }}
                 className={cn(
-                  'inline-flex min-h-[32px] min-w-0 flex-1 cursor-pointer select-none items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold no-underline transition sm:px-2.5 sm:py-1.5 sm:text-[13px]',
+                  'pr-listeler-tab inline-flex min-h-[40px] min-w-0 cursor-pointer select-none items-center justify-center gap-2 rounded-xl px-2.5 py-2 text-[12px] font-bold no-underline transition sm:text-[13px]',
                   active
-                    ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300/50'
-                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900',
+                    ? 'bg-slate-950 text-white shadow-lg shadow-slate-900/10 ring-1 ring-slate-950/10'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950',
                 )}
               >
                 <seg.Icon
-                  className={cn('h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4', active ? 'text-sky-700' : 'opacity-75')}
+                  className={cn('h-4 w-4 shrink-0', active ? 'text-sky-200' : 'text-slate-400')}
                   strokeWidth={2}
                   aria-hidden
                 />
@@ -701,10 +841,10 @@ export default function ProcurementProcessListsView() {
         </div>
       </section>
 
-      <div className="pr-listeler-list-slot min-h-0">
+      <div className="pr-listeler-list-slot min-h-0 min-w-0 rounded-[18px] border border-slate-200/80 bg-white/80 p-1.5 shadow-[0_14px_42px_-32px_rgba(15,23,42,0.48)] ring-1 ring-white/80">
         {tur === 'sat' ? (
           <PurchaseRequisitionListView
-            key="list-sat"
+            key={`list-sat-${refreshSeq}`}
             embedded
             filterShell
             initialStatusFilter={durumUi}
@@ -717,7 +857,7 @@ export default function ProcurementProcessListsView() {
         ) : null}
         {tur === 'siparis' ? (
           <PurchaseOrderListView
-            key="list-siparis"
+            key={`list-siparis-${refreshSeq}`}
             embedded
             filterShell
             shellDateFrom={dateFrom}
@@ -729,7 +869,7 @@ export default function ProcurementProcessListsView() {
         ) : null}
         {tur === 'mak' ? (
           <MalKabulReceiptListView
-            key="list-mak"
+            key={`list-mak-${refreshSeq}`}
             embedded
             filterShell
             shellDateFrom={dateFrom}
@@ -742,7 +882,19 @@ export default function ProcurementProcessListsView() {
         ) : null}
         {tur === 'fatura' ? (
           <ProcurementFaturaBelgeListView
-            key="list-fatura"
+            key={`list-fatura-${refreshSeq}`}
+            embedded
+            filterShell
+            shellDateFrom={dateFrom}
+            shellDateTo={dateTo}
+            shellPartnerFilter={partnerFilter}
+            shellDebouncedQ={debouncedQ}
+            listelerSiraFromPage={siraOnlyShell}
+          />
+        ) : null}
+        {tur === 'iade' ? (
+          <ProcurementReturnInvoiceListView
+            key={`list-iade-${refreshSeq}`}
             embedded
             filterShell
             shellDateFrom={dateFrom}

@@ -244,14 +244,28 @@ function inferPiPaymentTermDaysFromDue(
   return String(diff);
 }
 
-function voucherTypesForEntry(ctx: EntryContext | null): { value: VoucherType; label: string }[] {
+/**
+ * Cari context'inde gösterilecek belge türü listesi.
+ *
+ * `SUPPLIER_PURCHASE_INVOICE` (PI) elle oluşturulamayan, yalnızca satınalma
+ * faturası kaydı (SAF / SAFI) sırasında otomatik oluşan bir türdür. Bu sebeple:
+ *   - Yeni fiş ekranında (`loadedVoucherType` boş) listede gösterilmez —
+ *     kullanıcı PI'yi yanlışlıkla manuel seçemez.
+ *   - Mevcut bir PI fişi açıldığında (görüntüleme / düzenleme) listede tutulur,
+ *     belge türü etiketinin doğru görünmesi için.
+ */
+function voucherTypesForEntry(
+  ctx: EntryContext | null,
+  loadedVoucherType: VoucherType | null = null,
+): { value: VoucherType; label: string }[] {
   if (ctx === 'cari') {
     return VOUCHER_TYPES.filter(
       (t) =>
         t.value === 'PARTNER_DEBIT' ||
         t.value === 'PARTNER_CREDIT' ||
         t.value === 'PARTNER_VIRMAN' ||
-        t.value === 'SUPPLIER_PURCHASE_INVOICE',
+        (t.value === 'SUPPLIER_PURCHASE_INVOICE' &&
+          loadedVoucherType === 'SUPPLIER_PURCHASE_INVOICE'),
     );
   }
   if (ctx === 'kasa') {
@@ -1298,7 +1312,10 @@ export default function FisGirisForm({
     }
   }, [entryCtx, loaded?.id, counterpartyPartnerId, partners, loaded]);
 
-  const voucherTypeOptions = useMemo(() => voucherTypesForEntry(entryCtx), [entryCtx]);
+  const voucherTypeOptions = useMemo(
+    () => voucherTypesForEntry(entryCtx, (loaded?.voucher_type as VoucherType | undefined) ?? null),
+    [entryCtx, loaded?.voucher_type],
+  );
   const banner = useMemo(() => bannerForEntry(entryCtx), [entryCtx]);
 
   useEffect(() => {
@@ -1570,20 +1587,32 @@ export default function FisGirisForm({
     () => partners.find((p) => p.id === counterpartyPartnerId) ?? null,
     [partners, counterpartyPartnerId],
   );
+  /** PI / satınalma iade: kalem `amount_local` KDV+ÖTV dahil brüttür; satır KDV sütunu cari ekranında tekrar uygulanmaz. */
+  const cariLineAmountIsDocumentGross = useMemo(
+    () =>
+      voucherType === 'SUPPLIER_PURCHASE_INVOICE' ||
+      loaded?.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
+    [voucherType, loaded?.voucher_type],
+  );
   const lineNetTotal = useMemo(
     () => lineDrafts.reduce((sum, row) => sum + parseDecimalInput(row.amount_local), 0),
     [lineDrafts],
   );
   const lineVatTotal = useMemo(
     () =>
-      lineDrafts.reduce((sum, row) => {
-        const rate = parseDecimalInput(row.vat_rate);
-        const net = parseDecimalInput(row.amount_local);
-        return sum + (rate > 0 ? (net * rate) / 100 : 0);
-      }, 0),
-    [lineDrafts],
+      cariLineAmountIsDocumentGross
+        ? 0
+        : lineDrafts.reduce((sum, row) => {
+            const rate = parseDecimalInput(row.vat_rate);
+            const net = parseDecimalInput(row.amount_local);
+            return sum + (rate > 0 ? (net * rate) / 100 : 0);
+          }, 0),
+    [lineDrafts, cariLineAmountIsDocumentGross],
   );
-  const lineGrossTotal = useMemo(() => lineNetTotal + lineVatTotal, [lineNetTotal, lineVatTotal]);
+  const lineGrossTotal = useMemo(
+    () => (cariLineAmountIsDocumentGross ? lineNetTotal : lineNetTotal + lineVatTotal),
+    [cariLineAmountIsDocumentGross, lineNetTotal, lineVatTotal],
+  );
   const headerAmountDoc = useMemo(() => {
     if (currencyCode.trim().toUpperCase() === 'TRY') return parseDecimalInput(amountLocal);
     return parseDecimalInput(amountForeign);
@@ -2941,7 +2970,9 @@ export default function FisGirisForm({
                     <th className="px-3 py-2 font-medium">#</th>
                     <th className="px-3 py-2 font-medium">Açıklama</th>
                     <th className="px-3 py-2 font-medium">KDV %</th>
-                    <th className="px-3 py-2 font-medium">Net</th>
+                    <th className="px-3 py-2 font-medium">
+                      {cariLineAmountIsDocumentGross ? 'Tutar (brüt)' : 'Net'}
+                    </th>
                     <th className="px-3 py-2 font-medium">KDV</th>
                     <th className="px-3 py-2 font-medium">Toplam</th>
                     <th className="px-3 py-2 font-medium">Vade</th>
@@ -2956,7 +2987,14 @@ export default function FisGirisForm({
                       </td>
                     </tr>
                   ) : (
-                    lineDrafts.map((row, idx) => (
+                    lineDrafts.map((row, idx) => {
+                      const vatPctEff = cariLineAmountIsDocumentGross
+                        ? 0
+                        : parseDecimalInput(row.vat_rate);
+                      const lineAmt = parseDecimalInput(row.amount_local);
+                      const vatAmt = Math.max(0, (lineAmt * vatPctEff) / 100);
+                      const brutAmt = lineAmt + vatAmt;
+                      return (
                       <tr key={row.key} className="border-b border-slate-100 bg-white">
                         <td className="px-3 py-2 tabular-nums text-text-muted">{idx + 1}</td>
                         <td className="px-3 py-2">
@@ -3003,27 +3041,10 @@ export default function FisGirisForm({
                           />
                         </td>
                         <td className="px-3 py-2 text-xs font-medium tabular-nums text-text-heading">
-                          {formatTrAmount(
-                            String(
-                              Math.max(
-                                0,
-                                parseDecimalInput(row.amount_local) * (parseDecimalInput(row.vat_rate) / 100),
-                              ),
-                            ),
-                            currencyCode,
-                          )}
+                          {formatTrAmount(String(vatAmt), currencyCode)}
                         </td>
                         <td className="px-3 py-2 text-xs font-semibold tabular-nums text-text-heading">
-                          {formatTrAmount(
-                            String(
-                              parseDecimalInput(row.amount_local) +
-                                Math.max(
-                                  0,
-                                  parseDecimalInput(row.amount_local) * (parseDecimalInput(row.vat_rate) / 100),
-                                ),
-                            ),
-                            currencyCode,
-                          )}
+                          {formatTrAmount(String(brutAmt), currencyCode)}
                         </td>
                         <td className="px-3 py-2">
                           <input
@@ -3054,14 +3075,17 @@ export default function FisGirisForm({
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
             <div className="grid gap-3 rounded-xl border border-slate-200/90 bg-white p-3 text-xs text-text-muted sm:grid-cols-3">
               <div>
-                <p className="uppercase tracking-wide">Net toplam</p>
+                <p className="uppercase tracking-wide">
+                  {cariLineAmountIsDocumentGross ? 'Kalem tutarı (brüt)' : 'Net toplam'}
+                </p>
                 <p className="mt-1 text-sm font-semibold text-text-heading">
                   {formatTrAmount(String(lineNetTotal), currencyCode)}
                 </p>

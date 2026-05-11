@@ -774,7 +774,17 @@ export function CariFisShell(p: CariFisShellProps) {
         </div>
       </div>
 
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-4">
+      {(() => {
+        const showPiCard = p.voucherTypeOptions.some(
+          (o) => o.value === 'SUPPLIER_PURCHASE_INVOICE',
+        );
+        return (
+      <div
+        className={cn(
+          'mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2',
+          showPiCard ? 'xl:grid-cols-2 2xl:grid-cols-4' : 'xl:grid-cols-3',
+        )}
+      >
         <button
           type="button"
           disabled={p.docLocked}
@@ -853,6 +863,7 @@ export function CariFisShell(p: CariFisShellProps) {
             İki cari arası virman: borç cari, alacak cari. Seri: <strong>CV</strong>
           </p>
         </button>
+        {showPiCard ? (
         <button
           type="button"
           disabled={p.docLocked}
@@ -879,7 +890,10 @@ export function CariFisShell(p: CariFisShellProps) {
             Tedarikçi satınalma faturası: cariye alacak. Seri: <strong>PI</strong>
           </p>
         </button>
+        ) : null}
       </div>
+        );
+      })()}
 
       {p.loading ? (
         <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-5 py-12 text-center text-sm text-text-muted">

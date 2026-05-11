@@ -23,9 +23,10 @@ import {
 import Button from '@/components/ui/Button';
 import {
   BtnProcurement,
-  PROCUREMENT_SAS_HREF,
+  PROCUREMENT_SIPARIS_YENI_HREF,
   PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
+  procurementSiparisYeniHrefWithFreshQuery,
   purchaseRequisitionStatusLabel,
 } from '@/features/procurement/procurementUi';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
@@ -37,8 +38,12 @@ import {
   buildPayload,
   collectDirectComponents,
   emptyLine,
+  formatCurrencyLikeInputTr,
   formatDecimal,
   inputClass,
+  isProcurementMaterialSelectable,
+  materialMatchesProcurementBranchOnly,
+  materialMatchesProcurementLocation,
   lineTotal,
   linesFromServerHeader,
   onLoneZeroDigitKeyDown,
@@ -46,6 +51,7 @@ import {
   type BundleComponentPricing,
   type RequestLine,
   sanitizeDecimalInput,
+  sanitizeTrDecimalInput,
   selectAllIfNumericZero,
   todayIsoDate,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
@@ -115,6 +121,7 @@ function EditorInner() {
   const [documentStatus, setDocumentStatus] = useState<string | null>(null);
   /** API’den gelen SAT-… belge no; taslak oluşturulana kadar boş. */
   const [documentNo, setDocumentNo] = useState<string | null>(null);
+  const [hasLinkedPurchaseOrder, setHasLinkedPurchaseOrder] = useState(false);
 
   const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
   const unitCodeById = useMemo(() => new Map(units.map((u) => [u.id, u.code])), [units]);
@@ -196,8 +203,30 @@ function EditorInner() {
     [personnelOptions],
   );
 
+  const branchMaterialFilterActive = Boolean(branchId.trim());
+  const locationMaterialFilterActive = Boolean(branchId.trim() && warehouseId.trim());
+
+  const materialModalSubtitle = useMemo(() => {
+    const base =
+      'Satın alma talep satırına eklenecek malzemeyi numara, ad veya tür ile arayın.';
+    if (!branchMaterialFilterActive) {
+      return `${base} Şube seçildiğinde liste önce şubeye göre daralır; depo seçilince karttaki varsayılan depo kuralı da uygulanır.`;
+    }
+    if (!locationMaterialFilterActive) {
+      return `${base} Liste şu an seçili şubedeki tanıma göre süzülüyor. Talep deposunu seçtiğinizde varsayılan depo uyumu da devreye girer.`;
+    }
+    return `${base} Şube (veya «tüm şubeler») ve talep deposu: karttaki varsayılan depo seçiliyse bu depo ile tutmayan kalemler çıkar; varsayılan depo boşsa yalnızca şube uyumu yeterlidir.`;
+  }, [branchMaterialFilterActive, locationMaterialFilterActive]);
+
   const materialSelectOptions = useMemo(() => {
-    const base = materials.map((m) => ({
+    const selectable = materials.filter(isProcurementMaterialSelectable);
+    const scoped =
+      branchId.trim() && warehouseId.trim()
+        ? selectable.filter((m) => materialMatchesProcurementLocation(m, branchId, warehouseId))
+        : branchId.trim()
+          ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, branchId))
+          : selectable;
+    const base = scoped.map((m) => ({
       value: m.id,
       prefix: m.material_number,
       title: m.name,
@@ -207,6 +236,17 @@ function EditorInner() {
     for (const line of lines) {
       const mid = line.material_id?.trim();
       if (!mid || seen.has(mid)) continue;
+      const m = materials.find((x) => x.id === mid);
+      if (m && isProcurementMaterialSelectable(m)) {
+        seen.add(mid);
+        base.push({
+          value: m.id,
+          prefix: m.material_number,
+          title: m.name,
+          subtitle: materialTypeLabel(m.material_type ?? ''),
+        });
+        continue;
+      }
       seen.add(mid);
       const short = mid.replace(/-/g, '').slice(0, 8).toUpperCase();
       base.push({
@@ -217,7 +257,7 @@ function EditorInner() {
       });
     }
     return base;
-  }, [materials, lines]);
+  }, [materials, lines, branchId, warehouseId]);
 
   const unitSelectOptions = useMemo(() => {
     const base = units.map((u) => ({
@@ -245,7 +285,7 @@ function EditorInner() {
     setError('');
     try {
       const [materialRows, unitRows, whRows, partnerRows, branchRows] = await Promise.all([
-        listMaterials(),
+        listMaterials({ limit: 10000 }),
         listUnitsOfMeasure(),
         listWarehouses(true),
         getPartners(),
@@ -288,6 +328,7 @@ function EditorInner() {
       setBundleComponentsByLine({});
       setLoadDoc(false);
       setDocumentNo(null);
+      setHasLinkedPurchaseOrder(false);
       return;
     }
     setRequisitionId(urlId);
@@ -312,11 +353,13 @@ function EditorInner() {
         setLines(linesFromServerHeader(h));
         setExpanded({});
         setBundleComponentsByLine({});
+        setHasLinkedPurchaseOrder(Boolean(h.has_linked_purchase_order));
         setError('');
       } catch {
         setError('Kayıt bulunamadı.');
         setDocumentStatus(null);
         setDocumentNo(null);
+        setHasLinkedPurchaseOrder(false);
       } finally {
         setLoadDoc(false);
       }
@@ -527,7 +570,7 @@ function EditorInner() {
         title: st === 'submitted' ? 'Güncellendi' : 'Talep kaydedildi',
         message:
           st === 'submitted'
-            ? 'Değişiklikler kaydedildi. Talep onay sürecindedir; belge numarası aşağıdadır.'
+            ? 'Değişiklikler kaydedildi. Kayıt eski akışta onay bekliyor olarak işaretli; belge numarası aşağıdadır.'
             : 'Talep taslak olarak güncellendi.',
         onCloseNavigate: 'none',
       });
@@ -569,25 +612,24 @@ function EditorInner() {
     const wasNewTalep = !requisitionId;
     try {
       let id = requisitionId;
-      let finalDoc: string | null = null;
       if (id) {
-        const u = await updatePurchaseRequisition(id, payload);
-        finalDoc = (u.document_no && u.document_no.trim()) || null;
-        setDocumentNo(finalDoc);
+        await updatePurchaseRequisition(id, payload);
       } else {
         const c = await createPurchaseRequisition(payload);
         id = c.id;
         setRequisitionId(id);
-        finalDoc = (c.document_no && String(c.document_no).trim()) || null;
-        setDocumentNo(finalDoc);
       }
-      await submitPurchaseRequisition(id!);
+      const finalRow = await submitPurchaseRequisition(id!);
+      const fd = (finalRow.document_no && String(finalRow.document_no).trim()) || null;
+      setDocumentNo(fd);
+      setDocumentStatus((finalRow.status || '').toLowerCase() || 'approved');
+      setHasLinkedPurchaseOrder(Boolean(finalRow.has_linked_purchase_order));
       setDocSuccess({
-        documentNo: finalDoc || '—',
-        title: wasNewTalep ? 'Belge oluşturuldu' : 'Talep onay sürecine alındı',
+        documentNo: fd || '—',
+        title: wasNewTalep ? 'Belge oluşturuldu' : 'Talep siparişe hazır',
         message: wasNewTalep
-          ? 'Satın alma talebiniz oluşturuldu ve onay için iletildi. Belge numarası aşağıdadır; onay durumunu talep listesinden izleyebilirsiniz. Tamam ile listeye dönersiniz.'
-          : 'Talebiniz onay birimine iletildi. Belge numarası aşağıdadır. Tamam ile listeye dönebilirsiniz.',
+          ? 'Satın alma talebiniz oluşturuldu ve siparişe hazır duruma getirildi. Belge numarası aşağıdadır; listeye dönmek için Tamam’a tıklayın.'
+          : 'Talep güncellendi ve siparişe hazır duruma getirildi. Belge numarası aşağıdadır. Tamam ile listeye dönebilirsiniz.',
         onCloseNavigate: 'list',
       });
     } catch (e) {
@@ -595,7 +637,7 @@ function EditorInner() {
     } finally {
       setSubmittingReq(false);
     }
-  }, [lines, notes, requisitionId, requestDate, router, headerContext, branchId, warehouseId]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, warehouseId]);
 
   const executeDeleteRequisition = useCallback(async () => {
     if (!requisitionId) return;
@@ -633,7 +675,7 @@ function EditorInner() {
 
   return (
     <div className="pr-page max-w-full">
-      <div className="pr-page-hd">
+      <div className="pr-page-hd pr-entry-header">
         <div className="min-w-0 flex-1">
           <div className="pr-page-eyebrow">Satın alma</div>
           <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
@@ -642,17 +684,17 @@ function EditorInner() {
               : documentStatus === 'submitted'
                 ? 'Satın alma talebi — onay bekliyor'
                 : documentStatus === 'approved'
-                  ? 'Satın alma talebi — onaylandı'
+                  ? 'Satın alma talebi — siparişe hazır'
                   : 'Satın alma talebi'}
           </h1>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
             {documentStatus === 'submitted'
-              ? 'Onay bekleyen talepte değişiklik yapabilirsiniz; kaydettiğinizde güncel bilgiler saklanır. Onay tamamlandıktan sonra düzenleme yapılamaz.'
+              ? 'Eski akışta “onay bekliyor” olarak kalan talepte değişiklik yapabilirsiniz; kaydettiğinizde güncel bilgiler saklanır. Siparişe hazırlamak için aşağıdaki düğmeyi kullanın.'
               : isReadOnly
-                ? 'Bu kayıt onaylanmış veya kilitlidir; alanlar salt okunur. Yeni ihtiyaç için yeni talep oluşturun.'
+                ? 'Bu kayıt siparişe hazır durumdadır; alanlar salt okunur. Bağlı sipariş yoksa talebi silebilirsiniz. Yeni ihtiyaç için yeni talep oluşturun.'
                 : !requisitionId
-                  ? 'Şube ve talep deposu zorunludur. Kalemleri girdikten sonra talebi onaya gönderebilirsiniz. Listeden açtığınız kayıtlar bu ekranda düzenlenir.'
-                  : 'Üst bilgileri ve kalemleri güncelleyebilir, onaya gönderebilirsiniz.'}
+                  ? 'Şube ve talep deposu zorunludur. Kalemleri girdikten sonra talebi siparişe hazır duruma getirebilirsiniz. Listeden açtığınız kayıtlar bu ekranda düzenlenir.'
+                  : 'Üst bilgileri ve kalemleri güncelleyebilir, talebi siparişe hazır duruma getirebilirsiniz.'}
           </p>
         </div>
         <div className="rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-1.5 text-xs font-semibold tracking-wide text-[var(--pr-ink-2)]">
@@ -665,7 +707,7 @@ function EditorInner() {
           [
             { n: 1, label: 'Üst bilgiler', desc: 'Şube, depo, talep eden, talep tarihi' },
             { n: 2, label: 'Talep kalemleri', desc: 'Malzeme, ölçü birimi ve fiyat' },
-            { n: 3, label: 'Kayıt', desc: 'Kaydetme ve onaya gönderme' },
+            { n: 3, label: 'Kayıt', desc: 'Kaydetme ve siparişe hazırlama' },
           ] as const
         ).map((s) => (
           <div
@@ -685,7 +727,7 @@ function EditorInner() {
         ))}
       </div>
 
-      <div className="pr-form-layout">
+      <div className="pr-form-layout pr-talep-form-layout">
         <div>
           {loading ? (
             <div className="flex items-center gap-2 py-12 text-sm text-[var(--pr-ink-3)]">
@@ -705,7 +747,7 @@ function EditorInner() {
                 </div>
                 <div className="pr-card-body space-y-4">
                   <div className="pr-talep-ust-bilgi-row">
-                    <div className="min-w-0 max-w-full">
+                    <div className="pr-talep-field min-w-0 max-w-full">
                       <label className="pr-field-label flex items-center gap-1">
                         <Building2 className="h-3.5 w-3.5 text-[var(--pr-blue)]" />
                         Şube
@@ -717,13 +759,19 @@ function EditorInner() {
                         placeholder="Şube seçiniz (zorunlu)"
                         searchPlaceholder="Şube kodu veya adı…"
                         disabled={isReadOnly}
-                        searchHelp="Farenin tekerleği veya sürgüyle listede aşağı kaydırın."
+                        searchHelp="Kod veya ad yazın; liste kaydırılarak gezilir."
+                        presentation="modal"
+                        modalTitle="Şube seçimi"
+                        modalSubtitle="Talebin muhasebe ve depo bağlamını belirleyen şubeyi arayın."
                         aria-label="Şube seçimi"
                       />
+                      <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                        Talebin bağlı olduğu şube.
+                      </p>
                     </div>
                     <div className="min-w-0 max-w-full sm:max-w-none">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
+                        <div className="pr-talep-field">
                           <label className="pr-field-label">Belge tarihi</label>
                           <input
                             type="date"
@@ -732,11 +780,11 @@ function EditorInner() {
                             onChange={(e) => setRequestDate(e.target.value)}
                             disabled={isReadOnly}
                           />
-                          <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                          <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
                             Belgenin efektif tarihi (eskiden &laquo;Talep tarihi&raquo;).
                           </p>
                         </div>
-                        <div>
+                        <div className="pr-talep-field">
                           <label className="pr-field-label">Kayıt tarihi</label>
                           <input
                             type="date"
@@ -746,7 +794,7 @@ function EditorInner() {
                             disabled
                             aria-readonly
                           />
-                          <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                          <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
                             Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
                           </p>
                         </div>
@@ -754,7 +802,7 @@ function EditorInner() {
                     </div>
                   </div>
                   <div className="pr-grid-2 pr-grid-gap">
-                    <div>
+                    <div className="pr-talep-field">
                       <label className="pr-field-label flex items-center gap-1">
                         <Warehouse className="h-3.5 w-3.5 text-[var(--pr-blue)]" />
                         Talep deposu
@@ -765,19 +813,24 @@ function EditorInner() {
                         options={warehouseSelectOptions}
                         placeholder={branchId ? 'Depo seçiniz (zorunlu)' : 'Önce şube seçiniz'}
                         searchPlaceholder="Depo kodu veya adı…"
-                        searchHelp="Farenin tekerleği veya sürgüyle listede aşağı kaydırın."
+                        searchHelp="Kod veya ad yazın; liste kaydırılarak gezilir."
                         disabled={isReadOnly || !branchId}
+                        presentation="modal"
+                        modalTitle="Talep deposu"
+                        modalSubtitle="Seçili şubeye bağlı talep deposunu arayın ve seçin."
                         aria-label="Talep deposu"
                       />
                       {!isReadOnly && !branchId ? (
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">Depo seçmek için önce şube seçiniz.</p>
+                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">Depo seçmek için önce şube seçiniz.</p>
                       ) : branchId ? (
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
                           Yalnızca seçilen şubeye bağlı depolar listelenir.
                         </p>
-                      ) : null}
+                      ) : (
+                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">&nbsp;</p>
+                      )}
                     </div>
-                    <div>
+                    <div className="pr-talep-field">
                       <label className="pr-field-label flex items-center gap-1">
                         <UserRound className="h-3.5 w-3.5 text-[var(--pr-blue)]" />
                         Talep personeli
@@ -793,18 +846,25 @@ function EditorInner() {
                         emptyLabel="Personel atanmadı"
                         emptyDescription="İsteğe bağlıdır; yalnızca personel rolü tanımlı cariler listelenir."
                         debounceMs={80}
-                        searchHelp="Cari kod veya ad / ünvan ile daraltın. Uzun listede aşağı kaydırın."
+                        searchHelp="Kod veya unvan; büyük veride iki–üç harf yeterli olabilir."
+                        presentation="modal"
+                        modalTitle="Talep personeli"
+                        modalSubtitle="Personel rolü tanımlı cari kartları içinde arama yapın."
                         aria-label="Talep personeli"
                       />
                       {personnelPartners.length === 0 && !personnelPartnerId ? (
-                        <p className="mt-1.5 text-[11px] text-[var(--pr-amber)]">
+                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-amber)]">
                           Personel seçilebilmesi için ilgili cari kartında &quot;personel&quot; rolünün tanımlı olması
                           gerekmektedir.
                         </p>
-                      ) : null}
+                      ) : (
+                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                          İsteğe bağlı talep eden personel.
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <div>
+                  <div className="pr-talep-field">
                     <label className="pr-field-label">Açıklama ve talimatlar (isteğe bağlı)</label>
                     <textarea
                       className={cn(inputClass, 'pr-tarea pr-tarea-elevate min-h-[5.5rem]')}
@@ -826,6 +886,11 @@ function EditorInner() {
                   </div>
                   <span className="pr-card-hint">
                     {lines.length} satır, {validLineCount} geçerli kalem
+                    {locationMaterialFilterActive ? (
+                      <span className="mt-1 block font-normal normal-case text-[var(--pr-ink-3)]">
+                        Malzeme listesi şube uyumuna göre süzülür; kartta varsayılan depo seçiliyse talep deposuyla eşleşmeyenler gösterilmez.
+                      </span>
+                    ) : null}
                   </span>
                 </div>
                 <div className="pr-card-body border-t-0 p-0">
@@ -861,6 +926,7 @@ function EditorInner() {
                         <div className="sm:col-span-4">
                           <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Malzeme</label>
                           <ProcurementSearchableSelect
+                            key={`sat-mat-${branchId}-${warehouseId}-${line.key}`}
                             value={line.material_id}
                             onChange={(v) => updateLine(line.key, { material_id: v })}
                             options={materialSelectOptions}
@@ -870,8 +936,12 @@ function EditorInner() {
                             allowEmpty
                             emptyLabel="Malzeme seçilmedi"
                             debounceMs={120}
-                            searchHelp="Arayın; açık listede ~10 satır görünür, tümü için aşağı kaydırın (tekerlek veya sürgü)."
+                            searchHelp="No, ad veya tür yazın. Üstteki sayı, süzülmüş kayıt sayısıdır."
+                            presentation="modal"
+                            modalTitle="Malzeme seçimi"
+                            modalSubtitle={materialModalSubtitle}
                             aria-label={`Satır ${index + 1} malzeme`}
+                            compact
                           />
                         </div>
                         <div className="sm:col-span-2">
@@ -882,10 +952,15 @@ function EditorInner() {
                             options={unitSelectOptions}
                             placeholder="—"
                             searchPlaceholder="Birim kodu veya adı…"
+                            searchHelp="Kod veya ad; liste kaydırmalıdır."
                             disabled={isReadOnly}
                             allowEmpty
                             emptyLabel="Birim seçilmedi"
+                            presentation="modal"
+                            modalTitle="Ölçü birimi"
+                            modalSubtitle="Satırda kullanılacak ölçü birimini kod veya ad ile arayın."
                             aria-label={`Satır ${index + 1} ölçü birimi`}
+                            compact
                           />
                         </div>
                         <div className="sm:col-span-2">
@@ -916,13 +991,13 @@ function EditorInner() {
                             className={inputClass}
                             value={line.unit_price}
                             inputMode="decimal"
-                            onChange={(e) => updateLine(line.key, { unit_price: sanitizeDecimalInput(e.target.value) })}
+                            onChange={(e) => updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })}
                             onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
                             onKeyDown={(e) =>
                               onLoneZeroDigitKeyDown(
                                 e,
                                 line.unit_price,
-                                sanitizeDecimalInput,
+                                sanitizeTrDecimalInput,
                                 (next) =>
                                   updateLine(line.key, {
                                     unit_price: next,
@@ -932,7 +1007,7 @@ function EditorInner() {
                             }
                             onBlur={() =>
                               updateLine(line.key, {
-                                unit_price: formatDecimal(lines.find((l) => l.key === line.key)?.unit_price ?? '', 4),
+                                unit_price: formatCurrencyLikeInputTr(lines.find((l) => l.key === line.key)?.unit_price ?? ''),
                                 price_source: 'revised',
                               })
                             }
@@ -1175,11 +1250,11 @@ function EditorInner() {
               <p className="mt-0.5 text-[11px] text-[var(--pr-ink-3)]">
                 {validLineCount} geçerli kalem, {lines.length} satır —{' '}
                 {documentStatus === 'submitted'
-                  ? 'onay sürecinde'
+                  ? 'eski akış: onay bekliyor'
                   : documentStatus === 'draft'
-                    ? 'onaya iletilmedi'
+                    ? 'taslak'
                     : documentStatus === 'approved'
-                      ? 'onaylı'
+                      ? 'siparişe hazır'
                       : requisitionId
                         ? 'salt okunur'
                         : 'yeni kayıt'}
@@ -1197,16 +1272,23 @@ function EditorInner() {
               ) : null}
               {isReadOnly && documentStatus === 'approved' && requisitionId ? (
                 <Link
-                  href={`${PROCUREMENT_SAS_HREF}?pr=${encodeURIComponent(requisitionId)}`}
+                  href={`${PROCUREMENT_SIPARIS_YENI_HREF}?pr=${encodeURIComponent(requisitionId)}`}
+                  prefetch={false}
                   className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    router.push(procurementSiparisYeniHrefWithFreshQuery({ pr: requisitionId }));
+                  }}
                 >
                   <ShoppingBag className="h-3.5 w-3.5" strokeWidth={2} />
                   Satın alma siparişi
                 </Link>
               ) : null}
-              {!isReadOnly &&
-              requisitionId &&
-              (documentStatus === 'draft' || documentStatus === 'submitted') ? (
+              {requisitionId &&
+              !hasLinkedPurchaseOrder &&
+              (documentStatus === 'draft' ||
+                documentStatus === 'submitted' ||
+                documentStatus === 'approved') ? (
                 <BtnProcurement
                   variant="danger"
                   className="!h-9 !px-3 !text-xs"
@@ -1243,7 +1325,7 @@ function EditorInner() {
                   }
                 >
                   {submittingReq ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                  Onay sürecine ilet
+                  Siparişe hazırla
                 </BtnProcurement>
               ) : null}
             </div>

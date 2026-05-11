@@ -1,5 +1,5 @@
 import type { FocusEvent, KeyboardEvent } from 'react';
-import type { BomTreeNode } from '@/types';
+import type { BomTreeNode, MaterialResponse } from '@/types';
 import type { PurchaseRequisitionHeaderResponse } from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
@@ -242,7 +242,7 @@ export function linesFromServerHeader(h: PurchaseRequisitionHeaderResponse): Req
     material_id: l.material_id,
     unit_of_measure_id: l.unit_of_measure_id,
     quantity: formatDecimal(String(l.quantity), 3),
-    unit_price: l.unit_price != null && l.unit_price !== '' ? formatDecimal(String(l.unit_price), 4) : '',
+    unit_price: l.unit_price != null && l.unit_price !== '' ? formatCurrencyLikeInputTr(String(l.unit_price)) : '',
     price_source: 'master',
   }));
 }
@@ -304,4 +304,81 @@ export function buildPayload(
     contact_person: null,
     lines: payloadLines,
   };
+}
+
+/** Satınalma süreçlerinde yeni satır seçiminde dinamik paket (`bundle_type === DYNAMIC`) listelenmez. */
+export function isProcurementMaterialSelectable(m: MaterialResponse): boolean {
+  return String(m.bundle_type ?? '').toUpperCase() !== 'DYNAMIC';
+}
+
+function canonUuid(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[{}]/g, '');
+}
+
+/** İki kimlik UUID (veya yakın biçim) eş mi; büyük/küçük harf ve fazladan süslü parantez farkını yok sayar. */
+function procurementLocationIdsMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ca = canonUuid(a);
+  const cb = canonUuid(b);
+  if (!ca || !cb) return false;
+  return ca === cb;
+}
+
+/**
+ * Talep deposu seçilmeden önce: yalnızca seçili şubede tanımlı stok bağlamı (`branch_ids` / `all_branches`).
+ */
+export function materialMatchesProcurementBranchOnly(m: MaterialResponse, branchId: string): boolean {
+  const br = canonUuid(branchId);
+  if (!br) {
+    return true;
+  }
+  if (m.all_branches === true) {
+    return true;
+  }
+  const branchScope = (m.branch_ids ?? []).map((id) => canonUuid(id)).filter(Boolean);
+  return branchScope.includes(br);
+}
+
+/**
+ * SAT malzeme listesi — şube (stok: MaterialBranch / all_branches) + kartta tanımlı varsayılan depo.
+ *
+ * Şube:
+ * - `all_branches === true` → şube seçimine göre süzüm yok.
+ * - Aksi halde `branch_ids` içinde seçili şube kimliği olmalı (API’nin liste yanıttaki değeriyle birebir, harf gövdesi eşlemesi için normalize edilir).
+ *
+ * Talep deposu:
+ * - Kartta `default_warehouse_id` doluysa yalnızca seçilen talep deposu ile eşleşen kalemler (malzeme formundaki varsayılan depo).
+ * - Boşsa: şube uygun ise tüm depolar için listelenir.
+ */
+export function materialMatchesProcurementLocation(
+  m: MaterialResponse,
+  branchId: string,
+  warehouseId: string,
+): boolean {
+  const br = canonUuid(branchId);
+  const wh = canonUuid(warehouseId);
+  if (!br || !wh) {
+    return true;
+  }
+
+  if (m.all_branches === true) {
+    const def = m.default_warehouse_id?.trim();
+    if (def && !procurementLocationIdsMatch(def, warehouseId)) {
+      return false;
+    }
+    return true;
+  }
+
+  const branchScope = (m.branch_ids ?? []).map((id) => canonUuid(id)).filter(Boolean);
+  if (!branchScope.includes(br)) {
+    return false;
+  }
+
+  const defWh = m.default_warehouse_id?.trim();
+  if (defWh && !procurementLocationIdsMatch(defWh, warehouseId)) {
+    return false;
+  }
+  return true;
 }

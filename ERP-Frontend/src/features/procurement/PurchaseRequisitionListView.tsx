@@ -7,13 +7,13 @@ import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search, Shoppi
 import {
   PROCUREMENT_LISTELER_PATH,
   PROCUREMENT_SIPARIS_YENI_HREF,
+  procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
 } from '@/features/procurement/procurementUi';
 import { headerTotalFromApi } from '@/features/procurement/purchaseRequisitionFormUtils';
 import {
-  approvePurchaseRequisition,
   getProcurementWorkspaceSummary,
   listPurchaseRequisitions,
   deletePurchaseRequisition,
@@ -38,7 +38,7 @@ import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procur
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 
-type StatusFilter = 'all' | 'draft' | 'submitted' | 'approved';
+type StatusFilter = 'all' | 'draft' | 'approved';
 
 type SortKey = ListelerSira;
 
@@ -202,12 +202,10 @@ export default function PurchaseRequisitionListView({
   const pageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [partnerFilter, setPartnerFilter] = useState('');
-  const [approveTargetId, setApproveTargetId] = useState<string | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const listTotalPages = Math.max(1, Math.ceil(listTotal / pageSize));
@@ -324,26 +322,7 @@ export default function PurchaseRequisitionListView({
   const tabCounts = {
     all: totalReqCount,
     draft: workspace?.purchase_requisitions_draft ?? null,
-    submitted: workspace?.purchase_requisitions_submitted ?? null,
     approved: workspace?.purchase_requisitions_approved ?? null,
-  };
-
-  const executeApprove = async () => {
-    const id = approveTargetId;
-    if (!id) return;
-    setApprovingId(id);
-    setNotice(null);
-    try {
-      await approvePurchaseRequisition(id);
-      setNotice({ ok: true, text: 'Satın alma talebi başarıyla onaylanmıştır.' });
-      setApproveTargetId(null);
-      await loadList();
-      void getProcurementWorkspaceSummary().then(setWorkspace).catch(() => {});
-    } catch (e) {
-      setNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
-    } finally {
-      setApprovingId(null);
-    }
   };
 
   const executeDeleteReq = async () => {
@@ -469,7 +448,7 @@ export default function PurchaseRequisitionListView({
             </h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
               Taleplerinizi talep tarihi aralığı, durum, talep eden personel ve metin araması ile süzebilirsiniz.
-              Hazırlanmakta olan, onay bekleyen ve onaylanmış kayıtlar bu listeden yönetilir.
+              Taslak ve siparişe hazır kayıtlar bu listeden yönetilir.
             </p>
           </div>
           <div className="pr-hd-actions">
@@ -536,11 +515,8 @@ export default function PurchaseRequisitionListView({
               <option value="draft">
                 Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
               </option>
-              <option value="submitted">
-                Onay bekliyor ({workspaceLoading ? '…' : tabCounts.submitted != null ? tabCounts.submitted : '—'})
-              </option>
               <option value="approved">
-                Onaylandı ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
+                Siparişe hazır ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
               </option>
             </select>
           </div>
@@ -643,11 +619,8 @@ export default function PurchaseRequisitionListView({
               <option value="draft">
                 Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
               </option>
-              <option value="submitted">
-                Onay bekliyor ({workspaceLoading ? '…' : tabCounts.submitted != null ? tabCounts.submitted : '—'})
-              </option>
               <option value="approved">
-                Onaylandı ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
+                Siparişe hazır ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
               </option>
             </select>
           </div>
@@ -668,7 +641,7 @@ export default function PurchaseRequisitionListView({
               emptyLabel="Tümü"
               emptyDescription="Personel filtresi uygulanmaz."
               debounceMs={120}
-              searchHelp="Cari kod veya ad / ünvan ile daraltınız."
+              searchHelp="Kod veya unvan; yazdıkça süzülür."
               aria-label="Talep eden personel filtresi"
               className="w-full"
             />
@@ -795,6 +768,10 @@ export default function PurchaseRequisitionListView({
               </tr>
             ) : (
               sortedItems.map((r) => {
+                const linkedPo = r.has_linked_purchase_order === true;
+                const canDelete =
+                  !linkedPo &&
+                  (r.status === 'draft' || r.status === 'submitted' || r.status === 'approved');
                 const note = r.notes?.trim() || '';
                 const title = note ? (note.length > 80 ? `${note.slice(0, 80)}…` : note) : 'Açıklama tanımlanmamış';
                 const sub =
@@ -837,7 +814,7 @@ export default function PurchaseRequisitionListView({
                           className="pr-act-btn pr-act-btn-view"
                           title={
                             purchaseRequisitionIsApproved(r.status)
-                              ? 'Talep ekranını aç (onaylı — salt okunur)'
+                              ? 'Talep ekranını aç (siparişe hazır — salt okunur)'
                               : 'Talep ekranını aç (yeni talep ile aynı düzen)'
                           }
                           aria-label="Satın alma talebi ekranını aç"
@@ -847,15 +824,20 @@ export default function PurchaseRequisitionListView({
                         {purchaseRequisitionIsApproved(r.status) ? (
                           <Link
                             href={`${PROCUREMENT_SIPARIS_YENI_HREF}?pr=${encodeURIComponent(r.id)}`}
+                            prefetch={false}
                             className="pr-row-po-create"
                             title="Bu talebe göre sipariş ekranı; şube, depo ve kalemler talepten dolacak — tedarikçiyi siz seçin"
                             aria-label="Sipariş oluştur"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              router.push(procurementSiparisYeniHrefWithFreshQuery({ pr: r.id }));
+                            }}
                           >
                             <ShoppingCart className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
                             Sipariş
                           </Link>
                         ) : null}
-                        {r.status === 'draft' || r.status === 'submitted' ? (
+                        {canDelete ? (
                           <button
                             type="button"
                             className="pr-act-btn text-[var(--pr-red)] hover:bg-[var(--pr-red-bg)]"
@@ -870,19 +852,6 @@ export default function PurchaseRequisitionListView({
                               <Trash2 className="h-4 w-4" strokeWidth={2} aria-hidden />
                             )}
                             <span className="sr-only">Sil</span>
-                          </button>
-                        ) : null}
-                        {r.status === 'submitted' ? (
-                          <button
-                            type="button"
-                            className="pr-row-approve"
-                            disabled={approvingId === r.id}
-                            onClick={() => setApproveTargetId(r.id)}
-                          >
-                            {approvingId === r.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                            ) : null}
-                            {approvingId === r.id ? 'Bekleyin…' : 'Onayla'}
                           </button>
                         ) : null}
                       </div>
@@ -904,22 +873,6 @@ export default function PurchaseRequisitionListView({
         ) : null}
       </div>
 
-      <ProcurementConfirmDialog
-        open={approveTargetId != null}
-        tone="positive"
-        badge="Satın alma talebi"
-        title="Talebi onaylayın"
-        message="Seçilen satın alma talebi onaylanacaktır. Onay sonrası talep siparişe hazır duruma gelir."
-        cancelLabel="Vazgeç"
-        confirmLabel="Onayla"
-        confirmLoading={approveTargetId != null && approvingId === approveTargetId}
-        closeOnBackdrop={!(approveTargetId != null && approvingId === approveTargetId)}
-        onCancel={() => {
-          if (approvingId) return;
-          setApproveTargetId(null);
-        }}
-        onConfirm={() => void executeApprove()}
-      />
       <ProcurementConfirmDialog
         open={deleteTargetId != null}
         tone="danger"

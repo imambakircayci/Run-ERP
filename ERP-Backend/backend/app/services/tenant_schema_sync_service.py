@@ -873,6 +873,40 @@ class TenantSchemaSyncService:
                 f'ON "{sn}".purchase_receipt_headers (purchase_invoice_document_no)',
             ),
         )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_receipt_headers '
+                f'ADD COLUMN IF NOT EXISTS supplier_purchase_invoice_group_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_receipt_headers '
+                f'ADD COLUMN IF NOT EXISTS supplier_purchase_invoice_primary_receipt_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_receipt_headers ADD CONSTRAINT '
+                f'fk_purchase_receipt_headers_supplier_invoice_primary '
+                f'FOREIGN KEY (supplier_purchase_invoice_primary_receipt_id) '
+                f'REFERENCES "{sn}".purchase_receipt_headers(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'CREATE INDEX IF NOT EXISTS idx_purchase_receipt_headers_supplier_invoice_group '
+                f'ON "{sn}".purchase_receipt_headers (supplier_purchase_invoice_group_id)',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'CREATE INDEX IF NOT EXISTS idx_purchase_receipt_headers_supplier_invoice_primary '
+                f'ON "{sn}".purchase_receipt_headers (supplier_purchase_invoice_primary_receipt_id)',
+            ),
+        )
 
         await connection.execute(
             text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
@@ -980,6 +1014,74 @@ class TenantSchemaSyncService:
                 f'FOREIGN KEY (purchase_requisition_line_id) REFERENCES "{sn}".purchase_requisition_lines(id) '
                 f'ON DELETE SET NULL; '
                 f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        for table_name in ("purchase_order_lines", "purchase_receipt_lines"):
+            await connection.execute(
+                text(f'ALTER TABLE "{sn}".{table_name} ADD COLUMN IF NOT EXISTS branch_id UUID'),
+            )
+            await connection.execute(
+                text(f'ALTER TABLE "{sn}".{table_name} ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
+            )
+            await connection.execute(
+                text(
+                    f'DO $f$ BEGIN '
+                    f'ALTER TABLE "{sn}".{table_name} ADD CONSTRAINT fk_{table_name}_branch_id '
+                    f'FOREIGN KEY (branch_id) REFERENCES "{sn}".branches(id) ON DELETE SET NULL; '
+                    f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'DO $f$ BEGIN '
+                    f'ALTER TABLE "{sn}".{table_name} ADD CONSTRAINT fk_{table_name}_warehouse_id '
+                    f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
+                    f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS idx_{table_name}_branch_id '
+                    f'ON "{sn}".{table_name} (branch_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS idx_{table_name}_warehouse_id '
+                    f'ON "{sn}".{table_name} (warehouse_id)',
+                ),
+            )
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".purchase_order_lines l '
+                f'SET branch_id = h.branch_id '
+                f'FROM "{sn}".purchase_order_headers h '
+                f'WHERE l.header_id = h.id AND l.branch_id IS NULL',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".purchase_order_lines l '
+                f'SET warehouse_id = h.warehouse_id '
+                f'FROM "{sn}".purchase_order_headers h '
+                f'WHERE l.header_id = h.id AND l.warehouse_id IS NULL',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".purchase_receipt_lines l '
+                f'SET warehouse_id = h.warehouse_id '
+                f'FROM "{sn}".purchase_receipt_headers h '
+                f'WHERE l.header_id = h.id AND l.warehouse_id IS NULL',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'UPDATE "{sn}".purchase_receipt_lines l '
+                f'SET branch_id = w.branch_id '
+                f'FROM "{sn}".purchase_receipt_headers h '
+                f'JOIN "{sn}".warehouses w ON w.id = h.warehouse_id '
+                f'WHERE l.header_id = h.id AND l.branch_id IS NULL',
             ),
         )
 

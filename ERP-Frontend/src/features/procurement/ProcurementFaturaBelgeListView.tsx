@@ -2,15 +2,31 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Download, Eye, Info, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import {
+  Calendar,
+  Download,
+  Eye,
+  Info,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
   PROCUREMENT_MAK_LISTE_HREF,
+  procurementFaturaIadeHref,
   procurementMakGoruntuleHref,
 } from '@/features/procurement/procurementUi';
+import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
+import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
+  deleteSupplierPurchaseInvoice,
   listPurchaseReceipts,
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
@@ -24,9 +40,18 @@ import {
 import {
   type ListelerSira,
   compareListelerSiraDates,
+  isProcurementPurchaseReturnReceiptKind,
 } from '@/features/procurement/procurementListelerQuery';
 import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
+import { getAxiosErrorMessage } from '@/utils/apiError';
+import type { AxiosError } from 'axios';
+
+const SAF_DELETE_CONFIRM_MESSAGE =
+  'Bu işlem geri alınamaz. Tedarikçi alış faturası kaydı (SAF) ve buna bağlı tedarikçi cari fişi (alacak yönü) iptal edilip kaldırılır.\n\n' +
+  '• Mal kabul (MAK) ve stok hareketi olduğu yerde kalır\n' +
+  '• Faturayı yanlış (no, tarih, kur, vade) kestiyseniz buradan kaldırıp aynı MAK üzerinden yeniden girebilirsiniz\n' +
+  '• Bu SAF\'a bağlı satınalma iade kaydı varsa önce iadeyi kaldırmanız gerekir';
 
 const SEARCH_DEBOUNCE_MS = 320;
 
@@ -56,10 +81,14 @@ function receiptTotalsFromLines(lines: PurchaseReceiptLineResponse[] | undefined
   let otv = 0;
   for (const line of lines ?? []) {
     const qty = Number(line.quantity) || 0;
-    const price = Number(line.unit_price) || 0;
-    const vatPct = Number(line.vat_rate_percent) || 0;
-    const extPct = Number(line.additional_tax_rate_percent) || 0;
-    const n = qty * price;
+    const invoiceAmount = Number(line.supplier_invoice_line_amount);
+    const invoiceUnitPrice = Number(line.supplier_invoice_unit_price);
+    const vatPct = Number(line.supplier_invoice_vat_rate_percent ?? line.vat_rate_percent) || 0;
+    const extPct =
+      Number(line.supplier_invoice_additional_tax_rate_percent ?? line.additional_tax_rate_percent) || 0;
+    const n = Number.isFinite(invoiceAmount) && invoiceAmount > 0
+      ? invoiceAmount
+      : qty * (Number.isFinite(invoiceUnitPrice) ? invoiceUnitPrice : Number(line.unit_price) || 0);
     net += n;
     vat += n * (vatPct / 100);
     otv += n * (extPct / 100);
@@ -151,6 +180,14 @@ export default function ProcurementFaturaBelgeListView({
   const [debouncedQ, setDebouncedQ] = useState('');
   const [exporting, setExporting] = useState(false);
   const [listPage, setListPage] = useState(0);
+  /** Kaynak SAF id → o SAF'a bağlı toplam iade miktarı (cap-based "iade var mı" kontrolü). */
+  const [returnedTotalsBySource, setReturnedTotalsBySource] = useState<Record<string, number>>({});
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteDialogReceipt, setDeleteDialogReceipt] =
+    useState<PurchaseReceiptHeaderResponse | null>(null);
+  const [linkedMakDialogReceipt, setLinkedMakDialogReceipt] =
+    useState<PurchaseReceiptHeaderResponse | null>(null);
+  const [deleteError, setDeleteError] = useState('');
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
 
   const supplierSelectOptions = useMemo(
@@ -167,19 +204,34 @@ export default function ProcurementFaturaBelgeListView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [rows, sup] = await Promise.all([
+      const [rows, sup, returns] = await Promise.all([
         listPurchaseReceipts({
           limit: 500,
           status: 'posted',
           has_supplier_purchase_invoice: true,
+          kind: 'STANDARD',
         }),
         getSuppliers().catch(() => [] as PartnerResponse[]),
+        listPurchaseReceipts({ limit: 500, status: 'posted', kind: 'RETURN' }).catch(
+          () => [] as PurchaseReceiptHeaderResponse[],
+        ),
       ]);
       setReceipts(rows);
       setSuppliers(sup);
+      // Kaynak SAF başına iade miktar toplamı; SAF silme butonu yalnızca toplam = 0 iken etkin.
+      const acc: Record<string, number> = {};
+      for (const ret of returns) {
+        const src = ret.source_purchase_receipt_id;
+        if (!src) continue;
+        let sum = 0;
+        for (const ln of ret.lines ?? []) sum += Number(ln.quantity) || 0;
+        acc[src] = (acc[src] ?? 0) + sum;
+      }
+      setReturnedTotalsBySource(acc);
     } catch {
       setReceipts([]);
       setSuppliers([]);
+      setReturnedTotalsBySource({});
     } finally {
       setLoading(false);
     }
@@ -188,6 +240,65 @@ export default function ProcurementFaturaBelgeListView({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const hasActiveReturns = useCallback(
+    (r: PurchaseReceiptHeaderResponse): boolean => (returnedTotalsBySource[r.id] ?? 0) > 0.0001,
+    [returnedTotalsBySource],
+  );
+
+  /** Faturalanan toplam miktar (satır quantity'leri) − halihazırda iade edilmiş toplam.
+   *  > 0 ise yeni iade kesilebilir (satıra "İade" aksiyonu açılır). */
+  const remainingReturnableQty = useCallback(
+    (r: PurchaseReceiptHeaderResponse): number => {
+      let invoiced = 0;
+      for (const ln of r.lines ?? []) invoiced += Number(ln.quantity) || 0;
+      const returned = returnedTotalsBySource[r.id] ?? 0;
+      return invoiced - returned;
+    },
+    [returnedTotalsBySource],
+  );
+
+  const canIadeSafRow = useCallback(
+    (r: PurchaseReceiptHeaderResponse): boolean => {
+      if (isProcurementPurchaseReturnReceiptKind(r.kind)) return false;
+      if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
+      return remainingReturnableQty(r) > 0.0001;
+    },
+    [remainingReturnableQty],
+  );
+
+  const canDeleteSafRow = useCallback(
+    (r: PurchaseReceiptHeaderResponse): boolean => {
+      if (isProcurementPurchaseReturnReceiptKind(r.kind)) return false;
+      if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
+      return !hasActiveReturns(r);
+    },
+    [hasActiveReturns],
+  );
+
+  const runDeleteSafInvoice = useCallback(
+    async (r: PurchaseReceiptHeaderResponse) => {
+      if (!canDeleteSafRow(r)) return;
+      setDeleteError('');
+      setDeletingId(r.id);
+      try {
+        await deleteSupplierPurchaseInvoice(r.id);
+        setDeleteDialogReceipt(null);
+        await load();
+      } catch (e) {
+        setDeleteError(getAxiosErrorMessage(e as AxiosError));
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [canDeleteSafRow, load],
+  );
+
+  const onConfirmDeleteDialog = useCallback(() => {
+    const r = deleteDialogReceipt;
+    if (!r) return;
+    void runDeleteSafInvoice(r);
+  }, [deleteDialogReceipt, runDeleteSafInvoice]);
 
   useEffect(() => {
     if (filterShell) return;
@@ -205,10 +316,38 @@ export default function ProcurementFaturaBelgeListView({
     [effDateFrom, effDateTo],
   );
 
+  const groupMembersByKey = useMemo(() => {
+    const m = new Map<string, PurchaseReceiptHeaderResponse[]>();
+    for (const r of receipts) {
+      const key = r.supplier_purchase_invoice_group_id?.trim() || r.id;
+      const arr = m.get(key) ?? [];
+      arr.push(r);
+      m.set(key, arr);
+    }
+    return m;
+  }, [receipts]);
+
+  const groupedReceipts = useMemo(() => {
+    const rows: PurchaseReceiptHeaderResponse[] = [];
+    for (const members of groupMembersByKey.values()) {
+      const primary =
+        members.find((r) => r.id === r.supplier_purchase_invoice_primary_receipt_id) ?? members[0];
+      rows.push({
+        ...primary,
+        lines: members.flatMap((r) => r.lines ?? []),
+      });
+    }
+    return rows;
+  }, [groupMembersByKey]);
+
   const filtered = useMemo(() => {
     const q = effDebouncedQ.toLowerCase();
-    return receipts.filter((r) => {
-      if (!procurementIsoDateInRange(r.receipt_date, rangeFrom, rangeTo)) return false;
+    return groupedReceipts.filter((r) => {
+      // Fatura listesinde "Belge tarihi" SAF'ın belge tarihidir (supplier_invoice_date);
+      // tarih aralığı filtresi de bu alana göre uygulanır. Eski kayıtlarda boşsa
+      // mal kabul tarihine (receipt_date) düşer.
+      const belgeIso = r.supplier_invoice_date || r.receipt_date;
+      if (!procurementIsoDateInRange(belgeIso, rangeFrom, rangeTo)) return false;
       if (effPartnerFilter && r.partner_id !== effPartnerFilter) return false;
       if (!q) return true;
       const inv = (r.supplier_purchase_invoice_no ?? '').trim();
@@ -220,12 +359,15 @@ export default function ProcurementFaturaBelgeListView({
         r.partner_id ?? '',
         partnerLabel(r.partner_id, suppliers),
         r.purchase_order_document_no ?? '',
+        ...(groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? []).map(
+          (x) => x.document_no ?? '',
+        ),
       ]
         .join(' ')
         .toLowerCase();
       return blob.includes(q);
     });
-  }, [receipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
+  }, [groupedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, groupMembersByKey]);
 
   const fromListelerFat = filterShell && listelerSiraFromPage;
   const effFatSira: ListelerSira = fromListelerFat ? listelerSiraFromPage.sira : 'date-desc';
@@ -235,9 +377,10 @@ export default function ProcurementFaturaBelgeListView({
       if (effFatSira === 'updated-desc' || effFatSira === 'updated-asc') {
         return compareListelerSiraDates(a.updated_at, b.updated_at, effFatSira === 'updated-desc');
       }
+      // "Fatura tarihi — önce yeniler/eskiler" → SAF belge tarihine göre sırala.
       return compareListelerSiraDates(
-        a.receipt_date || a.created_at,
-        b.receipt_date || b.created_at,
+        a.supplier_invoice_date || a.receipt_date || a.created_at,
+        b.supplier_invoice_date || b.receipt_date || b.created_at,
         effFatSira === 'date-desc',
       );
     });
@@ -265,6 +408,13 @@ export default function ProcurementFaturaBelgeListView({
     return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
   };
 
+  const linkedMakDialogMembers = useMemo(() => {
+    if (!linkedMakDialogReceipt) return [];
+    return groupMembersByKey.get(
+      linkedMakDialogReceipt.supplier_purchase_invoice_group_id?.trim() || linkedMakDialogReceipt.id,
+    ) ?? [linkedMakDialogReceipt];
+  }, [groupMembersByKey, linkedMakDialogReceipt]);
+
   const onExportCsv = useCallback(() => {
     if (displayRows.length === 0) return;
     setExporting(true);
@@ -283,9 +433,11 @@ export default function ProcurementFaturaBelgeListView({
       ];
       const lines = displayRows.map((r) => {
         const t = receiptTotalsFromLines(r.lines);
-        const makNo = r.document_no?.trim() || '';
+        const members = groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? [r];
+        const makNo = members.map((x) => x.document_no?.trim() || x.id.slice(0, 8)).join(', ');
         const safNo = r.purchase_invoice_document_no?.trim() || '';
-        const dateLabel = receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '';
+        const belgeIso = r.supplier_invoice_date || r.receipt_date;
+        const dateLabel = receiptDateKey(belgeIso) || belgeIso?.slice(0, 10) || '';
         const invNo = (r.supplier_purchase_invoice_no ?? '').trim();
         return [
           safNo,
@@ -308,10 +460,10 @@ export default function ProcurementFaturaBelgeListView({
     } finally {
       setExporting(false);
     }
-  }, [displayRows, suppliers, rangeFrom, rangeTo]);
+  }, [displayRows, groupMembersByKey, suppliers, rangeFrom, rangeTo]);
 
   return (
-    <div className="pr-page max-w-full">
+    <div className="pr-page max-w-full min-w-0">
       {!embedded ? (
         <div className="pr-page-hd">
           <div>
@@ -345,7 +497,7 @@ export default function ProcurementFaturaBelgeListView({
             </Link>
           </div>
         </div>
-      ) : (
+      ) : !filterShell ? (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
@@ -356,24 +508,8 @@ export default function ProcurementFaturaBelgeListView({
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Verileri yenile
           </button>
-          {filterShell ? (
-            <>
-              <button
-                type="button"
-                className="pr-talep-export-btn pr-btn-sm shrink-0"
-                disabled={exporting || loading || displayRows.length === 0}
-                onClick={onExportCsv}
-              >
-                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
-                {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
-              </button>
-              <span className="pr-talep-count-pill" aria-live="polite">
-                {displayRows.length} kayıt
-              </span>
-            </>
-          ) : null}
         </div>
-      )}
+      ) : null}
 
       {!filterShell ? (
       <div className="pr-talep-filters-shell">
@@ -431,7 +567,7 @@ export default function ProcurementFaturaBelgeListView({
               emptyLabel="Tüm cariler"
               emptyDescription="Tedarikçi filtresi uygulanmaz."
               debounceMs={120}
-              searchHelp="Kod veya unvan ile listede arayın."
+              searchHelp="Cari kod veya unvan; çok kayıtta kısa metin kullanın."
               presentation="modal"
               modalTitle="Tedarikçi filtresi"
               modalSubtitle="Listeyi tedarikçi carisine göre daraltın."
@@ -494,8 +630,8 @@ export default function ProcurementFaturaBelgeListView({
             fatura numarası veya mal kabul bilgisine göre süzebilirsiniz.{' '}
             <strong className="font-semibold text-[var(--pr-ink-2)]">Net</strong>,{' '}
             <strong className="font-semibold text-[var(--pr-ink-2)]">KDV</strong> ve{' '}
-            <strong className="font-semibold text-[var(--pr-ink-2)]">Toplam</strong> tutarlar mal kabul satırlarından
-            hesaplanır. Bir kaydı açmak için sağdaki <strong className="font-semibold text-[var(--pr-ink-2)]">İşlem</strong>{' '}
+            <strong className="font-semibold text-[var(--pr-ink-2)]">Toplam</strong> tutarlar fatura kaydında girilen
+            kalem snapshot'ından hesaplanır. Bir kaydı açmak için sağdaki <strong className="font-semibold text-[var(--pr-ink-2)]">İşlem</strong>{' '}
             sütunundaki görüntüle düğmesini kullanın.
           </p>
         </div>
@@ -575,14 +711,19 @@ export default function ProcurementFaturaBelgeListView({
               ) : (
                 pagedDisplayRows.map((r) => {
                   const t = receiptTotalsFromLines(r.lines);
-                  const makDoc = r.document_no?.trim() || r.id.slice(0, 8);
+                  const members = groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? [r];
+                  const makDocs = members.map((x) => x.document_no?.trim() || x.id.slice(0, 8));
+                  const makDoc = makDocs.length > 1 ? `${makDocs.length} MAK` : makDocs[0];
+                  const makDocTitle = makDocs.join(', ');
                   const safNo = r.purchase_invoice_document_no?.trim() || '—';
                   // Belge tarihi = fatura formundaki kullanıcı tarihi (supplier_invoice_date),
                   // eski kayıtlarda receipt_date'e fallback (mal kabul tarihi).
                   const belgeIso = r.supplier_invoice_date || r.receipt_date;
                   const dKey = formatTrDate(receiptDateKey(belgeIso) || belgeIso);
-                  // Kayıt tarihi created_at (UTC datetime) → TR yereline çevir.
-                  const recKey = formatRecordDate(r.created_at);
+                  // Kayıt tarihi = SAF kaydedildiği gün → header `updated_at` (SAF
+                  // kaydı sırasında header güncellenir). MAK `created_at`'i mal
+                  // kabul tarihidir, "kayıt tarihi" olarak yanlış olur.
+                  const recKey = formatRecordDate(r.updated_at || r.created_at);
                   const invNo = (r.supplier_purchase_invoice_no ?? '').trim() || '—';
                   const supplierTxt = partnerLabel(r.partner_id, suppliers);
                   return (
@@ -600,13 +741,25 @@ export default function ProcurementFaturaBelgeListView({
                         </span>
                       </td>
                       <td className="pr-c-no pr-fat-col-mak min-w-0">
-                        <Link
-                          href={procurementMakGoruntuleHref(r.id)}
-                          className="pr-ref pr-mono pr-prev-belge block max-w-full truncate font-medium underline-offset-2"
-                          title={makDoc}
-                        >
-                          {makDoc}
-                        </Link>
+                        {members.length === 1 ? (
+                          <Link
+                            href={procurementMakGoruntuleHref(r.id)}
+                            className="pr-ref pr-mono pr-prev-belge block max-w-full truncate font-medium underline-offset-2"
+                            title={makDocTitle}
+                          >
+                            {makDoc}
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            className="pr-ref pr-mono pr-prev-belge block max-w-full truncate rounded-md px-1 text-left font-medium text-[var(--pr-blue)] underline-offset-2 hover:bg-sky-50 hover:underline"
+                            title={makDocTitle}
+                            onClick={() => setLinkedMakDialogReceipt(r)}
+                            aria-label={`${makDoc} bağlı mal kabul belgelerini göster`}
+                          >
+                            {makDoc}
+                          </button>
+                        )}
                       </td>
                       <td className="pr-c-title pr-cell-title pr-fat-col-supplier min-w-0 text-[var(--pr-ink-2)]">
                         <span className="block truncate" title={supplierTxt}>
@@ -629,6 +782,33 @@ export default function ProcurementFaturaBelgeListView({
                           >
                             <Eye className="h-4 w-4" strokeWidth={2} aria-hidden />
                           </Link>
+                          {canIadeSafRow(r) ? (
+                            <Link
+                              href={procurementFaturaIadeHref(r.id)}
+                              className="pr-act-btn pr-act-btn-cart pr-act-btn--fatura-inline"
+                              title="Bu fatura için iade kes (SAFI + stok 122)"
+                              aria-label="Satınalma iade faturası kes"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                              <span className="leading-none">İade</span>
+                            </Link>
+                          ) : null}
+                          {canDeleteSafRow(r) ? (
+                            <button
+                              type="button"
+                              className="pr-act-btn pr-act-btn-view text-rose-600 hover:text-rose-800"
+                              title="Tedarikçi alış faturası kaydını (SAF) kaldır"
+                              aria-label="Tedarikçi alış faturasını kaldır"
+                              disabled={deletingId === r.id}
+                              onClick={() => setDeleteDialogReceipt(r)}
+                            >
+                              {deletingId === r.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                              ) : (
+                                <Trash2 className="h-4 w-4" strokeWidth={2} aria-hidden />
+                              )}
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -647,6 +827,103 @@ export default function ProcurementFaturaBelgeListView({
           />
         ) : null}
       </div>
+
+      <ProcurementErrorDialog
+        open={Boolean(deleteError)}
+        message={deleteError}
+        onClose={() => setDeleteError('')}
+      />
+
+      {linkedMakDialogReceipt ? (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm">
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-sky-50 to-white px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-sky-700">Bağlı mal kabuller</div>
+                <h2 className="mt-0.5 text-base font-bold text-[var(--pr-ink)]">
+                  {linkedMakDialogReceipt.purchase_invoice_document_no?.trim() || 'Satınalma faturası'}
+                </h2>
+                <p className="mt-1 text-xs text-[var(--pr-ink-3)]">
+                  Bu faturaya bağlanan {linkedMakDialogMembers.length} mal kabul belgesi.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-slate-800"
+                onClick={() => setLinkedMakDialogReceipt(null)}
+                aria-label="Bağlı mal kabul penceresini kapat"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto bg-slate-50/70 p-3">
+              <div className="space-y-2">
+                {linkedMakDialogMembers.map((m, idx) => {
+                  const doc = m.document_no?.trim() || m.id.slice(0, 8);
+                  const lineCount = m.lines?.length ?? 0;
+                  return (
+                    <Link
+                      key={m.id}
+                      href={procurementMakGoruntuleHref(m.id)}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm shadow-sm transition hover:border-sky-300 hover:bg-sky-50"
+                      onClick={() => setLinkedMakDialogReceipt(null)}
+                    >
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[10px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                          <span className="pr-mono font-bold text-[var(--pr-blue)]">{doc}</span>
+                        </span>
+                        <span className="mt-1 block text-xs text-[var(--pr-ink-3)]">
+                          {formatTrDate(m.receipt_date)} · {lineCount} satır · {(m.currency_code || 'TRY').trim()}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800">
+                        Görüntüle
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end border-t border-slate-200 bg-white px-4 py-3">
+              <button
+                type="button"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                onClick={() => setLinkedMakDialogReceipt(null)}
+              >
+                Kapat
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <ProcurementConfirmDialog
+        open={!!deleteDialogReceipt}
+        tone="danger"
+        badge="Tedarikçi alış faturası"
+        title={
+          deleteDialogReceipt
+            ? `«${
+                deleteDialogReceipt.purchase_invoice_document_no?.trim() ||
+                deleteDialogReceipt.document_no?.trim() ||
+                deleteDialogReceipt.id.slice(0, 8)
+              }» kaydını kaldırın`
+            : 'Fatura kaydını kaldırma'
+        }
+        message={SAF_DELETE_CONFIRM_MESSAGE}
+        cancelLabel="Vazgeç"
+        confirmLabel="Faturayı kaldır"
+        closeOnBackdrop={!deletingId}
+        confirmLoading={!!deletingId}
+        onCancel={() => {
+          if (deletingId) return;
+          setDeleteDialogReceipt(null);
+        }}
+        onConfirm={onConfirmDeleteDialog}
+      />
     </div>
   );
 }

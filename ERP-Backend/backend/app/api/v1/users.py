@@ -1,10 +1,16 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_tenant_session
+from app.api.deps import get_current_user, get_tenant_session, require_tenant_user_manager
+from app.core.constants import normalize_email
+from app.core.exceptions import DuplicateRecordError, ERPException
+from app.core.security import hash_password
+from app.models.tenant import Tenant
 from app.models.user import User
+from app.repositories.user_repository import UserRepository
 from app.schemas.common import APIResponse
 from app.schemas.security import (
     ConfirmEmailChangeRequest,
@@ -12,7 +18,8 @@ from app.schemas.security import (
     VerifyEmailRequest,
 )
 from app.schemas.ui_layout import UiLayoutPatchRequest
-from app.schemas.user import PasswordChange, UserResponse
+from app.schemas.user import PasswordChange, TenantUserCreate, TenantUserCreateResponse, UserResponse
+from app.services.global_user_email_service import GlobalUserEmailService
 from app.services.security_service import SecurityService
 from app.services.user_service import UserService
 
@@ -23,6 +30,73 @@ router = APIRouter()
 async def get_me(current_user: User = Depends(get_current_user)) -> APIResponse:
     return APIResponse(
         data=UserResponse.model_validate(current_user).model_dump(mode="json"),
+    )
+
+
+@router.get("", response_model=APIResponse)
+async def list_tenant_users(
+    _: User = Depends(require_tenant_user_manager),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    stmt = select(User).order_by(User.is_primary_admin.desc(), User.created_at.asc())
+    rows = list((await session.execute(stmt)).scalars().all())
+    return APIResponse(
+        data=[UserResponse.model_validate(row).model_dump(mode="json") for row in rows],
+    )
+
+
+@router.post("", response_model=APIResponse)
+async def create_tenant_user(
+    request: Request,
+    body: TenantUserCreate,
+    _: User = Depends(require_tenant_user_manager),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    tenant_id = uuid.UUID(request.state.tenant_id)
+    schema_name = request.state.schema_name
+    email = normalize_email(body.email)
+    if "@" not in email:
+        raise ERPException(status_code=400, detail="Geçerli bir e-posta adresi girin.")
+
+    await GlobalUserEmailService(session).assert_email_unique_globally(
+        email,
+        allow_tenant_id=tenant_id,
+        allow_user_id=None,
+    )
+    await session.execute(text(f'SET search_path TO "{schema_name}", public'))
+
+    active_count = (
+        await session.execute(select(func.count()).select_from(User).where(User.is_active.is_(True)))
+    ).scalar_one()
+    tenant = await session.get(Tenant, tenant_id)
+    seat_limit = int(getattr(tenant, "seat_limit", 999) or 999)
+    if body.is_active and int(active_count) >= seat_limit:
+        raise ERPException(
+            status_code=409,
+            detail=f"Aktif kullanıcı limiti dolu ({seat_limit}). Yeni kullanıcı açmadan önce lisans limitini artırın veya bir kullanıcıyı pasifleştirin.",
+        )
+
+    if await UserRepository(session).get_by_email(email):
+        raise DuplicateRecordError("Bu e-posta adresi bu şirkette zaten kayıtlı.")
+
+    user = User(
+        email=email,
+        full_name=body.full_name,
+        hashed_password=hash_password(body.password),
+        is_active=body.is_active,
+        is_superuser=False,
+        is_primary_admin=False,
+        row_acl=[],
+        must_change_password=False,
+        email_verified=True,
+    )
+    created = await UserRepository(session).create(user)
+    await session.commit()
+    return APIResponse(
+        message="Alt kullanıcı oluşturuldu.",
+        data=TenantUserCreateResponse(
+            user=UserResponse.model_validate(created),
+        ).model_dump(mode="json"),
     )
 
 

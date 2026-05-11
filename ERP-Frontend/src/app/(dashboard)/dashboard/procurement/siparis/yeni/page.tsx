@@ -1,10 +1,11 @@
 'use client';
 
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { PurchaseOrderCreateScreen } from '@/features/procurement/PurchaseOrderScreen';
-import { useProcurementFormRemountKey } from '@/features/procurement/useProcurementFormRemountKey';
+import { PROCUREMENT_SIPARIS_YENI_RESET_QS } from '@/features/procurement/procurementUi';
+import { randomUUID } from '@/utils/randomUUID';
 
 function SasFormFallback() {
   return (
@@ -16,13 +17,27 @@ function SasFormFallback() {
 }
 
 function SiparisYeniInner() {
-  const remountSeq = useProcurementFormRemountKey('/dashboard/procurement/siparis/yeni');
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  /** Yalnızca ?pr=/?id= değişiminde remount; boş URL'de hep aynı anahtar (talebi URL'den zorlamasın). */
+  const qs = searchParams.toString();
+
+  /** Liste ↔ yeni gidişleri zaten tam sayfa kurar; `_f` aynı URL’ye tekrar tıklanınca formu sıfırlar. */
+  const [visitId, setVisitId] = useState(() => randomUUID());
+
+  useEffect(() => {
+    const p = new URLSearchParams(qs);
+    if (!p.has(PROCUREMENT_SIPARIS_YENI_RESET_QS)) return;
+    p.delete(PROCUREMENT_SIPARIS_YENI_RESET_QS);
+    setVisitId(randomUUID());
+    const next = p.toString();
+    router.replace(`${pathname}${next ? `?${next}` : ''}`, { scroll: false });
+  }, [pathname, qs, router]);
+
+  /** `pr` anahtara dahil edilmez; talep seçimi form içi URL senkronu ile güncellenir, böylece `pr` silinince form sıfırlanırken tam remount olmaz. */
   const bootKeyPo = searchParams.get('id')?.trim();
-  const bootKeyPr = searchParams.get('pr')?.trim();
-  const bootKey = bootKeyPo ? `id:${bootKeyPo}` : bootKeyPr ? `pr:${bootKeyPr}` : 'yeni';
-  return <PurchaseOrderCreateScreen key={`${remountSeq}-${bootKey}`} />;
+  const bootKey = bootKeyPo ? `id:${bootKeyPo}` : 'yeni';
+  return <PurchaseOrderCreateScreen key={`${visitId}-${bootKey}`} />;
 }
 
 export default function SiparisYeniPage() {

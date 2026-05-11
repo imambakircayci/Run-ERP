@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { ShoppingCart, Sparkles, Zap } from 'lucide-react';
 import { cn } from '@/utils/cn';
+import { randomUUID } from '@/utils/randomUUID';
 
 /**
  * Satın alma süreçleri: çalışma alanı tam genişlik (sidebar sonrası), üst layout `p-0` olduğu için
@@ -17,14 +18,32 @@ export const PROCUREMENT_LISTELER_PATH = '/dashboard/procurement/listeler';
 /** Tüm süreç listeleri tek ekranda (üst çubukta SAT / SAS / MAK / fatura kırılımı); varsayılan sekme Talep. */
 export const PROCUREMENT_LISTELER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat`;
 export const PROCUREMENT_TALEP_LISTE_HREF = PROCUREMENT_LISTELER_HREF;
-/** Eski rota uyumluluğu: doğrudan onay bekleyen süzümü. */
-export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat&durum=submitted`;
+/** Eski rota uyumluluğu: önceki “onay bekleyenler” bağlantıları siparişe hazır listesine yönlenir. */
+export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat&durum=approved`;
 export const PROCUREMENT_TALEP_YENI_HREF = `${PROCUREMENT_TALEP_HUB_HREF}/yeni`;
 
 /** Satın alma siparişi (SAS) — talep modülüyle aynı yapı: özet / liste / yeni. */
 export const PROCUREMENT_SIPARIS_HUB_HREF = '/dashboard/procurement/siparis';
 export const PROCUREMENT_SIPARIS_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=siparis`;
 export const PROCUREMENT_SIPARIS_YENI_HREF = `${PROCUREMENT_SIPARIS_HUB_HREF}/yeni`;
+/**
+ * Aynı rota içinde yeni sipariş formunun sıfırlanması için tek seferlik parametre.
+ * `siparis/yeni/page` tarafından uygulandıktan sonra adres çubuğundan kaldırılır.
+ */
+export const PROCUREMENT_SIPARIS_YENI_RESET_QS = '_f';
+
+/** Yeni siparişe giderken formu taze mount etmek için `?_f=` ekler; `pr` / `id` ile birleştirilebilir. */
+export function procurementSiparisYeniHrefWithFreshQuery(extra?: Record<string, string>): string {
+  const p = new URLSearchParams();
+  p.set(PROCUREMENT_SIPARIS_YENI_RESET_QS, randomUUID());
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      const t = v?.trim();
+      if (t) p.set(k, t);
+    }
+  }
+  return `${PROCUREMENT_SIPARIS_YENI_HREF}?${p.toString()}`;
+}
 /** Salt okunur sipariş görüntüleme: `/siparis/goruntule/{id}`. */
 export function procurementSiparisGoruntuleHref(orderId: string): string {
   return `${PROCUREMENT_SIPARIS_HUB_HREF}/goruntule/${encodeURIComponent(orderId)}`;
@@ -46,6 +65,20 @@ export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=f
 export const PROCUREMENT_FATURA_YENI_HREF = `${PROCUREMENT_FATURA_HREF}/yeni`;
 /** Eski yol; sunucu yönlendirmesi `fatura/yeni` adresine taşır. */
 export const PROCUREMENT_FATURA_OLUSTUR_HREF = `${PROCUREMENT_FATURA_HREF}/olustur`;
+/** Satınalma iade faturası (SAFI + stok iadesi) — fatura listesinde "İade" aksiyonu üzerinden açılır. */
+export const PROCUREMENT_FATURA_IADE_HREF = `${PROCUREMENT_FATURA_HREF}/iade`;
+/** Boş yeni iade faturası formu; kaynak SAF kullanıcı tarafından seçilir. */
+export const PROCUREMENT_FATURA_IADE_YENI_HREF = `${PROCUREMENT_FATURA_IADE_HREF}?new=1`;
+export const PROCUREMENT_LISTELER_IADE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=iade`;
+/** Verilen kaynak SAF id ile iade ekranını açar. */
+export function procurementFaturaIadeHref(sourceReceiptId: string): string {
+  return `${PROCUREMENT_FATURA_IADE_HREF}?source=${encodeURIComponent(sourceReceiptId)}`;
+}
+
+/** Kesinleşmiş satınalma iade faturası (SAFI) başlık id — salt okunur iade ekranı. */
+export function procurementReturnInvoiceGoruntuleHref(returnReceiptHeaderId: string): string {
+  return `${PROCUREMENT_FATURA_IADE_HREF}?view=${encodeURIComponent(returnReceiptHeaderId)}`;
+}
 /** Satın alma süreçleri özeti (mavi hero + KPI + kısayollar). */
 export const PROCUREMENT_HUB_HREF = '/dashboard/procurement';
 /** Stok / SAS / talep projeksiyonu ile satın alma önerileri. */
@@ -92,22 +125,61 @@ export function purchaseRequisitionStatusLabel(status: string): string {
   const s = (status || '').toLowerCase();
   if (s === 'draft') return 'Hazırlanıyor';
   if (s === 'submitted') return 'Onay bekliyor';
-  if (s === 'approved') return 'Onaylandı';
+  if (s === 'approved') return 'Siparişe hazır';
   return status || '—';
 }
 
 const shortId8 = (id: string | null | undefined) => (id?.trim() ? id.replace(/-/g, '').slice(0, 8).toUpperCase() : '');
 
+/** MAK yanıtında bağlı SAS başlığı (liste / özet). */
+export type ProcurementReceiptLinkedPoRef = { id: string; document_no?: string | null };
+
+/**
+ * MAK API / liste: bağlı tüm SAS başlıkları (`linked_purchase_orders` veya tek `purchase_order_*`).
+ */
+export function procurementLinkedPurchaseOrdersFromReceipt(r: {
+  linked_purchase_orders?: ProcurementReceiptLinkedPoRef[] | null;
+  purchase_order_id?: string | null;
+  purchase_order_document_no?: string | null;
+}): ProcurementReceiptLinkedPoRef[] {
+  const raw = r.linked_purchase_orders;
+  if (raw && raw.length > 0) {
+    return raw.map((x) => ({ id: String(x.id).trim(), document_no: x.document_no }));
+  }
+  const pid = r.purchase_order_id?.trim();
+  if (pid) {
+    return [{ id: pid, document_no: r.purchase_order_document_no }];
+  }
+  return [];
+}
+
+export function procurementLinkedPoDocLabel(po: ProcurementReceiptLinkedPoRef): string {
+  const d = po.document_no?.trim();
+  return d || `SAS-${shortId8(po.id)}`;
+}
+
+export function procurementLinkedPoListSummary(orders: ProcurementReceiptLinkedPoRef[]): {
+  display: string;
+  title: string;
+  singleId: string | null;
+} {
+  if (orders.length === 0) return { display: '—', title: '', singleId: null };
+  const labels = orders.map(procurementLinkedPoDocLabel);
+  const title = labels.join(', ');
+  if (orders.length === 1) return { display: labels[0]!, title, singleId: orders[0]!.id };
+  return { display: `${orders.length} SAS`, title, singleId: null };
+}
+
 /**
  * Belge listeleri (MAK / fatura): siparişe bağlı satırlar için gösterim metni; numara yoksa kısa SAS etiketi.
+ * Çoklu SAS birleşiminde «N SAS» özeti.
  */
 export function procurementLinkedPoLabelFromReceipt(r: {
+  linked_purchase_orders?: ProcurementReceiptLinkedPoRef[] | null;
   purchase_order_id?: string | null;
   purchase_order_document_no?: string | null;
 }): string {
-  if (!r.purchase_order_id?.trim()) return '—';
-  const d = r.purchase_order_document_no?.trim();
-  return d || `SAS-${shortId8(r.purchase_order_id)}`;
+  return procurementLinkedPoListSummary(procurementLinkedPurchaseOrdersFromReceipt(r)).display;
 }
 
 /** MAK / fatura: sipariş üzerinden gelen talep (SAT) belge no veya kısa etiket */

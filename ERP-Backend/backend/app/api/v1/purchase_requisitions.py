@@ -17,6 +17,7 @@ from app.schemas.procurement import (
     PurchaseRequisitionHeaderResponse,
     PurchaseRequisitionLineResponse,
 )
+from app.repositories.purchase_order_repository import PurchaseOrderRepository
 from app.repositories.purchase_requisition_repository import PurchaseRequisitionRepository
 from app.services.purchase_requisition_service import PurchaseRequisitionService
 
@@ -43,6 +44,7 @@ def _header_to_response(
     *,
     creator_names: dict[uuid.UUID, str] | None = None,
     has_open_po_capacity: bool | None = None,
+    has_linked_purchase_order: bool = False,
 ) -> dict:
     lines = sorted(h.lines, key=lambda x: x.line_no)
     created_by_name = None
@@ -64,6 +66,7 @@ def _header_to_response(
         updated_at=h.updated_at,
         lines=[PurchaseRequisitionLineResponse.model_validate(x) for x in lines],
         has_open_po_capacity=has_open_po_capacity,
+        has_linked_purchase_order=has_linked_purchase_order,
     )
     return payload.model_dump(mode="json")
 
@@ -95,7 +98,7 @@ async def list_purchase_requisitions(
     ),
     eligible_for_po: bool = Query(
         False,
-        description="True ise yalnızca siparişe konu kalan miktarı olan onaylı talepler (mükerrer sipariş önleme).",
+        description="True ise yalnızca pozitif miktarlı satırı olan onaylı talepler (çoklu SAS için kalan miktar zorunlu değil).",
     ),
     partner_id: uuid.UUID | None = Query(
         None,
@@ -128,9 +131,19 @@ async def list_purchase_requisitions(
         partner_id=partner_id,
     )
     creator_names = await _creator_display_map(session, (r.created_by for r in rows))
+    po_repo = PurchaseOrderRepository(session)
+    pr_ids = [r.id for r in rows]
+    linked_po = await po_repo.requisition_ids_with_linked_po(pr_ids)
     return APIResponse(
         data={
-            "items": [_header_to_response(r, creator_names=creator_names) for r in rows],
+            "items": [
+                _header_to_response(
+                    r,
+                    creator_names=creator_names,
+                    has_linked_purchase_order=(r.id in linked_po),
+                )
+                for r in rows
+            ],
             "total": total,
             "skip": skip,
             "limit": limit,
@@ -148,12 +161,19 @@ async def get_purchase_requisition(
     if not row:
         raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
     creator_names = await _creator_display_map(session, [row.created_by])
+    po_repo = PurchaseOrderRepository(session)
+    n_po = await po_repo.count_by_purchase_requisition_id(row.id)
     po_cap: bool | None = None
     if (row.status or "").lower() == PR_STATUS_APPROVED:
         pr_repo = PurchaseRequisitionRepository(session)
         po_cap = await pr_repo.header_has_remaining_po_capacity(row.id)
     return APIResponse(
-        data=_header_to_response(row, creator_names=creator_names, has_open_po_capacity=po_cap),
+        data=_header_to_response(
+            row,
+            creator_names=creator_names,
+            has_open_po_capacity=po_cap,
+            has_linked_purchase_order=(n_po > 0),
+        ),
     )
 
 
@@ -205,9 +225,14 @@ async def submit_purchase_requisition(
 ) -> APIResponse:
     row = await _service(session).submit(req_id)
     creator_names = await _creator_display_map(session, [row.created_by])
+    n_po = await PurchaseOrderRepository(session).count_by_purchase_requisition_id(row.id)
     return APIResponse(
-        message="Talep onay sürecine iletildi.",
-        data=_header_to_response(row, creator_names=creator_names),
+        message="Talep siparişe hazır hale getirildi.",
+        data=_header_to_response(
+            row,
+            creator_names=creator_names,
+            has_linked_purchase_order=(n_po > 0),
+        ),
     )
 
 
@@ -219,7 +244,12 @@ async def approve_purchase_requisition(
 ) -> APIResponse:
     row = await _service(session).approve(req_id)
     creator_names = await _creator_display_map(session, [row.created_by])
+    n_po = await PurchaseOrderRepository(session).count_by_purchase_requisition_id(row.id)
     return APIResponse(
         message="Satınalma talebi onaylanmıştır.",
-        data=_header_to_response(row, creator_names=creator_names),
+        data=_header_to_response(
+            row,
+            creator_names=creator_names,
+            has_linked_purchase_order=(n_po > 0),
+        ),
     )

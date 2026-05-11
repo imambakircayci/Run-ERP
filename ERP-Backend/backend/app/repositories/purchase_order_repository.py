@@ -9,6 +9,7 @@ from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
 from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine
+from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
 try:
     from app.models.procurement.supplier_purchase_invoice_header import SupplierPurchaseInvoiceHeader
 except ModuleNotFoundError:
@@ -76,6 +77,44 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
         )
         result = await self._session.execute(stmt)
         return int(result.scalar_one() or 0)
+
+    async def requisition_ids_with_linked_po(self, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Talep başlığı SAS ile bağlı veya herhangi bir SAS satırında talep satırı kullanılan talepler.
+
+        Çoklu SAT → tek SAS birleşiminde `purchase_order_headers.purchase_requisition_id` yalnızca bir talebi
+        gösterebilir; diğer talepler yalnızca sipariş satırı `purchase_requisition_line_id` ile bağlıdır.
+        """
+        if not requisition_ids:
+            return set()
+        out: set[uuid.UUID] = set()
+
+        stmt_header = (
+            select(PurchaseOrderHeader.purchase_requisition_id)
+            .where(
+                PurchaseOrderHeader.purchase_requisition_id.in_(requisition_ids),
+                PurchaseOrderHeader.purchase_requisition_id.isnot(None),
+            )
+            .distinct()
+        )
+        result = await self._session.execute(stmt_header)
+        out.update(row[0] for row in result.all() if row[0] is not None)
+
+        stmt_via_lines = (
+            select(PurchaseRequisitionLine.header_id)
+            .select_from(PurchaseOrderLine)
+            .join(
+                PurchaseRequisitionLine,
+                PurchaseRequisitionLine.id == PurchaseOrderLine.purchase_requisition_line_id,
+            )
+            .where(
+                PurchaseOrderLine.purchase_requisition_line_id.isnot(None),
+                PurchaseRequisitionLine.header_id.in_(requisition_ids),
+            )
+            .distinct()
+        )
+        result_lines = await self._session.execute(stmt_via_lines)
+        out.update(row[0] for row in result_lines.all())
+        return out
 
     async def get_header_by_line_id(self, line_id: uuid.UUID) -> PurchaseOrderHeader | None:
         """Sipariş satırı UUID ile başlığı (tüm satırlarla) getirir — mal kabul derin bağlantısı için."""

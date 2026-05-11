@@ -188,6 +188,17 @@ async def require_superuser(
     return current_user
 
 
+async def require_tenant_user_manager(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Tenant içi kullanıcı oluşturma: süper kullanıcı veya kayıtla açılan ana yönetici."""
+    if current_user.is_superuser or current_user.is_primary_admin:
+        return current_user
+    raise ForbiddenError(
+        "Bu işlem için şirket ana yöneticisi veya yönetici (süper kullanıcı) yetkisi gerekir.",
+    )
+
+
 async def verify_system_api_key(
     x_system_api_key: str = Header(..., alias="X-System-API-Key"),
 ) -> None:

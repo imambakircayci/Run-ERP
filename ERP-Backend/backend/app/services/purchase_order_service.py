@@ -20,6 +20,7 @@ from app.core.procurement_constants import (
 from app.models.finance.branch import Branch
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_order_line import PurchaseOrderLine
+from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
@@ -87,19 +88,58 @@ class PurchaseOrderService:
                 )
 
         pr_line_by_id: dict[uuid.UUID, PurchaseRequisitionLine] = {}
+        pr_header_by_line_id: dict[uuid.UUID, PurchaseRequisitionHeader] = {}
         if pr_header:
             pr_line_by_id = {ln.id: ln for ln in (pr_header.lines or [])}
+            pr_header_by_line_id = {ln.id: pr_header for ln in (pr_header.lines or [])}
 
         for line_in in data.lines:
             plid = line_in.purchase_requisition_line_id
             if plid is not None:
-                if pr_header is None:
-                    raise ERPException(
-                        status_code=400,
-                        detail="Talep satırı bağlantısı için üst bölümde onaylı talep seçilmelidir.",
-                    )
                 if plid not in pr_line_by_id:
-                    raise ERPException(status_code=400, detail="Seçilen talep satırı bu talebe ait değil.")
+                    stmt = (
+                        select(PurchaseRequisitionLine, PurchaseRequisitionHeader)
+                        .join(PurchaseRequisitionHeader, PurchaseRequisitionHeader.id == PurchaseRequisitionLine.header_id)
+                        .where(PurchaseRequisitionLine.id == plid)
+                    )
+                    row = (await self._session.execute(stmt)).first()
+                    if row is None:
+                        raise ERPException(status_code=400, detail="Seçilen talep satırı bulunamadı.")
+                    pr_line, pr_h = row
+                    if (pr_h.status or "").lower() != PR_STATUS_APPROVED:
+                        raise ERPException(
+                            status_code=400,
+                            detail="Yalnızca onaylanmış satın alma talepleri siparişe bağlanabilir.",
+                        )
+                    pr_line_by_id[plid] = pr_line
+                    pr_header_by_line_id[plid] = pr_h
+
+        for pr_h in {h.id: h for h in pr_header_by_line_id.values()}.values():
+            if pr_h.branch_id != data.branch_id:
+                raise ERPException(
+                    status_code=400,
+                    detail=(
+                        "Tüm talep başlıklarının teslim şubesi seçilen sipariş şubesi ile aynı olmalıdır; "
+                        f"uyumsuz talep kimliği: {pr_h.id}."
+                    ),
+                )
+            if pr_h.warehouse_id != data.warehouse_id:
+                raise ERPException(
+                    status_code=400,
+                    detail=(
+                        "Tüm talep başlıklarının teslim deposu seçilen sipariş deposu ile aynı olmalıdır; "
+                        f"uyumsuz talep kimliği: {pr_h.id}."
+                    ),
+                )
+            pr_pid = pr_h.partner_id
+            if pr_pid is not None and pr_pid != data.partner_id:
+                raise ERPException(
+                    status_code=400,
+                    detail=(
+                        "Tüm talep başlıklarının cari seçimi seçilen sipariş tedarikçisi ile uyumlu olmalıdır; "
+                        f"uyumsuz talep kimliği: {pr_h.id}."
+                    ),
+                )
 
         doc_no = data.document_no.strip() if data.document_no else None
         ref_no = data.reference_no.strip() if data.reference_no else None
@@ -140,6 +180,7 @@ class PurchaseOrderService:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
 
             pr_line_id = line_in.purchase_requisition_line_id
+            line_pr_header = pr_header_by_line_id.get(pr_line_id) if pr_line_id is not None else None
             if pr_line_id is not None:
                 pr_line = pr_line_by_id[pr_line_id]
                 if pr_line.material_id != line_in.material_id:
@@ -157,6 +198,8 @@ class PurchaseOrderService:
                 unit_price=up,
                 received_quantity=Decimal("0"),
                 purchase_requisition_line_id=pr_line_id,
+                branch_id=data.branch_id,
+                warehouse_id=data.warehouse_id,
             )
             self._session.add(line)
 

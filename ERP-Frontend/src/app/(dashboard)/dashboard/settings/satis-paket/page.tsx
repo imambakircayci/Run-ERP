@@ -1,10 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback, type FormEvent } from 'react';
-import Link from 'next/link';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import SettingsSectionNav from '@/features/settings/components/SettingsSectionNav';
 
 import { getSalesSettings, patchSalesSettings, type SalesSettingsResponse } from '@/features/sales/services/salesApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -70,14 +70,8 @@ export default function SalesPackageSettingsPage() {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionNav />
       <div className="flex flex-wrap items-center gap-4">
-        <Link
-          href="/dashboard/settings"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-text-body hover:bg-primary-soft hover:text-primary transition-colors"
-          aria-label="Geri"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
         <h1 className="text-2xl font-bold text-text-heading">Satış paket görünümü</h1>
       </div>
 

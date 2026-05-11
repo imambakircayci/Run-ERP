@@ -17,6 +17,7 @@ from app.services.purchase_requisition_service import PurchaseRequisitionService
 
 @pytest.mark.asyncio
 async def test_requisition_delete_blocks_when_approved_has_linked_po() -> None:
+    """Onaylı talep; SAS başlığında veya sipariş satırında talep kullanımı varsa silinemez (çoklu SAT dahil)."""
     session = MagicMock()
     session.delete = AsyncMock()
     session.flush = AsyncMock()
@@ -25,7 +26,7 @@ async def test_requisition_delete_blocks_when_approved_has_linked_po() -> None:
     req_id = uuid.uuid4()
     row = SimpleNamespace(id=req_id, status="approved")
     svc._repo.get_with_lines = AsyncMock(return_value=row)  # type: ignore[method-assign]
-    svc._po_repo.count_by_purchase_requisition_id = AsyncMock(return_value=1)  # type: ignore[method-assign]
+    svc._po_repo.requisition_ids_with_linked_po = AsyncMock(return_value={req_id})  # type: ignore[method-assign]
 
     with pytest.raises(ERPException) as exc:
         await svc.delete_requisition(req_id)
@@ -75,10 +76,11 @@ async def test_posted_receipt_delete_reverses_stock_and_deletes_header() -> None
         purchase_order_line_id=None,
         quantity=Decimal("2"),
     )
-    header = SimpleNamespace(id=receipt_id, status="posted", lines=[line])
+    header = SimpleNamespace(id=receipt_id, status="posted", kind="STANDARD", lines=[line])
 
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
     svc._has_supplier_purchase_invoice_lock = AsyncMock(return_value=False)  # type: ignore[method-assign]
+    svc._header_repo.has_active_returns = AsyncMock(return_value=False)  # type: ignore[method-assign]
     svc._stock.reverse_goods_receipt_101 = AsyncMock()  # type: ignore[method-assign]
     svc._refresh_material_purchase_aggregates = AsyncMock()  # type: ignore[method-assign]
 
@@ -101,9 +103,10 @@ async def test_posted_receipt_delete_blocks_when_supplier_invoice_lock_exists() 
     svc = PurchaseReceiptService(session, tenant_id=tenant_id)
 
     receipt_id = uuid.uuid4()
-    header = SimpleNamespace(id=receipt_id, status="posted", lines=[SimpleNamespace(line_no=1)])
+    header = SimpleNamespace(id=receipt_id, status="posted", kind="STANDARD", lines=[SimpleNamespace(line_no=1)])
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
     svc._has_supplier_purchase_invoice_lock = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    svc._header_repo.has_active_returns = AsyncMock(return_value=False)  # type: ignore[method-assign]
     svc._stock.reverse_goods_receipt_101 = AsyncMock()  # type: ignore[method-assign]
 
     with pytest.raises(ERPException) as exc:
@@ -124,8 +127,16 @@ async def test_delete_supplier_invoice_clears_flag_and_deletes_voucher(monkeypat
 
     receipt_id = uuid.uuid4()
     voucher_id = uuid.uuid4()
-    header = SimpleNamespace(id=receipt_id, status="posted", supplier_purchase_invoice_no="SUP-001", lines=[])
+    header = SimpleNamespace(
+        id=receipt_id,
+        status="posted",
+        kind="STANDARD",
+        supplier_purchase_invoice_no="SUP-001",
+        purchase_invoice_document_no="SAF-2026-0001",
+        lines=[],
+    )
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
+    svc._header_repo.has_active_returns = AsyncMock(return_value=False)  # type: ignore[method-assign]
     svc._voucher_id_for_supplier_purchase_invoice = AsyncMock(return_value=voucher_id)  # type: ignore[method-assign]
 
     cancel_mock = AsyncMock()

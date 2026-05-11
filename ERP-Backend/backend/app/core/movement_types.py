@@ -19,6 +19,10 @@ MOVEMENT_TYPE_CATALOG: tuple[MovementTypeDef, ...] = (
     # Satınalma modülünden gelir — is_manual=False
     MovementTypeDef("101", "Satınalma ile mal girişi", 1, "102", is_manual=False),
     MovementTypeDef("102", "101 iptali", -1, None, is_manual=False),
+    # Satınalma iadesi (kısmi veya tam): kaynak SAF (101) referansı zorunlu değildir;
+    # cap kontrolü PurchaseReceiptService tarafında, kaynak satıra göre yapılır.
+    MovementTypeDef("122", "Satınalma iadesi (mal kabul iadesi)", -1, "123", is_manual=False),
+    MovementTypeDef("123", "122 iptali", 1, None, is_manual=False),
     # Üretim modülünden gelir — is_manual=False
     MovementTypeDef("131", "Üretimden mal girişi", 1, "132", is_manual=False),
     MovementTypeDef("132", "131 iptali", -1, None, is_manual=False),

@@ -34,8 +34,19 @@ export type PurchaseReceiptLineResponse = {
   line_amount: string;
   vat_rate_percent: string;
   additional_tax_rate_percent: string;
+  supplier_invoice_unit_price?: string | null;
+  supplier_invoice_line_amount?: string | null;
+  supplier_invoice_vat_rate_percent?: string | null;
+  supplier_invoice_additional_tax_rate_percent?: string | null;
   purchase_order_line_id: string | null;
   stock_movement_id: string | null;
+  branch_id?: string | null;
+  warehouse_id?: string | null;
+};
+
+export type PurchaseReceiptLinkedOrderRef = {
+  id: string;
+  document_no?: string | null;
 };
 
 export type PurchaseReceiptHeaderResponse = {
@@ -50,8 +61,16 @@ export type PurchaseReceiptHeaderResponse = {
    *  receipt_date mal kabul tarihiyken bu alan fatura tarihidir; SAF listesinde
    *  "Belge tarihi" sütunu için kullanılır, eski kayıtlarda receipt_date'e fallback. */
   supplier_invoice_date?: string | null;
-  /** Sistem fatura belge no (SAF-…); mal kabul postunda değil, tedarikçi fatura kaydında atanır */
+  /** SAF cari fişinden geri doldurulan kayıt anı fatura alanları. */
+  supplier_invoice_doc_kind?: 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE' | string | null;
+  supplier_invoice_payment_term_days?: number | null;
+  supplier_invoice_due_date?: string | null;
+  supplier_invoice_fx_rate?: string | null;
+  /** Sistem fatura belge no (SAF-…); mal kabul postunda değil, tedarikçi fatura kaydında atanır.
+   *  İade belgelerinde SAFI- prefiksiyle atanır. */
   purchase_invoice_document_no?: string | null;
+  supplier_purchase_invoice_group_id?: string | null;
+  supplier_purchase_invoice_primary_receipt_id?: string | null;
   status: string;
   currency_code: string;
   warehouse_id: string | null;
@@ -60,11 +79,18 @@ export type PurchaseReceiptHeaderResponse = {
   created_at: string;
   updated_at: string;
   lines: PurchaseReceiptLineResponse[];
-  /** İlk satırdan türetilen sipariş bağlantısı (liste) */
+  /** İlk sipariş özeti (geriye dönük). */
   purchase_order_id?: string | null;
   purchase_order_document_no?: string | null;
+  /** MAK satırlarından türeyen tüm SAS başlıkları. */
+  linked_purchase_orders?: PurchaseReceiptLinkedOrderRef[];
   purchase_requisition_id?: string | null;
   purchase_requisition_document_no?: string | null;
+  /** STANDARD = mal kabul (MAK / SAF), RETURN = eski iade+MIA, RETURN_INV = fatura iadesi (SAFI, MIA yok). */
+  kind?: 'STANDARD' | 'RETURN' | 'RETURN_INV' | string;
+  /** Yalnızca RETURN / RETURN_INV belgelerde dolu: kaynak SAF başlığı. */
+  source_purchase_receipt_id?: string | null;
+  source_purchase_receipt_document_no?: string | null;
 };
 
 export type PurchaseOrderLineInput = {
@@ -99,6 +125,13 @@ export type PurchaseOrderLineResponse = {
   unit_price: string | null;
   received_quantity: string;
   purchase_requisition_line_id: string | null;
+  branch_id?: string | null;
+  warehouse_id?: string | null;
+};
+
+export type PurchaseOrderLinkedRequisitionRef = {
+  id: string;
+  document_no?: string | null;
 };
 
 export type PurchaseOrderHeaderResponse = {
@@ -110,6 +143,8 @@ export type PurchaseOrderHeaderResponse = {
   purchase_requisition_id: string | null;
   /** Bağlı SAT belge no (görüntüleme) */
   purchase_requisition_document_no?: string | null;
+  /** Siparişe bağlı tüm SAT başlıkları (birleşik sipariş). */
+  linked_purchase_requisitions?: PurchaseOrderLinkedRequisitionRef[];
   branch_id?: string | null;
   warehouse_id?: string | null;
   status: string;
@@ -133,6 +168,10 @@ export async function listPurchaseReceipts(params?: {
   status?: string;
   /** true: yalnızca satınalma faturası (tedarikçi) kaydı atılmış belgeler */
   has_supplier_purchase_invoice?: boolean;
+  /** STANDARD veya RETURN; RETURN isteği RETURN_INV satırlarını da kapsar */
+  kind?: 'STANDARD' | 'RETURN' | 'RETURN_INV' | string;
+  /** Belirli bir SAF'a bağlı iadeleri çekmek için. */
+  source_purchase_receipt_id?: string;
 }): Promise<PurchaseReceiptHeaderResponse[]> {
   const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse[]>>('/api/v1/purchase-receipts', {
     params,
@@ -151,6 +190,8 @@ export async function getPurchaseReceipt(receiptId: string): Promise<PurchaseRec
 export type RegisterSupplierPurchaseInvoiceLinePayload = {
   /** Mal kabul satırı; null = sadece cari fişe yansıyan ek matrah */
   receipt_line_id: string | null;
+  /** Tedarikçi fatura satırındaki net birim fiyat snapshot'ı */
+  unit_price?: number | null;
   line_amount: number;
   vat_rate_percent: number;
   additional_tax_rate_percent: number;
@@ -159,6 +200,8 @@ export type RegisterSupplierPurchaseInvoiceLinePayload = {
 export type RegisterSupplierPurchaseInvoicePayload = {
   supplier_purchase_invoice_no: string;
   invoice_date: string;
+  /** Bir SAF altında birleştirilecek MAK başlıkları; boşsa route'taki receiptId tek belge kabul edilir. */
+  receipt_ids?: string[];
   /** TRY dışı: belge para biriminden TRY çarpanı; verilmezse sunucu genel kurlardan dener. */
   fx_rate?: number | null;
   /** Verilirse cari fiş tutarı bu satırlardan hesaplanır (tüm MAK satırları bir kez). */
@@ -210,6 +253,88 @@ export async function deleteSupplierPurchaseInvoice(receiptId: string): Promise<
     `/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}/supplier-purchase-invoice`,
   );
   return data.data!;
+}
+
+// ---------------------------------------------------------------------------
+// Satınalma iade faturası — yeni kayıtlar kind=RETURN_INV (SAFI + 122; ayrı MIA yok).
+// ---------------------------------------------------------------------------
+
+export type PurchaseReturnableLine = {
+  source_purchase_receipt_line_id: string;
+  line_no: number;
+  material_id: string;
+  unit_of_measure_id: string;
+  invoiced_quantity: string;
+  already_returned_quantity: string;
+  remaining_quantity: string;
+  unit_price: string;
+  vat_rate_percent: string;
+  additional_tax_rate_percent: string;
+  branch_id?: string | null;
+  warehouse_id?: string | null;
+};
+
+export type PurchaseReturnableSourceResponse = {
+  source_purchase_receipt_id: string;
+  source_document_no: string | null;
+  source_supplier_invoice_no: string | null;
+  source_invoice_date: string | null;
+  partner_id: string | null;
+  warehouse_id: string | null;
+  currency_code: string;
+  lines: PurchaseReturnableLine[];
+};
+
+export type PurchaseReturnLinePayload = {
+  source_purchase_receipt_line_id: string;
+  /** İade miktarı; kalan iade tavanını aşamaz. */
+  quantity: number;
+};
+
+export type PurchaseReturnCreatePayload = {
+  source_purchase_receipt_id: string;
+  /** Tek SAFI altında iade edilecek kaynak SAF belgeleri; boşsa source_purchase_receipt_id tek kaynak kabul edilir. */
+  source_purchase_receipt_ids?: string[];
+  /** İade kaydı iç işlem / belge tarihi (ayrı MIA oluşturulmaz). */
+  receipt_date: string;
+  /** Tedarikçi iade fatura tarihi (SAFI belge tarihi). */
+  invoice_date: string;
+  /** Tedarikçi iade fatura no — zorunlu. */
+  supplier_purchase_invoice_no: string;
+  fx_rate?: number | null;
+  payment_term_days?: number | null;
+  due_date?: string | null;
+  supplier_invoice_doc_kind?: 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE' | null;
+  /** En az bir satır > 0; satır başı miktar, kalan iade tavanı kontrolüne tabidir. */
+  lines: PurchaseReturnLinePayload[];
+};
+
+/** İade ekranı için kaynak SAF + her satırın kalan iade tavanı (cap). */
+export async function getReturnableSource(
+  sourceReceiptId: string,
+): Promise<PurchaseReturnableSourceResponse> {
+  const { data } = await api.get<APIResponse<PurchaseReturnableSourceResponse>>(
+    `/api/v1/purchase-receipts/returnable/${encodeURIComponent(sourceReceiptId)}`,
+  );
+  return data.data!;
+}
+
+/** Tek atışta RETURN_INV + 122 stok çıkışı + tedarikçi iade cari fişi (+ SAFI). */
+export async function createPurchaseReturn(
+  payload: PurchaseReturnCreatePayload,
+): Promise<PurchaseReceiptHeaderResponse> {
+  const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
+    '/api/v1/purchase-receipts/returns',
+    payload,
+  );
+  return data.data!;
+}
+
+/** İade belgesi: voucher iptal+sil → 122 hareketleri 123 ile geri al → MAP yenile → header sil. */
+export async function deletePurchaseReturn(returnReceiptId: string): Promise<void> {
+  await api.delete(
+    `/api/v1/purchase-receipts/returns/${encodeURIComponent(returnReceiptId)}`,
+  );
 }
 
 export async function listPurchaseOrders(params?: {
@@ -294,6 +419,8 @@ export type PurchaseRequisitionHeaderResponse = {
   lines: PurchaseRequisitionLineResponse[];
   /** Onaylı talepte: siparişe kalan miktar var mı (detay GET). */
   has_open_po_capacity?: boolean | null;
+  /** Bağlı SAS varsa talep silinmemeli; liste ve GET ile doldurulur. */
+  has_linked_purchase_order?: boolean | null;
 };
 
 export type PurchaseRequisitionListResult = {

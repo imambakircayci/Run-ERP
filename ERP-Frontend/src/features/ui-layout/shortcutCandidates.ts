@@ -96,6 +96,18 @@ export function buildSettingsHubShortcutCandidates(
     });
   }
 
+  const users = snap.find((r) => r.id === 'dashboard-settings-users');
+  if (users) {
+    const m = mapCatalogRoute(users);
+    out.push({
+      id: m.id,
+      href: m.href,
+      label: m.label,
+      description: m.quickActionDescription,
+      Icon: m.icon,
+    });
+  }
+
   return dedupeCandidatesById(out);
 }
 

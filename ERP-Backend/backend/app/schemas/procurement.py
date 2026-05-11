@@ -15,6 +15,8 @@ class PurchaseReceiptLineCreate(BaseModel):
     vat_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
     additional_tax_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
     purchase_order_line_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
 
 
 class PurchaseReceiptCreate(BaseModel):
@@ -38,10 +40,23 @@ class PurchaseReceiptLineResponse(BaseModel):
     line_amount: Decimal
     vat_rate_percent: Decimal
     additional_tax_rate_percent: Decimal
+    supplier_invoice_unit_price: Decimal | None = None
+    supplier_invoice_line_amount: Decimal | None = None
+    supplier_invoice_vat_rate_percent: Decimal | None = None
+    supplier_invoice_additional_tax_rate_percent: Decimal | None = None
     purchase_order_line_id: uuid.UUID | None
     stock_movement_id: uuid.UUID | None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
+
+
+class PurchaseReceiptLinkedOrderRef(BaseModel):
+    """MAK satırlarından türeyen SAS başlığı (birleşik mal kabulde birden fazla olabilir)."""
+
+    id: uuid.UUID
+    document_no: str | None = None
 
 
 class PurchaseReceiptHeaderResponse(BaseModel):
@@ -55,7 +70,13 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     # SAF (fatura) listesinde "Belge tarihi" sütunu için; geriye dönük uyumlulukta
     # `receipt_date`'e fallback yapılır.
     supplier_invoice_date: date | None = None
+    supplier_invoice_doc_kind: str | None = None
+    supplier_invoice_payment_term_days: int | None = None
+    supplier_invoice_due_date: date | None = None
+    supplier_invoice_fx_rate: Decimal | None = None
     purchase_invoice_document_no: str | None = None
+    supplier_purchase_invoice_group_id: uuid.UUID | None = None
+    supplier_purchase_invoice_primary_receipt_id: uuid.UUID | None = None
     status: str
     currency_code: str
     warehouse_id: uuid.UUID | None
@@ -65,13 +86,128 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     updated_at: object
     lines: list[PurchaseReceiptLineResponse] = Field(default_factory=list)
     purchase_order_id: uuid.UUID | None = Field(
-        default=None, description="İlk satırdaki sipariş bağlantısının başlık id (görüntüleme)."
+        default=None, description="İlk sipariş bağlantısının başlık id (geriye dönük / tek SAS özeti)."
     )
     purchase_order_document_no: str | None = None
+    linked_purchase_orders: list[PurchaseReceiptLinkedOrderRef] = Field(
+        default_factory=list,
+        description="MAK'ta yer alan tüm SAS başlıkları (satır sırasına göre benzersiz).",
+    )
     purchase_requisition_id: uuid.UUID | None = None
     purchase_requisition_document_no: str | None = None
+    # İade akışı alanları:
+    kind: str = Field(
+        default="STANDARD",
+        description="STANDARD = mal kabul; RETURN_INV = fatura iadesi (SAFI, MIA yok); RETURN = eski ayrı MIA+SAFI.",
+    )
+    source_purchase_receipt_id: uuid.UUID | None = Field(
+        default=None,
+        description="RETURN / RETURN_INV belgelerde dolu: kaynak SAF başlığı.",
+    )
+    source_purchase_receipt_document_no: str | None = Field(
+        default=None,
+        description="Kaynak SAF belge no (görüntüleme).",
+    )
 
     model_config = {"from_attributes": True}
+
+
+class PurchaseReturnLineCreate(BaseModel):
+    """Satınalma iade fatura satırı; kaynaktan miktar kadarı iade edilir."""
+
+    source_purchase_receipt_line_id: uuid.UUID = Field(
+        description="İade edilecek SAF satırı (cap kontrolü bu satıra göre yapılır).",
+    )
+    quantity: Annotated[
+        Decimal,
+        Field(gt=0, description="İade miktarı; kaynak satırın kalan iade tavanını aşamaz."),
+    ]
+
+
+class PurchaseReturnCreate(BaseModel):
+    """Satınalma iade faturası: tek atışta MAK iade (MIA) + tedarikçi iade fişi (SAFI)."""
+
+    source_purchase_receipt_id: uuid.UUID = Field(
+        description="Kaynak SAF belgesi (kind=STANDARD, supplier_purchase_invoice_no dolu).",
+    )
+    source_purchase_receipt_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        description="Tek SAFI altında iade edilecek kaynak SAF belgeleri. Boşsa source_purchase_receipt_id tek kaynak kabul edilir.",
+    )
+    receipt_date: date = Field(description="Mal kabul iade tarihi (MIA belge tarihi).")
+    invoice_date: date = Field(description="Tedarikçi iade fatura belge tarihi (SAFI).")
+    supplier_purchase_invoice_no: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        description="Tedarikçi tarafından düzenlenen iade fatura no.",
+    )
+    fx_rate: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        description="Döviz belgeleri için belge para biriminden TRY'ye çarpan; verilmezse genel kurlardan çekilir.",
+    )
+    payment_term_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=3650,
+        description="Ödeme koşulu (gün); voucher header'a yazılır.",
+    )
+    due_date: date | None = Field(
+        default=None,
+        description="Vade tarihi; verilmezse fatura tarihi + ödeme koşulundan hesaplanır.",
+    )
+    supplier_invoice_doc_kind: Literal[
+        "E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"
+    ] | None = Field(
+        default=None,
+        description="Tedarikçi iade fatura türü (e-Fatura, e-Arşiv, kağıt, irsaliyeli).",
+    )
+    lines: list[PurchaseReturnLineCreate] = Field(min_length=1)
+
+    @field_validator("supplier_purchase_invoice_no", mode="before")
+    @classmethod
+    def _strip_inv_no(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s:
+            raise ValueError("Tedarikçi iade fatura numarası zorunludur.")
+        return s
+
+
+class PurchaseReturnableLine(BaseModel):
+    """İade ekranı için kaynak SAF satırı + cap (kalan iade tavanı)."""
+
+    source_purchase_receipt_line_id: uuid.UUID
+    line_no: int
+    material_id: uuid.UUID
+    unit_of_measure_id: uuid.UUID
+    invoiced_quantity: Decimal = Field(
+        description="Faturadaki orijinal miktar (kaynak satır quantity).",
+    )
+    already_returned_quantity: Decimal = Field(
+        description="Bu satır için daha önce iade edilen miktar (DRAFT + POSTED toplamı).",
+    )
+    remaining_quantity: Decimal = Field(
+        description="İade edilebilecek kalan miktar = invoiced - already_returned.",
+    )
+    unit_price: Decimal
+    vat_rate_percent: Decimal
+    additional_tax_rate_percent: Decimal
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+
+
+class PurchaseReturnableSourceResponse(BaseModel):
+    """Bir SAF için iade ekranını besleyen başlık + satır snapshot'ı."""
+
+    source_purchase_receipt_id: uuid.UUID
+    source_document_no: str | None = None
+    source_supplier_invoice_no: str | None = None
+    source_invoice_date: date | None = None
+    partner_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+    currency_code: str
+    lines: list[PurchaseReturnableLine] = Field(default_factory=list)
 
 
 class RegisterSupplierPurchaseInvoiceLine(BaseModel):
@@ -81,6 +217,10 @@ class RegisterSupplierPurchaseInvoiceLine(BaseModel):
         default=None,
         description="Mal kabul satırı; boş bırakılırsa yalnızca cari fişe yansıyan ek matrah (mal kabul satırı olmadan).",
     )
+    unit_price: Annotated[
+        Decimal | None,
+        Field(ge=0, description="Tedarikçi fatura satırındaki net birim fiyat snapshot'ı."),
+    ] = None
     line_amount: Annotated[Decimal, Field(gt=0, description="Matrah (KDV hariç), mal kabul satırından farklı girilebilir.")]
     vat_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
     additional_tax_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
@@ -109,6 +249,10 @@ class RegisterSupplierPurchaseInvoice(BaseModel):
         default=None,
         description="Verilirse her mal kabul satırı receipt_line_id ile tam olarak bir kez; ek satırlar receipt_line_id olmadan olabilir. "
         "Cari fiş brütü tüm satırların matrah ve vergi oranlarından hesaplanır. Verilmezse mal kabuldeki kayıtlı satır tutarları kullanılır.",
+    )
+    receipt_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        description="Tek tedarikçi faturası altında birleştirilecek MAK başlıkları. Boşsa rota parametresindeki MAK tek belge kabul edilir.",
     )
     # Cari fiş başlığına yansıyan opsiyonel ek alanlar (PI / SUPPLIER_PURCHASE_INVOICE):
     supplier_invoice_doc_kind: Literal["E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"] | None = Field(
@@ -141,6 +285,8 @@ class PurchaseOrderLineCreate(BaseModel):
     ordered_quantity: Annotated[Decimal, Field(gt=0)]
     unit_price: Annotated[Decimal, Field(ge=0)]
     purchase_requisition_line_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -168,6 +314,20 @@ class PurchaseOrderLineResponse(BaseModel):
     unit_price: Decimal | None
     received_quantity: Decimal
     purchase_requisition_line_id: uuid.UUID | None = None
+    branch_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseOrderLinkedRequisitionRef(BaseModel):
+    """Siparişe bağlı SAT başlıkları (birleşik siparişlerde birden fazla olabilir)."""
+
+    id: uuid.UUID
+    document_no: str | None = Field(
+        None,
+        description="SAT belge numarası; yoksa istemci kısa etiket üretir.",
+    )
 
     model_config = {"from_attributes": True}
 
@@ -182,6 +342,10 @@ class PurchaseOrderHeaderResponse(BaseModel):
     purchase_requisition_document_no: str | None = Field(
         None,
         description="Bağlı satın alma talebinin belge numarası (görüntüleme).",
+    )
+    linked_purchase_requisitions: list[PurchaseOrderLinkedRequisitionRef] = Field(
+        default_factory=list,
+        description="Bağlı SAT başlıkları; satırlar farklı taleplerden ise birden fazla kayıt döner.",
     )
     branch_id: uuid.UUID | None = None
     warehouse_id: uuid.UUID | None = None
@@ -256,7 +420,11 @@ class PurchaseRequisitionHeaderResponse(BaseModel):
     lines: list[PurchaseRequisitionLineResponse] = Field(default_factory=list)
     has_open_po_capacity: bool | None = Field(
         None,
-        description="Onaylı taleplerde: en az bir satırda siparişlenecek kalan miktar var mı (detay/liste dışı genelde null).",
+        description="Onaylı taleplerde: pozitif talep satırı varsa ek sipariş açılabilir (SAT tarafında kalan kapasite zorunlu değil).",
+    ),
+    has_linked_purchase_order: bool = Field(
+        False,
+        description="Bu talebe bağlı en az bir satın alma siparişi (SAS) başlığı var mı — silme ve UI.",
     )
 
     model_config = {"from_attributes": True}

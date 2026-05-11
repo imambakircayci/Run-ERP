@@ -10,6 +10,7 @@ from app.api.deps import (
     get_tenant_session,
 )
 from app.core.exceptions import ERPException
+from app.models.finance.voucher_entry import VoucherEntryHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
@@ -18,6 +19,9 @@ from app.schemas.procurement import (
     PurchaseReceiptCreate,
     PurchaseReceiptHeaderResponse,
     PurchaseReceiptLineResponse,
+    PurchaseReceiptLinkedOrderRef,
+    PurchaseReturnCreate,
+    PurchaseReturnableSourceResponse,
     RegisterSupplierPurchaseInvoice,
 )
 from app.repositories.purchase_order_repository import PurchaseOrderRepository
@@ -48,43 +52,105 @@ async def _requisition_doc_map(
 
 
 async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -> dict:
-    lines = sorted(h.lines, key=lambda x: x.line_no)
-    po_id: uuid.UUID | None = None
-    po_doc: str | None = None
+    """Satırları async güvenli yükle: başlık expire olunca `h.lines` lazy → MissingGreenlet (500)."""
+    receipt_repo = PurchaseReceiptRepository(session)
+    hdr = await receipt_repo.get_with_lines(h.id)
+    if hdr is None:
+        raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+
+    lines = sorted(hdr.lines, key=lambda x: x.line_no)
+    po_repo = PurchaseOrderRepository(session)
+
+    ordered_po: list[tuple[uuid.UUID, str | None]] = []
+    seen_po_ids: set[uuid.UUID] = set()
     pr_id: uuid.UUID | None = None
     pr_doc: str | None = None
+
     for ln in lines:
-        if ln.purchase_order_line_id is not None:
-            po_repo = PurchaseOrderRepository(session)
-            po_h = await po_repo.get_header_by_line_id(ln.purchase_order_line_id)
-            if po_h is not None:
-                po_id = po_h.id
-                po_doc = po_h.document_no
-                pr_id = po_h.purchase_requisition_id
-                if pr_id is not None:
-                    m = await _requisition_doc_map(session, [pr_id])
-                    pr_doc = m.get(pr_id)
-            break
+        if ln.purchase_order_line_id is None:
+            continue
+        po_h = await po_repo.get_header_by_line_id(ln.purchase_order_line_id)
+        if po_h is None:
+            continue
+        if po_h.id not in seen_po_ids:
+            seen_po_ids.add(po_h.id)
+            ordered_po.append((po_h.id, po_h.document_no))
+        if pr_id is None and po_h.purchase_requisition_id is not None:
+            pr_id = po_h.purchase_requisition_id
+
+    po_id = ordered_po[0][0] if ordered_po else None
+    po_doc = ordered_po[0][1] if ordered_po else None
+    linked_po_models = [PurchaseReceiptLinkedOrderRef(id=i, document_no=d) for i, d in ordered_po]
+    if pr_id is not None:
+        m = await _requisition_doc_map(session, [pr_id])
+        pr_doc = m.get(pr_id)
+
+    src_doc_no: str | None = None
+    if hdr.source_purchase_receipt_id is not None:
+        src = await session.get(PurchaseReceiptHeader, hdr.source_purchase_receipt_id)
+        if src is not None:
+            src_doc_no = src.document_no
+
+    supplier_invoice_doc_kind: str | None = None
+    supplier_invoice_payment_term_days: int | None = None
+    supplier_invoice_due_date = None
+    supplier_invoice_fx_rate = None
+    if (hdr.supplier_purchase_invoice_no or "").strip():
+        voucher_receipt_id = hdr.supplier_purchase_invoice_primary_receipt_id or hdr.id
+        marker = f"AUTO_SUPPLIER_PURCHASE_INVOICE:{voucher_receipt_id}"
+        voucher_stmt = (
+            select(VoucherEntryHeader)
+            .where(
+                VoucherEntryHeader.voucher_type.in_(
+                    ["SUPPLIER_PURCHASE_INVOICE", "PARTNER_CREDIT"],
+                ),
+                VoucherEntryHeader.status != "CANCELLED",
+                (
+                    (VoucherEntryHeader.linked_purchase_receipt_id == voucher_receipt_id)
+                    | (VoucherEntryHeader.header_text == marker)
+                ),
+            )
+            .order_by(VoucherEntryHeader.created_at.desc())
+            .limit(1)
+        )
+        voucher = (await session.execute(voucher_stmt)).scalar_one_or_none()
+        if voucher is not None:
+            supplier_invoice_doc_kind = voucher.supplier_invoice_doc_kind
+            supplier_invoice_payment_term_days = voucher.payment_term_days
+            supplier_invoice_due_date = voucher.due_date
+            supplier_invoice_fx_rate = voucher.fx_rate
+
     payload = PurchaseReceiptHeaderResponse(
-        id=h.id,
-        partner_id=h.partner_id,
-        receipt_date=h.receipt_date,
-        document_no=h.document_no,
-        reference_no=h.reference_no,
-        supplier_purchase_invoice_no=h.supplier_purchase_invoice_no,
-        purchase_invoice_document_no=h.purchase_invoice_document_no,
-        status=h.status,
-        currency_code=h.currency_code,
-        warehouse_id=h.warehouse_id,
-        created_by=h.created_by,
-        posted_at=h.posted_at,
-        created_at=h.created_at,
-        updated_at=h.updated_at,
+        id=hdr.id,
+        partner_id=hdr.partner_id,
+        receipt_date=hdr.receipt_date,
+        document_no=hdr.document_no,
+        reference_no=hdr.reference_no,
+        supplier_purchase_invoice_no=hdr.supplier_purchase_invoice_no,
+        supplier_invoice_date=hdr.supplier_invoice_date,
+        supplier_invoice_doc_kind=supplier_invoice_doc_kind,
+        supplier_invoice_payment_term_days=supplier_invoice_payment_term_days,
+        supplier_invoice_due_date=supplier_invoice_due_date,
+        supplier_invoice_fx_rate=supplier_invoice_fx_rate,
+        purchase_invoice_document_no=hdr.purchase_invoice_document_no,
+        supplier_purchase_invoice_group_id=hdr.supplier_purchase_invoice_group_id,
+        supplier_purchase_invoice_primary_receipt_id=hdr.supplier_purchase_invoice_primary_receipt_id,
+        status=hdr.status,
+        currency_code=hdr.currency_code,
+        warehouse_id=hdr.warehouse_id,
+        created_by=hdr.created_by,
+        posted_at=hdr.posted_at,
+        created_at=hdr.created_at,
+        updated_at=hdr.updated_at,
         lines=[PurchaseReceiptLineResponse.model_validate(x) for x in lines],
         purchase_order_id=po_id,
         purchase_order_document_no=po_doc,
+        linked_purchase_orders=linked_po_models,
         purchase_requisition_id=pr_id,
         purchase_requisition_document_no=pr_doc,
+        kind=(hdr.kind or "STANDARD"),
+        source_purchase_receipt_id=hdr.source_purchase_receipt_id,
+        source_purchase_receipt_document_no=src_doc_no,
     )
     return payload.model_dump(mode="json")
 
@@ -96,6 +162,8 @@ async def list_purchase_receipts(
     partner_id: uuid.UUID | None = None,
     status: str | None = None,
     has_supplier_purchase_invoice: bool | None = None,
+    kind: str | None = None,
+    source_purchase_receipt_id: uuid.UUID | None = None,
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
@@ -106,6 +174,8 @@ async def list_purchase_receipts(
         partner_id=partner_id,
         status=status,
         has_supplier_purchase_invoice=has_supplier_purchase_invoice,
+        kind=kind,
+        source_purchase_receipt_id=source_purchase_receipt_id,
     )
     receipt_repo = PurchaseReceiptRepository(session)
     out: list[dict] = []
@@ -236,4 +306,50 @@ async def delete_purchase_receipt(
     raise ERPException(
         status_code=409,
         detail="Bu durumdaki mal kabul belgesi bu uçtan silinemez.",
+    )
+
+
+# --------------------------------------------------------------------------
+# Satınalma iade faturası — kind=RETURN_INV (yeni; SAFI + 122, ayrı MIA yok).
+# kind=RETURN (eski MIA+SAFI) silme/liste uyumluluğu korunur.
+# --------------------------------------------------------------------------
+
+
+@router.get("/returnable/{source_receipt_id}", response_model=APIResponse)
+async def get_returnable_source(
+    source_receipt_id: uuid.UUID,
+    service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """İade ekranı için: kaynak SAF + her satırın kalan iade tavanı (cap)."""
+    payload = await service.returnable_source(source_receipt_id)
+    return APIResponse(data=payload.model_dump(mode="json"))
+
+
+@router.post("/returns", response_model=APIResponse)
+async def create_purchase_return(
+    body: PurchaseReturnCreate,
+    service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
+    session: AsyncSession = Depends(get_tenant_session),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Tek atışta RETURN_INV başlığı + 122 stok çıkışı + tedarikçi iade fişi + SAFI (ayrı MIA belge no yok)."""
+    row = await service.create_and_post_return(body, user_id=current_user.id)
+    return APIResponse(
+        message="Satınalma iade faturası oluşturuldu; stok 122 ve cari fişi işlendi.",
+        data=await _header_to_response(session, row),
+    )
+
+
+@router.delete("/returns/{return_receipt_id}", response_model=APIResponse)
+async def delete_purchase_return(
+    return_receipt_id: uuid.UUID,
+    service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """İade belgesi: voucher iptal+sil → 122 hareketleri 123 ile geri al → MAP yenile → header sil."""
+    await service.delete_return(return_receipt_id, user_id=current_user.id)
+    return APIResponse(
+        message="İade belgesi geri alındı; stok ve cari fişi düzenlendi.",
+        data=None,
     )

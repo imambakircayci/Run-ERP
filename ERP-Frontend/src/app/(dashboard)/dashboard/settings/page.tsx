@@ -7,6 +7,7 @@ import Card from '@/components/ui/Card';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { getMe } from '@/features/auth/services/userApi';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import SettingsSectionNav from '@/features/settings/components/SettingsSectionNav';
 import SectionShortcutGrid from '@/features/ui-layout/components/SectionShortcutGrid';
 import {
   SETTINGS_HUB_SECTION_KEY,
@@ -60,6 +61,8 @@ export default function SettingsPage() {
           </Button>
         </div>
       </div>
+
+      <SettingsSectionNav />
 
       <SectionShortcutGrid
         sectionKey={SETTINGS_HUB_SECTION_KEY}

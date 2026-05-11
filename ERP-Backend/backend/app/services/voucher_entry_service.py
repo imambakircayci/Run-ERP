@@ -39,16 +39,51 @@ def _voucher_header_amount_try_expr():
     )
 
 
+# Satınalma faturası / iade: kalem `amount_local` zaten KDV+ÖTV dahil brüttür; satır `vat_rate` alanı
+# cari hesabında kullanılmamalı (aksi halde net×(1+KDV) formülü brüt üzerine tekrar KDV uygular).
+_PI_HEADER_MOVEMENT_TYPES = (
+    "SUPPLIER_PURCHASE_INVOICE",
+    "SUPPLIER_PURCHASE_RETURN_INVOICE",
+)
+_LEGACY_PI_AUTO_CREDIT_MARKER = "AUTO_SUPPLIER_PURCHASE_INVOICE:%"
+
+
+def _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try):
+    """Cari bakiye / hareket satırlarında fiş başına TRY tutarı (kasa-fiş satırı toplamı mantığı)."""
+    return case(
+        (
+            or_(
+                VoucherEntryHeader.voucher_type.in_(list(_PI_HEADER_MOVEMENT_TYPES)),
+                and_(
+                    VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                    VoucherEntryHeader.header_text.like(_LEGACY_PI_AUTO_CREDIT_MARKER),
+                ),
+            ),
+            amt_hdr_try,
+        ),
+        (
+            VoucherEntryHeader.voucher_type.in_(list(_PARTNER_FAMILY_TYPES)),
+            func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
+        ),
+        else_=amt_hdr_try,
+    )
+
+
 # Saf cari fişi aileleri — borç/alacak/virman hesaplarında ortak: PARTNER_DEBIT,
-# PARTNER_CREDIT, PARTNER_VIRMAN ve SUPPLIER_PURCHASE_INVOICE (PI; alacak yönü).
+# PARTNER_CREDIT, PARTNER_VIRMAN, SUPPLIER_PURCHASE_INVOICE (PI; alacak yönü) ve
+# SUPPLIER_PURCHASE_RETURN_INVOICE (PI iade; borç yönü, tedarikçinin alacağını azaltır).
 _PARTNER_FAMILY_TYPES = (
     "PARTNER_DEBIT",
     "PARTNER_CREDIT",
     "PARTNER_VIRMAN",
     "SUPPLIER_PURCHASE_INVOICE",
+    "SUPPLIER_PURCHASE_RETURN_INVOICE",
 )
 # Cari alacak yönünde davranan voucher türleri (bakiye akışı PARTNER_CREDIT ile özdeş).
 _CREDIT_SIDE_TYPES = ("PARTNER_CREDIT", "SUPPLIER_PURCHASE_INVOICE")
+# Cari borç yönünde davranan voucher türleri (bakiye akışı PARTNER_DEBIT ile özdeş).
+# PI iade tedarikçiye borç (alacağını azaltıcı) yazılır.
+_DEBIT_SIDE_TYPES = ("PARTNER_DEBIT", "SUPPLIER_PURCHASE_RETURN_INVOICE")
 
 
 def _partner_cari_fis_gross_line_sum_try_subquery():
@@ -98,7 +133,12 @@ def _validate_voucher_rules(
             and user_bank_acc_num
         )
 
-    if voucher_type in ("PARTNER_DEBIT", "PARTNER_CREDIT", "SUPPLIER_PURCHASE_INVOICE"):
+    if voucher_type in (
+        "PARTNER_DEBIT",
+        "PARTNER_CREDIT",
+        "SUPPLIER_PURCHASE_INVOICE",
+        "SUPPLIER_PURCHASE_RETURN_INVOICE",
+    ):
         if not partner_id:
             raise ValueError("Cari fişi için partner seçimi zorunludur.")
     elif voucher_type == "PARTNER_VIRMAN":
@@ -175,6 +215,10 @@ async def _ensure_partner_roles_for_fis(
         raise ValueError("Partner bulunamadı.")
     if voucher_type == "SUPPLIER_PURCHASE_INVOICE" and not p.is_supplier:
         raise ValueError("Satınalma faturası alacak fişi için cari kartında tedarikçi rolü olmalıdır.")
+    if voucher_type == "SUPPLIER_PURCHASE_RETURN_INVOICE" and not p.is_supplier:
+        raise ValueError(
+            "Satınalma iade faturası borç fişi için cari kartında tedarikçi rolü olmalıdır.",
+        )
     num = (cash_trans_type_num or "").strip()
     if voucher_type == "CASH_RECEIPT":
         if num in ("0003", "0006") and not p.is_supplier:
@@ -244,6 +288,9 @@ def _synthetic_voucher_lines(
 
     if voucher_type == "SUPPLIER_PURCHASE_INVOICE":
         return one("Satınalma faturası alacak")
+
+    if voucher_type == "SUPPLIER_PURCHASE_RETURN_INVOICE":
+        return one("Satınalma iade faturası borç")
 
     if voucher_type == "PARTNER_VIRMAN":
         return two("Borç cari", "Alacak cari")
@@ -525,7 +572,10 @@ class VoucherEntryService:
             counter_bank_account_id=body.counter_bank_account_id,
         )
 
-        is_pi = body.voucher_type == "SUPPLIER_PURCHASE_INVOICE"
+        is_pi = body.voucher_type in (
+            "SUPPLIER_PURCHASE_INVOICE",
+            "SUPPLIER_PURCHASE_RETURN_INVOICE",
+        )
         hdr = VoucherEntryHeader(
             branch_id=body.branch_id,
             voucher_type=body.voucher_type,
@@ -770,10 +820,13 @@ class VoucherEntryService:
         if body.bank_counterparty_label is not None:
             hdr.bank_counterparty_label = body.bank_counterparty_label
 
-        # SUPPLIER_PURCHASE_INVOICE (PI) alanları — yalnız PI türünde geçerlidir.
-        # Tür değişip PI'dan çıkıldıysa eski PI alanları temizlenir.
+        # SUPPLIER_PURCHASE_INVOICE / SUPPLIER_PURCHASE_RETURN_INVOICE (PI / PI iade) alanları —
+        # yalnız bu türlerde geçerlidir. Tür değişip PI'dan çıkıldıysa eski PI alanları temizlenir.
         eff_voucher_type = body.voucher_type or hdr.voucher_type
-        if eff_voucher_type == "SUPPLIER_PURCHASE_INVOICE":
+        if eff_voucher_type in (
+            "SUPPLIER_PURCHASE_INVOICE",
+            "SUPPLIER_PURCHASE_RETURN_INVOICE",
+        ):
             if body.supplier_invoice_no is not None:
                 hdr.supplier_invoice_no = body.supplier_invoice_no
             if body.supplier_invoice_date is not None:
@@ -971,20 +1024,15 @@ class VoucherEntryService:
         - PARTNER_VIRMAN: borç cari → borç, alacak cari → alacak (aynı tutar, fiş başlığı TRY — iki BSEG satırı çifte toplanmaz).
         - Kasa/banka/gider fişinde cari seçiliyse: dc_indicator B → borç, A → alacak.
         Toplamlar şirket para biriminde (TRY); döviz belgede `amount_local` × `fx_rate` ile çevrilir.
-        CB/CA: tutar satır toplamı (net+KDV) veya başlık. PARTNER_VIRMAN: yalnız başlık TRY (satır toplamı 2× olur).
+        CB/CA: tutar satır toplamı (net+KDV) veya başlık. PI / PI iade: başlık brütü (satır KDV çarpanı yok).
+        PARTNER_VIRMAN: yalnız başlık TRY (satır toplamı 2× olur).
         """
         _cari_types = _PARTNER_FAMILY_TYPES
         cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
         amt_hdr_try = _voucher_header_amount_try_expr()
-        movement_try = case(
-            (
-                VoucherEntryHeader.voucher_type.in_(list(_PARTNER_FAMILY_TYPES)),
-                func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
-            ),
-            else_=amt_hdr_try,
-        )
+        movement_try = _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try)
         borc_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
+            (VoucherEntryHeader.voucher_type.in_(list(_DEBIT_SIDE_TYPES)), movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(list(_cari_types)),
@@ -1104,17 +1152,11 @@ class VoucherEntryService:
         pid = partner_id
         cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
         amt_hdr_try = _voucher_header_amount_try_expr()
-        movement_try = case(
-            (
-                VoucherEntryHeader.voucher_type.in_(list(_PARTNER_FAMILY_TYPES)),
-                func.coalesce(cari_line_sums.c.lines_try_sum, amt_hdr_try),
-            ),
-            else_=amt_hdr_try,
-        )
+        movement_try = _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try)
         # Virman fiş: satır toplamı 2 kalemle çifte; fiş başına tek tutar = başlık (TRY)
         vir_leg_try = func.coalesce(amt_hdr_try, 0)
         borc_expr = case(
-            (VoucherEntryHeader.voucher_type == "PARTNER_DEBIT", movement_try),
+            (VoucherEntryHeader.voucher_type.in_(list(_DEBIT_SIDE_TYPES)), movement_try),
             (
                 and_(
                     VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN",

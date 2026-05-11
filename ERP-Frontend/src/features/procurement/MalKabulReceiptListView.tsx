@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, Download, Eye, FileText, Info, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Calendar, Download, Eye, FileText, Info, Loader2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
@@ -10,8 +11,11 @@ import {
   PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_LISTE_HREF,
   PROCUREMENT_SIPARIS_YENI_HREF,
-  procurementLinkedPoLabelFromReceipt,
+  procurementLinkedPoDocLabel,
+  procurementLinkedPoListSummary,
+  procurementLinkedPurchaseOrdersFromReceipt,
   procurementMakGoruntuleHref,
+  procurementSiparisYeniHrefWithFreshQuery,
 } from '@/features/procurement/procurementUi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
@@ -28,8 +32,12 @@ import {
   procurementIsoDateInRange,
   procurementNormalizeDateRange,
 } from '@/features/procurement/procurementListDateRange';
-import type { ListelerMakDurum, ListelerSira } from '@/features/procurement/procurementListelerQuery';
-import { compareListelerSiraDates } from '@/features/procurement/procurementListelerQuery';
+import {
+  type ListelerMakDurum,
+  type ListelerSira,
+  compareListelerSiraDates,
+  isProcurementStandardMakReceiptKind,
+} from '@/features/procurement/procurementListelerQuery';
 import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procurementListelerConstants';
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
@@ -179,33 +187,27 @@ function makReceiptProcessLabel(r: PurchaseReceiptHeaderResponse): string {
   return 'Faturalı';
 }
 
+function makReceiptStatusPillClass(r: PurchaseReceiptHeaderResponse): string {
+  if ((r.kind || 'STANDARD').toUpperCase() === 'RETURN') return 'pr-p-sas-cancelled';
+  if (isDraftReceipt(r)) return 'pr-p-draft';
+  if (!supplierPurchaseInvoiceRegistered(r)) return 'pr-p-pend';
+  return 'pr-p-ok';
+}
+
 function MakListStatusCell({ r }: { r: PurchaseReceiptHeaderResponse }) {
-  if (isDraftReceipt(r)) {
-    return (
-      <span
-        className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-slate-200/90 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700"
-        title="Henüz kesinleştirilmedi; stok hareketi oluşmadı."
-      >
-        Mal kabul açık
-      </span>
-    );
-  }
-  if (!supplierPurchaseInvoiceRegistered(r)) {
-    return (
-      <span
-        className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950/90"
-        title="Mal kabul kesinleşti; tedarikçi alış faturası kaydı henüz girilmedi."
-      >
-        Fatura girilmedi
-      </span>
-    );
-  }
+  const isReturn = (r.kind || 'STANDARD').toUpperCase() === 'RETURN';
+  const label = isReturn ? 'İade' : makReceiptProcessLabel(r);
+  const title = isReturn
+    ? 'Eski akış: ayrı iade mal kabul (MIA) + SAFI kaydı.'
+    : isDraftReceipt(r)
+      ? 'Henüz kesinleştirilmedi; stok hareketi oluşmadı.'
+      : supplierPurchaseInvoiceRegistered(r)
+        ? 'Tedarikçi faturası bu belge için kayıtlı.'
+        : 'Mal kabul kesinleşti; tedarikçi alış faturası kaydı henüz girilmedi.';
   return (
-    <span
-      className="inline-block w-fit max-w-full whitespace-nowrap rounded bg-emerald-100/90 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-950/85"
-      title="Tedarikçi faturası bu belge için kayıtlı."
-    >
-      Faturalı
+    <span className={`pr-pill ${makReceiptStatusPillClass(r)}`} title={title}>
+      <span className="pr-pill-dot" aria-hidden />
+      {label}
     </span>
   );
 }
@@ -232,6 +234,7 @@ export default function MalKabulReceiptListView({
   shellMakStatus,
   listelerSiraFromPage = null,
 }: MalKabulReceiptListViewProps) {
+  const router = useRouter();
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -246,6 +249,9 @@ export default function MalKabulReceiptListView({
   const [listPage, setListPage] = useState(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteDialogReceipt, setDeleteDialogReceipt] = useState<PurchaseReceiptHeaderResponse | null>(null);
+  const [linkedSasDialogForReceipt, setLinkedSasDialogForReceipt] = useState<PurchaseReceiptHeaderResponse | null>(
+    null,
+  );
   const [deleteError, setDeleteError] = useState('');
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
 
@@ -304,15 +310,23 @@ export default function MalKabulReceiptListView({
   const statusScopedReceipts = useMemo(() => {
     switch (effMakStatus) {
       case 'acik':
-        return receipts.filter((r) => isDraftReceipt(r));
+        return receipts.filter((r) => isProcurementStandardMakReceiptKind(r.kind) && isDraftReceipt(r));
       case 'kesin':
-        return receipts.filter((r) => !isDraftReceipt(r));
+        return receipts.filter((r) => isProcurementStandardMakReceiptKind(r.kind) && !isDraftReceipt(r));
       case 'faturasiz':
-        return receipts.filter((r) => !isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r));
+        return receipts.filter(
+          (r) =>
+            isProcurementStandardMakReceiptKind(r.kind) && !isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r),
+        );
       case 'faturali':
-        return receipts.filter((r) => !isDraftReceipt(r) && supplierPurchaseInvoiceRegistered(r));
+        return receipts.filter(
+          (r) =>
+            isProcurementStandardMakReceiptKind(r.kind) && !isDraftReceipt(r) && supplierPurchaseInvoiceRegistered(r),
+        );
+      case 'iade':
+        return receipts.filter((r) => (r.kind || 'STANDARD').toUpperCase() === 'RETURN');
       default:
-        return receipts;
+        return receipts.filter((r) => isProcurementStandardMakReceiptKind(r.kind));
     }
   }, [receipts, effMakStatus]);
 
@@ -328,12 +342,14 @@ export default function MalKabulReceiptListView({
     return rows.filter((r) => {
       const doc = (r.document_no ?? '').toLowerCase();
       const sup = partnerLabel(r.partner_id, suppliers).toLowerCase();
-      const po = (r.purchase_order_document_no ?? '').toLowerCase();
+      const poBlob = procurementLinkedPurchaseOrdersFromReceipt(r)
+        .map((o) => `${procurementLinkedPoDocLabel(o)} ${o.id}`.toLowerCase())
+        .join(' ');
       return (
         doc.includes(q) ||
         sup.includes(q) ||
         r.id.toLowerCase().includes(q) ||
-        po.includes(q)
+        poBlob.includes(q)
       );
     });
   }, [statusScopedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
@@ -416,7 +432,7 @@ export default function MalKabulReceiptListView({
         rows.push([
           r.document_no?.trim() || r.id.slice(0, 8),
           receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '',
-          r.purchase_order_id ? procurementLinkedPoLabelFromReceipt(r) : '',
+          procurementLinkedPurchaseOrdersFromReceipt(r).map(procurementLinkedPoDocLabel).join('; '),
           partnerLabel(r.partner_id, suppliers),
           fmtMoney(t.net),
           fmtMoney(t.vat),
@@ -478,46 +494,19 @@ export default function MalKabulReceiptListView({
             </Link>
           </div>
         </div>
-      ) : (
+      ) : !filterShell ? (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-          {filterShell ? (
-            <>
-              <button
-                type="button"
-                className="pr-talep-export-btn pr-btn-sm shrink-0"
-                onClick={() => void load()}
-                disabled={loading}
-              >
-                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                Verileri yenile
-              </button>
-              <button
-                type="button"
-                className="pr-talep-export-btn pr-btn-sm shrink-0"
-                disabled={exporting || loading || displayRows.length === 0}
-                onClick={exportCsv}
-              >
-                {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" strokeWidth={2} />}
-                {exporting ? 'Dışa aktarılıyor…' : 'Dışa aktar (CSV)'}
-              </button>
-              <span className="pr-talep-count-pill" aria-live="polite">
-                {displayRows.length} kayıt
-              </span>
-            </>
-          ) : null}
-          {!filterShell ? (
-            <button
-              type="button"
-              className="pr-btn pr-btn-outline pr-btn-sm"
-              onClick={() => void load()}
-              disabled={loading}
-            >
-              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Verileri yenile
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="pr-btn pr-btn-outline pr-btn-sm"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Verileri yenile
+          </button>
         </div>
-      )}
+      ) : null}
 
       {!filterShell ? (
       <div className="pr-talep-filters-shell">
@@ -575,7 +564,7 @@ export default function MalKabulReceiptListView({
               emptyLabel="Tüm tedarikçiler"
               emptyDescription="Süzümü kaldırır; listede tüm işlenmiş belgeler (seçili tarih aralığı) kalır."
               debounceMs={120}
-              searchHelp="Kod veya unvan ile listede arayın; sonuç sayısı üstte güncellenir."
+              searchHelp="Belge no, cari veya tarih; üstteki sayı anlık sonuç adedidir."
               presentation="modal"
               modalTitle="Tedarikçi seçin"
               modalSubtitle="İşlenmiş mal kabul belgelerini tedarikçiye göre daraltın."
@@ -682,7 +671,7 @@ export default function MalKabulReceiptListView({
                 <th className="pr-c-date pr-th-wrap" title="Belgenin efektif tarihi">Belge tarihi</th>
                 <th
                   className="pr-c-title pr-mak-col-siparis pr-th-wrap"
-                  title="Bu mal kabul belgesine bağlı satın alma siparişi (SAS)"
+                  title="Bu mal kabul belgesine bağlı satın alma siparişleri (SAS); birden fazlaysa özet ve liste"
                 >
                   Bağlı sipariş
                 </th>
@@ -759,16 +748,42 @@ export default function MalKabulReceiptListView({
                       <td className="pr-c-updated whitespace-nowrap text-[var(--pr-ink-2)] pr-c-updated-cell">{recKey}</td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
                       <td className="pr-c-title pr-cell-title pr-mak-col-siparis">
-                        {r.purchase_order_id ? (
-                          <Link
-                            href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(r.purchase_order_id)}`}
-                            className="pr-title-main pr-prev-belge font-medium underline-offset-2"
-                          >
-                            {procurementLinkedPoLabelFromReceipt(r)}
-                          </Link>
-                        ) : (
-                          <span className="pr-title-sub text-[var(--pr-ink-3)]">—</span>
-                        )}
+                        {(() => {
+                          const orders = procurementLinkedPurchaseOrdersFromReceipt(r);
+                          const summary = procurementLinkedPoListSummary(orders);
+                          if (orders.length === 0) {
+                            return <span className="pr-title-sub text-[var(--pr-ink-3)]">—</span>;
+                          }
+                          if (orders.length === 1 && summary.singleId) {
+                            return (
+                              <Link
+                                href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(summary.singleId)}`}
+                                prefetch={false}
+                                className="pr-ref pr-mono pr-belge-no underline-offset-2 hover:underline"
+                                title={summary.title}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  router.push(
+                                    procurementSiparisYeniHrefWithFreshQuery({ id: summary.singleId! }),
+                                  );
+                                }}
+                              >
+                                {summary.display}
+                              </Link>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              className="pr-ref pr-mono pr-belge-no block max-w-full cursor-pointer truncate rounded-md px-0 text-left underline-offset-2 hover:underline"
+                              title={summary.title}
+                              onClick={() => setLinkedSasDialogForReceipt(r)}
+                              aria-label={`${summary.display}: bağlı siparişleri göster`}
+                            >
+                              {summary.display}
+                            </button>
+                          );
+                        })()}
                       </td>
                       <td className="pr-c-title pr-cell-title text-[var(--pr-ink-2)]">
                         {partnerLabel(r.partner_id, suppliers)}
@@ -779,7 +794,7 @@ export default function MalKabulReceiptListView({
                       <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
-                      <td className="pr-mak-col-durum align-middle">
+                      <td className="pr-c-stat pr-mak-col-durum align-middle">
                         <MakListStatusCell r={r} />
                       </td>
                       <td className="pr-c-act align-middle">
@@ -843,6 +858,77 @@ export default function MalKabulReceiptListView({
           />
         ) : null}
       </div>
+
+      {linkedSasDialogForReceipt ? (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm">
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-violet-50 to-white px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-violet-700">Bağlı siparişler</div>
+                <h2 className="mt-0.5 text-base font-bold text-[var(--pr-ink)]">
+                  {linkedSasDialogForReceipt.document_no?.trim() || linkedSasDialogForReceipt.id.slice(0, 8)}
+                </h2>
+                <p className="mt-1 text-xs text-[var(--pr-ink-3)]">
+                  Bu mal kabula bağlanan{' '}
+                  {procurementLinkedPurchaseOrdersFromReceipt(linkedSasDialogForReceipt).length} sipariş (SAS).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-slate-800"
+                onClick={() => setLinkedSasDialogForReceipt(null)}
+                aria-label="Bağlı sipariş penceresini kapat"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto bg-slate-50/70 p-3">
+              <div className="space-y-2">
+                {procurementLinkedPurchaseOrdersFromReceipt(linkedSasDialogForReceipt).map((o, idx) => {
+                  const doc = procurementLinkedPoDocLabel(o);
+                  return (
+                    <Link
+                      key={o.id}
+                      href={`${PROCUREMENT_SIPARIS_YENI_HREF}?id=${encodeURIComponent(o.id)}`}
+                      prefetch={false}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm shadow-sm transition hover:border-violet-300 hover:bg-violet-50"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setLinkedSasDialogForReceipt(null);
+                        router.push(procurementSiparisYeniHrefWithFreshQuery({ id: o.id }));
+                      }}
+                    >
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[10px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                          <span className="pr-mono font-bold text-[var(--pr-blue)]">{doc}</span>
+                        </span>
+                        <span className="mt-1 block text-xs text-[var(--pr-ink-3)]">
+                          Satın alma siparişi (formu aç)
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-800">
+                        Görüntüle
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end border-t border-slate-200 bg-white px-4 py-3">
+              <button
+                type="button"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                onClick={() => setLinkedSasDialogForReceipt(null)}
+              >
+                Kapat
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <ProcurementConfirmDialog
         open={!!deleteDialogReceipt}

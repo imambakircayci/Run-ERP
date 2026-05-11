@@ -50,6 +50,24 @@ class PurchaseReceiptLine(TenantBase):
         nullable=False,
         default=Decimal("0"),
     )
+    # Tedarikçi fatura kaydı sırasında girilen satır snapshot'ı. MAK fiyatı stok/MAP
+    # kaynağı olarak kalır; SAF ekran/listeleri bu alanları kullanır.
+    supplier_invoice_unit_price: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 4),
+        nullable=True,
+    )
+    supplier_invoice_line_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 4),
+        nullable=True,
+    )
+    supplier_invoice_vat_rate_percent: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+    )
+    supplier_invoice_additional_tax_rate_percent: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+    )
 
     purchase_order_line_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -61,6 +79,25 @@ class PurchaseReceiptLine(TenantBase):
         UUID(as_uuid=True),
         ForeignKey("stock_movements.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    # Yalnızca iade satırlarında dolu: kaynak SAF satırı (cap hesabı için).
+    source_purchase_receipt_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_receipt_lines.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("branches.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

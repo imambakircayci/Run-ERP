@@ -68,7 +68,13 @@ class StockService:
         if not wh or not wh.is_active:
             raise ERPException(status_code=400, detail="Geçersiz veya pasif depo.")
 
-    async def _assert_material_allowed_in_warehouse(self, mat: MaterialMaster, warehouse_id: uuid.UUID) -> None:
+    async def _assert_material_allowed_in_warehouse(
+        self,
+        mat: MaterialMaster,
+        warehouse_id: uuid.UUID,
+        *,
+        po_delivery_warehouse_id: uuid.UUID | None = None,
+    ) -> None:
         if getattr(mat, "all_branches", False):
             return
         wh = await self._wh_repo.get_by_id(warehouse_id)
@@ -83,25 +89,42 @@ class StockService:
             .limit(1)
         )
         r = await self._session.execute(stmt)
-        if r.scalar_one_or_none() is None:
-            raise ERPException(
-                status_code=400,
-                detail="Bu malzeme seçilen deponun şubesinde tanımlı değil.",
-            )
+        if r.scalar_one_or_none() is not None:
+            return
+
+        # Kartta şube satırı eksik olsa bile varsayılan depo tanımı aynı şubede stoka izin verir.
+        dw_id = getattr(mat, "default_warehouse_id", None)
+        if dw_id is not None:
+            if dw_id == warehouse_id:
+                return
+            def_wh = await self._wh_repo.get_by_id(dw_id)
+            if def_wh and def_wh.branch_id == wh.branch_id:
+                return
+
+        # SAS teslimat deposu mal kabul deposu ile aynı şubede ise stok girişine izin ver (aynı depo veya şube içi farklı depo).
+        if po_delivery_warehouse_id is not None:
+            if po_delivery_warehouse_id == warehouse_id:
+                return
+            po_wh = await self._wh_repo.get_by_id(po_delivery_warehouse_id)
+            if po_wh and po_wh.branch_id == wh.branch_id:
+                return
+
+        raise ERPException(
+            status_code=400,
+            detail="Bu malzeme seçilen deponun şubesinde tanımlı değil.",
+        )
 
     async def _resolve_warehouse_id(self, body: StockMovementCreate, *, for_reversal_orig: StockMovement | None) -> uuid.UUID:
         if for_reversal_orig is not None:
             return for_reversal_orig.warehouse_id
 
-        mw = await self._multi_warehouse_enabled()
-        if not mw:
-            return await self._get_default_warehouse_id()
+        # Açık warehouse_id varsa (mal kabul 101, serbest hareket vb.) her zaman bunu kullan;
+        # çoklu depo kapalıyken eskiden varsayılan depoya düşülüyordu ve şube doğrulaması yanlış depoda yapılıyordu.
+        if body.warehouse_id is not None:
+            await self._validate_warehouse(body.warehouse_id)
+            return body.warehouse_id
 
-        if body.warehouse_id is None:
-            return await self._get_default_warehouse_id()
-
-        await self._validate_warehouse(body.warehouse_id)
-        return body.warehouse_id
+        return await self._get_default_warehouse_id()
 
     @staticmethod
     def list_movement_types(*, manual_only: bool = False) -> list[dict]:
@@ -257,10 +280,13 @@ class StockService:
         user_id: uuid.UUID | None = None,
         movement_type: str = "101",
         warehouse_id: uuid.UUID | None = None,
+        po_delivery_warehouse_id: uuid.UUID | None = None,
     ) -> StockMovement:
         """Mal kabul (101) stok artışı — yalnızca PurchaseReceiptService tarafından çağrılmalıdır."""
+        # Çoklu depo kapalı olsa bile MAK başlığında seçilen depo hedeftir; yok sayılırsa stok ve
+        # «şubede tanımlı mı» kontrolü yanlış depoya göre yapılır.
         wh_id: uuid.UUID
-        if await self._multi_warehouse_enabled() and warehouse_id is not None:
+        if warehouse_id is not None:
             await self._validate_warehouse(warehouse_id)
             wh_id = warehouse_id
         else:
@@ -278,7 +304,11 @@ class StockService:
             reversed_movement_id=None,
             note=None,
         )
-        return await self._post_movement_internal(body, user_id=user_id)
+        return await self._post_movement_internal(
+            body,
+            user_id=user_id,
+            po_delivery_warehouse_id=po_delivery_warehouse_id,
+        )
 
     async def reverse_goods_receipt_101(
         self,
@@ -300,6 +330,72 @@ class StockService:
             )
         body = StockMovementCreate(
             movement_type="102",
+            material_id=orig.material_id,
+            quantity=orig.quantity,
+            unit_of_measure_id=orig.unit_of_measure_id,
+            warehouse_id=orig.warehouse_id,
+            reference_type=orig.reference_type,
+            reference_id=orig.reference_id,
+            bom_header_id=None,
+            reversed_movement_id=orig.id,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
+    async def post_purchase_return_122(
+        self,
+        *,
+        material_id: uuid.UUID,
+        quantity: Decimal,
+        unit_of_measure_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        reference_id: uuid.UUID,
+        reference_type: str,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """Satınalma iadesi: 122 stok çıkışı (kısmi/tam iade).
+
+        102 (101 iptali) miktar ve birebir orijinal hareket eşleşmesi gerektirdiği için
+        kısmi iadeyi karşılayamaz; 122 ayrı bir kanal olarak çalışır ve cap kontrolü
+        PurchaseReceiptService tarafında kaynak satıra göre yapılır.
+
+        Çoklu depo kapalı olsa bile kaynak SAF satırının deposu kullanılmalıdır; aksi halde
+        stok yanlış depodan düşülür veya bakiye yetersiz görünür.
+        """
+        if quantity <= 0:
+            raise ERPException(status_code=400, detail="İade miktarı pozitif olmalıdır.")
+        await self._validate_warehouse(warehouse_id)
+        body = StockMovementCreate(
+            movement_type="122",
+            material_id=material_id,
+            quantity=quantity,
+            unit_of_measure_id=unit_of_measure_id,
+            warehouse_id=warehouse_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
+            bom_header_id=None,
+            reversed_movement_id=None,
+            note=None,
+        )
+        return await self._post_movement_internal(body, user_id=user_id)
+
+    async def reverse_purchase_return_122(
+        self,
+        *,
+        original_movement_122_id: uuid.UUID,
+        user_id: uuid.UUID | None = None,
+    ) -> StockMovement:
+        """İade silindiğinde: ilgili 122 hareketini 123 (122 iptali) ile dengeler."""
+        orig = await self._mov_repo.get_by_id(original_movement_122_id)
+        if not orig:
+            raise ERPException(status_code=404, detail="Stok hareketi (122) bulunamadı.")
+        if orig.movement_type != "122":
+            raise ERPException(
+                status_code=400,
+                detail="Yalnızca 122 türü iade hareketi geri alınabilir.",
+            )
+        body = StockMovementCreate(
+            movement_type="123",
             material_id=orig.material_id,
             quantity=orig.quantity,
             unit_of_measure_id=orig.unit_of_measure_id,
@@ -385,6 +481,7 @@ class StockService:
         body: StockMovementCreate,
         *,
         user_id: uuid.UUID | None = None,
+        po_delivery_warehouse_id: uuid.UUID | None = None,
     ) -> StockMovement:
         """101/102 dahil tüm geçerli hareket tipleri (iç servis)."""
         code = body.movement_type.strip()
@@ -442,7 +539,11 @@ class StockService:
 
         wh_id = await self._resolve_warehouse_id(body, for_reversal_orig=orig_for_reversal)
 
-        await self._assert_material_allowed_in_warehouse(mat, wh_id)
+        await self._assert_material_allowed_in_warehouse(
+            mat,
+            wh_id,
+            po_delivery_warehouse_id=po_delivery_warehouse_id,
+        )
 
         balance = await self._get_or_create_balance(mat, wh_id)
         if balance.unit_of_measure_id != body.unit_of_measure_id:

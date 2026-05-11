@@ -52,6 +52,7 @@ const CARI_TYPES = new Set([
   'PARTNER_CREDIT',
   'PARTNER_VIRMAN',
   'SUPPLIER_PURCHASE_INVOICE',
+  'SUPPLIER_PURCHASE_RETURN_INVOICE',
 ]);
 
 function normId(s: string): string {
@@ -115,6 +116,7 @@ const BALANCE_LINE_VTYPE_LABEL: Record<string, string> = {
   PARTNER_CREDIT: 'Cari alacak',
   PARTNER_VIRMAN: 'Cari virman',
   SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
+  SUPPLIER_PURCHASE_RETURN_INVOICE: 'Satınalma iade faturası',
   CASH_RECEIPT: 'Kasa',
   BANK_PAYMENT: 'Banka',
   EXPENSE: 'Gider',
@@ -177,7 +179,8 @@ function cariFisMovementTryNumber(r: VoucherEntryResponse): number {
     vt !== 'PARTNER_DEBIT' &&
     vt !== 'PARTNER_CREDIT' &&
     vt !== 'PARTNER_VIRMAN' &&
-    vt !== 'SUPPLIER_PURCHASE_INVOICE'
+    vt !== 'SUPPLIER_PURCHASE_INVOICE' &&
+    vt !== 'SUPPLIER_PURCHASE_RETURN_INVOICE'
   ) {
     return voucherAmountTryNumber(r);
   }
@@ -214,6 +217,10 @@ function voucherDocumentCurrencyCode(r: VoucherEntryResponse): string {
  * `amount_local` = belge cinsinden tutar. Örn. 1000 EUR → tr-TR para biçiminde 1.000,00 €.
  * CB/CA için listenin diğer tutar sütunlarıyla aynı işaret.
  */
+function isSupplierPurchaseReturnVt(vt: string | undefined | null): boolean {
+  return (vt ?? '') === 'SUPPLIER_PURCHASE_RETURN_INVOICE';
+}
+
 function formatVoucherDocumentAmountCell(
   r: VoucherEntryResponse,
   tip: 'CB' | 'CA' | 'CV' | 'PI' | null,
@@ -233,8 +240,8 @@ function formatVoucherDocumentAmountCell(
   } catch {
     formatted = `${formatTrAmount(String(absN), '0,00')} ${ccy}`;
   }
-  if (tip === 'CB') return `−${formatted}`;
-  // PI cari etkisi PARTNER_CREDIT ile aynı yöndedir; alacak görünür.
+  if (tip === 'CB' || (tip === 'PI' && isSupplierPurchaseReturnVt(r.voucher_type))) return `−${formatted}`;
+  // Normal PI: PARTNER_CREDIT ile aynı yönde; alacak görünür.
   if (tip === 'CA' || tip === 'PI') return `+${formatted}`;
   if (tip === 'CV') return formatted;
   return formatted;
@@ -259,6 +266,7 @@ function toTip(vt: string): 'CB' | 'CA' | 'CV' | 'PI' | null {
   if (vt === 'PARTNER_CREDIT') return 'CA';
   if (vt === 'PARTNER_VIRMAN') return 'CV';
   if (vt === 'SUPPLIER_PURCHASE_INVOICE') return 'PI';
+  if (vt === 'SUPPLIER_PURCHASE_RETURN_INVOICE') return 'PI';
   return null;
 }
 
@@ -325,7 +333,9 @@ function listRowTutarTryCell(r: VoucherEntryResponse, leg: CariFisListLeg): stri
   if (r.voucher_type === 'PARTNER_VIRMAN' && leg === 'alacak') {
     return `+${formatTrAmount(s, '0,00')}`;
   }
-  if (tip === 'CB') return '−' + formatTrAmount(s, '0,00');
+  if (tip === 'CB' || (tip === 'PI' && isSupplierPurchaseReturnVt(r.voucher_type))) {
+    return '−' + formatTrAmount(s, '0,00');
+  }
   if (tip === 'CA') return '+' + formatTrAmount(s, '0,00');
   if (tip === 'CV') return '↔ ' + formatTrAmount(s, '0,00');
   return formatTrAmount(s, '0,00');
@@ -543,7 +553,11 @@ async function exportCariFisExcel(
     const bakStr = kumulPid ? bakiyeForPartnerId(balanceRows, kumulPid) : '0';
     const bakNum = Number(formatAmountComputed(Number(String(bakStr).trim()) || 0));
     const tipCell =
-      tip === 'CV' && (leg === 'borc' || leg === 'alacak') ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}` : (tip ?? '');
+      tip === 'CV' && (leg === 'borc' || leg === 'alacak')
+        ? `CV · ${leg === 'borc' ? 'Borç' : 'Alacak'}`
+        : tip === 'PI' && isSupplierPurchaseReturnVt(r.voucher_type)
+          ? 'PI · İade'
+          : (tip ?? '');
     sheet1.addRow([
       r.id,
       r.branch_id,
@@ -866,7 +880,12 @@ function CariFisKayitlariInner() {
       if (r.voucher_type === 'PARTNER_DEBIT') cbCount += 1;
       else if (r.voucher_type === 'PARTNER_CREDIT') caCount += 1;
       else if (r.voucher_type === 'PARTNER_VIRMAN') cvCount += 1;
-      else if (r.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') piCount += 1;
+      else if (
+        r.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' ||
+        r.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+      ) {
+        piCount += 1;
+      }
       if (r.status === 'DRAFT') pending += 1;
     }
     return {
@@ -1275,7 +1294,7 @@ function CariFisKayitlariInner() {
           <option value="CB">Cari borç (CB)</option>
           <option value="CA">Cari alacak (CA)</option>
           <option value="CV">Cari virman (CV)</option>
-          <option value="PI">Satınalma faturası (PI)</option>
+          <option value="PI">Satınalma faturası / iade (PI)</option>
         </select>
         <select
           className="h-9 cursor-pointer rounded-lg border border-[rgba(0,0,0,0.22)] bg-white px-2.5 text-[13px] text-[#1a1a18]"
@@ -1429,7 +1448,9 @@ function CariFisKayitlariInner() {
                     loading,
                   );
                   const docColor =
-                    leg === 'borc' || tip === 'CB'
+                    leg === 'borc' ||
+                    tip === 'CB' ||
+                    (tip === 'PI' && isSupplierPurchaseReturnVt(r.voucher_type))
                       ? 'text-[#791F1F]'
                       : leg === 'alacak' || tip === 'CA'
                         ? 'text-[#27500A]'
@@ -1468,12 +1489,21 @@ function CariFisKayitlariInner() {
                             ) : null}
                           </div>
                         ) : tip === 'PI' ? (
-                          <span
-                            className="inline-block rounded-full bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-900"
-                            title="Satınalma faturası alacak kaydı"
-                          >
-                            PI – Satınalma faturası
-                          </span>
+                          isSupplierPurchaseReturnVt(r.voucher_type) ? (
+                            <span
+                              className="inline-block rounded-full bg-orange-100 px-1.5 py-0.5 text-[11px] font-medium text-orange-950"
+                              title="Satınalma iade faturası (PI serisi, borç yönü)"
+                            >
+                              PI – Satınalma iade faturası
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-block rounded-full bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-900"
+                              title="Satınalma faturası alacak kaydı"
+                            >
+                              PI – Satınalma faturası
+                            </span>
+                          )
                         ) : (
                           '—'
                         )}

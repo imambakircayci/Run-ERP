@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,8 +26,10 @@ import {
   type RequirementsPlanningRow,
 } from '@/features/procurement/services/procurementApi';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
+import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
   PROCUREMENT_SIPARIS_YENI_HREF,
+  procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_YENI_HREF,
 } from '@/features/procurement/procurementUi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -64,6 +67,7 @@ function severityPill(sev: string) {
 }
 
 export function RequirementsPlanningView() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<RequirementsPlanningResponse | null>(null);
@@ -74,6 +78,16 @@ export function RequirementsPlanningView() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [page, setPage] = useState(0);
+
+  const warehouseFilterOptions = useMemo(
+    () =>
+      warehouses.map((w) => ({
+        value: w.id,
+        title: `${w.code} — ${w.name}`,
+        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
+      })),
+    [warehouses],
+  );
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), 400);
@@ -157,7 +171,12 @@ export function RequirementsPlanningView() {
           </Link>
           <Link
             href={PROCUREMENT_SIPARIS_YENI_HREF}
+            prefetch={false}
             className="pr-btn pr-btn-primary pr-btn-sm gap-1 shadow-md shadow-[var(--pr-blue)]/20"
+            onClick={(e) => {
+              e.preventDefault();
+              router.push(procurementSiparisYeniHrefWithFreshQuery());
+            }}
           >
             <ShoppingCart className="h-3.5 w-3.5" />
             Yeni satın alma siparişi
@@ -173,7 +192,7 @@ export function RequirementsPlanningView() {
             <p className="text-[11px] text-[var(--pr-ink-3)]">Teslimatı süren belge</p>
           </div>
           <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Onaylı talep</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Siparişe hazır talep</p>
             <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">
               {workspace.purchase_requisitions_approved}
             </p>
@@ -187,11 +206,11 @@ export function RequirementsPlanningView() {
             <p className="text-[11px] text-[var(--pr-ink-3)]">Stok girişi tamamlanan</p>
           </div>
           <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Talep (onay bekleyen)</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Talep (taslak)</p>
             <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">
-              {workspace.purchase_requisitions_submitted}
+              {workspace.purchase_requisitions_draft}
             </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">İş akışında</p>
+            <p className="text-[11px] text-[var(--pr-ink-3)]">Hazırlanıyor</p>
           </div>
         </div>
       ) : null}
@@ -235,19 +254,23 @@ export function RequirementsPlanningView() {
         <div className="flex flex-wrap items-center gap-3 border-b border-[var(--pr-line)] bg-[var(--pr-paper)]/50 p-3">
           <div className="flex min-w-[200px] flex-1 items-center gap-2">
             <Building2 className="h-4 w-4 shrink-0 text-[var(--pr-ink-3)]" aria-hidden />
-            <select
-              className="pr-filter-sel max-w-xs"
+            <ProcurementSearchableSelect
               value={warehouseId}
-              onChange={(e) => setWarehouseId(e.target.value)}
+              onChange={setWarehouseId}
+              options={warehouseFilterOptions}
+              placeholder="Depo süzümü"
+              searchPlaceholder="Depo kodu veya adı…"
+              allowEmpty
+              emptyLabel="Tüm depolar"
+              emptyDescription="Projeksiyon tüm depolarda hesaplanır."
+              debounceMs={100}
+              searchHelp="Kod veya ad; listeden seçin veya tüm depolar için temizleyin."
+              presentation="modal"
+              modalTitle="Depo süzümü"
+              modalSubtitle="İhtiyaç planlamasını belirli bir depo için süzün veya tüm depoları seçin."
               aria-label="Depo süzümü"
-            >
-              <option value="">Tüm depolar</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} — {w.name}
-                </option>
-              ))}
-            </select>
+              className="pr-filter-sel max-w-xs min-w-[12rem] flex-1"
+            />
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--pr-ink-2)]">
             <input

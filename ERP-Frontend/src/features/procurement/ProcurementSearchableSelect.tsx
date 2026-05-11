@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Keyboard, Layers2, Loader2, Search, X } from 'lucide-react';
@@ -60,6 +61,8 @@ type ProcurementSearchableSelectProps = {
   searchHelp?: string;
   /** Tetikleyicide `title` — kesilen metnin tamamını ipucu olarak göstermek için */
   triggerTitle?: string;
+  /** Dar tablo hücreleri için daha küçük tetikleyici. */
+  compact?: boolean;
   /**
    * Popover’da isteğe bağlı özet: yalnızca pozitif sayı verilirse ilk N satır + “Tüm listeyi göster”.
    * Varsayılan: kapalı — tüm satırlar sabit yükseklikte kaydırılabilir listede.
@@ -89,6 +92,7 @@ export function ProcurementSearchableSelect({
   modalSubtitle,
   searchHelp,
   triggerTitle,
+  compact = false,
   peekOptionCount,
 }: ProcurementSearchableSelectProps) {
   const [open, setOpen] = useState(false);
@@ -98,6 +102,18 @@ export function ProcurementSearchableSelect({
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panelPos, setPanelPos] = useState({ top: 0, left: 0, width: 280, listMaxPx: 320 });
+  const [modalOffset, setModalOffset] = useState({ x: 0, y: 0 });
+  const modalDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    panelLeft: number;
+    panelTop: number;
+    panelWidth: number;
+    panelHeight: number;
+  } | null>(null);
 
   const updatePanelPosition = useCallback(() => {
     const el = rootRef.current;
@@ -137,10 +153,18 @@ export function ProcurementSearchableSelect({
   /** Portal body dışında; .pr-visual-root ile --pr-* değişkenleri burada da geçerli olur. */
   const panelShellClass = 'pr-visual-root';
 
+  /** Büyük listelerde tek satırda kalması için arama modunda toplamı gizler; tam sayı `title` ile kalır. */
   const resultSummary = useMemo(() => {
+    const nf = (n: number) => n.toLocaleString('tr-TR');
     if (options.length === 0 && !qDebounced) return 'Listede kayıt yok';
-    if (!qDebounced) return `${options.length} kayıt`;
-    return `${filtered.length} eşleşme · ${options.length} kayıt içinde`;
+    if (!qDebounced) return `${nf(options.length)} kayıt`;
+    const many = options.length > 200;
+    return many ? `${nf(filtered.length)} eşleşme` : `${nf(filtered.length)} eşleşme · ${nf(options.length)} kayıt`;
+  }, [filtered.length, options.length, qDebounced]);
+
+  const resultSummaryTitle = useMemo(() => {
+    if (!qDebounced || options.length <= 200) return undefined;
+    return `${filtered.length.toLocaleString('tr-TR')} eşleşme (toplam ${options.length.toLocaleString('tr-TR')} kayıt)`;
   }, [filtered.length, options.length, qDebounced]);
 
   const showFilteredEmptyMessage = useMemo(() => {
@@ -177,6 +201,59 @@ export function ProcurementSearchableSelect({
       document.body.style.overflow = prev;
     };
   }, [open, presentation]);
+
+  useEffect(() => {
+    if (open && presentation === 'modal') setModalOffset({ x: 0, y: 0 });
+  }, [open, presentation]);
+
+  const startModalDrag = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (presentation !== 'modal') return;
+      if (window.innerWidth < 640) return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const rect = panel.getBoundingClientRect();
+      modalDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startOffsetX: modalOffset.x,
+        startOffsetY: modalOffset.y,
+        panelLeft: rect.left,
+        panelTop: rect.top,
+        panelWidth: rect.width,
+        panelHeight: rect.height,
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    },
+    [modalOffset.x, modalOffset.y, presentation],
+  );
+
+  const moveModalDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = modalDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const margin = 8;
+    const rawLeft = drag.panelLeft + (e.clientX - drag.startX);
+    const rawTop = drag.panelTop + (e.clientY - drag.startY);
+    const clampedLeft = Math.min(Math.max(rawLeft, margin), window.innerWidth - drag.panelWidth - margin);
+    const clampedTop = Math.min(Math.max(rawTop, margin), window.innerHeight - drag.panelHeight - margin);
+    setModalOffset({
+      x: drag.startOffsetX + (clampedLeft - drag.panelLeft),
+      y: drag.startOffsetY + (clampedTop - drag.panelTop),
+    });
+  }, []);
+
+  const stopModalDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = modalDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    modalDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* Pointer capture may already be released by the browser. */
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -268,21 +345,23 @@ export function ProcurementSearchableSelect({
           aria-label="Liste içi arama"
         />
       </div>
-      <div
-        className={cn(
-          'mt-2 flex flex-wrap items-center gap-x-3 gap-y-1',
-          isModalUi ? 'px-0.5' : 'px-0.5',
-        )}
-      >
-        <p className="text-[10px] font-semibold tabular-nums tracking-wide text-[var(--pr-ink-2)]">{resultSummary}</p>
+      <div className="mt-2 max-h-[min(40vh,12rem)] space-y-1.5 overflow-y-auto overscroll-contain px-0.5 [scrollbar-gutter:stable]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+          <p
+            className="min-w-0 text-[10px] font-semibold tabular-nums tracking-wide text-[var(--pr-ink-2)]"
+            title={resultSummaryTitle}
+          >
+            {resultSummary}
+          </p>
+          {isModalUi ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[9px] text-[var(--pr-ink-4)]">
+              <Keyboard className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
+              Esc kapatır · başlığı sürükleyin
+            </span>
+          ) : null}
+        </div>
         {searchHelp ? (
-          <p className="max-w-full text-[11px] leading-normal text-[var(--pr-ink-3)]">{searchHelp}</p>
-        ) : null}
-        {isModalUi ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-[9px] text-[var(--pr-ink-4)]">
-            <Keyboard className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
-            Esc kapatır
-          </span>
+          <p className="text-[11px] leading-snug text-[var(--pr-ink-3)]">{searchHelp}</p>
         ) : null}
       </div>
     </div>
@@ -450,7 +529,7 @@ export function ProcurementSearchableSelect({
         id={id}
         disabled={disabled || loading}
         aria-expanded={open}
-        aria-haspopup="listbox"
+        aria-haspopup={isModalUi ? 'dialog' : 'listbox'}
         aria-label={ariaLabel}
         title={triggerTitle ?? (typeof triggerText === 'string' ? triggerText : undefined)}
         onClick={() => {
@@ -463,10 +542,15 @@ export function ProcurementSearchableSelect({
         }}
         className={cn(
           'pr-select-trigger',
-          'flex w-full min-h-9 items-center justify-between gap-2 rounded-xl border border-[var(--pr-line-2)]/80 bg-gradient-to-b from-white to-[var(--pr-paper)]/20 px-3 py-1.5 text-left text-[13px] text-[var(--pr-ink)]',
+          'flex w-full items-center justify-between border border-[var(--pr-line-2)]/80 bg-gradient-to-b from-white to-[var(--pr-paper)]/20 text-left text-[var(--pr-ink)]',
+          compact
+            ? 'min-h-8 gap-1 rounded-lg px-2 py-1 text-[12px]'
+            : 'min-h-9 gap-2 rounded-xl px-3 py-1.5 text-[13px]',
           'shadow-[var(--pr-shadow-sm)] transition',
           'hover:border-[var(--pr-blue)]/20 hover:shadow-sm',
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pr-blue)]/28',
+          isModalUi &&
+            'border-[var(--pr-blue)]/20 bg-gradient-to-b from-white to-sky-50/35 pr-2 shadow-[0_8px_24px_-18px_rgba(2,132,199,0.45)]',
           (disabled || loading) && 'cursor-not-allowed opacity-60',
           open && 'border-[var(--pr-blue)]/50 bg-white shadow-md ring-2 ring-[var(--pr-blue)]/12',
         )}
@@ -487,10 +571,21 @@ export function ProcurementSearchableSelect({
             triggerText
           )}
         </span>
-        <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-[var(--pr-ink-3)] transition-transform', open && 'rotate-180')}
-          aria-hidden
-        />
+        {isModalUi ? (
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--pr-blue)]/10 text-[var(--pr-blue)] ring-1 ring-[var(--pr-blue)]/15',
+              compact ? 'h-6 w-6' : 'h-7 w-7',
+            )}
+          >
+            <Search className={cn(compact ? 'h-3 w-3' : 'h-3.5 w-3.5')} strokeWidth={2.2} aria-hidden />
+          </span>
+        ) : (
+          <ChevronDown
+            className={cn('h-4 w-4 shrink-0 text-[var(--pr-ink-3)] transition-transform', open && 'rotate-180')}
+            aria-hidden
+          />
+        )}
       </button>
 
       {open && !loading && typeof document !== 'undefined'
@@ -513,12 +608,21 @@ export function ProcurementSearchableSelect({
                   aria-label={dialogLabel}
                   className={cn(
                     panelShellClass,
-                    'relative z-[1] flex max-h-[min(580px,90vh)] w-full max-w-xl flex-col overflow-hidden rounded-t-[1.25rem] border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)] shadow-[0_32px_80px_-20px_rgba(12,15,26,0.42)] sm:max-h-[min(560px,86vh)] sm:rounded-2xl',
+                    'relative z-[1] flex max-h-[min(580px,90vh)] min-h-0 w-full max-w-xl flex-col overflow-hidden rounded-t-[1.25rem] border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)] shadow-[0_32px_80px_-20px_rgba(12,15,26,0.42)] sm:max-h-[min(560px,86vh)] sm:rounded-2xl',
                   )}
+                  style={{
+                    transform: `translate3d(${modalOffset.x}px, ${modalOffset.y}px, 0)`,
+                  }}
                   onMouseDown={(e) => e.stopPropagation()}
                 >
                   <div className="h-1 shrink-0 bg-gradient-to-r from-[var(--pr-blue)] via-[var(--pr-purple)] to-[var(--pr-teal)] opacity-90" aria-hidden />
-                  <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--pr-line)] bg-gradient-to-b from-[var(--pr-white)] to-[var(--pr-paper)]/40 px-4 py-3.5">
+                  <div
+                    className="flex shrink-0 cursor-grab touch-none select-none items-start justify-between gap-3 border-b border-[var(--pr-line)] bg-gradient-to-b from-[var(--pr-white)] to-[var(--pr-paper)]/40 px-4 py-3.5 active:cursor-grabbing"
+                    onPointerDown={startModalDrag}
+                    onPointerMove={moveModalDrag}
+                    onPointerUp={stopModalDrag}
+                    onPointerCancel={stopModalDrag}
+                  >
                     <div className="min-w-0 flex-1">
                       <h2 className="text-[15px] font-semibold leading-snug tracking-tight text-[var(--pr-ink)]">
                         {dialogLabel}
@@ -531,6 +635,7 @@ export function ProcurementSearchableSelect({
                       type="button"
                       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink-3)] shadow-sm transition hover:border-[var(--pr-line-2)] hover:bg-[var(--pr-paper)] hover:text-[var(--pr-ink)]"
                       aria-label="Kapat"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => setOpen(false)}
                     >
                       <X className="h-4 w-4" strokeWidth={2} />
@@ -551,7 +656,7 @@ export function ProcurementSearchableSelect({
                 className={cn(
                   panelShellClass,
                   'pr-select-panel',
-                  'fixed z-[10000] isolate flex max-h-[calc(100vh-12px)] flex-col overflow-hidden rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)]',
+                  'fixed z-[10000] isolate flex max-h-[calc(100vh-12px)] min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-white)] text-[var(--pr-ink)]',
                   'shadow-[0_22px_56px_-16px_rgba(12,15,26,0.36),0_0_0_1px_rgba(12,15,26,0.05)]',
                 )}
                 style={{
