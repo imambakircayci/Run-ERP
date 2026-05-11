@@ -1,3 +1,3 @@
 export default function FinanceBankaLayout({ children }: { children: React.ReactNode }) {
-  return <div className="space-y-6">{children}</div>;
+  return <div className="flex min-h-0 flex-1 flex-col gap-6">{children}</div>;
 }

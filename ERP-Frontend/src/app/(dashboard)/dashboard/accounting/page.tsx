@@ -26,7 +26,7 @@ export default function AccountingHubPage() {
               Muhasebe
             </div>
             <p className="max-w-2xl text-sm leading-6 text-white/82">
-              Hesap planı, FI belgeleri ve şube / kasa / banka tanımlarına buradan geçin.
+              FI belgeleri ve şube / kasa / banka tanımlarına buradan geçin.
             </p>
           </div>
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">

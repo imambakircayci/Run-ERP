@@ -1,4 +1,4 @@
-"""Kasa defteri — kasa uyarlaması ve hesap planı ile GL hesabına bağlanır."""
+"""Kasa defteri — şube kapsamında; GL bağlantısı isteğe bağlıdır."""
 
 import uuid
 from datetime import datetime
@@ -30,10 +30,10 @@ class CashJournal(TenantBase):
     journal_number: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, server_default="TRY")
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    gl_account_id: Mapped[uuid.UUID] = mapped_column(
+    gl_account_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("gl_accounts.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     is_active: Mapped[bool] = mapped_column(

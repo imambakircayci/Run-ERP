@@ -9,7 +9,7 @@ import {
   listBranches,
   type AccountingBranch,
 } from '@/features/finance/services/accountingSetupApi';
-import { createKasa, listGlacc, listKasa, type FiGlacc, type FiKasa } from '@/features/finance/services/fiLedgerApi';
+import { createKasa, listKasa, type FiKasa } from '@/features/finance/services/fiLedgerApi';
 import { useAuthStore } from '@/features/auth/store/authStore';
 
 export default function FinanceKasaPage() {
@@ -17,12 +17,10 @@ export default function FinanceKasaPage() {
   const canView = true;
   const canManage = true;
   const [rows, setRows] = useState<FiKasa[]>([]);
-  const [glacc, setGlacc] = useState<FiGlacc[]>([]);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [waers, setWaers] = useState('TRY');
-  const [glaccId, setGlaccId] = useState('');
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [branchId, setBranchId] = useState('');
   const [err, setErr] = useState('');
@@ -31,9 +29,8 @@ export default function FinanceKasaPage() {
     if (!canView) return;
     setLoading(true);
     try {
-      const [a, g, br] = await Promise.all([listKasa(), listGlacc(), listBranches().catch(() => [])]);
+      const [a, br] = await Promise.all([listKasa(), listBranches().catch(() => [])]);
       setRows(a);
-      setGlacc(g);
       const active = br.filter((b) => b.is_active);
       setBranches(active);
       const def = active.find((b) => b.is_default) ?? active[0];
@@ -49,12 +46,6 @@ export default function FinanceKasaPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (glacc.length > 0 && !glaccId) {
-      setGlaccId(glacc[0].id);
-    }
-  }, [glacc, glaccId]);
-
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setErr('');
@@ -63,7 +54,6 @@ export default function FinanceKasaPage() {
         code: code.trim(),
         name: name.trim(),
         waers: waers.trim().toUpperCase(),
-        glacc_id: glaccId,
         branch_id: branchId.trim() || undefined,
       });
       setCode('');
@@ -122,21 +112,6 @@ export default function FinanceKasaPage() {
                 onChange={(e) => setWaers(e.target.value)}
                 maxLength={3}
               />
-            </div>
-            <div>
-              <label className="text-xs text-text-muted">glacc</label>
-              <select
-                className="mt-1 w-full rounded-xl border border-border px-3 py-2 text-sm"
-                value={glaccId}
-                onChange={(e) => setGlaccId(e.target.value)}
-                required
-              >
-                {glacc.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.code} — {g.name}
-                  </option>
-                ))}
-              </select>
             </div>
             <div className="sm:col-span-2">
               <label className="text-xs text-text-muted">Şube</label>

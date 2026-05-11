@@ -25,6 +25,8 @@ export type PartnerVoucherBalanceLine = {
   header_text: string | null;
   currency_code: string;
   amount_local: string;
+  /** Kasa fişi için defter bağlantısı (cari liste / bakiye detayından doğru ekrana yönlendirme). */
+  cash_journal_id?: string | null;
   borc_local: string;
   alacak_local: string;
   net_local: string;

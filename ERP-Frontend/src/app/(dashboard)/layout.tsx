@@ -138,6 +138,10 @@ function navItemActive(
   if (hrefPath === '/dashboard/settings') {
     return pathname === '/dashboard/settings';
   }
+  /** Kasa listesi rotası; alt yollar (defter, tanımlar, …) ayrı menü sekmeleri. */
+  if (hrefPath === '/dashboard/finance-management/kasa') {
+    return pathname === '/dashboard/finance-management/kasa';
+  }
   return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
 }
 
@@ -171,13 +175,29 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
   const productionWorkspace =
     pathNorm === '/dashboard/production' || pathNorm.startsWith('/dashboard/production/');
+  /** Kasa listesi, defter ve tanımlar: ana alan tam genişlik, padding sayfada. */
+  const kasaEntryWorkspace =
+    pathNorm === '/dashboard/finance-management/kasa' ||
+    pathNorm === '/dashboard/finance-management/kasa/defter' ||
+    pathNorm === '/dashboard/finance-management/kasa/tanimlar';
+  /** Banka hub: kasa ile aynı tam genişlik ana alan. */
+  const bankaEntryWorkspace =
+    pathNorm === '/dashboard/finance-management/banka' ||
+    pathNorm === '/dashboard/finance-management/banka/defter' ||
+    pathNorm === '/dashboard/finance-management/banka/tanimlar';
   const fullWidthWorkspace =
     materialsWorkspace ||
     salesWorkspace ||
     cariFisListWorkspace ||
     fisGirisWorkspace ||
     procurementWorkspace ||
-    productionWorkspace;
+    productionWorkspace ||
+    kasaEntryWorkspace ||
+    bankaEntryWorkspace;
+  /** Kasa/banka liste: tablo gövdesi içerde kayar; sayfalama görünür alanın altında sabitlenir. */
+  const financeListeViewportStretch =
+    pathNorm === '/dashboard/finance-management/kasa' ||
+    pathNorm === '/dashboard/finance-management/banka';
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();
@@ -831,7 +851,10 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'flex-1 overflow-y-auto min-h-0',
+            'min-h-0 flex-1',
+            financeListeViewportStretch
+              ? 'flex flex-col overflow-hidden'
+              : 'overflow-y-auto',
             fullWidthWorkspace
               ? 'p-0'
               : 'p-4 sm:p-6 lg:p-8',

@@ -56,7 +56,7 @@ def test_warehouse_create_with_branch_id_ok() -> None:
 
 def test_bank_account_create_requires_branch_id() -> None:
     with pytest.raises(ValidationError):
-        BankAccountCreate(code="B1", name="Bank", gl_account_id=_B1)
+        BankAccountCreate(code="B1", name="Bank")
 
 
 def test_bank_account_create_ok() -> None:
@@ -86,6 +86,12 @@ def test_cash_journal_create_ok() -> None:
         branch_id=_B1,
     )
     assert cj.branch_id == _B1
+
+
+def test_bank_account_create_allows_omitted_gl_account_id() -> None:
+    br = uuid.uuid4()
+    b = BankAccountCreate(code="B1", name="Bank", branch_id=br)
+    assert b.gl_account_id is None
 
 
 def test_branch_create_minimal() -> None:

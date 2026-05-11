@@ -84,10 +84,10 @@ api_v1_router.include_router(sales_hub_kpi.router, prefix="/sales", tags=["Sales
 api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])
 api_v1_router.include_router(sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"])
 api_v1_router.include_router(sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"])
-api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
 api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],
 )
+api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
 api_v1_router.include_router(fi_documents.router, prefix="/fi-documents", tags=["FI documents"])
 api_v1_router.include_router(
     voucher_entries.router, prefix="/voucher-entries", tags=["Voucher entries"],

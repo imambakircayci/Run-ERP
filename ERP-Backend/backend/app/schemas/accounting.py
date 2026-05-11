@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -255,10 +256,70 @@ class BranchResponse(BaseModel):
 class BankAccountCreate(BaseModel):
     code: str = Field(..., max_length=64)
     name: str = Field(..., max_length=255)
-    gl_account_id: uuid.UUID
+    gl_account_id: uuid.UUID | None = None
     branch_id: uuid.UUID
     iban: str | None = Field(None, max_length=34)
+    bank_name: str | None = Field(None, max_length=255)
+    bank_branch_name: str | None = Field(None, max_length=255)
+    bank_branch_code: str | None = Field(None, max_length=64)
+    account_number: str | None = Field(None, max_length=64)
+    swift_bic: str | None = Field(None, max_length=11)
+    currency_code: str | None = Field(None, max_length=3)
+    notes: str | None = Field(None, max_length=2000)
     is_active: bool = True
+
+    @field_validator("gl_account_id", mode="before")
+    @classmethod
+    def empty_bank_gl_account_id(cls, v: object) -> uuid.UUID | None:
+        if v is None:
+            return None
+        if isinstance(v, str) and not str(v).strip():
+            return None
+        return v  # type: ignore[return-value]
+
+    @field_validator(
+        "iban",
+        "bank_name",
+        "bank_branch_name",
+        "bank_branch_code",
+        "account_number",
+        "swift_bic",
+        "currency_code",
+        "notes",
+        mode="before",
+    )
+    @classmethod
+    def strip_optional_text(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            return v  # type: ignore[return-value]
+        t = v.strip()
+        return t if t else None
+
+    @field_validator("swift_bic", mode="after")
+    @classmethod
+    def upper_swift(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        return v.upper()
+
+    @field_validator("iban", mode="after")
+    @classmethod
+    def compact_iban(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        return re.sub(r"\s+", "", v).upper()
+
+    @field_validator("currency_code", mode="after")
+    @classmethod
+    def norm_currency(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        u = v.upper()
+        if len(u) != 3:
+            raise ValueError("Para birimi üç harf olmalıdır.")
+        return u
 
 
 class BankAccountResponse(BaseModel):
@@ -268,17 +329,24 @@ class BankAccountResponse(BaseModel):
     branch_id: uuid.UUID
     code: str
     name: str
-    gl_account_id: uuid.UUID
+    gl_account_id: uuid.UUID | None
     iban: str | None
+    bank_name: str | None = None
+    bank_branch_name: str | None = None
+    bank_branch_code: str | None = None
+    account_number: str | None = None
+    swift_bic: str | None = None
+    currency_code: str | None = None
+    notes: str | None = None
     is_active: bool
     gl_currency_restriction: str | None = Field(
         default=None,
-        description="Hesap planı para birimi kısıtı; doluysa fiş PB ile eşleşmeli.",
+        description="Banka GL para birimi kısıtı; doluysa fiş PB ile eşleşmeli.",
     )
 
 
 class CashJournalCreate(BaseModel):
-    """Kasa yaratma — muhasebe hesabı kasa uyarlamasından otomatik seçilir."""
+    """Kasa defteri oluşturma (GL bağlantısı kullanılmıyor)."""
 
     company_code: str = Field(..., min_length=1, max_length=4)
     journal_number: str = Field(..., min_length=1, max_length=4)
@@ -307,17 +375,10 @@ class CashJournalResponse(BaseModel):
     journal_number: str
     currency_code: str
     name: str
-    gl_account_id: uuid.UUID
+    gl_account_id: uuid.UUID | None = None
     gl_account_code: str | None = None
     gl_account_name: str | None = None
     is_active: bool
-
-
-class CashJournalResolveResponse(BaseModel):
-    gl_account_id: uuid.UUID
-    gl_account_code: str
-    gl_account_name: str
-    adaptation_account_number: str
 
 
 class FiReverseRequest(BaseModel):

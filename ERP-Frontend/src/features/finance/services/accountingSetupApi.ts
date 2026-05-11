@@ -16,9 +16,11 @@ export type GlAccountRow = {
   code: string;
   name: string;
   account_type: string;
+  account_class?: string | null;
   normal_balance: string;
   is_postable: boolean;
   is_active: boolean;
+  currency_restriction?: string | null;
 };
 
 export type CashJournalRow = {
@@ -28,7 +30,7 @@ export type CashJournalRow = {
   journal_number: string;
   currency_code: string;
   name: string;
-  gl_account_id: string;
+  gl_account_id?: string | null;
   gl_account_code?: string | null;
   gl_account_name?: string | null;
   is_active: boolean;
@@ -46,11 +48,15 @@ export type BankAccountRow = {
   branch_id: string;
   code: string;
   name: string;
-  gl_account_id: string;
   iban: string | null;
+  bank_name?: string | null;
+  bank_branch_name?: string | null;
+  bank_branch_code?: string | null;
+  account_number?: string | null;
+  swift_bic?: string | null;
+  currency_code?: string | null;
+  notes?: string | null;
   is_active: boolean;
-  /** Hesap planında doluysa fiş PB ile eşleşmeli */
-  gl_currency_restriction?: string | null;
 };
 
 export async function listBranches(): Promise<AccountingBranch[]> {
@@ -87,9 +93,10 @@ export async function updateBranch(
   return data.data!;
 }
 
-export async function listGlAccounts(): Promise<GlAccountRow[]> {
+export async function listGlAccounts(opts?: { limit?: number }): Promise<GlAccountRow[]> {
+  const limit = opts?.limit ?? 1000;
   const { data } = await api.get<APIResponse<GlAccountRow[]>>('/api/v1/gl-accounts', {
-    params: { limit: 500 },
+    params: { skip: 0, limit },
   });
   return data.data ?? [];
 }
@@ -123,24 +130,6 @@ export async function getBankAccountVoucherBalanceSummary(): Promise<BankAccount
   return data.data ?? [];
 }
 
-export async function resolveCashJournalAccount(params: {
-  company_code: string;
-  journal_number: string;
-  currency_code: string;
-}): Promise<CashJournalResolveResult> {
-  const { data } = await api.get<APIResponse<CashJournalResolveResult>>(
-    '/api/v1/accounting/cash-journals/resolve-account',
-    {
-      params: {
-        company_code: params.company_code.trim(),
-        journal_number: params.journal_number.trim(),
-        currency_code: params.currency_code.trim().toUpperCase(),
-      },
-    },
-  );
-  return data.data!;
-}
-
 export async function createCashJournal(payload: {
   company_code: string;
   journal_number: string;
@@ -156,4 +145,22 @@ export async function createCashJournal(payload: {
 export async function listBankAccounts(): Promise<BankAccountRow[]> {
   const { data } = await api.get<APIResponse<BankAccountRow[]>>('/api/v1/accounting/bank-accounts');
   return data.data ?? [];
+}
+
+export async function createBankAccount(payload: {
+  code: string;
+  name: string;
+  branch_id: string;
+  iban?: string | null;
+  bank_name?: string | null;
+  bank_branch_name?: string | null;
+  bank_branch_code?: string | null;
+  account_number?: string | null;
+  swift_bic?: string | null;
+  currency_code?: string | null;
+  notes?: string | null;
+  is_active?: boolean;
+}): Promise<BankAccountRow> {
+  const { data } = await api.post<APIResponse<BankAccountRow>>('/api/v1/accounting/bank-accounts', payload);
+  return data.data!;
 }

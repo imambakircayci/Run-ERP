@@ -89,6 +89,7 @@ async def partner_voucher_balance_lines(
             "header_text": r["header_text"],
             "currency_code": r["currency_code"],
             "amount_local": str(r["amount_local"]),
+            "cash_journal_id": str(r["cash_journal_id"]) if r.get("cash_journal_id") else None,
             "borc_local": str(r["borc_local"]),
             "alacak_local": str(r["alacak_local"]),
             "net_local": str(r["net_local"]),

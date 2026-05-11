@@ -223,6 +223,10 @@ class VoucherEntryResponse(BaseModel):
     gross_amount: Decimal | None = None
     linked_purchase_receipt_id: uuid.UUID | None = None
     created_by: uuid.UUID | None
+    created_by_display: str | None = Field(
+        default=None,
+        description="Oluşturan kullanıcı (tam ad veya e-posta kısayolu); API tarafından doldurulur.",
+    )
     created_at: datetime
     updated_at: datetime
     lines: list[VoucherLineOut] = Field(default_factory=list)
