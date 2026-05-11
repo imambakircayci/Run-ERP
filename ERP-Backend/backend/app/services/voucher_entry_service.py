@@ -986,6 +986,8 @@ class VoucherEntryService:
         fiscal_year: int | None = None,
         document_date_from: date | None = None,
         document_date_to: date | None = None,
+        cash_journal_id: uuid.UUID | None = None,
+        bank_account_id: uuid.UUID | None = None,
     ) -> list[VoucherEntryHeader]:
         q = select(VoucherEntryHeader).options(selectinload(VoucherEntryHeader.lines))
         if status:
@@ -1008,6 +1010,10 @@ class VoucherEntryService:
             q = q.where(VoucherEntryHeader.document_date >= document_date_from)
         if document_date_to is not None:
             q = q.where(VoucherEntryHeader.document_date <= document_date_to)
+        if cash_journal_id is not None:
+            q = q.where(VoucherEntryHeader.cash_journal_id == cash_journal_id)
+        if bank_account_id is not None:
+            q = q.where(VoucherEntryHeader.bank_account_id == bank_account_id)
         q = q.order_by(VoucherEntryHeader.document_date.desc(), VoucherEntryHeader.created_at.desc())
         q = q.offset(skip).limit(limit)
         result = await self._session.execute(q)
