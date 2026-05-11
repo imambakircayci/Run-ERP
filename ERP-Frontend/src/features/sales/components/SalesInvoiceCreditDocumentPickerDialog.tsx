@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
@@ -63,6 +63,15 @@ function toTrDate(raw: string | null | undefined): string {
   return d.toLocaleDateString('tr-TR');
 }
 
+function mergeById<T extends { id: string }>(prev: T[], chunk: T[]): T[] {
+  const m = new Map(prev.map((x) => [x.id, x]));
+  for (const x of chunk) m.set(x.id, x);
+  return [...m.values()];
+}
+
+const INITIAL_PAGE_LIMIT = 24;
+const EXPAND_PAGE_LIMIT = 28;
+
 export function SalesInvoiceCreditDocumentPickerDialog({
   open,
   onClose,
@@ -83,17 +92,29 @@ export function SalesInvoiceCreditDocumentPickerDialog({
   const [kindFilter, setKindFilter] = useState<DeliveryPickerKindFilter>('all');
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [orders, setOrders] = useState<SalesOrderHeaderResponse[]>([]);
   const [deliveries, setDeliveries] = useState<SalesDeliveryListItem[]>([]);
   const [postedInvoices, setPostedInvoices] = useState<SalesInvoiceListItem[]>([]);
   const [deliveryOrderIsReturn, setDeliveryOrderIsReturn] = useState<Map<string, boolean>>(new Map());
+  const [orderApiSkip, setOrderApiSkip] = useState(0);
+  const [deliveryApiSkip, setDeliveryApiSkip] = useState(0);
+  const [invoiceApiSkip, setInvoiceApiSkip] = useState(0);
+  const [ordersHasMore, setOrdersHasMore] = useState(true);
+  const [deliveriesHasMore, setDeliveriesHasMore] = useState(true);
+  const [invoicesHasMore, setInvoicesHasMore] = useState(true);
+
+  const deliveryKindRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(() => {
+    deliveryKindRef.current = deliveryOrderIsReturn;
+  }, [deliveryOrderIsReturn]);
 
   const partnerById = useMemo(() => new Map(partners.map((p) => [p.id, p])), [partners]);
 
   const filteredOrders = useMemo(() => {
     const base = pickerMode === 'credit' ? orders : filterOrdersByKind(orders, kindFilter);
     const qq = q.trim().toLocaleLowerCase('tr-TR');
-    if (!qq) return base.slice(0, 60);
+    if (!qq) return base;
     return base.filter((o) => {
       const p = partnerById.get(o.partner_id);
       const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
@@ -104,7 +125,7 @@ export function SalesInvoiceCreditDocumentPickerDialog({
   }, [orders, kindFilter, pickerMode, q, partnerById]);
 
   const filteredDeliveries = useMemo(() => {
-    let rows = deliveries.filter((d) => {
+    const rows = deliveries.filter((d) => {
       const isRet = deliveryOrderIsReturn.get(d.sales_order_id) ?? false;
       if (pickerMode === 'credit') return true;
       if (kindFilter === 'orders') return !isRet;
@@ -112,7 +133,7 @@ export function SalesInvoiceCreditDocumentPickerDialog({
       return true;
     });
     const qq = q.trim().toLocaleLowerCase('tr-TR');
-    if (!qq) return rows.slice(0, 50);
+    if (!qq) return rows;
     return rows.filter((d) => {
       const p = partnerById.get(d.partner_id);
       const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
@@ -124,7 +145,7 @@ export function SalesInvoiceCreditDocumentPickerDialog({
 
   const filteredPostedInvoices = useMemo(() => {
     const qq = q.trim().toLocaleLowerCase('tr-TR');
-    if (!qq) return postedInvoices.slice(0, 60);
+    if (!qq) return postedInvoices;
     return postedInvoices.filter((x) => {
       const p = partnerById.get(x.partner_id);
       const hay = `${x.document_no ?? ''} ${x.order_document_no ?? ''} ${x.id} ${
@@ -159,122 +180,156 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     return map;
   }, []);
 
-  const runSearch = useCallback(async () => {
-    const qq = q.trim();
-    const docParam = qq.length >= 2 ? qq : undefined;
-    setLoading(true);
-    try {
-      if (mainTab === 'order_linked') {
-        const [orows, drows] = await Promise.all([
-          listSalesOrders({
-            limit: 90,
-            status: invoiceOrderStatusFilter,
-            ...(docParam ? { document_no: docParam } : {}),
-          }),
-          listSalesDeliveries({
-            limit: 90,
+  const syncDocuments = useCallback(
+    async (mode: 'replace' | 'append') => {
+      const qq = q.trim();
+      const docParam = qq.length > 0 ? qq : undefined;
+      const replace = mode === 'replace';
+      const pageLimit = replace ? INITIAL_PAGE_LIMIT : EXPAND_PAGE_LIMIT;
+      const oSkip = replace ? 0 : orderApiSkip;
+      const dSkip = replace ? 0 : deliveryApiSkip;
+      const iSkip = replace ? 0 : invoiceApiSkip;
+
+      if (replace) setLoading(true);
+      else setLoadingMore(true);
+
+      try {
+        if (mainTab === 'order_linked') {
+          const [orows, drows] = await Promise.all([
+            listSalesOrders({
+              skip: oSkip,
+              limit: pageLimit,
+              status: invoiceOrderStatusFilter,
+              ...(docParam ? { document_no: docParam } : {}),
+            }),
+            listSalesDeliveries({
+              skip: dSkip,
+              limit: pageLimit,
+              status: 'POSTED',
+              ...(docParam ? { document_no: docParam } : {}),
+            }),
+          ]);
+
+          const deltaKindMap = await buildDeliveryReturnKindMap(drows);
+          const mergedKindMap = replace ? deltaKindMap : new Map([...deliveryKindRef.current, ...deltaKindMap]);
+
+          let ordersEligible: SalesOrderHeaderResponse[];
+          let delEligible: SalesDeliveryListItem[];
+
+          if (pickerMode === 'sales') {
+            ordersEligible = orows.filter(
+              (o) =>
+                o.status !== 'DRAFT' &&
+                o.status !== 'CANCELLED' &&
+                !orderIsReturn(o) &&
+                hasInvoiceableOpenQuantity(o),
+            );
+            delEligible = drows.filter(
+              (d) => deliveryListUninvoicedQty(d) > 0 && !(mergedKindMap.get(d.sales_order_id) ?? false),
+            );
+          } else {
+            ordersEligible = orows.filter(
+              (o) =>
+                o.status !== 'DRAFT' &&
+                o.status !== 'CANCELLED' &&
+                orderIsReturn(o) &&
+                hasReturnOrderOpenCreditInvoiceNeed(o),
+            );
+            delEligible = drows.filter(
+              (d) =>
+                (mergedKindMap.get(d.sales_order_id) ?? false) &&
+                (deliveryListOpenCreditInvoiceQty(d) > 0 || deliveryListUninvoicedQty(d) > 0),
+            );
+          }
+
+          const qNorm = qq.toLocaleLowerCase('tr-TR');
+          if (qNorm) {
+            ordersEligible = ordersEligible.filter((o) => {
+              const p = partnerById.get(o.partner_id);
+              const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
+                p ? partnerDisplayName(p) : ''
+              }`.toLocaleLowerCase('tr-TR');
+              return hay.includes(qNorm);
+            });
+            delEligible = delEligible.filter((d) => {
+              const p = partnerById.get(d.partner_id);
+              const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
+                p?.code ?? ''
+              } ${p ? partnerDisplayName(p) : ''}`.toLocaleLowerCase('tr-TR');
+              return hay.includes(qNorm);
+            });
+          }
+
+          setOrdersHasMore(orows.length >= pageLimit);
+          setDeliveriesHasMore(drows.length >= pageLimit);
+          setOrderApiSkip(oSkip + orows.length);
+          setDeliveryApiSkip(dSkip + drows.length);
+
+          setOrders((prev) => mergeById(replace ? [] : prev, ordersEligible));
+          setDeliveries((prev) => mergeById(replace ? [] : prev, delEligible));
+          setDeliveryOrderIsReturn(() => mergedKindMap);
+          deliveryKindRef.current = mergedKindMap;
+        } else {
+          const inv = await listSalesInvoices({
+            skip: iSkip,
+            limit: pageLimit,
             status: 'POSTED',
+            invoice_kind: 'STANDARD',
             ...(docParam ? { document_no: docParam } : {}),
-          }),
-        ]);
-        const deliveryKindMap = await buildDeliveryReturnKindMap(drows);
-
-        let ordersF: SalesOrderHeaderResponse[];
-        let delF: SalesDeliveryListItem[];
-
-        if (pickerMode === 'sales') {
-          ordersF = orows.filter(
-            (o) =>
-              o.status !== 'DRAFT' &&
-              o.status !== 'CANCELLED' &&
-              !orderIsReturn(o) &&
-              hasInvoiceableOpenQuantity(o),
-          );
-          delF = drows.filter(
-            (d) =>
-              deliveryListUninvoicedQty(d) > 0 &&
-              !(deliveryKindMap.get(d.sales_order_id) ?? false),
-          );
-        } else {
-          ordersF = orows.filter(
-            (o) =>
-              o.status !== 'DRAFT' &&
-              o.status !== 'CANCELLED' &&
-              orderIsReturn(o) &&
-              hasReturnOrderOpenCreditInvoiceNeed(o),
-          );
-          delF = drows.filter(
-            (d) =>
-              (deliveryKindMap.get(d.sales_order_id) ?? false) &&
-              (deliveryListOpenCreditInvoiceQty(d) > 0 || deliveryListUninvoicedQty(d) > 0),
-          );
-        }
-
-        if (qq.length >= 2) {
-          const qx = qq.toLocaleLowerCase('tr-TR');
-          ordersF = ordersF.filter((o) => {
-            const p = partnerById.get(o.partner_id);
-            const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
-              p ? partnerDisplayName(p) : ''
-            }`.toLocaleLowerCase('tr-TR');
-            return hay.includes(qx);
           });
-          delF = delF.filter((d) => {
-            const p = partnerById.get(d.partner_id);
-            const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
-              p?.code ?? ''
-            } ${p ? partnerDisplayName(p) : ''}`.toLocaleLowerCase('tr-TR');
-            return hay.includes(qx);
-          });
-        } else {
-          ordersF = ordersF.slice(0, 45);
-          delF = delF.slice(0, 45);
+          let rows = inv.filter((x) => String(x.return_coverage ?? '').toUpperCase() !== 'FULL');
+          const qNorm = qq.toLocaleLowerCase('tr-TR');
+          if (qNorm) {
+            rows = rows.filter((x) => {
+              const p = partnerById.get(x.partner_id);
+              const hay = `${x.document_no ?? ''} ${x.order_document_no ?? ''} ${x.id} ${
+                p ? `${p.code} ${partnerDisplayName(p)}` : ''
+              }`.toLocaleLowerCase('tr-TR');
+              return hay.includes(qNorm);
+            });
+          }
+          setInvoicesHasMore(inv.length >= pageLimit);
+          setInvoiceApiSkip(iSkip + inv.length);
+          setPostedInvoices((prev) => mergeById(replace ? [] : prev, rows));
         }
-        setOrders(ordersF);
-        setDeliveries(delF);
-        setDeliveryOrderIsReturn(deliveryKindMap);
-      } else {
-        const inv = await listSalesInvoices({
-          status: 'POSTED',
-          invoice_kind: 'STANDARD',
-          limit: 120,
-          ...(docParam ? { document_no: docParam } : {}),
-        });
-        let rows = inv.filter((x) => String(x.return_coverage ?? '').toUpperCase() !== 'FULL');
-        if (qq.length >= 2) {
-          const qx = qq.toLocaleLowerCase('tr-TR');
-          rows = rows.filter((x) => {
-            const p = partnerById.get(x.partner_id);
-            const hay = `${x.document_no ?? ''} ${x.order_document_no ?? ''} ${x.id} ${
-              p ? `${p.code} ${partnerDisplayName(p)}` : ''
-            }`.toLocaleLowerCase('tr-TR');
-            return hay.includes(qx);
-          });
-        } else {
-          rows = rows.slice(0, 50);
+      } catch {
+        if (replace) {
+          setOrders([]);
+          setDeliveries([]);
+          setPostedInvoices([]);
+          setDeliveryOrderIsReturn(new Map());
+          deliveryKindRef.current = new Map();
+          setOrderApiSkip(0);
+          setDeliveryApiSkip(0);
+          setInvoiceApiSkip(0);
+          setOrdersHasMore(false);
+          setDeliveriesHasMore(false);
+          setInvoicesHasMore(false);
         }
-        setPostedInvoices(rows);
+      } finally {
+        if (replace) setLoading(false);
+        else setLoadingMore(false);
       }
-    } catch {
-      setOrders([]);
-      setDeliveries([]);
-      setPostedInvoices([]);
-      setDeliveryOrderIsReturn(new Map());
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    q,
-    mainTab,
-    pickerMode,
-    invoiceOrderStatusFilter,
-    hasInvoiceableOpenQuantity,
-    hasReturnOrderOpenCreditInvoiceNeed,
-    deliveryListUninvoicedQty,
-    deliveryListOpenCreditInvoiceQty,
-    partnerById,
-    buildDeliveryReturnKindMap,
-  ]);
+    },
+    [
+      q,
+      mainTab,
+      pickerMode,
+      invoiceOrderStatusFilter,
+      hasInvoiceableOpenQuantity,
+      hasReturnOrderOpenCreditInvoiceNeed,
+      deliveryListUninvoicedQty,
+      deliveryListOpenCreditInvoiceQty,
+      partnerById,
+      buildDeliveryReturnKindMap,
+      orderApiSkip,
+      deliveryApiSkip,
+      invoiceApiSkip,
+    ],
+  );
+
+  const refreshDocuments = useCallback(() => void syncDocuments('replace'), [syncDocuments]);
+  const appendDocuments = useCallback(() => void syncDocuments('append'), [syncDocuments]);
 
   useEffect(() => {
     if (!open) return;
@@ -285,16 +340,24 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     setDeliveries([]);
     setPostedInvoices([]);
     setDeliveryOrderIsReturn(new Map());
+    deliveryKindRef.current = new Map();
+    setOrderApiSkip(0);
+    setDeliveryApiSkip(0);
+    setInvoiceApiSkip(0);
+    setOrdersHasMore(true);
+    setDeliveriesHasMore(true);
+    setInvoicesHasMore(true);
+    setLoadingMore(false);
   }, [open, pickerMode]);
 
   useEffect(() => {
     if (!open) return;
     const delay = q.trim().length === 0 ? 0 : 380;
     const t = window.setTimeout(() => {
-      void runSearch();
+      void refreshDocuments();
     }, delay);
     return () => window.clearTimeout(t);
-  }, [open, mainTab, q, runSearch]);
+  }, [open, mainTab, q, refreshDocuments]);
 
   const onPickOrderRow = (o: SalesOrderHeaderResponse) => {
     if (orderIsReturn(o)) {
@@ -314,6 +377,10 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     }
     onClose();
   };
+
+  const expandListShown =
+    (mainTab === 'order_linked' && (ordersHasMore || deliveriesHasMore)) ||
+    (mainTab === 'invoice_linked' && pickerMode === 'credit' && invoicesHasMore);
 
   if (!open) return null;
 
@@ -337,8 +404,8 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             </h2>
             <p className="mt-1 text-xs text-[var(--text-xs)]">
               {pickerMode === 'sales'
-                ? 'Sadece satış siparişleri ve irsaliyeler listelenir. En az 2 karakterde sunucu araması tetiklenir.'
-                : 'İade siparişi, iade irsaliyesi veya kaynaklı satış faturasından iade başlatılır. Tamamen iade edilmiş faturalar gösterilmez. En az 2 karakterde arama tetiklenir.'}
+                ? 'İlk yüklemede bir sayfa sipariş ve teslimat gösterilir. Daha fazlası için aşağıdaki Listeyi genişlet düğmesine tıklayın. Metin yazınca ara; müşteri alanı dahil listede süzülür.'
+                : 'İade için uygun sipariş, teslimat veya kaynak fatura ilk yüklemede bir sayfadır; devamı Listeyi genişlet ile gelir. Arama yazısı belge ile sunucuya da uygulanır ve listede süzülür.'}
             </p>
           </div>
           <button
@@ -417,7 +484,9 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             <div className="flex justify-center py-16">
               <Loader2 className="h-10 w-10 animate-spin text-[var(--brand)]" />
             </div>
-          ) : mainTab === 'invoice_linked' ? (
+          ) : (
+            <>
+          {mainTab === 'invoice_linked' ? (
             <>
               <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">
                 Kayıtlı satış faturaları (kaynak)
@@ -561,6 +630,28 @@ export function SalesInvoiceCreditDocumentPickerDialog({
                   })}
                 </ul>
               )}
+            </>
+          )}
+              {expandListShown ? (
+                <div className="mt-6 flex flex-col items-center gap-2 border-t border-[var(--border)] pt-4">
+                  <button
+                    type="button"
+                    aria-label="Daha fazla belge yükle"
+                    disabled={loadingMore}
+                    className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-[var(--brand)] underline-offset-4 hover:bg-slate-50 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50"
+                    onClick={() => appendDocuments()}
+                  >
+                    {loadingMore ? (
+                      <>
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        <span>Yükleniyor…</span>
+                      </>
+                    ) : (
+                      'Listeyi genişlet'
+                    )}
+                  </button>
+                </div>
+              ) : null}
             </>
           )}
         </div>

@@ -16,6 +16,7 @@ from app.schemas.sales import (
     SalesReturnOrderDraftCreate,
 )
 from app.services.sales_order_service import SalesOrderService
+from app.services.sales_return_order_service import SalesReturnOrderService
 
 router = APIRouter()
 
@@ -25,6 +26,13 @@ def get_sales_order_service(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> SalesOrderService:
     return SalesOrderService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_sales_return_order_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> SalesReturnOrderService:
+    return SalesReturnOrderService(session, tenant_id=get_tenant_uuid(request))
 
 
 async def _order_api_dict(
@@ -116,7 +124,7 @@ async def get_sales_order_return_credit_context(
         default=None,
         description="Düzenlenen iade faturası taslağı (idr); açık miktar bu taslak hariç hesaplanır.",
     ),
-    svc: SalesOrderService = Depends(get_sales_order_service),
+    svc: SalesReturnOrderService = Depends(get_sales_return_order_service),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     payload = await svc.get_return_credit_context(order_id, exclude_credit_note_id=credit_note_id)
@@ -169,7 +177,7 @@ async def create_sales_order_from_quote(
 @router.post("/return-draft", response_model=APIResponse)
 async def create_return_sales_order_draft(
     body: SalesReturnOrderDraftCreate,
-    svc: SalesOrderService = Depends(get_sales_order_service),
+    svc: SalesReturnOrderService = Depends(get_sales_return_order_service),
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.create_return_order_draft_from_invoice(body, user_id=current_user.id)

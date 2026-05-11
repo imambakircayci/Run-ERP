@@ -514,13 +514,20 @@ class StockService:
 
     async def apply_internal_movements(
         self,
-        rows: list[tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None]],
+        rows: list[
+            tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None, uuid.UUID | None],
+        ],
         *,
         user_id: uuid.UUID | None = None,
+        reference_id: uuid.UUID | None = None,
     ) -> list[StockMovement]:
-        """(movement_type, material_id, qty, uom_id, bom_header_id, reference_type) — atomik üretim vb."""
+        """(movement_type, material_id, qty, uom_id, bom_header_id, reference_type, warehouse_id) — atomik üretim vb.
+
+        ``warehouse_id`` son eleman; ``None`` ise varsayılan/çoklu-depo çözümlemesi kullanılır.
+        ``reference_id`` tüm satırlara yazılır (üretim emri kimliği gibi).
+        """
         out: list[StockMovement] = []
-        for movement_type, mid, qty, uom_id, bom_id, ref_type in rows:
+        for movement_type, mid, qty, uom_id, bom_id, ref_type, wh_id in rows:
             m = await self._post_movement_raw(
                 movement_type=movement_type,
                 material_id=mid,
@@ -528,6 +535,8 @@ class StockService:
                 unit_of_measure_id=uom_id,
                 bom_header_id=bom_id,
                 reference_type=ref_type,
+                reference_id=reference_id,
+                warehouse_id=wh_id,
                 user_id=user_id,
             )
             out.append(m)

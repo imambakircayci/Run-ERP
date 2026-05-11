@@ -1,22 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft,
-  BarChart3,
   Check,
   ChevronDown,
   ChevronRight,
-  List,
   Loader2,
   Pencil,
-  Printer,
   RefreshCw,
   Save,
   Search,
-  TriangleAlert,
   Truck,
   ReceiptText,
   Trash2,
@@ -25,12 +20,14 @@ import {
 } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { getPartner } from '@/features/partners/services/partnerApi';
 import {
+  createReturnOrderDraft,
   deleteSalesInvoice,
   getSalesDelivery,
+  getReturnCreditContext,
+  getInvoiceReturnableLines,
   getSalesOrder,
   getSalesInvoice,
   getGeneralExchangeRatesByDate,
@@ -38,10 +35,13 @@ import {
   listSalesOrders,
   postSalesInvoice,
   sendSalesInvoiceEInvoice,
+  type ReturnCreditContextLine,
   type SalesDeliveryListItem,
   type SalesInvoiceHeaderResponse,
+  type SalesInvoiceReturnableLine,
   type SalesOrderHeaderResponse,
   type SalesOrderLineResponse,
+  type SalesOrderReturnCreditContext,
 } from '@/features/sales/services/salesApi';
 import { createSalesCreditNoteDraft, postSalesCreditNote } from '@/features/sales/services/salesReturnInvoiceApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
@@ -54,6 +54,7 @@ import {
 import {
   canSendSalesInvoiceEInvoice,
   isSalesInvoiceEInvoiceLocked,
+  postedStandardSalesInvoiceReturnLocksMutation,
 } from '@/features/sales/utils/salesInvoiceEInvoice';
 import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/features/sales/utils/salesOrderLineTree';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -62,13 +63,28 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 import type { AxiosError } from 'axios';
 import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
-import {
-  SALES_FOOTER_LIST_LINK,
-  SALES_FOOTER_PRIMARY_LINK,
-} from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
+import { SALES_FOOTER_PRIMARY_LINK } from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
+import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
+import { SalesFlowLinks, type SalesFlowNavMode } from '@/features/sales/components/workspace/SalesFlowLinks';
+import { SalesWorkspaceFlowModalTrigger } from '@/features/sales/components/workspace/SalesWorkspaceFlowModalTrigger';
+import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
+import { SalesViewBannerStack } from '@/features/sales/components/workspace/SalesViewBannerStack';
+import {
+  SalesFlowActionPopup,
+  type SalesFlowPopupAction,
+} from '@/features/sales/components/workspace/SalesFlowActionPopup';
+import {
+  SalesFooterListLink,
+  SalesFooterPrintPdfButton,
+  SalesFooterProfitabilityButton,
+  WorkspaceFooterActionsSection,
+  WorkspaceFooterTotalsSection,
+} from '@/features/sales/components/workspace/SalesFooterPresetButtons';
+import { SALES_VIEW_TABLE_CLASS } from '@/features/sales/components/workspace/salesViewLineTableClasses';
+import { loadQuoteIndex } from '@/features/sales/utils/quoteStorage';
+import { findLocalQuoteForOrder } from '@/features/sales/utils/salesFlowDocumentResolve';
 import { invoiceReturnCoverageBadge } from '@/features/sales/utils/invoiceReturnCoverageBadge';
-import { FaturaCreditNotePanel } from '@/features/sales/components/FaturaCreditNotePanel';
 import { SalesInvoiceCreditDocumentPickerDialog } from '@/features/sales/components/SalesInvoiceCreditDocumentPickerDialog';
 
 type ToastTone = 'brand' | 'success' | 'gray';
@@ -82,6 +98,22 @@ type Totals = {
   grand: number;
   filledCount: number;
   validLines: number;
+};
+
+type DirectReturnDisplayRow = {
+  key: string;
+  kind: 'PARENT' | 'LINE';
+  label: string;
+  code: string;
+  invoiceQuantity: number;
+  alreadyReturned: number;
+  maxReturnable: number;
+  unitPrice: number;
+  vatRate: number;
+  otvRate: number;
+  discountPercent: number;
+  discountAmount: number;
+  children: SalesInvoiceReturnableLine[];
 };
 
 const pageVars: CSSProperties = {
@@ -121,6 +153,89 @@ function todayIsoDate(): string {
 /** Sipariş satırı UUID — API bazen harf büyüklüğü farklı döndürür; Record anahtarı eşleşmesi için. */
 function normLineId(id: string | null | undefined): string {
   return String(id ?? '').trim().toLowerCase();
+}
+
+function asNumber(value: unknown): number {
+  const n = Number(String(value ?? '0').replace(',', '.').trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
+function directLineComponentQty(line: SalesInvoiceReturnableLine): number {
+  const componentQty = asNumber(line.component_order_quantity);
+  return componentQty > 0 ? componentQty : asNumber(line.invoice_quantity);
+}
+
+function directLineParentQty(line: SalesInvoiceReturnableLine): number {
+  const parentQty = asNumber(line.parent_order_quantity);
+  return parentQty > 0 ? parentQty : 1;
+}
+
+function componentQtyToParentQty(line: SalesInvoiceReturnableLine, qty: number): number {
+  const componentQty = directLineComponentQty(line);
+  const parentQty = directLineParentQty(line);
+  if (componentQty <= 0 || parentQty <= 0) return qty;
+  return (qty * parentQty) / componentQty;
+}
+
+function parentQtyToComponentQty(line: SalesInvoiceReturnableLine, qty: number): number {
+  const componentQty = directLineComponentQty(line);
+  const parentQty = directLineParentQty(line);
+  if (componentQty <= 0 || parentQty <= 0) return qty;
+  return (qty * componentQty) / parentQty;
+}
+
+function buildDirectReturnDisplayRows(lines: SalesInvoiceReturnableLine[]): DirectReturnDisplayRow[] {
+  const rows: DirectReturnDisplayRow[] = [];
+  const grouped = new Map<string, SalesInvoiceReturnableLine[]>();
+  const groupedIds = new Set<string>();
+  for (const line of lines) {
+    const isComponent = (line.line_kind ?? 'NORMAL').trim().toUpperCase() === 'PACKAGE_COMPONENT';
+    const parentId = line.parent_sales_order_line_id?.trim();
+    if (!isComponent || !parentId) continue;
+    groupedIds.add(line.source_invoice_line_id);
+    const key = normLineId(parentId);
+    grouped.set(key, [...(grouped.get(key) ?? []), line]);
+  }
+  for (const children of grouped.values()) {
+    const first = children[0];
+    const maxReturnable = Math.min(...children.map((child) => componentQtyToParentQty(child, asNumber(child.max_returnable))));
+    const invoiceQuantity = Math.min(...children.map((child) => componentQtyToParentQty(child, asNumber(child.invoice_quantity))));
+    const alreadyReturned = Math.min(...children.map((child) => componentQtyToParentQty(child, asNumber(child.already_returned))));
+    rows.push({
+      key: `parent:${first.parent_sales_order_line_id}`,
+      kind: 'PARENT',
+      label: first.parent_material_name_snapshot ?? first.material_name_snapshot ?? 'Paket/BOM',
+      code: first.parent_material_number_snapshot ?? first.material_number_snapshot ?? first.parent_material_id?.slice(0, 8) ?? '—',
+      invoiceQuantity,
+      alreadyReturned,
+      maxReturnable: Number.isFinite(maxReturnable) ? Math.max(0, maxReturnable) : 0,
+      unitPrice: asNumber(first.unit_price),
+      vatRate: asNumber(first.vat_rate),
+      otvRate: asNumber(first.otv_rate),
+      discountPercent: asNumber(first.line_discount_percent),
+      discountAmount: asNumber(first.line_discount_amount),
+      children,
+    });
+  }
+  for (const line of lines) {
+    if (groupedIds.has(line.source_invoice_line_id)) continue;
+    rows.push({
+      key: `line:${line.source_invoice_line_id}`,
+      kind: 'LINE',
+      label: line.material_name_snapshot ?? 'Malzeme',
+      code: line.material_number_snapshot ?? line.material_id?.slice(0, 8) ?? '—',
+      invoiceQuantity: asNumber(line.invoice_quantity),
+      alreadyReturned: asNumber(line.already_returned),
+      maxReturnable: Math.max(0, asNumber(line.max_returnable)),
+      unitPrice: asNumber(line.unit_price),
+      vatRate: asNumber(line.vat_rate),
+      otvRate: asNumber(line.otv_rate),
+      discountPercent: asNumber(line.line_discount_percent),
+      discountAmount: asNumber(line.line_discount_amount),
+      children: [line],
+    });
+  }
+  return rows;
 }
 
 function initialInvoiceEntryKindFromSearchParams(searchParams: { get: (name: string) => string | null }): 'sales' | 'credit' {
@@ -191,6 +306,7 @@ function rootPackageOpenInvoicePkgUnits(
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
   deliveryCapsReady = true,
+  returnCreditByOrderLineId?: Map<string, ReturnCreditContextLine> | null,
 ): number {
   const rq = Math.max(Number(root.quantity), 0);
   if (rq <= 0) return 0;
@@ -206,6 +322,7 @@ function rootPackageOpenInvoicePkgUnits(
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditByOrderLineId,
     );
     m = Math.min(m, (openCh * rq) / cq);
   }
@@ -219,6 +336,7 @@ function expandRootInvoiceToComponents(
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
   deliveryCapsReady = true,
+  returnCreditByOrderLineId?: Map<string, ReturnCreditContextLine> | null,
 ): { sales_order_line_id: string; quantity: number }[] {
   const rq = Math.max(Number(root.quantity), 0);
   if (rq <= 0 || pkgQty <= 0) return [];
@@ -235,6 +353,7 @@ function expandRootInvoiceToComponents(
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditByOrderLineId,
     );
     const q = Math.min(Math.max(0, rounded), openCap);
     if (q > 0) out.push({ sales_order_line_id: ch.id, quantity: q });
@@ -248,6 +367,7 @@ function mergeInvoiceSubmitQuantities(
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
   deliveryCapsReady = true,
+  returnCreditByOrderLineId?: Map<string, ReturnCreditContextLine> | null,
 ): Map<string, number> {
   const byId = new Map<string, number>();
   const rootsWithPkg = new Set<string>();
@@ -262,6 +382,7 @@ function mergeInvoiceSubmitQuantities(
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditByOrderLineId,
     );
     const pkgQ = Math.min(parseQty(qtyByLine[ln.id] ?? ''), openPkg);
     if (pkgQ <= 0) continue;
@@ -273,6 +394,7 @@ function mergeInvoiceSubmitQuantities(
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditByOrderLineId,
     )) {
       byId.set(row.sales_order_line_id, (byId.get(row.sales_order_line_id) ?? 0) + row.quantity);
     }
@@ -290,6 +412,7 @@ function mergeInvoiceSubmitQuantities(
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditByOrderLineId,
     );
     const c = Math.min(q, open);
     if (c <= 0) continue;
@@ -310,9 +433,18 @@ function openQtyForInvoice(order: SalesOrderHeaderResponse, line: SalesOrderLine
   return Math.max(0, ordered - invoiced);
 }
 
+function returnCreditLineFinanceCap(ctx: ReturnCreditContextLine): number {
+  const maxSrc = Math.max(
+    0,
+    Number(String(ctx.max_returnable_source_line ?? '0').replace(',', '.').trim()) || 0,
+  );
+  const openCr = Math.max(0, Number(String(ctx.open_credit_qty ?? '0').replace(',', '.').trim()) || 0);
+  return Math.max(0, Math.min(maxSrc, openCr));
+}
+
 /**
- * İrsaliye seçiliyse satır tavanı teslimat belgesinden; iade siparişinde finans (return_max / credit context)
- * AÇIK gösterimine karışmaz — yalnızca teslimat + seçili irsaliye birleşimi. Kesin iade tavanı POST’ta doğrulanır.
+ * İrsaliye seçiliyse satır tavanı teslimat belgesinden; RETURN + kaynak fatura bağlamı varsa
+ * lojistik açık ile finans tavanı (kaynak fatura / iade edilebilir miktar) kesişimi uygulanır.
  */
 function openQtyForInvoiceCapped(
   order: SalesOrderHeaderResponse,
@@ -320,34 +452,43 @@ function openQtyForInvoiceCapped(
   deliveryLineCaps: Record<string, number>,
   selectedDeliveryIds: string[],
   deliveryCapsReady = true,
+  returnCreditByOrderLineId?: Map<string, ReturnCreditContextLine> | null,
 ): number {
   const isReturn = (order.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
   const srcOnly = openQtyForInvoice(order, line);
+  let logisticOpen: number;
+
   if (!isReturn) {
-    const base = srcOnly;
-    if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) return base;
-    if (!deliveryCapsReady) return base;
-    const cap = deliveryLineCaps[normLineId(line.id)] ?? 0;
-    return Math.max(0, Math.min(base, cap));
+    logisticOpen = srcOnly;
+    if (order.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0) {
+      if (deliveryCapsReady) {
+        const cap = deliveryLineCaps[normLineId(line.id)] ?? 0;
+        logisticOpen = Math.max(0, Math.min(logisticOpen, cap));
+      }
+    }
+  } else if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) {
+    logisticOpen = srcOnly;
+  } else if (!deliveryCapsReady) {
+    logisticOpen = srcOnly;
+  } else {
+    const delCap = deliveryLineCaps[normLineId(line.id)] ?? 0;
+    if (srcOnly <= 0) {
+      logisticOpen = 0;
+    } else if (delCap <= 0) {
+      logisticOpen = srcOnly;
+    } else {
+      logisticOpen = Math.max(0, Math.min(srcOnly, delCap));
+    }
   }
-  if (order.delivery_note_policy !== 'REQUIRED' || selectedDeliveryIds.length === 0) {
-    return srcOnly;
+
+  if (returnCreditByOrderLineId && returnCreditByOrderLineId.size > 0 && isReturn) {
+    const ctx = returnCreditByOrderLineId.get(normLineId(line.id));
+    if (!ctx) return 0;
+    const finCap = returnCreditLineFinanceCap(ctx);
+    return Math.max(0, Math.min(logisticOpen, finCap));
   }
-  if (!deliveryCapsReady) {
-    return srcOnly;
-  }
-  const delCap = deliveryLineCaps[normLineId(line.id)] ?? 0;
-  if (srcOnly <= 0) {
-    return 0;
-  }
-  /**
-   * İrsaliye detayından satır tavanı birleşemediğinde (0) arayüzü tamamen kilitleme:
-   * üst listede «Kalan» varken tabloda AÇIK 0 kalmasın; kesin sınır POST ile doğrulanır.
-   */
-  if (delCap <= 0) {
-    return srcOnly;
-  }
-  return Math.max(0, Math.min(srcOnly, delCap));
+
+  return logisticOpen;
 }
 
 function hasInvoiceableOpenQuantity(order: SalesOrderHeaderResponse): boolean {
@@ -492,7 +633,7 @@ function partnerDisplayName(p: PartnerResponse): string {
   return person || p.code;
 }
 
-export default function SalesInvoicePage() {
+function SalesInvoicePageInner() {
   const canView = true;
   const canPost = true;
   const router = useRouter();
@@ -520,14 +661,6 @@ export default function SalesInvoicePage() {
     initialInvoiceEntryKindFromSearchParams(searchParams),
   );
 
-  /** Yalnızca sipariş/irsaliye URL'si olmayan kaynak-fatura derin linkleri (wizard panel). İade siparişi tek formda. */
-  const showEmbeddedSourceCredit =
-    !queryOrderId.trim() &&
-    !queryReturnOrderId.trim() &&
-    !queryInvoiceId.trim() &&
-    (Boolean(queryCreditNoteId) || Boolean(querySourceInvoiceId));
-  const showEmbeddedCreditFlow = showEmbeddedSourceCredit;
-
   const [orders, setOrders] = useState<SalesOrderHeaderResponse[]>([]);
   const [allPartners, setAllPartners] = useState<PartnerResponse[]>([]);
   const [orderId, setOrderId] = useState('');
@@ -547,6 +680,7 @@ export default function SalesInvoicePage() {
   const [orderSearch, setOrderSearch] = useState('');
   const [belgeSearchOpen, setBelgeSearchOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+  const [flowPopup, setFlowPopup] = useState<{ message: string; actions: SalesFlowPopupAction[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -557,6 +691,14 @@ export default function SalesInvoicePage() {
   /** İrsaliye satır tavanı API'den gelene kadar miktarları eff=0 ile kilitleme (sonra boş kalma) */
   const [deliveryCapsReady, setDeliveryCapsReady] = useState(true);
   const [expandedPackages, setExpandedPackages] = useState<Record<string, boolean>>({});
+  /** İade siparişi kaynak faturaları (RETURN + getReturnCreditContext). */
+  const [returnCreditCtx, setReturnCreditCtx] = useState<SalesOrderReturnCreditContext | null>(null);
+  const [returnCreditCtxLoading, setReturnCreditCtxLoading] = useState(false);
+  const [pickedReturnInvoiceId, setPickedReturnInvoiceId] = useState('');
+  const [returnSourceInvoicePickQuery, setReturnSourceInvoicePickQuery] = useState('');
+  const [directReturnSourceInvoice, setDirectReturnSourceInvoice] = useState<SalesInvoiceHeaderResponse | null>(null);
+  const [directReturnableLines, setDirectReturnableLines] = useState<SalesInvoiceReturnableLine[]>([]);
+  const [directReturnLoading, setDirectReturnLoading] = useState(false);
   const [invoiceDeleteOpen, setInvoiceDeleteOpen] = useState(false);
   const [invoiceDeleteLoading, setInvoiceDeleteLoading] = useState(false);
   const [eInvoiceSendBusy, setEInvoiceSendBusy] = useState(false);
@@ -564,6 +706,8 @@ export default function SalesInvoicePage() {
   const lastUrlPrefillKeyRef = useRef('');
   /** Modal seçiminde URL güncellemesi gecikirse teslimat seçimini koru */
   const preserveDeliverySelectionRef = useRef<{ orderId: string; deliveryIds: string[] } | null>(null);
+  /** İrsaliye seçimi / teslim satırı tavanı değişince fatura miktarını eff’e çekmek için; yalın detail render’ında kısmi girilen miktar sıçramaz. */
+  const invoiceQtyDeliverySyncSigRef = useRef('');
   const backHref = useMemo(() => returnTo || '/dashboard/sales/teklif-listesi?tab=invoice', [returnTo]);
   const creditSalesEntryHref = useMemo(() => {
     const q = new URLSearchParams();
@@ -576,6 +720,12 @@ export default function SalesInvoicePage() {
     return q ? `/dashboard/sales/fatura?${q}` : '/dashboard/sales/fatura';
   }, [searchParams]);
   const invoiceViewMode = Boolean(queryInvoiceId);
+  const directReturnInvoiceMode =
+    !invoiceViewMode &&
+    Boolean(querySourceInvoiceId.trim()) &&
+    !queryOrderId.trim() &&
+    !queryReturnOrderId.trim() &&
+    !queryCreditNoteId.trim();
 
   useEffect(() => {
     const creditFromUrl =
@@ -584,12 +734,13 @@ export default function SalesInvoicePage() {
       Boolean(searchParams.get('sourceInvoiceId')?.trim()) ||
       Boolean(searchParams.get('creditNoteId')?.trim()) ||
       Boolean(searchParams.get('returnOrderId')?.trim());
+    const creditFromViewedInvoice = (savedInvoice?.invoice_kind ?? 'STANDARD').trim().toUpperCase() === 'CREDIT_NOTE';
     const returnOrderDetail =
       !invoiceViewMode &&
       detail &&
       (detail.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
-    setInvoiceEntryKind(creditFromUrl || returnOrderDetail ? 'credit' : 'sales');
-  }, [invoiceEntrySyncKey, invoiceViewMode, detail?.id, detail?.order_kind]);
+    setInvoiceEntryKind(creditFromUrl || creditFromViewedInvoice || returnOrderDetail ? 'credit' : 'sales');
+  }, [invoiceEntrySyncKey, invoiceViewMode, detail, searchParams, savedInvoice?.invoice_kind]);
 
   const leaveInvoiceViewHref = useMemo(() => {
     if (!invoiceViewMode || !orderId.trim()) return null;
@@ -599,6 +750,130 @@ export default function SalesInvoicePage() {
   }, [invoiceViewMode, orderId, returnTo]);
 
   const prevHadInvoiceQueryRef = useRef(false);
+  const sourceReturnDraftNavKeyRef = useRef('');
+  /** `router.replace` sonrası bir karede URL eski kalırsa sipariş / doğrudan iade hydrate tekrar çalışmasın */
+  const suppressNextOrderUrlHydrateRef = useRef(false);
+  const suppressNextDirectReturnHydrateRef = useRef(false);
+
+  useEffect(() => {
+    invoiceQtyDeliverySyncSigRef.current = '';
+  }, [detail?.id]);
+
+  useEffect(() => {
+    setPickedReturnInvoiceId(querySourceInvoiceId);
+    setReturnSourceInvoicePickQuery('');
+  }, [detail?.id, querySourceInvoiceId]);
+
+  useEffect(() => {
+    if (!detail?.id || invoiceViewMode || (detail.order_kind ?? 'NORMAL').trim().toUpperCase() !== 'RETURN') {
+      setReturnCreditCtx(null);
+      setReturnCreditCtxLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setReturnCreditCtxLoading(true);
+    void getReturnCreditContext(detail.id, { creditNoteId: queryCreditNoteId.trim() || undefined })
+      .then((data) => {
+        if (!cancelled) setReturnCreditCtx(data);
+      })
+      .catch(() => {
+        if (!cancelled) setReturnCreditCtx(null);
+      })
+      .finally(() => {
+        if (!cancelled) setReturnCreditCtxLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.order_kind, invoiceViewMode, queryCreditNoteId]);
+
+  useEffect(() => {
+    if (!directReturnInvoiceMode) {
+      suppressNextDirectReturnHydrateRef.current = false;
+      setDirectReturnSourceInvoice(null);
+      setDirectReturnableLines([]);
+      setDirectReturnLoading(false);
+      return;
+    }
+    if (suppressNextDirectReturnHydrateRef.current) {
+      suppressNextDirectReturnHydrateRef.current = false;
+      return;
+    }
+    const sourceId = querySourceInvoiceId.trim();
+    let cancelled = false;
+    setDirectReturnLoading(true);
+    setDetail(null);
+    setOrderId('');
+    setSelectedDeliveryIds([]);
+    setOrderDeliveries([]);
+    setDeliveryLineCaps({});
+    setReturnCreditCtx(null);
+    setSavedInvoice(null);
+    preserveDeliverySelectionRef.current = null;
+    lastUrlPrefillKeyRef.current = '';
+    void (async () => {
+      try {
+        const [inv, rows] = await Promise.all([getSalesInvoice(sourceId), getInvoiceReturnableLines(sourceId)]);
+        if (cancelled) return;
+        setDirectReturnSourceInvoice(inv);
+        setDirectReturnableLines(rows);
+        setOrderSearch(`${inv.document_no?.trim() || inv.id.slice(0, 8)} — kaynak satış faturası`);
+        setWarehouseId(inv.warehouse_id ?? '');
+        const displayRows = buildDirectReturnDisplayRows(rows);
+        setQtyByLine(
+          Object.fromEntries(
+            displayRows
+              .filter((r) => r.maxReturnable > 0)
+              .map((r) => [r.key, String(r.maxReturnable)]),
+          ),
+        );
+        try {
+          const p = await getPartner(inv.partner_id);
+          if (cancelled) return;
+          setPartner(p);
+          if (p.addresses.length > 0) {
+            const deliveryDefault = p.addresses.findIndex((a) => a.is_default_delivery);
+            const invoiceDefault = p.addresses.findIndex((a) => a.is_default_invoice);
+            setShipIdx(String(deliveryDefault >= 0 ? deliveryDefault : 0));
+            setBillIdx(String(invoiceDefault >= 0 ? invoiceDefault : 0));
+          }
+        } catch {
+          if (!cancelled) setPartner(null);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setDirectReturnSourceInvoice(null);
+          setDirectReturnableLines([]);
+          setError(getAxiosErrorMessage(e as AxiosError, 'Kaynak fatura iade bilgisi yüklenemedi.'));
+        }
+      } finally {
+        if (!cancelled) setDirectReturnLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [directReturnInvoiceMode, querySourceInvoiceId]);
+
+  useEffect(() => {
+    const list = returnCreditCtx?.source_invoices ?? [];
+    if (!list.length) return;
+    const valid =
+      pickedReturnInvoiceId.trim() !== '' && list.some((x) => x.id === pickedReturnInvoiceId.trim());
+    if (valid) return;
+    const urlOk =
+      querySourceInvoiceId.trim() && list.some((x) => x.id === querySourceInvoiceId.trim())
+        ? querySourceInvoiceId.trim()
+        : '';
+    const next =
+      urlOk ||
+      list.find((x) => x.has_open_credit)?.id ||
+      list.find((x) => x.id === (detail?.source_invoice_id ?? '').trim())?.id ||
+      list[0]?.id ||
+      '';
+    if (next) setPickedReturnInvoiceId(next);
+  }, [returnCreditCtx, pickedReturnInvoiceId, querySourceInvoiceId, detail?.source_invoice_id]);
+
   useEffect(() => {
     const had = prevHadInvoiceQueryRef.current;
     const now = Boolean(queryInvoiceId);
@@ -619,12 +894,71 @@ export default function SalesInvoicePage() {
     return p ? `${p.code} — ${partnerDisplayName(p)}` : selectedOrder.partner_id.slice(0, 8);
   }, [partnerById, selectedOrder]);
 
+  const directReturnSourcePartnerLabel = useMemo(() => {
+    if (!directReturnSourceInvoice) return '—';
+    const pid = directReturnSourceInvoice.partner_id;
+    const p =
+      partner && partner.id === pid ? partner : partnerById.get(pid);
+    return p ? `${p.code} — ${partnerDisplayName(p)}` : pid.slice(0, 8);
+  }, [directReturnSourceInvoice, partner, partnerById]);
+
+  const directReturnLinkedDeliveryLabel = useMemo(() => {
+    if (!directReturnSourceInvoice) return '—';
+    const hasDel =
+      Boolean(directReturnSourceInvoice.sales_delivery_id?.trim()) ||
+      (directReturnSourceInvoice.linked_deliveries?.length ?? 0) > 0;
+    return hasDel ? 'İrsaliye ile' : 'Doğrudan fatura';
+  }, [directReturnSourceInvoice]);
+
   const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
     setToast({ message, tone });
   }, []);
 
+  const buildInvoicePopupActions = useCallback(
+    (inv: SalesInvoiceHeaderResponse) => {
+      const isCredit = (inv.invoice_kind ?? 'STANDARD').trim().toUpperCase() === 'CREDIT_NOTE';
+      const q = new URLSearchParams({ invoiceId: inv.id });
+      if (inv.sales_order_id) q.set('orderId', inv.sales_order_id);
+      if (isCredit) {
+        q.set('creditFlow', '1');
+        q.set('entry', 'credit');
+      }
+      if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+      const actions: SalesFlowPopupAction[] = [
+        { label: 'Faturayı aç', href: `/dashboard/sales/fatura?${q.toString()}` },
+      ];
+      if (!isCredit && canSendSalesInvoiceEInvoice(inv)) {
+        actions.push({
+          label: 'e-Fatura gönder',
+          variant: 'primary',
+          onClick: () => {
+            void (async () => {
+              setError('');
+              try {
+                const updated = await sendSalesInvoiceEInvoice(inv.id);
+                setSavedInvoice(updated);
+                showToast('e-Fatura gönderildi.', 'success');
+              } catch (err) {
+                setError(getAxiosErrorMessage(err as AxiosError));
+              }
+            })();
+          },
+        });
+      }
+      if (isCredit && inv.sales_order_id) {
+        actions.push({
+          label: 'Siparişi aç',
+          href: `/dashboard/sales/siparis?id=${encodeURIComponent(inv.sales_order_id)}&mode=view&returnTo=${encodeURIComponent(invoiceSelfReturnTo)}`,
+          variant: 'primary',
+        });
+      }
+      return actions;
+    },
+    [invoiceSelfReturnTo, returnTo, showToast, setSavedInvoice, setError],
+  );
+
   const buildInvoiceHref = useCallback(
-    (opts: { orderId: string; deliveryIds?: string[]; creditFlow?: boolean }) => {
+    (opts: { orderId: string; deliveryIds?: string[]; creditFlow?: boolean; sourceInvoiceId?: string }) => {
       const q = new URLSearchParams();
       q.set('orderId', opts.orderId);
       if (opts.deliveryIds?.length) q.set('deliveryIds', opts.deliveryIds.join(','));
@@ -632,11 +966,70 @@ export default function SalesInvoicePage() {
         q.set('creditFlow', '1');
         q.set('entry', 'credit');
       }
+      const sid = opts.sourceInvoiceId?.trim();
+      if (sid) q.set('sourceInvoiceId', sid);
       if (returnTo.trim()) q.set('returnTo', returnTo.trim());
       return `/dashboard/sales/fatura?${q.toString()}`;
     },
     [returnTo],
   );
+
+  const navigateToSavedInvoice = useCallback(
+    (inv: SalesInvoiceHeaderResponse) => {
+      const ordId = inv.sales_order_id?.trim();
+      const isCredit = (inv.invoice_kind ?? 'STANDARD').trim().toUpperCase() === 'CREDIT_NOTE';
+      if (!ordId) {
+        const q = new URLSearchParams({ invoiceId: inv.id });
+        if (isCredit) {
+          q.set('creditFlow', '1');
+          q.set('entry', 'credit');
+        }
+        if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+        router.replace(`/dashboard/sales/fatura/serbest?${q.toString()}`);
+        return;
+      }
+      const q = new URLSearchParams({ invoiceId: inv.id, orderId: ordId });
+      if (isCredit) {
+        q.set('creditFlow', '1');
+        q.set('entry', 'credit');
+      }
+      if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+      router.replace(`/dashboard/sales/fatura?${q.toString()}`);
+    },
+    [returnTo, router],
+  );
+
+  useEffect(() => {
+    if (invoiceViewMode) return;
+    const sid = querySourceInvoiceId.trim();
+    if (!sid) return;
+    if (directReturnInvoiceMode) return;
+    if (queryOrderId.trim() || queryReturnOrderId.trim()) return;
+    if (queryCreditNoteId.trim()) return;
+    const navKey = `${sid}|${returnTo.trim()}`;
+    if (sourceReturnDraftNavKeyRef.current === navKey) return;
+    sourceReturnDraftNavKeyRef.current = navKey;
+    let cancelled = false;
+    void createReturnOrderDraft({ source_invoice_id: sid })
+      .then((ord) => {
+        if (cancelled) return;
+        const q = new URLSearchParams();
+        q.set('orderId', ord.id);
+        q.set('sourceInvoiceId', sid);
+        q.set('creditFlow', '1');
+        q.set('entry', 'credit');
+        if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+        router.replace(`/dashboard/sales/fatura?${q.toString()}`);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        sourceReturnDraftNavKeyRef.current = '';
+        setError(getAxiosErrorMessage(e as AxiosError, 'Kaynak faturadan iade siparişi bağlamı oluşturulamadı.'));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceViewMode, querySourceInvoiceId, queryOrderId, queryReturnOrderId, queryCreditNoteId, returnTo, router, directReturnInvoiceMode]);
 
   const onBelgePickOrder = useCallback(
     (o: SalesOrderHeaderResponse) => {
@@ -693,7 +1086,13 @@ export default function SalesInvoicePage() {
       preserveDeliverySelectionRef.current = null;
       lastUrlPrefillKeyRef.current = '';
       setOrderId('');
-      setOrderSearch('');
+      setError('');
+      setOrderSearch('Kaynak fatura yükleniyor…');
+      setDetail(null);
+      setQtyByLine({});
+      setSelectedDeliveryIds([]);
+      setOrderDeliveries([]);
+      setDeliveryLineCaps({});
       setBelgeSearchOpen(false);
       setSavedInvoice(null);
       setMsg('');
@@ -752,9 +1151,17 @@ export default function SalesInvoicePage() {
   }, [loadList]);
 
   useEffect(() => {
-    if (queryInvoiceId) return;
-    if (queryCreditNoteId || querySourceInvoiceId) return;
-    if (showEmbeddedSourceCredit) return;
+    if (queryInvoiceId) {
+      suppressNextOrderUrlHydrateRef.current = false;
+      return;
+    }
+    if (suppressNextOrderUrlHydrateRef.current) {
+      suppressNextOrderUrlHydrateRef.current = false;
+      lastUrlPrefillKeyRef.current = '';
+      return;
+    }
+    const hasSourceOnly = (queryCreditNoteId || querySourceInvoiceId) && !queryOrderId.trim() && !queryReturnOrderId.trim();
+    if (hasSourceOnly) return;
     const qOrder = queryOrderId.trim();
     const qRet = queryReturnOrderId.trim();
     const qid = qOrder || qRet;
@@ -798,6 +1205,8 @@ export default function SalesInvoicePage() {
           if (queryDeliveryIdsRaw.trim()) q.set('deliveryIds', queryDeliveryIdsRaw.trim());
           q.set('creditFlow', '1');
           q.set('entry', 'credit');
+          if (querySourceInvoiceId.trim()) q.set('sourceInvoiceId', querySourceInvoiceId.trim());
+          if (queryCreditNoteId.trim()) q.set('creditNoteId', queryCreditNoteId.trim());
           if (returnTo.trim()) q.set('returnTo', returnTo.trim());
           router.replace(`/dashboard/sales/fatura?${q.toString()}`);
         }
@@ -817,7 +1226,6 @@ export default function SalesInvoicePage() {
     queryInvoiceId,
     queryCreditNoteId,
     querySourceInvoiceId,
-    showEmbeddedSourceCredit,
     queryDeliveryIdsRaw,
     returnTo,
     router,
@@ -920,9 +1328,8 @@ export default function SalesInvoicePage() {
 
   useEffect(() => {
     if (queryInvoiceId) return;
-    if (showEmbeddedSourceCredit) return;
     void loadDetail(orderId);
-  }, [loadDetail, orderId, queryInvoiceId, showEmbeddedSourceCredit]);
+  }, [loadDetail, orderId, queryInvoiceId]);
 
   useEffect(() => {
     if (!detail?.id || detail.delivery_note_policy !== 'REQUIRED') {
@@ -1001,6 +1408,17 @@ export default function SalesInvoicePage() {
     };
   }, [detail?.id, detail?.delivery_note_policy, selectedDeliveryIds, invoiceViewMode]);
 
+  const returnCreditLineByOrderLineId = useMemo(() => {
+    if (!returnCreditCtx || !pickedReturnInvoiceId.trim()) return null;
+    const inv = returnCreditCtx.source_invoices.find((x) => x.id === pickedReturnInvoiceId.trim());
+    if (!inv?.lines?.length) return null;
+    const m = new Map<string, ReturnCreditContextLine>();
+    for (const row of inv.lines) {
+      m.set(normLineId(row.sales_order_line_id), row);
+    }
+    return m;
+  }, [returnCreditCtx, pickedReturnInvoiceId]);
+
   /**
    * Yeni fatura: satır prev'de yoksa tam faturalanabilir miktar (eff); varsa tavana göre kısılır.
    * Böylece irsaliye tavanı async geldikçe kullanıcı girdisi sıfırlanmaz; ilk açılışta Tümünü doldur gerekmez.
@@ -1010,13 +1428,32 @@ export default function SalesInvoicePage() {
     const needAsyncCaps =
       detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0;
     if (needAsyncCaps && !deliveryCapsReady) return;
+
+    const sel = [...selectedDeliveryIds].sort().join('|');
+    const capSig = Object.keys(deliveryLineCaps)
+      .map((k) => `${normLineId(k)}=${String(deliveryLineCaps[k] ?? '')}`)
+      .sort()
+      .join(';');
+    const credSig = pickedReturnInvoiceId.trim();
+    const mapLen = returnCreditLineByOrderLineId?.size ?? 0;
+    const sig = `${needAsyncCaps}:${deliveryCapsReady}:${sel}#${capSig}#cr:${credSig}:${mapLen}`;
+    const deliveryContextChanged = sig !== invoiceQtyDeliverySyncSigRef.current;
+    invoiceQtyDeliverySyncSigRef.current = sig;
+
     setQtyByLine((prev) => {
       const next: Record<string, string> = {};
       const valueFor = (lineId: string, eff: number) => {
         const hasKey = Object.prototype.hasOwnProperty.call(prev, lineId);
-        const prevQty = parseQty(String(prev[lineId] ?? ''));
+        const prevQtyRaw = parseQty(String(prev[lineId] ?? ''));
+        const prevQty = prevQtyRaw != null && Number.isFinite(prevQtyRaw) ? prevQtyRaw : 0;
+        /** Daralan tavan için mevcut girdiyi eff ile sınırla. */
+        const cappedToCeiling = Math.min(prevQty, eff);
+        /**
+         * İrsaliye seçimi ya da teslim satırı tavanı değişince `eff` büyüdüğünde fatura miktarı da yeni tavana çıkar.
+         * Başka rerender'larda önceki değişiklik miktarında kalır (`cappedToCeiling`).
+         */
         const v =
-          !hasKey ? eff : prevQty <= 0 ? eff : Math.min(prevQty, eff);
+          !hasKey ? eff : deliveryContextChanged && eff > cappedToCeiling ? eff : cappedToCeiling;
         return v > 0 ? String(v) : '';
       };
       for (const ln of detail.lines) {
@@ -1029,6 +1466,7 @@ export default function SalesInvoicePage() {
           deliveryLineCaps,
           selectedDeliveryIds,
           deliveryCapsReady,
+          returnCreditLineByOrderLineId,
         );
         next[ln.id] = valueFor(ln.id, eff);
       }
@@ -1043,6 +1481,7 @@ export default function SalesInvoicePage() {
           deliveryLineCaps,
           selectedDeliveryIds,
           deliveryCapsReady,
+          returnCreditLineByOrderLineId,
         );
         next[ln.id] = valueFor(ln.id, eff);
       }
@@ -1054,6 +1493,8 @@ export default function SalesInvoicePage() {
     selectedDeliveryIds,
     invoiceViewMode,
     deliveryCapsReady,
+    returnCreditLineByOrderLineId,
+    pickedReturnInvoiceId,
   ]);
 
   useEffect(() => {
@@ -1063,9 +1504,15 @@ export default function SalesInvoicePage() {
       try {
         const inv = await getSalesInvoice(queryInvoiceId);
         if (cancelled) return;
+        const isCreditNote = (inv.invoice_kind ?? 'STANDARD').trim().toUpperCase() === 'CREDIT_NOTE';
+        setInvoiceEntryKind(isCreditNote ? 'credit' : 'sales');
         const ordId = inv.sales_order_id?.trim();
         if (!ordId) {
           const q = new URLSearchParams({ invoiceId: queryInvoiceId });
+          if (isCreditNote) {
+            q.set('creditFlow', '1');
+            q.set('entry', 'credit');
+          }
           if (returnTo.trim()) q.set('returnTo', returnTo.trim());
           router.replace(`/dashboard/sales/fatura/serbest?${q.toString()}`);
           return;
@@ -1163,9 +1610,67 @@ export default function SalesInvoicePage() {
     [displayRows, expandedPackages],
   );
 
+  const filteredReturnSourceInvoices = useMemo(() => {
+    const list = returnCreditCtx?.source_invoices ?? [];
+    const q = returnSourceInvoicePickQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((x) => `${x.document_no ?? ''} ${x.id}`.toLowerCase().includes(q));
+  }, [returnCreditCtx, returnSourceInvoicePickQuery]);
+
+  const selectedReturnSourceInvoice = useMemo(() => {
+    if (!returnCreditCtx || !pickedReturnInvoiceId.trim()) return null;
+    return returnCreditCtx.source_invoices.find((x) => x.id === pickedReturnInvoiceId.trim()) ?? null;
+  }, [returnCreditCtx, pickedReturnInvoiceId]);
+
+  const selectedReturnOrderLineIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const line of selectedReturnSourceInvoice?.lines ?? []) {
+      set.add(normLineId(line.sales_order_line_id));
+    }
+    return set;
+  }, [selectedReturnSourceInvoice]);
+  const returnOrderLockedCreditNow =
+    !invoiceViewMode && (detail?.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
+
   useEffect(() => {
     setExpandedPackages({});
   }, [detail?.id]);
+
+  useEffect(() => {
+    if (!detail || !returnOrderLockedCreditNow) return;
+    if (!pickedReturnInvoiceId.trim()) return;
+    if (selectedReturnOrderLineIdSet.size === 0) return;
+    setExpandedPackages((prev) => {
+      const next = { ...prev };
+      for (const root of detail.lines) {
+        if (root.line_kind !== 'PACKAGE_ROOT') continue;
+        const hasMatchingChild = detail.lines.some(
+          (ln) =>
+            ln.parent_line_id === root.id &&
+            ln.line_kind === 'PACKAGE_COMPONENT' &&
+            selectedReturnOrderLineIdSet.has(normLineId(ln.id)),
+        );
+        if (hasMatchingChild) next[root.id] = true;
+      }
+      return next;
+    });
+  }, [detail, returnOrderLockedCreditNow, pickedReturnInvoiceId, selectedReturnOrderLineIdSet]);
+
+  const visibleRowsForInvoiceTable = useMemo(() => {
+    if (!detail || !returnOrderLockedCreditNow || !pickedReturnInvoiceId.trim()) return visibleDisplayRows;
+    if (selectedReturnOrderLineIdSet.size === 0) return [];
+    const keepRootById = new Set<string>();
+    for (const ln of detail.lines) {
+      if (!selectedReturnOrderLineIdSet.has(normLineId(ln.id))) continue;
+      if (ln.parent_line_id) keepRootById.add(ln.parent_line_id);
+    }
+    return visibleDisplayRows.filter((row) => {
+      const lid = normLineId(row.line.id);
+      if (selectedReturnOrderLineIdSet.has(lid)) return true;
+      if (row.isPackageRoot && keepRootById.has(row.line.id)) return true;
+      return false;
+    });
+  }, [detail, returnOrderLockedCreditNow, pickedReturnInvoiceId, selectedReturnOrderLineIdSet, visibleDisplayRows]);
 
   const lineOpenQty = useCallback(
     (ln: SalesOrderLineResponse) => {
@@ -1176,9 +1681,32 @@ export default function SalesInvoicePage() {
         deliveryLineCaps,
         selectedDeliveryIds,
         deliveryCapsReady,
+        returnCreditLineByOrderLineId,
       );
     },
-    [detail, deliveryLineCaps, selectedDeliveryIds, deliveryCapsReady],
+    [
+      detail,
+      deliveryLineCaps,
+      selectedDeliveryIds,
+      deliveryCapsReady,
+      returnCreditLineByOrderLineId,
+    ],
+  );
+
+  const pickReturnCreditSourceInvoice = useCallback(
+    (invId: string) => {
+      if (!detail?.id) return;
+      setPickedReturnInvoiceId(invId);
+      router.replace(
+        buildInvoiceHref({
+          orderId: detail.id,
+          deliveryIds: selectedDeliveryIds.length > 0 ? selectedDeliveryIds : undefined,
+          creditFlow: true,
+          sourceInvoiceId: invId,
+        }),
+      );
+    },
+    [detail?.id, selectedDeliveryIds, router, buildInvoiceHref],
   );
 
   const invoiceQtyMap = useMemo(() => {
@@ -1198,6 +1726,7 @@ export default function SalesInvoicePage() {
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
+      returnCreditLineByOrderLineId,
     );
   }, [
     detail,
@@ -1207,12 +1736,18 @@ export default function SalesInvoicePage() {
     invoiceViewMode,
     savedInvoice,
     deliveryCapsReady,
+    returnCreditLineByOrderLineId,
   ]);
 
   const linesForSubmit = useMemo(() => {
     if (!detail) return [] as { sales_order_line_id: string; quantity: number }[];
     return [...invoiceQtyMap.entries()].map(([sales_order_line_id, quantity]) => ({ sales_order_line_id, quantity }));
   }, [detail, invoiceQtyMap]);
+
+  const directReturnDisplayRows = useMemo(
+    () => buildDirectReturnDisplayRows(directReturnableLines),
+    [directReturnableLines],
+  );
 
   const totals: Totals = useMemo(() => {
     if (!detail) {
@@ -1255,6 +1790,7 @@ export default function SalesInvoicePage() {
           deliveryLineCaps,
           selectedDeliveryIds,
           deliveryCapsReady,
+          returnCreditLineByOrderLineId,
         );
         if (openPkg <= 0) continue;
         validLines += 1;
@@ -1270,6 +1806,7 @@ export default function SalesInvoicePage() {
           deliveryLineCaps,
           selectedDeliveryIds,
           deliveryCapsReady,
+          returnCreditLineByOrderLineId,
         );
         if (open <= 0) continue;
         validLines += 1;
@@ -1300,10 +1837,44 @@ export default function SalesInvoicePage() {
     deliveryLineCaps,
     selectedDeliveryIds,
     deliveryCapsReady,
+    returnCreditLineByOrderLineId,
     invoiceQtyMap,
     invoiceViewMode,
     savedInvoice,
   ]);
+
+  const directReturnTotals: Totals = useMemo(() => {
+    if (!directReturnInvoiceMode) {
+      return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, filledCount: 0, validLines: 0 };
+    }
+    let subtotal = 0;
+    let discount = 0;
+    let net = 0;
+    let otv = 0;
+    let vat = 0;
+    let filledCount = 0;
+    let validLines = 0;
+    for (const ln of directReturnDisplayRows) {
+      const open = ln.maxReturnable;
+      if (open <= 0) continue;
+      validLines += 1;
+      const q = Math.min(parseQty(qtyByLine[ln.key] ?? ''), open);
+      if (q <= 0) continue;
+      filledCount += 1;
+      const gross = lineGrossExVat(q, ln.unitPrice);
+      const lineDiscount = applyLineDiscounts(gross, ln.discountPercent, ln.discountAmount);
+      const otvAmt = lineOtvAmount(lineDiscount, ln.otvRate);
+      const vatAmt = lineVatAmount(lineDiscount + otvAmt, ln.vatRate);
+      subtotal += gross;
+      discount += gross - lineDiscount;
+      net += lineDiscount;
+      otv += otvAmt;
+      vat += vatAmt;
+    }
+    return { subtotal, discount, net, otv, vat, grand: net + otv + vat, filledCount, validLines };
+  }, [directReturnInvoiceMode, directReturnDisplayRows, qtyByLine]);
+
+  const activeTotals = directReturnInvoiceMode ? directReturnTotals : totals;
 
   const orderGrandTotal = useMemo(() => {
     if (!detail) return 0;
@@ -1317,7 +1888,10 @@ export default function SalesInvoicePage() {
     }, 0);
   }, [detail, lines]);
 
-  const selectedCurrencyCode = useMemo(() => (detail?.currency_code ?? 'TRY').trim().toUpperCase(), [detail?.currency_code]);
+  const selectedCurrencyCode = useMemo(
+    () => (detail?.currency_code ?? directReturnSourceInvoice?.currency_code ?? 'TRY').trim().toUpperCase(),
+    [detail?.currency_code, directReturnSourceInvoice?.currency_code],
+  );
   const generalRatesByCurrency = useMemo(() => {
     const map = new Map<string, number>();
     for (const row of generalRatesData?.rates ?? []) {
@@ -1333,18 +1907,23 @@ export default function SalesInvoicePage() {
   }, [generalRatesData]);
   const sourceRateToTry = useMemo(() => {
     if (selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL') return 1;
-    return generalRatesByCurrency.get(selectedCurrencyCode) ?? parseRate(detail?.exchange_rate) ?? null;
-  }, [detail?.exchange_rate, generalRatesByCurrency, selectedCurrencyCode]);
+    return generalRatesByCurrency.get(selectedCurrencyCode) ?? parseRate(detail?.exchange_rate ?? directReturnSourceInvoice?.exchange_rate) ?? null;
+  }, [detail?.exchange_rate, directReturnSourceInvoice?.exchange_rate, generalRatesByCurrency, selectedCurrencyCode]);
   const usdRateToTry = useMemo(() => generalRatesByCurrency.get('USD') ?? null, [generalRatesByCurrency]);
   const usdApprox = useMemo(() => {
-    if (selectedCurrencyCode === 'USD') return totals.grand;
+    if (selectedCurrencyCode === 'USD') return activeTotals.grand;
     if (sourceRateToTry == null || sourceRateToTry <= 0 || usdRateToTry == null || usdRateToTry <= 0) return null;
-    const totalTry = totals.grand * sourceRateToTry;
+    const totalTry = activeTotals.grand * sourceRateToTry;
     return totalTry / usdRateToTry;
-  }, [selectedCurrencyCode, sourceRateToTry, totals.grand, usdRateToTry]);
+  }, [activeTotals.grand, selectedCurrencyCode, sourceRateToTry, usdRateToTry]);
 
   const isPosted = Boolean(savedInvoice);
   const savedInvoiceEInvoiceLocked = useMemo(() => isSalesInvoiceEInvoiceLocked(savedInvoice), [savedInvoice]);
+  const savedStandardInvoiceReturnLocksEditDelete = useMemo(() => {
+    if (!savedInvoice) return false;
+    if (String(savedInvoice.invoice_kind ?? 'STANDARD').toUpperCase() !== 'STANDARD') return false;
+    return postedStandardSalesInvoiceReturnLocksMutation(savedInvoice.return_coverage);
+  }, [savedInvoice]);
   const mainInvoiceTitle = useMemo(() => {
     if (invoiceViewMode && savedInvoice) {
       return String(savedInvoice.invoice_kind ?? 'STANDARD').toUpperCase() === 'CREDIT_NOTE'
@@ -1358,13 +1937,20 @@ export default function SalesInvoicePage() {
   const canDeleteSavedInvoice = useMemo(() => {
     if (!savedInvoice || savedInvoiceEInvoiceLocked) return false;
     if (String(savedInvoice.status).toUpperCase() !== 'POSTED') return false;
+    if (savedStandardInvoiceReturnLocksEditDelete) return false;
     return true;
-  }, [savedInvoice, savedInvoiceEInvoiceLocked]);
+  }, [savedInvoice, savedInvoiceEInvoiceLocked, savedStandardInvoiceReturnLocksEditDelete]);
   const canSendEInvoiceFromDetail = useMemo(
     () => invoiceViewMode && canSendSalesInvoiceEInvoice(savedInvoice),
     [invoiceViewMode, savedInvoice],
   );
-  const isSubmitDisabled = invoiceViewMode || busy || !canPost || !detail || totals.filledCount === 0;
+  const isSubmitDisabled =
+    invoiceViewMode ||
+    busy ||
+    !canPost ||
+    (!detail && !directReturnInvoiceMode) ||
+    activeTotals.filledCount === 0 ||
+    directReturnLoading;
 
   const onSendEInvoice = async () => {
     if (!savedInvoice || !canSendSalesInvoiceEInvoice(savedInvoice)) return;
@@ -1420,11 +2006,101 @@ export default function SalesInvoicePage() {
     setWarehouseId('');
   };
 
+  const clearInvoiceScreen = () => {
+    resetForm();
+    setSavedInvoice(null);
+    setDirectReturnSourceInvoice(null);
+    setDirectReturnableLines([]);
+    setReturnCreditCtx(null);
+    setReturnCreditCtxLoading(false);
+    setPickedReturnInvoiceId('');
+    setReturnSourceInvoicePickQuery('');
+    setError('');
+    setMsg('');
+    preserveDeliverySelectionRef.current = null;
+    lastUrlPrefillKeyRef.current = '';
+    sourceReturnDraftNavKeyRef.current = '';
+    invoiceQtyDeliverySyncSigRef.current = '';
+    const q = new URLSearchParams();
+    if (invoiceEntryKind === 'credit') {
+      q.set('creditFlow', '1');
+      q.set('entry', 'credit');
+    }
+    if (returnTo.trim()) q.set('returnTo', returnTo.trim());
+    const s = q.toString();
+    router.replace(s ? `/dashboard/sales/fatura?${s}` : '/dashboard/sales/fatura');
+  };
+
+  /** Kesilen fatura URL’sine geçer; aksi halde eski orderId/source sorgusu taslak ekranı tekrar doldurur */
+  const afterSuccessfulInvoiceSave = async (inv: SalesInvoiceHeaderResponse) => {
+    suppressNextOrderUrlHydrateRef.current = true;
+    suppressNextDirectReturnHydrateRef.current = true;
+    lastUrlPrefillKeyRef.current = '';
+    sourceReturnDraftNavKeyRef.current = '';
+    preserveDeliverySelectionRef.current = null;
+    invoiceQtyDeliverySyncSigRef.current = '';
+    setReturnCreditCtx(null);
+    setReturnCreditCtxLoading(false);
+    setPickedReturnInvoiceId('');
+    setReturnSourceInvoicePickQuery('');
+    setDirectReturnSourceInvoice(null);
+    setDirectReturnableLines([]);
+    resetForm();
+    navigateToSavedInvoice(inv);
+    await loadList();
+  };
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setMsg('');
-    if (!canPost || !detail) return;
+    if (!canPost) return;
+    if (directReturnInvoiceMode) {
+      if (!directReturnSourceInvoice) {
+        setError('Kaynak fatura yüklenmeden iade faturası kaydedilemez.');
+        return;
+      }
+      const creditLines = directReturnDisplayRows.flatMap((row) => {
+        const rowQty = Math.min(parseQty(qtyByLine[row.key] ?? ''), row.maxReturnable);
+        if (rowQty <= 0) return [];
+        return row.children.map((ln) => {
+          const componentQty = row.kind === 'PARENT' ? parentQtyToComponentQty(ln, rowQty) : rowQty;
+          const max = asNumber(ln.max_returnable);
+          const q = Math.min(componentQty, max);
+          return { source_invoice_line_id: ln.source_invoice_line_id, quantity: Math.round(q * 10000) / 10000 };
+        })
+        .filter((ln) => ln.quantity > 0);
+      });
+      if (!creditLines.length) {
+        setError('İade faturası için en az bir satırda miktar girin.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const draft = await createSalesCreditNoteDraft({
+          source_invoice_id: directReturnSourceInvoice.id,
+          invoice_date: invoiceDate,
+          document_no: documentNo.trim() || null,
+          note: note.trim() || null,
+          lines: creditLines,
+        });
+        const inv = await postSalesCreditNote(draft.id);
+        setSavedInvoice(inv);
+        setMsg(`İade faturası kaydedildi — ${inv.document_no || documentNo.trim() || inv.id.slice(0, 8)}.`);
+        showToast('İade faturası başarıyla kaydedildi.', 'success');
+        setFlowPopup({
+          message: 'İade faturası kaydedildi.',
+          actions: buildInvoicePopupActions(inv),
+        });
+        await afterSuccessfulInvoiceSave(inv);
+      } catch (err) {
+        setError(getAxiosErrorMessage(err as AxiosError));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!detail) return;
     if (!linesForSubmit.length) {
       setError('En az bir satır için miktar girin.');
       return;
@@ -1439,6 +2115,7 @@ export default function SalesInvoicePage() {
         deliveryLineCaps,
         selectedDeliveryIds,
         deliveryCapsReady,
+        returnCreditLineByOrderLineId,
       );
       return line.quantity > cap;
     });
@@ -1458,9 +2135,14 @@ export default function SalesInvoicePage() {
           setError('İade siparişi yalnızca «İade faturası» tipinde kesilebilir.');
           return;
         }
-        const sourceInvoiceId = detail.source_invoice_id?.trim() ?? '';
-        if (!sourceInvoiceId) {
-          setError('İade siparişinde kaynak fatura bilgisi eksik.');
+        const sourceInvoiceIdEffective =
+          pickedReturnInvoiceId.trim() || detail.source_invoice_id?.trim() || '';
+        if (!sourceInvoiceIdEffective) {
+          setError(
+            returnCreditCtx?.source_invoices?.length
+              ? 'Kaynak fatura seçin (listeden bir belge işaretleyin).'
+              : 'İade siparişinde kaynak fatura bilgisi eksik.',
+          );
           return;
         }
         const byCreditSource = new Map<string, number>();
@@ -1480,7 +2162,7 @@ export default function SalesInvoicePage() {
           return;
         }
         const draft = await createSalesCreditNoteDraft({
-          source_invoice_id: sourceInvoiceId,
+          source_invoice_id: sourceInvoiceIdEffective,
           return_order_id: detail.id,
           invoice_date: invoiceDate,
           document_no: documentNo.trim() || null,
@@ -1511,8 +2193,11 @@ export default function SalesInvoicePage() {
           : `Fatura kaydedildi — ${docLabel}.`,
       );
       showToast('Fatura başarıyla kaydedildi.', 'success');
-      resetForm();
-      await loadList();
+      setFlowPopup({
+        message: 'Fatura kaydedildi.',
+        actions: buildInvoicePopupActions(inv),
+      });
+      await afterSuccessfulInvoiceSave(inv);
     } catch (err) {
       setError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -1524,11 +2209,11 @@ export default function SalesInvoicePage() {
   const selectedBill = partner && billIdx !== '' ? partner.addresses[Number(billIdx)] : null;
 
   const checklist = [
-    { label: 'Belge / sipariş seçildi', ok: Boolean(detail) },
+    { label: 'Belge / kaynak fatura seçildi', ok: Boolean(detail || directReturnSourceInvoice) },
     { label: 'Fatura tarihi girildi', ok: Boolean(invoiceDate) },
     { label: 'Fatura adresi seçildi', ok: Boolean(selectedBill || billExtra.trim()) },
     { label: 'Sevk adresi seçildi', ok: Boolean(selectedShip || shipExtra.trim()) },
-    { label: totals.filledCount > 0 ? `${totals.filledCount} satır miktar girildi` : 'Miktar girişi bekliyor', ok: totals.filledCount > 0 },
+    { label: activeTotals.filledCount > 0 ? `${activeTotals.filledCount} satır miktar girildi` : 'Miktar girişi bekliyor', ok: activeTotals.filledCount > 0 },
   ];
 
   if (!canView) {
@@ -1545,38 +2230,114 @@ export default function SalesInvoicePage() {
 
   const returnOrderLockedCredit =
     !invoiceViewMode && (detail?.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
-  const toolbarSegmentEmbedLike = showEmbeddedCreditFlow || returnOrderLockedCredit;
+  const returnHeaderLocked = invoiceViewMode || returnOrderLockedCredit || directReturnInvoiceMode;
+  const toolbarSegmentEmbedLike = returnOrderLockedCredit || directReturnInvoiceMode;
 
-  const unifiedInvoiceToolbar = (
-    <div className="sticky top-2 z-[60] mb-3 flex min-h-[52px] flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 py-2 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
-      <Link
-        href={backHref}
-        aria-label="Satış menüsüne dön"
-        className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-      >
-        <ArrowLeft className="h-4 w-4" />
-      </Link>
-      <span className="text-[15px] font-bold">{mainInvoiceTitle}</span>
-      {showEmbeddedCreditFlow || returnOrderLockedCredit ? (
-        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-900">
-          Kaynaklı iade
-        </span>
+  const invoiceFlowLinksRow = (() => {
+    const rt = invoiceSelfReturnTo;
+
+    const quoteRec =
+      detail ? findLocalQuoteForOrder(loadQuoteIndex(), detail.quote_reference ?? '', detail.quote_date ?? null) : null;
+
+    const quoteStep: SalesFlowNavMode = quoteRec
+      ? {
+          kind: 'href',
+          href: `/dashboard/sales/teklif?id=${encodeURIComponent(quoteRec.id)}&mode=view&returnTo=${encodeURIComponent(rt)}`,
+        }
+      : { kind: 'disabled', title: 'Bağlı teklif yok' };
+
+    const orderStep: SalesFlowNavMode = detail
+      ? {
+          kind: 'href',
+          href: `/dashboard/sales/siparis?id=${encodeURIComponent(detail.id)}&mode=view&returnTo=${encodeURIComponent(rt)}`,
+        }
+      : { kind: 'disabled', title: 'Sipariş seçilmedi' };
+
+    const firstDel = orderDeliveries[0]?.id;
+    const deliveryStep: SalesFlowNavMode = detail
+      ? {
+          kind: 'href',
+          href: firstDel
+            ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(detail.id)}&deliveryId=${encodeURIComponent(firstDel)}&returnTo=${encodeURIComponent(rt)}`
+            : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(rt)}`,
+        }
+      : { kind: 'disabled', title: '—' };
+
+    const invoiceIsCreditUi = invoiceEntryKind === 'credit' || returnOrderLockedCredit;
+    const invoiceStep: SalesFlowNavMode =
+      invoiceViewMode || detail || directReturnInvoiceMode
+        ? { kind: 'current', label: invoiceIsCreditUi ? 'İade faturası' : 'Fatura' }
+        : { kind: 'disabled', title: 'Belge seçin' };
+
+    const creditHref = detail
+      ? (detail.order_kind ?? '').toUpperCase() === 'RETURN'
+        ? `/dashboard/sales/fatura?orderId=${encodeURIComponent(detail.id)}&creditFlow=1&entry=credit${
+            detail.source_invoice_id ? `&sourceInvoiceId=${encodeURIComponent(detail.source_invoice_id)}` : ''
+          }&returnTo=${encodeURIComponent(rt)}`
+        : `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(detail.id)}&returnTo=${encodeURIComponent(rt)}`
+      : `/dashboard/sales/fatura${returnTo.trim() ? `?returnTo=${encodeURIComponent(returnTo.trim())}` : ''}`;
+
+    const creditStep: SalesFlowNavMode = {
+      kind: 'href',
+      href: creditHref,
+      label: 'Satış iadesi',
+    };
+
+    return (
+      <SalesWorkspaceFlowModalTrigger>
+        <SalesFlowLinks quote={quoteStep} order={orderStep} delivery={deliveryStep} invoice={invoiceStep} credit={creditStep} />
+      </SalesWorkspaceFlowModalTrigger>
+    );
+  })();
+
+  const invoiceStatusBadgeLabel = invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak';
+  const invoiceStatusBadgeTone: 'info' | 'success' = invoiceViewMode ? 'info' : isPosted ? 'success' : 'info';
+  const invoiceBadgeDocNo = savedInvoice?.document_no?.trim() || detail?.document_no?.trim() || '';
+  const invoiceBadgeCurrency = (detail?.currency_code ?? savedInvoice?.currency_code ?? 'TRY').toUpperCase();
+  const invoiceViewBannerItems = (() => {
+    const items: { id: string; tone: 'info' | 'warning' | 'success' | 'error'; content: string }[] = [];
+    if (msg) items.push({ id: 'success-msg', tone: 'success', content: msg });
+    if (error) items.push({ id: 'error-msg', tone: 'error', content: error });
+    if (invoiceViewMode && savedInvoiceEInvoiceLocked) {
+      items.push({
+        id: 'readonly-lock',
+        tone: 'warning',
+        content: 'Bu fatura e-Fatura kapsamında işlendi veya gönderim kaydı var; belge üzerinde değişiklik yapılamaz.',
+      });
+    }
+    return items;
+  })();
+
+  const invoiceWorkspaceTopbar = (
+    <WorkspaceTopbar
+      title={mainInvoiceTitle}
+      subtitle="Kaynak belge ve tutarlar; belge akışı üst şeritte."
+      backHref={backHref}
+      backLabel="Fatura listesine dön"
+      badges={
+        <>
+      {returnOrderLockedCredit ? (
+        <StatusPill label="Kaynaklı iade" tone="warning" />
       ) : null}
       {!invoiceViewMode ? (
         <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-0.5 shadow-sm">
           {toolbarSegmentEmbedLike ? (
             <>
-              <Link
-                href={creditSalesEntryHref}
-                className={cn(
-                  'rounded-lg px-3 py-1.5 text-xs font-bold transition',
-                  invoiceEntryKind === 'sales' && !returnOrderLockedCredit
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-[var(--text-sm)] hover:bg-slate-50',
-                )}
-              >
-                Satış faturası
-              </Link>
+              {returnOrderLockedCredit ? (
+                <span className="rounded-lg px-3 py-1.5 text-xs font-bold text-[var(--text-sm)] opacity-50">
+                  Satış faturası
+                </span>
+              ) : (
+                <Link
+                  href={creditSalesEntryHref}
+                  className={cn(
+                    'rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                    invoiceEntryKind === 'sales' ? 'bg-emerald-600 text-white shadow-sm' : 'text-[var(--text-sm)] hover:bg-slate-50',
+                  )}
+                >
+                  Satış faturası
+                </Link>
+              )}
               <span
                 className={cn(
                   'rounded-lg px-3 py-1.5 text-xs font-bold',
@@ -1597,6 +2358,10 @@ export default function SalesInvoicePage() {
                   if (invoiceEntryKind === 'sales') return;
                   setInvoiceEntryKind('sales');
                   resetForm();
+                  setSavedInvoice(null);
+                  setDirectReturnSourceInvoice(null);
+                  setDirectReturnableLines([]);
+                  setReturnCreditCtx(null);
                   const q = new URLSearchParams();
                   if (returnTo.trim()) q.set('returnTo', returnTo.trim());
                   const s = q.toString();
@@ -1618,6 +2383,10 @@ export default function SalesInvoicePage() {
                   if (invoiceEntryKind === 'credit') return;
                   setInvoiceEntryKind('credit');
                   resetForm();
+                  setSavedInvoice(null);
+                  setDirectReturnSourceInvoice(null);
+                  setDirectReturnableLines([]);
+                  setReturnCreditCtx(null);
                   const q = new URLSearchParams();
                   q.set('creditFlow', '1');
                   q.set('entry', 'credit');
@@ -1637,136 +2406,89 @@ export default function SalesInvoicePage() {
           )}
         </div>
       ) : null}
-      {!showEmbeddedCreditFlow ? (
-        <>
-          <span
-            className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-              isPosted
-                ? 'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)]'
-                : 'border-[var(--brand-mid)] bg-[var(--brand-lt)] text-[var(--brand)]'
-            }`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-current" />
-            {invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak'}
-          </span>
-          {invoiceViewMode && savedInvoice
-            ? (() => {
-                const cov = invoiceReturnCoverageBadge(savedInvoice.return_coverage);
-                return cov ? <span className="ml-2 inline-flex items-center">{cov}</span> : null;
-              })()
-            : null}
-          {invoiceViewMode && savedInvoice && detail ? (
-            <div className="mr-3 hidden text-right sm:block">
-              <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
-              <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
-                {fmt(totals.grand)} {(detail.currency_code ?? 'TRY').toUpperCase()}
-              </p>
-            </div>
-          ) : null}
+      <>
+        <StatusPill label={invoiceStatusBadgeLabel} tone={invoiceStatusBadgeTone} />
+        <StatusPill label={invoiceBadgeCurrency} />
+        {invoiceBadgeDocNo ? <StatusPill label={`Belge: ${invoiceBadgeDocNo}`} /> : null}
+        {invoiceViewMode && savedInvoice
+          ? (() => {
+              const cov = invoiceReturnCoverageBadge(savedInvoice.return_coverage);
+              return cov ? <span className="ml-2 inline-flex items-center">{cov}</span> : null;
+            })()
+          : null}
+        {invoiceViewMode && savedInvoice && detail ? (
+          <div className="mr-3 hidden text-right sm:block">
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
+            <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
+              {fmt(activeTotals.grand)} {selectedCurrencyCode}
+            </p>
+          </div>
+        ) : null}
+      </>
         </>
-      ) : null}
-      <span className="flex-1" />
-      <button
-        type="button"
-        onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
-        className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-[var(--text-xs)] transition hover:bg-slate-100 hover:text-[var(--text-sm)]"
-      >
-        <Printer className="h-3.5 w-3.5" />
-        Yazdır
-      </button>
-      {canSendEInvoiceFromDetail && !showEmbeddedCreditFlow ? (
-        <button
-          type="button"
-          onClick={() => void onSendEInvoice()}
-          disabled={eInvoiceSendBusy}
-          className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
-          title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
-        >
-          {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-          e-Fatura gönder
-        </button>
-      ) : null}
-      {!showEmbeddedCreditFlow ? (
-        <Link
-          href="/dashboard/sales/fatura/serbest"
-          className="hidden items-center rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-[11px] font-bold text-[var(--text-sm)] shadow-sm hover:bg-slate-50 sm:inline-flex"
-        >
-          Serbest satış
-        </Link>
-      ) : null}
-      <span className="h-5 w-px bg-[var(--border)]" />
-      <button
-        type="button"
-        onClick={() => {
-          void loadList();
-          showToast('Liste güncellendi.', 'gray');
-        }}
-        className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-        title="Yenile"
-        aria-label="Yenile"
-      >
-        <RefreshCw className="h-4 w-4" />
-      </button>
-    </div>
+      }
+      flowLinks={invoiceFlowLinksRow}
+      utilityActions={
+        <>
+          {canSendEInvoiceFromDetail ? (
+            <button
+              type="button"
+              onClick={() => void onSendEInvoice()}
+              disabled={eInvoiceSendBusy}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
+              title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
+            >
+              {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+              e-Fatura gönder
+            </button>
+          ) : null}
+          {!returnOrderLockedCredit ? (
+            <Link
+              href={
+                returnTo.trim()
+                  ? `/dashboard/sales/fatura/serbest?returnTo=${encodeURIComponent(returnTo.trim())}`
+                  : '/dashboard/sales/fatura/serbest'
+              }
+              className="inline-flex items-center rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-[11px] font-bold text-[var(--text-sm)] shadow-sm hover:bg-slate-50"
+            >
+              Serbest satış
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            onClick={clearInvoiceScreen}
+            disabled={busy || invoiceDeleteLoading}
+            className="inline-flex items-center rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-[11px] font-bold text-[var(--text-sm)] shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
+            title="Ekrandaki belge, fatura ve miktar seçimlerini temizle"
+          >
+            Ekranı temizle
+          </button>
+          <span className="hidden h-5 w-px bg-[var(--border)] sm:block" aria-hidden />
+          <button
+            type="button"
+            onClick={() => {
+              void loadList();
+              showToast('Liste güncellendi.', 'gray');
+            }}
+            className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
+            title="Yenile"
+            aria-label="Yenile"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </>
+      }
+      className="top-2 z-[60] mb-3 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
+    />
   );
 
   return (
     <SalesWorkspaceShell style={pageVars} className="min-h-0 bg-[var(--bg)] text-[var(--text)]">
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {unifiedInvoiceToolbar}
-        {msg ? (
-          <div className="mb-3 flex items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-[var(--green)]">
-            <Check className="h-4 w-4" />
-            {msg}
-          </div>
-        ) : null}
-        {error ? (
-          <div className="mb-3 flex items-center gap-2 rounded-lg border border-rose-300 bg-[var(--red-lt)] px-3.5 py-2 text-sm text-[var(--red)]">
-            <TriangleAlert className="h-4 w-4" />
-            {error}
-          </div>
-        ) : null}
-        {invoiceViewMode && savedInvoiceEInvoiceLocked ? (
-          <div className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-[var(--text-sm)]">
-            <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--text-xs)]" />
-            Bu fatura e-Fatura kapsamında işlendi veya gönderim kaydı var; belge üzerinde değişiklik yapılamaz.
-          </div>
-        ) : null}
+          {invoiceWorkspaceTopbar}
+        <SalesViewBannerStack items={invoiceViewBannerItems} className="mb-3" />
 
-        {showEmbeddedCreditFlow ? (
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-            <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
-              <div className="min-w-0 space-y-3">
-                <FaturaCreditNotePanel
-                  initialSourceInvoiceId={querySourceInvoiceId}
-                  initialCreditNoteId={queryCreditNoteId}
-                  returnOrderId={queryReturnOrderId}
-                  returnTo={returnTo}
-                  embedded
-                />
-              </div>
-              <div className="flex min-h-0 flex-col gap-3">
-                <section className="order-1 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
-                  <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
-                    <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-[var(--text-xs)]">İade hazırlık</span>
-                  </div>
-                  <div className="space-y-2 p-4 text-[11px] text-[var(--text-sm)]">
-                    <p className="text-[var(--text-xs)] leading-relaxed">
-                      Kaynak belgeyi seçin; iade miktarlarını girin. Taslak kaydı ve onayı bu ekrandan tamamlayın.
-                    </p>
-                    <Link
-                      href={`/dashboard/sales/teklif-listesi?tab=invoice&pickReturnTarget=invoice&returnTo=${encodeURIComponent(invoiceSelfReturnTo)}`}
-                      className="inline-block text-xs font-semibold text-[var(--brand)] underline"
-                    >
-                      Belge listesinde ara
-                    </Link>
-                  </div>
-                </section>
-              </div>
-            </div>
-          </div>
-        ) : (
           <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
           <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
@@ -1786,13 +2508,13 @@ export default function SalesInvoicePage() {
                         type="text"
                         readOnly
                         value={orderSearch}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder="Satış veya iade belgesi seçin…"
                         className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-slate-50 px-3 text-sm outline-none"
                       />
                       <button
                         type="button"
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         onClick={() => setBelgeSearchOpen(true)}
                         className={cn(
                           'inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold text-white shadow-sm transition disabled:opacity-50',
@@ -1813,39 +2535,194 @@ export default function SalesInvoicePage() {
                   </div>
 
                   <div className="grid gap-2 rounded-xl border border-[var(--brand-mid)] bg-gradient-to-br from-[var(--brand-lt)] to-[#eeedf8] p-3 sm:grid-cols-2 xl:grid-cols-5">
-                    <div>
-                      <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Sipariş no</p>
-                      <p className="font-mono text-xs font-semibold text-[var(--brand-text)]">
-                        {selectedOrder?.document_no ?? (selectedOrder ? selectedOrder.id.slice(0, 8) : '—')}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Sipariş tarihi</p>
-                      <p className="text-xs font-semibold text-[var(--brand-text)]">{toTrDate(selectedOrder?.order_date)}</p>
-                    </div>
-                    <div>
-                      <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Termin</p>
-                      <p className="text-xs font-semibold text-[var(--brand-text)]">{toTrDate(selectedOrder?.due_date)}</p>
-                    </div>
-                    <div>
-                      <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Müşteri</p>
-                      <p className="line-clamp-1 text-xs font-semibold text-[var(--brand-text)]">{selectedOrderPartnerLabel}</p>
-                    </div>
-                    <div>
-                      <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Stok çıkış modu</p>
-                      <span
-                        className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-                          selectedOrder?.delivery_note_policy === 'REQUIRED'
-                            ? 'border-blue-200 bg-[var(--blue-lt)] text-[var(--blue)]'
-                            : 'border-amber-200 bg-[var(--amber-lt)] text-[var(--amber)]'
-                        }`}
-                      >
-                        {selectedOrder?.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile' : 'Doğrudan fatura'}
-                      </span>
-                    </div>
+                    {directReturnInvoiceMode && directReturnLoading && !directReturnSourceInvoice ? (
+                      <div className="xl:col-span-5">
+                        <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Kaynak satış faturası</p>
+                        <p className="text-xs font-semibold text-[var(--brand-text)]">Kaynak belge ve kalemler yükleniyor…</p>
+                      </div>
+                    ) : directReturnInvoiceMode &&
+                      !directReturnSourceInvoice &&
+                      !directReturnLoading &&
+                      querySourceInvoiceId.trim() ? (
+                      <div className="xl:col-span-5">
+                        <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-amber-800">Kaynak satış faturası</p>
+                        <p className="text-xs font-semibold text-amber-950">
+                          Kaynak fatura getirilemedi.
+                          {error.trim() ? ' Üstteki hata mesajına bakın.' : ' Oturumu ve bağlantıyı kontrol edip yeniden seçin.'}
+                        </p>
+                      </div>
+                    ) : directReturnSourceInvoice ? (
+                      <>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">
+                            Kaynak fatura no
+                          </p>
+                          <p className="font-mono text-xs font-semibold text-[var(--brand-text)]">
+                            {directReturnSourceInvoice.document_no?.trim() ||
+                              directReturnSourceInvoice.id.slice(0, 8)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">
+                            Fatura tarihi
+                          </p>
+                          <p className="text-xs font-semibold text-[var(--brand-text)]">
+                            {toTrDate(directReturnSourceInvoice.invoice_date)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Vade</p>
+                          <p className="text-xs font-semibold text-[var(--brand-text)]">
+                            {toTrDate(directReturnSourceInvoice.due_date)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Müşteri</p>
+                          <p className="line-clamp-1 text-xs font-semibold text-[var(--brand-text)]">
+                            {directReturnSourcePartnerLabel}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">
+                            Stok çıkış modu
+                          </p>
+                          <span
+                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              directReturnLinkedDeliveryLabel === 'İrsaliye ile'
+                                ? 'border-blue-200 bg-[var(--blue-lt)] text-[var(--blue)]'
+                                : 'border-amber-200 bg-[var(--amber-lt)] text-[var(--amber)]'
+                            }`}
+                          >
+                            {directReturnLinkedDeliveryLabel}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Sipariş no</p>
+                          <p className="font-mono text-xs font-semibold text-[var(--brand-text)]">
+                            {selectedOrder?.document_no ?? (selectedOrder ? selectedOrder.id.slice(0, 8) : '—')}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Sipariş tarihi</p>
+                          <p className="text-xs font-semibold text-[var(--brand-text)]">{toTrDate(selectedOrder?.order_date)}</p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Termin</p>
+                          <p className="text-xs font-semibold text-[var(--brand-text)]">{toTrDate(selectedOrder?.due_date)}</p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Müşteri</p>
+                          <p className="line-clamp-1 text-xs font-semibold text-[var(--brand-text)]">{selectedOrderPartnerLabel}</p>
+                        </div>
+                        <div>
+                          <p className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.07em] text-[var(--brand)]">Stok çıkış modu</p>
+                          <span
+                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              selectedOrder?.delivery_note_policy === 'REQUIRED'
+                                ? 'border-blue-200 bg-[var(--blue-lt)] text-[var(--blue)]'
+                                : 'border-amber-200 bg-[var(--amber-lt)] text-[var(--amber)]'
+                            }`}
+                          >
+                            {selectedOrder?.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile' : 'Doğrudan fatura'}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </section>
+
+              {returnOrderLockedCredit ? (
+                <section className="overflow-hidden rounded-xl border border-rose-200/90 bg-gradient-to-br from-rose-50/50 to-[var(--card)] shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 px-4 py-2.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-rose-950">
+                      Kaynak fatura (iade)
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-8 text-xs"
+                      disabled={returnCreditCtxLoading || !detail?.id}
+                      onClick={() => {
+                        if (!detail?.id) return;
+                        setReturnCreditCtxLoading(true);
+                        void getReturnCreditContext(detail.id, { creditNoteId: queryCreditNoteId.trim() || undefined })
+                          .then(setReturnCreditCtx)
+                          .catch(() => setReturnCreditCtx(null))
+                          .finally(() => setReturnCreditCtxLoading(false));
+                      }}
+                    >
+                      {returnCreditCtxLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Yenile
+                    </Button>
+                  </div>
+                  <div className="space-y-3 p-4">
+                    <p className="text-[10px] leading-relaxed text-[var(--text-sm)]">
+                      İade, seçtiğiniz kayıtlı satış faturası satırlarına bağlanır (sipariş kalem düzeni ile aynı). Kalemlerde yalnızca miktarı
+                      değiştirin; birim fiyatlar kaynak belgeden gelir ve değişmez. Teslimat zorunluysa
+                      irsaliye seçimi ve miktar tavanları mevcut belge akışındaki gibi uygulanır.
+                    </p>
+                    {!returnCreditCtxLoading && returnCreditCtx?.source_invoices?.length === 0 ? (
+                      <p className="text-xs text-amber-800">Bu iade siparişi için uygun kaynak fatura listelenemedi.</p>
+                    ) : null}
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xs)]">
+                        Kaynak satış faturaları
+                      </label>
+                      <input
+                        className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.1)]"
+                        placeholder="Belge no veya UUID ile süz…"
+                        value={returnSourceInvoicePickQuery}
+                        onChange={(e) => setReturnSourceInvoicePickQuery(e.target.value)}
+                        disabled={returnOrderLockedCredit}
+                      />
+                      <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--border)] bg-white">
+                        {returnCreditCtxLoading ? (
+                          <div className="flex justify-center py-8">
+                            <Loader2 className="h-6 w-6 animate-spin text-[var(--brand)]" />
+                          </div>
+                        ) : filteredReturnSourceInvoices.length === 0 ? (
+                          <p className="p-4 text-center text-xs text-[var(--text-xs)]">
+                            Liste boş veya eşleşme yok. «Yenile» ile bağlamı güncelleyebilirsiniz.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[var(--border)]">
+                            {filteredReturnSourceInvoices.map((inv) => (
+                              <li key={inv.id}>
+                                <button
+                                  type="button"
+                                  className={cn(
+                                    'flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-left text-xs transition hover:bg-rose-50/80',
+                                    pickedReturnInvoiceId === inv.id && 'bg-rose-100/80',
+                                  )}
+                                  disabled={returnOrderLockedCredit}
+                                  onClick={() => {
+                                    if (returnOrderLockedCredit) return;
+                                    pickReturnCreditSourceInvoice(inv.id);
+                                  }}
+                                >
+                                  <span className="font-mono font-semibold text-[var(--text)]">
+                                    {inv.document_no?.trim() ? inv.document_no : inv.id.slice(0, 8)}
+                                  </span>
+                                  <span className="text-[10px] text-[var(--text-xs)]">{inv.invoice_date}</span>
+                                  {!inv.has_open_credit ? (
+                                    <span className="text-[10px] font-medium text-amber-800">
+                                      Bu belgede açık iade görünmüyor olabilir; satır tablosundan kontrol edin
+                                    </span>
+                                  ) : null}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              ) : null}
 
               <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-sm">
                 <div className="border-b border-[var(--border)] bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
@@ -1859,7 +2736,7 @@ export default function SalesInvoicePage() {
                         type="date"
                         value={invoiceDate}
                         onChange={(e) => setInvoiceDate(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
                     </div>
@@ -1868,7 +2745,7 @@ export default function SalesInvoicePage() {
                       <input
                         value={documentNo}
                         onChange={(e) => setDocumentNo(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder="Otomatik veya manuel"
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
@@ -1878,7 +2755,7 @@ export default function SalesInvoicePage() {
                       <input
                         value={irsaliyeRef}
                         onChange={(e) => setIrsaliyeRef(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder="IRŞ-2026-0210"
                         className="h-9 w-full rounded-lg border border-[var(--border)] px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
@@ -1890,7 +2767,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={warehouseId}
                         onChange={(e) => setWarehouseId(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Sipariş deposu (varsayılan)</option>
@@ -1906,7 +2783,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder="Fatura notu, ödeme koşulları…"
                         className="min-h-14 w-full resize-y rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
@@ -1932,7 +2809,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={shipIdx}
                         onChange={(e) => setShipIdx(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Adres seçin</option>
@@ -1945,7 +2822,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={shipExtra}
                         onChange={(e) => setShipExtra(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder={selectedShip ? formatAddressLine(selectedShip) : 'Sevk adres detayı'}
                         className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
@@ -1963,7 +2840,7 @@ export default function SalesInvoicePage() {
                       <select
                         value={billIdx}
                         onChange={(e) => setBillIdx(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         className="h-9 w-full rounded-lg border border-[var(--border)] bg-white px-2.5 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       >
                         <option value="">Adres seçin</option>
@@ -1976,7 +2853,7 @@ export default function SalesInvoicePage() {
                       <textarea
                         value={billExtra}
                         onChange={(e) => setBillExtra(e.target.value)}
-                        disabled={invoiceViewMode}
+                        disabled={returnHeaderLocked}
                         placeholder={selectedBill ? formatAddressLine(selectedBill) : 'Fatura adres detayı'}
                         className="min-h-[90px] w-full rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)]"
                       />
@@ -2079,33 +2956,33 @@ export default function SalesInvoicePage() {
                 <div className="space-y-0 px-4 py-3 text-[11.5px]">
                   <div className="flex items-center justify-between py-1.5">
                     <span className="text-[var(--text-xs)]">Faturalanacak kalem</span>
-                    <span className="font-semibold text-[var(--text-sm)]">{totals.validLines}</span>
+                    <span className="font-semibold text-[var(--text-sm)]">{activeTotals.validLines}</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--border-lt)] py-1.5">
                     <span className="text-[var(--text-xs)]">Ara toplam</span>
-                    <span className="font-semibold text-[var(--text-sm)]">{fmt(totals.subtotal)} TRY</span>
+                    <span className="font-semibold text-[var(--text-sm)]">{fmt(activeTotals.subtotal)} TRY</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--border-lt)] py-1.5">
                     <span className="text-[var(--text-xs)]">Satır iskontolar</span>
-                    <span className="font-semibold text-[var(--red)]">−{fmt(totals.discount)} TRY</span>
+                    <span className="font-semibold text-[var(--red)]">−{fmt(activeTotals.discount)} TRY</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--border-lt)] py-1.5">
                     <span className="text-[var(--text-xs)]">Net (KDV hariç)</span>
-                    <span className="text-xs font-bold text-[var(--text)]">{fmt(totals.net)} TRY</span>
+                    <span className="text-xs font-bold text-[var(--text)]">{fmt(activeTotals.net)} TRY</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--border-lt)] py-1.5">
                     <span className="text-[var(--text-xs)]">ÖTV</span>
-                    <span className="font-semibold text-[var(--text-sm)]">{fmt(totals.otv)} TRY</span>
+                    <span className="font-semibold text-[var(--text-sm)]">{fmt(activeTotals.otv)} TRY</span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--border-lt)] py-1.5">
                     <span className="text-[var(--text-xs)]">KDV</span>
-                    <span className="font-semibold text-[var(--text-sm)]">{fmt(totals.vat)} TRY</span>
+                    <span className="font-semibold text-[var(--text-sm)]">{fmt(activeTotals.vat)} TRY</span>
                   </div>
 
                   <div className="mt-2 rounded-xl bg-gradient-to-br from-[#002d62] to-[#0066cc] px-3.5 py-3 shadow-[0_4px_16px_rgba(0,102,204,0.22)]">
                     <p className="text-[9.5px] font-extrabold uppercase tracking-[0.1em] text-white/70">Fatura Tutarı</p>
                     <div className="mt-1 flex items-baseline">
-                      <span className="text-2xl font-extrabold leading-none tracking-tight text-white">{fmt(totals.grand)}</span>
+                      <span className="text-2xl font-extrabold leading-none tracking-tight text-white">{fmt(activeTotals.grand)}</span>
                       <span className="ml-1 text-sm font-bold text-white/75">TRY</span>
                     </div>
                     <div className="mt-1 flex justify-between text-[11px] text-white/65">
@@ -2214,7 +3091,7 @@ export default function SalesInvoicePage() {
                               <input
                                 type="checkbox"
                                 className="mt-0.5 h-4 w-4 rounded border-[var(--border)] text-[var(--brand)] disabled:cursor-not-allowed"
-                                disabled={!delSelectable}
+                                  disabled={returnHeaderLocked || !delSelectable}
                                 checked={selectedDeliveryIds.includes(d.id)}
                                 onChange={() => toggleDeliveryId(d.id)}
                               />
@@ -2262,7 +3139,7 @@ export default function SalesInvoicePage() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="min-w-[980px] w-full border-collapse text-xs">
+              <table className={cn('min-w-[980px] w-full border-collapse text-xs', invoiceViewMode && SALES_VIEW_TABLE_CLASS)}>
                 <thead className="bg-slate-50">
                   <tr>
                     <th className="w-8 border-b-2 border-[var(--border-lt)] px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xxs)]">
@@ -2287,7 +3164,14 @@ export default function SalesInvoicePage() {
                       Açık
                     </th>
                     <th className="border-b-2 border-[var(--border-lt)] px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xxs)]">
-                      Birim Fiyat
+                      <span className="inline-block text-right leading-tight">
+                        Birim Fiyat
+                        {returnOrderLockedCredit ? (
+                          <span className="mt-0.5 block text-[8px] font-semibold lowercase normal-case tracking-normal text-[var(--text-xxs)]">
+                            kaynak · değişmez
+                          </span>
+                        ) : null}
+                      </span>
                     </th>
                     <th className="border-b-2 border-[var(--border-lt)] px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-[var(--text-xxs)]">
                       ÖTV%
@@ -2307,8 +3191,160 @@ export default function SalesInvoicePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {detail ? (
-                    visibleDisplayRows.map((row, idx) => {
+                  {directReturnInvoiceMode ? (
+                    directReturnLoading ? (
+                      <tr>
+                        <td colSpan={13} className="px-3 py-6 text-center text-xs text-[var(--text-xs)]">
+                          Kaynak fatura kalemleri yükleniyor…
+                        </td>
+                      </tr>
+                    ) : directReturnDisplayRows.length > 0 ? (
+                      directReturnDisplayRows.map((ln, idx) => {
+                        const open = ln.maxReturnable;
+                        const q = Math.min(parseQty(qtyByLine[ln.key] ?? ''), open);
+                        const gross = lineGrossExVat(q, ln.unitPrice);
+                        const afterLineDiscount = applyLineDiscounts(
+                          gross,
+                          ln.discountPercent,
+                          ln.discountAmount,
+                        );
+                        const otvAmt = lineOtvAmount(afterLineDiscount, ln.otvRate);
+                        const vatAmt = lineVatAmount(afterLineDiscount + otvAmt, ln.vatRate);
+                        const total = afterLineDiscount + otvAmt + vatAmt;
+                        const isParent = ln.kind === 'PARENT';
+                        return (
+                          <Fragment key={ln.key}>
+                          <tr
+                            className={`border-b border-[var(--border-lt)] ${isParent ? 'bg-[var(--brand-lt)]/60' : 'hover:bg-[#faf9ff]'}`}
+                          >
+                            <td className="px-2 py-2 text-center">
+                              <span className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md bg-[var(--border-lt)] text-[10.5px] font-bold text-[var(--text-xs)]">
+                                {idx + 1}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2">
+                              <span className="text-xs font-semibold text-[var(--text)]">{ln.label}</span>
+                              <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-xxs)]">
+                                {ln.code}
+                              </div>
+                            </td>
+                            <td className="px-2 py-2">
+                              <span
+                                className={cn(
+                                  'inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold',
+                                  isParent ? 'bg-[var(--brand)] text-white' : 'bg-slate-100 text-slate-700',
+                                )}
+                              >
+                                {isParent ? 'Paket/BOM üst kalem' : 'Normal'}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(ln.invoiceQuantity, 0)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">—</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmt(ln.alreadyReturned, 0)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--green)]">{fmt(open, 0)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(ln.unitPrice)} ₺</td>
+                            <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
+                              {ln.otvRate > 0 ? `%${ln.otvRate}` : '—'}
+                            </td>
+                            <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">%{ln.vatRate}</td>
+                            <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
+                              {ln.discountPercent > 0 ? `%${ln.discountPercent}` : '—'}
+                            </td>
+                            <td className={`px-2 py-2 text-right tabular-nums ${q > 0 ? 'font-bold text-[var(--brand-dk)]' : 'text-[11px] text-[var(--text-xxs)]'}`}>
+                              {q > 0 ? `${fmt(total)} ₺` : '—'}
+                            </td>
+                            <td className="px-2 py-2 text-right">
+                              <input
+                                value={qtyByLine[ln.key] ?? ''}
+                                onChange={(e) => setLineQty(ln.key, e.target.value)}
+                                disabled={open <= 0 || invoiceViewMode}
+                                placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
+                              />
+                              {open > 0 ? <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div> : null}
+                            </td>
+                          </tr>
+                          {isParent
+                            ? ln.children.map((child) => {
+                                const childQ = Math.min(
+                                  parentQtyToComponentQty(child, q),
+                                  asNumber(child.max_returnable),
+                                );
+                                const childGross = lineGrossExVat(childQ, asNumber(child.unit_price));
+                                const childDiscounted = applyLineDiscounts(
+                                  childGross,
+                                  asNumber(child.line_discount_percent),
+                                  asNumber(child.line_discount_amount),
+                                );
+                                const childOtv = lineOtvAmount(childDiscounted, asNumber(child.otv_rate));
+                                const childVat = lineVatAmount(childDiscounted + childOtv, asNumber(child.vat_rate));
+                                const childTotal = childDiscounted + childOtv + childVat;
+                                return (
+                                  <tr key={child.source_invoice_line_id} className="border-b border-[var(--border-lt)] bg-slate-50/70">
+                                    <td className="px-2 py-2 text-center">
+                                      <span className="text-[10px] text-[var(--text-xxs)]">↳</span>
+                                    </td>
+                                    <td className="px-2 py-2 pl-6">
+                                      <span className="text-xs font-semibold text-[var(--text-sm)]">
+                                        {child.material_name_snapshot ?? 'Alt malzeme'}
+                                      </span>
+                                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-xxs)]">
+                                        {child.material_number_snapshot ?? child.material_id?.slice(0, 8) ?? '—'}
+                                      </div>
+                                    </td>
+                                    <td className="px-2 py-2">
+                                      <span className="inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-slate-700">
+                                        Alt malzeme
+                                      </span>
+                                    </td>
+                                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">
+                                      {fmt(asNumber(child.invoice_quantity), 0)}
+                                    </td>
+                                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">—</td>
+                                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">
+                                      {fmt(asNumber(child.already_returned), 0)}
+                                    </td>
+                                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--green)]">
+                                      {fmt(asNumber(child.max_returnable), 0)}
+                                    </td>
+                                    <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">
+                                      {fmt(asNumber(child.unit_price))} ₺
+                                    </td>
+                                    <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
+                                      {asNumber(child.otv_rate) > 0 ? `%${asNumber(child.otv_rate)}` : '—'}
+                                    </td>
+                                    <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
+                                      %{asNumber(child.vat_rate)}
+                                    </td>
+                                    <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
+                                      {asNumber(child.line_discount_percent) > 0 ? `%${asNumber(child.line_discount_percent)}` : '—'}
+                                    </td>
+                                    <td className={`px-2 py-2 text-right tabular-nums ${childQ > 0 ? 'font-bold text-[var(--brand-dk)]' : 'text-[11px] text-[var(--text-xxs)]'}`}>
+                                      {childQ > 0 ? `${fmt(childTotal)} ₺` : '—'}
+                                    </td>
+                                    <td className="px-2 py-2 text-right">
+                                      <span className="tabular-nums text-xs font-semibold text-[var(--text-sm)]">
+                                        {childQ > 0 ? fmt(childQ, 4) : '—'}
+                                      </span>
+                                      <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">üst miktardan</div>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            : null}
+                          </Fragment>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={13} className="px-3 py-6 text-center text-xs text-[var(--text-xs)]">
+                          Kaynak faturada iade edilebilir kalem bulunamadı.
+                        </td>
+                      </tr>
+                    )
+                  ) : detail ? (
+                    visibleRowsForInvoiceTable.length > 0 ? (
+                    visibleRowsForInvoiceTable.map((row, idx) => {
                       const ln = row.line;
                       const childN = row.packageChildCount ?? 0;
                       const isPkgRoot = row.isPackageRoot && childN > 0;
@@ -2327,6 +3363,7 @@ export default function SalesInvoicePage() {
                           deliveryLineCaps,
                           selectedDeliveryIds,
                           deliveryCapsReady,
+                          returnCreditLineByOrderLineId,
                         );
                         sipMi = Math.max(Number(ln.quantity), 0);
                         tesMi = rootPackageDeliveredEquivalent(ln, detail);
@@ -2431,7 +3468,14 @@ export default function SalesInvoicePage() {
                           >
                             {fmt(open, 0)}
                           </td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(unitPrice)} ₺</td>
+                          <td
+                            className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]"
+                            title={
+                              returnOrderLockedCredit ? 'Kaynak satış belgesinden; bu ekranda değiştirilemez.' : undefined
+                            }
+                          >
+                            {fmt(unitPrice)} ₺
+                          </td>
                           <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
                             {Number(ln.otv_rate) > 0 ? `%${Number(ln.otv_rate)}` : '—'}
                           </td>
@@ -2491,9 +3535,24 @@ export default function SalesInvoicePage() {
                         </tr>
                       );
                     })
+                    ) : (
+                      <tr>
+                        <td
+                          colSpan={13}
+                          className="px-3 py-6 text-center text-xs text-[var(--text-xs)]"
+                        >
+                          {returnOrderLockedCredit
+                            ? 'Seçilen kaynak faturada bu iade siparişine uygun kalem bulunamadı.'
+                            : 'Faturalanabilir kalem bulunamadı.'}
+                        </td>
+                      </tr>
+                    )
                   ) : (
                     <tr>
-                      <td colSpan={13} className="px-3 py-6 text-center text-xs text-[var(--text-xs)]">
+                      <td
+                        colSpan={13}
+                        className="px-3 py-6 text-center text-xs text-[var(--text-xs)]"
+                      >
                         Sipariş seçildiğinde kalemler listelenecek.
                       </td>
                     </tr>
@@ -2504,98 +3563,89 @@ export default function SalesInvoicePage() {
 
             <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-lt)] bg-[#fafbfc] px-4 py-2 text-[11px] text-[var(--text-xs)]">
               <span className="rounded-full bg-[var(--border-lt)] px-2.5 py-1 font-bold">
-                {visibleDisplayRows.length} görünen satır · {displayRows.length} ağaç · {lines.length} faturalanabilir kalem
+                {directReturnInvoiceMode
+                  ? `${directReturnDisplayRows.length} görünen satır · kaynak fatura`
+                  : `${visibleRowsForInvoiceTable.length} görünen satır · ${displayRows.length} ağaç · ${lines.length} faturalanabilir kalem`}
               </span>
               <span className="rounded-full bg-[var(--brand-lt)] px-2.5 py-1 font-bold text-[var(--brand)]">
-                {totals.validLines} faturalanacak
+                {activeTotals.validLines} faturalanacak
               </span>
               <span className="rounded-full bg-[var(--green-lt)] px-2.5 py-1 font-bold text-[var(--green)]">
-                {totals.filledCount} miktar girildi
+                {activeTotals.filledCount} miktar girildi
               </span>
             </div>
           </section>
             </div>
 
           <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[#666]">
-                <span>
-                  Net: <strong className="tabular-nums text-[#111]">{fmt(totals.net)} ₺</strong>
-                </span>
-                <span>
-                  ÖTV: <strong className="tabular-nums text-[#111]">{fmt(totals.otv)} ₺</strong>
-                </span>
-                <span>
-                  KDV: <strong className="tabular-nums text-[#111]">{fmt(totals.vat)} ₺</strong>
-                </span>
-                <span className="font-semibold text-primary">
-                  Genel:{' '}
-                  <strong className="tabular-nums text-primary-strong">{fmt(totals.grand)} ₺</strong>{' '}
-                  {(detail?.currency_code ?? 'TRY').toUpperCase()}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled
-                className="opacity-45"
-                title="Kârlılık teklif ve sipariş ekranlarında kullanılabilir"
-              >
-                <BarChart3 className="h-4 w-4" />
-                Karlılık
-              </Button>
-            </div>
+            <WorkspaceFooterTotalsSection
+              metrics={
+                <>
+                  <span>
+                    Net: <strong className="tabular-nums text-[#111]">{fmt(activeTotals.net)} ₺</strong>
+                  </span>
+                  <span>
+                    ÖTV: <strong className="tabular-nums text-[#111]">{fmt(activeTotals.otv)} ₺</strong>
+                  </span>
+                  <span>
+                    KDV: <strong className="tabular-nums text-[#111]">{fmt(activeTotals.vat)} ₺</strong>
+                  </span>
+                  <span className="font-semibold text-primary">
+                    Genel:{' '}
+                    <strong className="tabular-nums text-primary-strong">{fmt(activeTotals.grand)} ₺</strong>{' '}
+                    {selectedCurrencyCode}
+                  </span>
+                </>
+              }
+              rightSlot={
+                <SalesFooterProfitabilityButton
+                  disabled
+                  title="Kârlılık teklif ve sipariş ekranlarında kullanılabilir"
+                />
+              }
+            />
 
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
-                >
-                  <Printer className="h-4 w-4" />
-                  Yazdır / PDF
-                </Button>
-                <Link href={backHref} className={SALES_FOOTER_LIST_LINK}>
-                  <List className="h-4 w-4" />
-                  Fatura listesi
-                </Link>
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {leaveInvoiceViewHref && !savedInvoiceEInvoiceLocked ? (
-                  <Link href={leaveInvoiceViewHref} className={SALES_FOOTER_PRIMARY_LINK}>
-                    <Pencil className="h-4 w-4" />
-                    Değiştir
-                  </Link>
-                ) : null}
-                {canDeleteSavedInvoice ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-red-700"
-                    disabled={invoiceDeleteLoading || busy}
-                    onClick={() => setInvoiceDeleteOpen(true)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Sil
+            <WorkspaceFooterActionsSection
+              secondary={
+                <>
+                  <SalesFooterPrintPdfButton onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')} />
+                  <SalesFooterListLink href={backHref} label="Fatura listesi" />
+                </>
+              }
+              primary={
+                <>
+                  {leaveInvoiceViewHref && !savedInvoiceEInvoiceLocked && !savedStandardInvoiceReturnLocksEditDelete ? (
+                    <Link href={leaveInvoiceViewHref} className={SALES_FOOTER_PRIMARY_LINK}>
+                      <Pencil className="h-4 w-4" />
+                      Değiştir
+                    </Link>
+                  ) : null}
+                  {canDeleteSavedInvoice ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-red-700"
+                      disabled={invoiceDeleteLoading || busy}
+                      onClick={() => setInvoiceDeleteOpen(true)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Sil
+                    </Button>
+                  ) : null}
+                  <Button type="button" variant="secondary" size="sm" onClick={() => showToast('İşlem iptal edildi.', 'gray')}>
+                    <X className="h-4 w-4" />
+                    İptal
                   </Button>
-                ) : null}
-                <Button type="button" variant="secondary" size="sm" onClick={() => showToast('İşlem iptal edildi.', 'gray')}>
-                  <X className="h-4 w-4" />
-                  İptal
-                </Button>
-                <Button type="submit" variant="primary" size="sm" disabled={isSubmitDisabled}>
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : invoiceViewMode ? <ReceiptText className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-                  {invoiceViewMode ? 'Görüntüleme' : busy ? 'Kaydediliyor…' : 'Kaydet'}
-                </Button>
-              </div>
-            </div>
+                  <Button type="submit" variant="primary" size="sm" disabled={isSubmitDisabled}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : invoiceViewMode ? <ReceiptText className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+                    {invoiceViewMode ? 'Görüntüleme' : busy ? 'Kaydediliyor…' : 'Kaydet'}
+                  </Button>
+                </>
+              }
+            />
           </WorkspaceFooter>
         </form>
-        )}
         </div>
       </SalesWorkspaceBody>
 
@@ -2635,6 +3685,10 @@ export default function SalesInvoicePage() {
               setSavedInvoice(null);
               setMsg('');
               showToast('Fatura silindi.', 'success');
+              setFlowPopup({
+                message: 'Fatura silindi.',
+                actions: [{ label: 'Fatura listesi', href: backHref }],
+              });
               await loadList();
               if (queryInvoiceId) {
                 router.replace(backHref);
@@ -2665,6 +3719,26 @@ export default function SalesInvoicePage() {
           {toast.message}
         </div>
       ) : null}
+      <SalesFlowActionPopup
+        open={flowPopup != null}
+        message={flowPopup?.message ?? ''}
+        actions={flowPopup?.actions ?? []}
+        onClose={() => setFlowPopup(null)}
+      />
     </SalesWorkspaceShell>
+  );
+}
+
+export default function SalesInvoicePage() {
+  return (
+    <Suspense
+      fallback={
+        <SalesWorkspaceShell style={pageVars} className="min-h-0 bg-[var(--bg)] text-[var(--text)]">
+          <SalesWorkspaceBody className="py-8 text-center text-sm text-[var(--text-xs)]">Yükleniyor…</SalesWorkspaceBody>
+        </SalesWorkspaceShell>
+      }
+    >
+      <SalesInvoicePageInner />
+    </Suspense>
   );
 }

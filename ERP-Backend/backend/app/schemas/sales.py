@@ -31,6 +31,9 @@ class SalesSettingsPatch(BaseModel):
 
 
 class SalesOrderLineInput(BaseModel):
+    line_key: str | None = Field(default=None, description="Frontend satır anahtarı; paket parent eşlemesi için.")
+    parent_key: str | None = Field(default=None, description="Frontend paket üst satır anahtarı.")
+    line_kind: Literal["NORMAL", "PACKAGE_ROOT", "PACKAGE_COMPONENT"] | None = None
     material_id: uuid.UUID
     unit_of_measure_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
@@ -402,6 +405,14 @@ class SalesInvoiceReturnableLine(BaseModel):
 
     source_invoice_line_id: uuid.UUID
     sales_order_line_id: uuid.UUID | None = None
+    parent_sales_order_line_id: uuid.UUID | None = None
+    line_kind: str = "NORMAL"
+    parent_material_id: uuid.UUID | None = None
+    parent_material_number_snapshot: str | None = None
+    parent_material_name_snapshot: str | None = None
+    parent_unit_of_measure_id: uuid.UUID | None = None
+    parent_order_quantity: Decimal | None = None
+    component_order_quantity: Decimal | None = None
     material_id: uuid.UUID | None = None
     material_number_snapshot: str | None = None
     material_name_snapshot: str | None = None
@@ -561,6 +572,13 @@ class SalesOrderFlowSummaryItem(BaseModel):
     quote_date: date | None = None
     created_at: datetime
     updated_at: datetime
+
+    production_step: Literal["pending", "partial", "done", "not_applicable"] = Field(
+        default="not_applicable",
+        description="Üretim emirleri özet adımı (satış listesi).",
+    )
+    production_order_total: int = Field(default=0, ge=0)
+    production_open_count: int = Field(default=0, ge=0)
 
     delivery_note_policy: str = Field(
         default="REQUIRED",

@@ -44,6 +44,7 @@ from app.models.procurement import (
 from app.models.partner import Partner
 from app.models.partner_address import PartnerAddress
 from app.models.partner_branch import PartnerBranch
+from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent
 from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
@@ -91,6 +92,9 @@ __all__ = [
     "Partner",
     "PartnerAddress",
     "PartnerBranch",
+    "ProductionConfirmation",
+    "ProductionOrder",
+    "ProductionOrderComponent",
     "ExchangeRate",
     "GeneralBankCode",
     "PartnerCodeSetting",

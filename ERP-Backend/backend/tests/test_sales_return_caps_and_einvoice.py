@@ -127,6 +127,40 @@ async def test_validate_credit_lines_for_return_order_rejects_over_delivery_open
 
 
 @pytest.mark.asyncio
+async def test_validate_credit_lines_for_return_order_counts_package_component_delivery_open() -> None:
+    """PACKAGE_COMPONENT satırlar teslim−fatura açığını oluşturur; NORMAL dışında bırakılırsa tavan 0 yanlış uyarısı çıkar."""
+    session = MagicMock()
+    svc = SalesInvoiceService(session, tenant_id=uuid.uuid4())
+    lid = uuid.uuid4()
+    src_line = SimpleNamespace(
+        id=lid,
+        line_no=2,
+        quantity=Decimal("75"),
+        material_number_snapshot="HM-000009",
+        material_name_snapshot=None,
+    )
+    src = SimpleNamespace(id=uuid.uuid4(), lines=[src_line])
+    ro = SimpleNamespace(
+        id=uuid.uuid4(),
+        order_kind="RETURN",
+        delivery_note_policy="REQUIRED",
+        lines=[
+            SimpleNamespace(
+                line_kind="PACKAGE_COMPONENT",
+                source_invoice_line_id=lid,
+                delivered_quantity=Decimal("50"),
+                invoiced_quantity=Decimal("0"),
+                quantity=Decimal("50"),
+            ),
+        ],
+    )
+    item = SimpleNamespace(source_invoice_line_id=lid, quantity=Decimal("50"))
+    svc._allocated_return_qty_by_source_line = AsyncMock(return_value={lid: Decimal("0")})
+    svc.credited_qty_by_return_order_for_source_invoice = AsyncMock(return_value={lid: Decimal("0")})
+    await svc._validate_credit_lines_for_return_order(src, [item], ro, exclude_credit_header_id=None)
+
+
+@pytest.mark.asyncio
 async def test_create_return_order_rejects_standalone_invoice() -> None:
     session = MagicMock()
     session.flush = AsyncMock()

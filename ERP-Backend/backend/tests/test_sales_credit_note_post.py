@@ -1,4 +1,4 @@
-"""İade faturası onayı — stok 603 ve PARTNER_CREDIT (servis, sahte oturum)."""
+"""İade faturası onayı — stok 603 (doğrudan iade) ve PARTNER_CREDIT (servis, sahte oturum)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from app.services.sales_invoice_service import SalesInvoiceService
 
 
 @pytest.mark.asyncio
-async def test_post_credit_note_skips_stock_603_and_posts_partner_credit_voucher(
+async def test_post_standalone_source_credit_note_posts_stock_603_and_partner_credit_voucher(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = MagicMock()
@@ -108,7 +108,11 @@ async def test_post_credit_note_skips_stock_603_and_posts_partner_credit_voucher
     out = await svc.post_credit_note(cn_id, user_id=user_id)
 
     assert out.status == "POSTED"
-    svc._stock.post_sales_credit_note_603.assert_not_called()
+    svc._stock.post_sales_credit_note_603.assert_awaited_once()
+    stock_kw = svc._stock.post_sales_credit_note_603.call_args.kwargs
+    assert stock_kw["material_id"] == mat_id
+    assert stock_kw["quantity"] == Decimal("1")
+    assert stock_kw["warehouse_id"] == wh_id
     credit_mock.assert_awaited_once()
     ckw = credit_mock.call_args.kwargs
     assert ckw["partner_id"] == partner_id

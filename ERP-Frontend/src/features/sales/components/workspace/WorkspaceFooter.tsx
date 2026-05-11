@@ -20,3 +20,6 @@ export function WorkspaceFooter({ children, className }: WorkspaceFooterProps) {
     </div>
   );
 }
+
+/** @deprecated WorkspaceFooter ile birlikte `@/features/sales/components/workspace/SalesFooterPresetButtons` içinden import edin */
+export { WorkspaceFooterActionsSection, WorkspaceFooterTotalsSection } from '@/features/sales/components/workspace/SalesFooterPresetButtons';

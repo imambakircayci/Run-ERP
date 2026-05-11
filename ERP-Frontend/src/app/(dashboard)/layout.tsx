@@ -93,6 +93,9 @@ function navItemActive(pathname: string, href: string, fisContext: string | null
   if (hrefPath === '/dashboard/procurement') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
+  if (hrefPath === '/dashboard/production') {
+    return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
+  }
   if (hrefPath === '/dashboard/sales') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
   }
@@ -124,9 +127,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const pathNorm = (pathname.replace(/\/$/, '') || '/').toLowerCase();
-  /** Satınalma: kök ve alt süreçlerde üst geri şeridi gizlenir (tam genişlik çalışma alanı). */
+  /** Satınalma / üretim: kök ve alt süreçlerde üst geri şeridi gizlenir (tam genişlik çalışma alanı). */
   const hideProcurementChildTopBar =
-    pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
+    pathNorm === '/dashboard/procurement' ||
+    pathNorm.startsWith('/dashboard/procurement/') ||
+    pathNorm === '/dashboard/production' ||
+    pathNorm.startsWith('/dashboard/production/');
   /** Malzeme yönetimi: sidebar sonrası gerçek workspace alanı. */
   const materialsWorkspace =
     pathNorm === '/dashboard/materials' ||
@@ -141,12 +147,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   /** Satın alma süreçleri: ana alan padding’siz tam genişlik (iç layout kendi gutter’ını verir). */
   const procurementWorkspace =
     pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
+  const productionWorkspace =
+    pathNorm === '/dashboard/production' || pathNorm.startsWith('/dashboard/production/');
   const fullWidthWorkspace =
     materialsWorkspace ||
     salesWorkspace ||
     cariFisListWorkspace ||
     fisGirisWorkspace ||
-    procurementWorkspace;
+    procurementWorkspace ||
+    productionWorkspace;
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();

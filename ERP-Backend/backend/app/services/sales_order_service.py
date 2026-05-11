@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
+from app.repositories.production_order_repository import ProductionOrderRepository
 from app.repositories.sales_order_repository import SalesOrderRepository
 from app.repositories.sales_stock_reservation_repository import SalesStockReservationRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
@@ -38,6 +39,7 @@ from app.schemas.sales import (
     SalesReturnOrderDraftCreate,
 )
 from app.services.bom_service import BomService
+from app.services.production_service import ProductionService
 from app.services.sales_invoice_service import SalesInvoiceService
 from app.services.sales_order_money import header_grand_total_inc_vat
 from app.services.sales_settings_service import SalesSettingsService
@@ -94,20 +96,106 @@ class SalesOrderService:
                 return False
         return True
 
+    async def _direct_credit_note_qty_by_source_line(
+        self,
+        source_invoice_id: uuid.UUID,
+    ) -> dict[uuid.UUID, Decimal]:
+        """Kaynak faturadan direkt açılmış iade faturaları; iade siparişine bağlı credit note'lar ayrıca sayılmaz."""
+        stmt = (
+            select(SalesInvoiceLine.source_invoice_line_id, func.sum(SalesInvoiceLine.quantity))
+            .join(SalesInvoiceHeader, SalesInvoiceLine.header_id == SalesInvoiceHeader.id)
+            .outerjoin(SalesOrderHeader, SalesInvoiceHeader.sales_order_id == SalesOrderHeader.id)
+            .where(
+                SalesInvoiceHeader.invoice_kind == "CREDIT_NOTE",
+                SalesInvoiceHeader.status.in_(("DRAFT", "POSTING", "POSTED")),
+                SalesInvoiceHeader.source_invoice_id == source_invoice_id,
+                SalesInvoiceLine.source_invoice_line_id.is_not(None),
+                or_(
+                    SalesInvoiceHeader.sales_order_id.is_(None),
+                    SalesOrderHeader.id.is_(None),
+                    SalesOrderHeader.order_kind != "RETURN",
+                ),
+            )
+            .group_by(SalesInvoiceLine.source_invoice_line_id)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {sid: Decimal(str(qty or 0)) for sid, qty in rows if sid is not None}
+
+    async def _allocated_return_order_qty_by_source_line(
+        self,
+        source_invoice_id: uuid.UUID,
+        *,
+        exclude_order_id: uuid.UUID | None = None,
+    ) -> dict[uuid.UUID, Decimal]:
+        """Aktif iade siparişlerinin kaynak fatura satırını tüketen miktarı."""
+        stmt = (
+            select(SalesOrderLine.source_invoice_line_id, func.sum(SalesOrderLine.quantity))
+            .join(SalesOrderHeader, SalesOrderLine.header_id == SalesOrderHeader.id)
+            .where(
+                SalesOrderHeader.order_kind == "RETURN",
+                SalesOrderHeader.status != "CANCELLED",
+                SalesOrderHeader.source_invoice_id == source_invoice_id,
+                SalesOrderLine.source_invoice_line_id.is_not(None),
+            )
+            .group_by(SalesOrderLine.source_invoice_line_id)
+        )
+        if exclude_order_id is not None:
+            stmt = stmt.where(SalesOrderHeader.id != exclude_order_id)
+        rows = (await self._session.execute(stmt)).all()
+        return {sid: Decimal(str(qty or 0)) for sid, qty in rows if sid is not None}
+
     async def _source_invoice_return_caps_by_line(
         self,
         source_invoice_id: uuid.UUID,
+        *,
+        exclude_return_order_id: uuid.UUID | None = None,
     ) -> dict[uuid.UUID, tuple[Decimal, Decimal, Decimal]]:
-        """Kaynak fatura satırı id -> (fatura miktarı, POSTED iade toplamı, kalan iade tavanı)."""
-        inv_svc = SalesInvoiceService(self._session, tenant_id=self._tenant_id)
-        return await inv_svc.source_invoice_line_return_caps(source_invoice_id)
+        """Kaynak fatura satırı id -> (fatura miktarı, ayrılmış iade toplamı, kalan iade tavanı).
+
+        Ayrılmış toplam = direkt iade faturaları + aktif iade siparişleri. İade siparişine bağlı
+        credit note'lar sipariş miktarı içinde sayıldığı için ayrıca eklenmez.
+        """
+        direct_credit = await self._direct_credit_note_qty_by_source_line(source_invoice_id)
+        return_orders = await self._allocated_return_order_qty_by_source_line(
+            source_invoice_id,
+            exclude_order_id=exclude_return_order_id,
+        )
+        stmt = (
+            select(SalesInvoiceHeader)
+            .where(SalesInvoiceHeader.id == source_invoice_id)
+            .options(selectinload(SalesInvoiceHeader.lines))
+        )
+        inv = (await self._session.execute(stmt)).scalar_one_or_none()
+        if not inv:
+            return {}
+        out: dict[uuid.UUID, tuple[Decimal, Decimal, Decimal]] = {}
+        for ln in inv.lines:
+            if ln.material_id is None:
+                continue
+            inv_q = Decimal(str(ln.quantity or 0))
+            allocated = direct_credit.get(ln.id, Decimal("0")) + return_orders.get(ln.id, Decimal("0"))
+            max_r = inv_q - allocated
+            if max_r < 0:
+                max_r = Decimal("0")
+            out[ln.id] = (inv_q, allocated, max_r)
+        return out
 
     async def _validate_return_order_lines_against_source(self, header: SalesOrderHeader) -> None:
         if (header.order_kind or "").strip().upper() != "RETURN" or header.source_invoice_id is None:
             return
-        caps = await self._source_invoice_return_caps_by_line(header.source_invoice_id)
+        caps = await self._source_invoice_return_caps_by_line(
+            header.source_invoice_id,
+            exclude_return_order_id=getattr(header, "id", None),
+        )
+        package_roots_with_children = {
+            ln.parent_line_id
+            for ln in header.lines
+            if ln.parent_line_id is not None and ln.line_kind == "PACKAGE_COMPONENT"
+        }
         for ln in header.lines:
-            if ln.line_kind != "NORMAL":
+            if ln.line_kind == "PACKAGE_ROOT" and ln.id in package_roots_with_children:
+                continue
+            if ln.line_kind not in ("NORMAL", "PACKAGE_COMPONENT", "PACKAGE_ROOT"):
                 continue
             if ln.source_invoice_line_id is None:
                 raise ERPException(
@@ -144,7 +232,10 @@ class SalesOrderService:
             and (getattr(h, "order_kind", None) or "").strip().upper() == "RETURN"
             and h.source_invoice_id is not None
         ):
-            cap_by_src = await self._source_invoice_return_caps_by_line(h.source_invoice_id)
+            cap_by_src = await self._source_invoice_return_caps_by_line(
+                h.source_invoice_id,
+                exclude_return_order_id=h.id,
+            )
 
         line_models: list[SalesOrderLineResponse] = []
         for x in lines_sorted:
@@ -427,60 +518,63 @@ class SalesOrderService:
                 detail="Siparişe bağlı olmayan (serbest) satış faturasında iade siparişi açılamaz; iade faturası ekranından devam edin.",
             )
 
-        inv_svc = SalesInvoiceService(self._session, tenant_id=self._tenant_id)
-        allocated = await inv_svc._allocated_return_qty_by_source_line(inv.id)
+        existing_draft_stmt = (
+            select(SalesOrderHeader)
+            .where(
+                SalesOrderHeader.order_kind == "RETURN",
+                SalesOrderHeader.source_invoice_id == inv.id,
+                SalesOrderHeader.status == "DRAFT",
+            )
+            .order_by(SalesOrderHeader.created_at.desc())
+            .options(selectinload(SalesOrderHeader.lines))
+        )
+        existing_draft = (await self._session.execute(existing_draft_stmt)).scalars().first()
+        if existing_draft is not None and len(existing_draft.lines) > 0:
+            out_existing = await self._order_repo.get_with_lines(existing_draft.id)
+            return out_existing or existing_draft
 
-        settings = await self._settings.get_or_create_defaults()
-        new_lines: list[SalesOrderLine] = []
-        line_no = 1
+        caps = await self._source_invoice_return_caps_by_line(inv.id)
+
+        orig_order_stmt = (
+            select(SalesOrderHeader)
+            .where(SalesOrderHeader.id == inv.sales_order_id)
+            .options(selectinload(SalesOrderHeader.lines))
+        )
+        orig_order = (await self._session.execute(orig_order_stmt)).scalar_one_or_none()
+        source_order_lines = {ln.id: ln for ln in (orig_order.lines if orig_order else [])}
+
+        flat_rows: list[tuple[SalesInvoiceLine, Decimal]] = []
+        package_rows: dict[uuid.UUID, list[tuple[SalesInvoiceLine, SalesOrderLine, Decimal]]] = {}
         for il in sorted(inv.lines, key=lambda x: (x.line_no, x.created_at)):
             if il.material_id is None or il.unit_of_measure_id is None:
                 continue
             inv_q = Decimal(str(il.quantity or 0))
-            done = allocated.get(il.id, Decimal("0"))
-            max_r = inv_q - done
+            _src_q, _allocated, max_r = caps.get(il.id, (inv_q, Decimal("0"), inv_q))
             if max_r <= Decimal("0"):
                 continue
-            eff_q = min(inv_q, max_r)
-            new_lines.append(
-                SalesOrderLine(
-                    line_no=line_no,
-                    parent_line_id=None,
-                    line_kind="NORMAL",
-                    material_id=il.material_id,
-                    material_number_snapshot=il.material_number_snapshot,
-                    material_name_snapshot=il.material_name_snapshot,
-                    material_type_snapshot=il.material_type_snapshot,
-                    unit_of_measure_id=il.unit_of_measure_id,
-                    quantity=eff_q,
-                    unit_price=il.unit_price,
-                    line_discount_percent=il.line_discount_percent,
-                    line_discount_amount=il.line_discount_amount,
-                    vat_rate=il.vat_rate,
-                    otv_rate=il.otv_rate,
-                    bom_header_id_snapshot=None,
-                    delivered_quantity=Decimal("0"),
-                    invoiced_quantity=Decimal("0"),
-                    description_snapshot=il.description_snapshot,
-                    source_invoice_line_id=il.id,
-                ),
-            )
-            line_no += 1
+            order_line = source_order_lines.get(il.sales_order_line_id) if il.sales_order_line_id else None
+            if (
+                order_line is not None
+                and order_line.line_kind == "PACKAGE_COMPONENT"
+                and order_line.parent_line_id is not None
+                and order_line.parent_line_id in source_order_lines
+            ):
+                package_rows.setdefault(order_line.parent_line_id, []).append((il, order_line, max_r))
+            else:
+                flat_rows.append((il, min(inv_q, max_r)))
 
-        if not new_lines:
+        if not flat_rows and not package_rows:
             raise ERPException(
                 status_code=400,
                 detail="Faturada iade siparişine aktarılacak malzeme satırı yok.",
             )
 
         delivery_note_policy = "REQUIRED"
-        if inv.sales_order_id is not None:
-            parent_stmt = select(SalesOrderHeader).where(SalesOrderHeader.id == inv.sales_order_id)
-            parent_row = (await self._session.execute(parent_stmt)).scalar_one_or_none()
-            if parent_row is not None:
-                pol = (parent_row.delivery_note_policy or "REQUIRED").strip().upper()
-                delivery_note_policy = pol if pol in ("REQUIRED", "NOT_USED") else "REQUIRED"
+        if orig_order is not None:
+            pol = (orig_order.delivery_note_policy or "REQUIRED").strip().upper()
+            delivery_note_policy = pol if pol in ("REQUIRED", "NOT_USED") else "REQUIRED"
 
+        settings = await self._settings.get_or_create_defaults()
         header = SalesOrderHeader(
             partner_id=inv.partner_id,
             order_date=date.today(),
@@ -507,9 +601,107 @@ class SalesOrderService:
         )
         self._session.add(header)
         await self._session.flush()
-        for ln in new_lines:
-            ln.header_id = header.id
-            self._session.add(ln)
+
+        line_no = 1
+        for il, eff_q in flat_rows:
+            self._session.add(
+                SalesOrderLine(
+                    header_id=header.id,
+                    line_no=line_no,
+                    parent_line_id=None,
+                    line_kind="NORMAL",
+                    material_id=il.material_id,
+                    material_number_snapshot=il.material_number_snapshot,
+                    material_name_snapshot=il.material_name_snapshot,
+                    material_type_snapshot=il.material_type_snapshot,
+                    unit_of_measure_id=il.unit_of_measure_id,
+                    quantity=eff_q,
+                    unit_price=il.unit_price,
+                    line_discount_percent=il.line_discount_percent,
+                    line_discount_amount=il.line_discount_amount,
+                    vat_rate=il.vat_rate,
+                    otv_rate=il.otv_rate,
+                    bom_header_id_snapshot=None,
+                    delivered_quantity=Decimal("0"),
+                    invoiced_quantity=Decimal("0"),
+                    description_snapshot=il.description_snapshot,
+                    source_invoice_line_id=il.id,
+                ),
+            )
+            line_no += 1
+
+        for root_id, rows in package_rows.items():
+            root_src = source_order_lines[root_id]
+            root_qty = Decimal(str(root_src.quantity or 0))
+            if root_qty <= 0:
+                continue
+            package_caps: list[Decimal] = []
+            for _il, comp_src, max_r in rows:
+                comp_qty = Decimal(str(comp_src.quantity or 0))
+                if comp_qty > 0:
+                    package_caps.append((max_r * root_qty) / comp_qty)
+            if not package_caps:
+                continue
+            package_qty = min([root_qty, *package_caps])
+            if package_qty <= 0:
+                continue
+            root_line = SalesOrderLine(
+                header_id=header.id,
+                line_no=line_no,
+                parent_line_id=None,
+                line_kind="PACKAGE_ROOT",
+                material_id=root_src.material_id,
+                material_number_snapshot=root_src.material_number_snapshot,
+                material_name_snapshot=root_src.material_name_snapshot,
+                material_type_snapshot=root_src.material_type_snapshot,
+                unit_of_measure_id=root_src.unit_of_measure_id,
+                quantity=package_qty,
+                unit_price=root_src.unit_price,
+                line_discount_percent=root_src.line_discount_percent,
+                line_discount_amount=root_src.line_discount_amount,
+                vat_rate=root_src.vat_rate,
+                otv_rate=root_src.otv_rate,
+                bom_header_id_snapshot=root_src.bom_header_id_snapshot,
+                delivered_quantity=Decimal("0"),
+                invoiced_quantity=Decimal("0"),
+                description_snapshot=root_src.description_snapshot,
+                source_invoice_line_id=None,
+            )
+            self._session.add(root_line)
+            await self._session.flush()
+            line_no += 1
+            for il, comp_src, max_r in rows:
+                comp_qty = Decimal(str(comp_src.quantity or 0))
+                if comp_qty <= 0:
+                    continue
+                eff_q = min(max_r, (package_qty * comp_qty) / root_qty)
+                if eff_q <= 0:
+                    continue
+                self._session.add(
+                    SalesOrderLine(
+                        header_id=header.id,
+                        line_no=line_no,
+                        parent_line_id=root_line.id,
+                        line_kind="PACKAGE_COMPONENT",
+                        material_id=comp_src.material_id,
+                        material_number_snapshot=il.material_number_snapshot or comp_src.material_number_snapshot,
+                        material_name_snapshot=il.material_name_snapshot or comp_src.material_name_snapshot,
+                        material_type_snapshot=il.material_type_snapshot or comp_src.material_type_snapshot,
+                        unit_of_measure_id=il.unit_of_measure_id or comp_src.unit_of_measure_id,
+                        quantity=eff_q,
+                        unit_price=il.unit_price,
+                        line_discount_percent=il.line_discount_percent,
+                        line_discount_amount=il.line_discount_amount,
+                        vat_rate=il.vat_rate,
+                        otv_rate=il.otv_rate,
+                        bom_header_id_snapshot=comp_src.bom_header_id_snapshot,
+                        delivered_quantity=Decimal("0"),
+                        invoiced_quantity=Decimal("0"),
+                        description_snapshot=il.description_snapshot or comp_src.description_snapshot,
+                        source_invoice_line_id=il.id,
+                    ),
+                )
+                line_no += 1
         await self._session.flush()
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
@@ -592,6 +784,7 @@ class SalesOrderService:
 
         order_kind_up = (header.order_kind or "NORMAL").strip().upper()
         line_no = 1
+        return_root_by_key: dict[str, uuid.UUID] = {}
         for line_in in data.lines:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
@@ -602,6 +795,74 @@ class SalesOrderService:
 
             vat = self._vat_for_line(mat, line_in.vat_rate)
             otv = self._otv_for_line(mat, line_in.otv_rate)
+
+            input_line_kind = (getattr(line_in, "line_kind", None) or "NORMAL").strip().upper()
+            if order_kind_up == "RETURN" and input_line_kind == "PACKAGE_ROOT":
+                root = SalesOrderLine(
+                    header_id=header.id,
+                    line_no=line_no,
+                    parent_line_id=None,
+                    line_kind="PACKAGE_ROOT",
+                    material_id=mat.id,
+                    material_number_snapshot=mat.material_number,
+                    material_name_snapshot=mat.name,
+                    material_type_snapshot=mat.material_type,
+                    unit_of_measure_id=line_in.unit_of_measure_id,
+                    quantity=line_in.quantity,
+                    unit_price=Decimal(str(line_in.unit_price)) if line_in.unit_price is not None else None,
+                    line_discount_percent=line_in.line_discount_percent,
+                    line_discount_amount=Decimal(str(line_in.line_discount_amount))
+                    if line_in.line_discount_amount is not None
+                    else None,
+                    vat_rate=vat,
+                    otv_rate=otv,
+                    bom_header_id_snapshot=None,
+                    description_snapshot=None,
+                    source_invoice_line_id=None,
+                )
+                self._session.add(root)
+                await self._session.flush()
+                if getattr(line_in, "line_key", None):
+                    return_root_by_key[str(line_in.line_key)] = root.id
+                line_no += 1
+                continue
+
+            if order_kind_up == "RETURN" and input_line_kind == "PACKAGE_COMPONENT":
+                src_inv_ln = line_in.source_invoice_line_id
+                if src_inv_ln is None:
+                    raise ERPException(
+                        status_code=400,
+                        detail="İade siparişi paket alt satırında kaynak fatura satırı zorunludur.",
+                    )
+                parent_key = str(getattr(line_in, "parent_key", None) or "")
+                parent_line_id = return_root_by_key.get(parent_key)
+                if parent_line_id is None:
+                    raise ERPException(status_code=400, detail="İade siparişi paket alt satırı için üst satır bulunamadı.")
+                comp = SalesOrderLine(
+                    header_id=header.id,
+                    line_no=line_no,
+                    parent_line_id=parent_line_id,
+                    line_kind="PACKAGE_COMPONENT",
+                    material_id=mat.id,
+                    material_number_snapshot=mat.material_number,
+                    material_name_snapshot=mat.name,
+                    material_type_snapshot=mat.material_type,
+                    unit_of_measure_id=line_in.unit_of_measure_id,
+                    quantity=line_in.quantity,
+                    unit_price=Decimal(str(line_in.unit_price)) if line_in.unit_price is not None else None,
+                    line_discount_percent=line_in.line_discount_percent,
+                    line_discount_amount=Decimal(str(line_in.line_discount_amount))
+                    if line_in.line_discount_amount is not None
+                    else None,
+                    vat_rate=vat,
+                    otv_rate=otv,
+                    bom_header_id_snapshot=None,
+                    description_snapshot=None,
+                    source_invoice_line_id=src_inv_ln,
+                )
+                self._session.add(comp)
+                line_no += 1
+                continue
 
             if order_kind_up == "RETURN" and getattr(mat, "bundle_type", None) == "DYNAMIC":
                 raise ERPException(
@@ -776,6 +1037,8 @@ class SalesOrderService:
         *,
         enforce_available: bool,
     ) -> None:
+        if (header.order_kind or "NORMAL").strip().upper() == "RETURN":
+            return
         wh_id = await self._resolve_warehouse_id(header)
         existing = await self._res_repo.list_by_order(header.id)
         open_by_line: dict[uuid.UUID, Decimal] = {}
@@ -836,6 +1099,10 @@ class SalesOrderService:
 
         header.status = "CONFIRMED"
         await self._session.flush()
+
+        prod = ProductionService(self._session, tenant_id=self._tenant_id)
+        await prod.plan_from_sales_order(order_id, user_id=user_id)
+
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
 
@@ -934,7 +1201,7 @@ class SalesOrderService:
 
         src_line_ids: list[uuid.UUID] = []
         for ln in header.lines:
-            if ln.line_kind == "NORMAL" and ln.source_invoice_line_id is not None:
+            if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT") and ln.source_invoice_line_id is not None:
                 src_line_ids.append(ln.source_invoice_line_id)
         if not src_line_ids:
             raise ERPException(status_code=400, detail="İade siparişinde kaynak fatura satırı yok.")
@@ -997,7 +1264,7 @@ class SalesOrderService:
 
             lines_out: list[ReturnCreditContextLine] = []
             for ro_ln in sorted(header.lines, key=lambda x: x.line_no):
-                if ro_ln.line_kind != "NORMAL" or ro_ln.source_invoice_line_id is None:
+                if ro_ln.line_kind not in ("NORMAL", "PACKAGE_COMPONENT") or ro_ln.source_invoice_line_id is None:
                     continue
                 if line_owner.get(ro_ln.source_invoice_line_id) is not inv:
                     continue
@@ -1185,6 +1452,7 @@ class SalesOrderService:
         *,
         posted_credit_notes: list[FlowPostedDocumentRef] | None = None,
         linked_return_orders: list[FlowReturnOrderRef] | None = None,
+        production_stats: tuple[int, int, int] | None = None,
     ) -> SalesOrderFlowSummaryItem:
         lines = self._flow_quantity_lines(header)
         total_qty = sum((ln.quantity for ln in lines), start=Decimal("0"))
@@ -1365,6 +1633,17 @@ class SalesOrderService:
             )
         merged_credit_note_refs.sort(key=lambda r: (r.document_date or date.min, r.id), reverse=True)
 
+        total_po, _open_po, _completed_po = production_stats if production_stats else (0, 0, 0)
+        order_kind_up = (header.order_kind or "NORMAL").strip().upper() or "NORMAL"
+        if header.status in ("DRAFT", "CANCELLED") or order_kind_up == "RETURN":
+            production_step = "not_applicable"
+        elif total_po <= 0:
+            production_step = "not_applicable"
+        elif _open_po > 0:
+            production_step = "pending"
+        else:
+            production_step = "done"
+
         return SalesOrderFlowSummaryItem(
             id=header.id,
             partner_id=header.partner_id,
@@ -1401,6 +1680,9 @@ class SalesOrderService:
             linked_return_orders=list(linked_return_orders or []),
             order_kind=(header.order_kind or "NORMAL").strip().upper() or "NORMAL",
             source_invoice_id=getattr(header, "source_invoice_id", None),
+            production_step=production_step,
+            production_order_total=total_po,
+            production_open_count=_open_po,
         )
 
     def _collect_flow_credit_note_refs(
@@ -1547,6 +1829,10 @@ class SalesOrderService:
         cn_by_source = await self._credit_notes_by_source_invoice_ids(list({*all_std_ids}))
         ro_by_source = await self._return_orders_by_source_invoice_ids(list({*all_std_ids}))
 
+        po_repo = ProductionOrderRepository(self._session)
+        combined_headers = rows + return_rows
+        stats_map = await po_repo.list_production_status_for_sales_orders([h.id for h in combined_headers])
+
         summaries: list[SalesOrderFlowSummaryItem] = []
         for h in rows:
             std_ids = [
@@ -1562,6 +1848,7 @@ class SalesOrderService:
                     h,
                     posted_credit_notes=cn_refs,
                     linked_return_orders=ro_refs,
+                    production_stats=stats_map.get(h.id, (0, 0, 0)),
                 ),
             )
         for h in return_rows:
@@ -1577,6 +1864,7 @@ class SalesOrderService:
                     h,
                     posted_credit_notes=cn_refs,
                     linked_return_orders=[],
+                    production_stats=stats_map.get(h.id, (0, 0, 0)),
                 ),
             )
         summaries.sort(key=lambda s: (s.order_date, s.created_at), reverse=True)

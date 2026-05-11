@@ -3,21 +3,7 @@
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  ArrowLeft,
-  Check,
-  Loader2,
-  Plus,
-  Printer,
-  ReceiptText,
-  RefreshCw,
-  Save,
-  Search,
-  Trash2,
-  Truck,
-  TriangleAlert,
-  Zap,
-} from 'lucide-react';
+import { Check, Loader2, Plus, ReceiptText, RefreshCw, Save, Search, Trash2, Truck, Zap } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import { getPartner, getPartners, listPartnerAddresses, type PartnerAddressApiRow } from '@/features/partners/services/partnerApi';
@@ -40,10 +26,22 @@ import {
 } from '@/features/sales/services/salesApi';
 import { WorkspaceFooter } from '@/features/sales/components/workspace/WorkspaceFooter';
 import {
-  SALES_FOOTER_LIST_LINK,
-  SALES_FOOTER_PRIMARY_LINK,
-} from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
+  SalesFooterListLink,
+  SalesFooterPrintPdfButton,
+  SalesFooterProfitabilityButton,
+  WorkspaceFooterActionsSection,
+  WorkspaceFooterTotalsSection,
+} from '@/features/sales/components/workspace/SalesFooterPresetButtons';
 import { SalesWorkspaceBody, SalesWorkspaceShell } from '@/features/sales/SalesWorkspaceShell';
+import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
+import { SalesFlowLinks } from '@/features/sales/components/workspace/SalesFlowLinks';
+import { SalesWorkspaceFlowModalTrigger } from '@/features/sales/components/workspace/SalesWorkspaceFlowModalTrigger';
+import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
+import { SalesViewBannerStack } from '@/features/sales/components/workspace/SalesViewBannerStack';
+import {
+  SalesFlowActionPopup,
+  type SalesFlowPopupAction,
+} from '@/features/sales/components/workspace/SalesFlowActionPopup';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import {
   canSendSalesInvoiceEInvoice,
@@ -63,6 +61,7 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
+import { SALES_VIEW_TABLE_CLASS } from '@/features/sales/components/workspace/salesViewLineTableClasses';
 
 type ToastTone = 'brand' | 'success' | 'gray';
 
@@ -371,6 +370,7 @@ function StandaloneInvoiceEditor() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+  const [flowPopup, setFlowPopup] = useState<{ message: string; actions: SalesFlowPopupAction[] } | null>(null);
 
   const partnerComboWrapRef = useRef<HTMLDivElement | null>(null);
   const partnerComboInputRef = useRef<HTMLInputElement | null>(null);
@@ -823,6 +823,13 @@ function StandaloneInvoiceEditor() {
       setLoaded(inv);
       setMsg('Taslak kaydedildi.');
       showToast('Taslak kaydedildi.', 'success');
+      setFlowPopup({
+        message: 'Taslak kaydedildi.',
+        actions: [
+          { label: 'Taslağı aç', href: `/dashboard/sales/fatura/serbest?invoiceId=${encodeURIComponent(inv.id)}` },
+          { label: 'Onayla', onClick: () => void onPost(), variant: 'primary' },
+        ],
+      });
     } catch (e) {
       setError(getAxiosErrorMessage(e as AxiosError));
     } finally {
@@ -843,6 +850,13 @@ function StandaloneInvoiceEditor() {
       setLoaded(inv);
       setMsg('Fatura onaylandı (stok ve cari fiş).');
       showToast('Fatura onaylandı.', 'success');
+      setFlowPopup({
+        message: 'Fatura onaylandı.',
+        actions: [
+          { label: 'Faturayı aç', href: `/dashboard/sales/fatura/serbest?invoiceId=${encodeURIComponent(inv.id)}` },
+          { label: 'Fatura listesi', href: '/dashboard/sales/teklif-listesi?tab=invoice', variant: 'primary' },
+        ],
+      });
     } catch (e) {
       setError(getAxiosErrorMessage(e as AxiosError));
     } finally {
@@ -858,6 +872,10 @@ function StandaloneInvoiceEditor() {
     try {
       await deleteSalesInvoice(savedId);
       showToast('Taslak silindi.', 'gray');
+      setFlowPopup({
+        message: 'Taslak silindi.',
+        actions: [{ label: 'Fatura listesi', href: '/dashboard/sales/teklif-listesi?tab=invoice' }],
+      });
       router.replace(`/dashboard/sales/fatura/serbest?returnTo=${encodeURIComponent(returnTo)}`);
       setSavedId(null);
       setLoaded(null);
@@ -894,90 +912,108 @@ function StandaloneInvoiceEditor() {
   };
 
   const eInvoiceLocked = isSalesInvoiceEInvoiceLocked(loaded);
+  const freeInvoiceStatusLabel = invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak';
+  const freeInvoiceStatusTone: 'info' | 'success' = invoiceViewMode ? 'info' : isPosted ? 'success' : 'info';
+  const freeInvoiceDocumentNo = loaded?.document_no?.trim() || '';
+  const freeInvoiceBannerItems = useMemo(() => {
+    const items: { id: string; tone: 'info' | 'warning' | 'success' | 'error'; content: string }[] = [];
+    if (msg) items.push({ id: 'success-msg', tone: 'success', content: msg });
+    if (error) items.push({ id: 'error-msg', tone: 'error', content: error });
+    if (invoiceViewMode && eInvoiceLocked) {
+      items.push({
+        id: 'readonly-lock',
+        tone: 'warning',
+        content: 'Bu fatura e-Fatura kapsamında işlendi veya gönderim kaydı var; belge üzerinde değişiklik yapılamaz.',
+      });
+    }
+    return items;
+  }, [msg, error, invoiceViewMode, eInvoiceLocked]);
+
+  const freeInvoiceFlowLinksRow = useMemo(
+    () => (
+      <SalesWorkspaceFlowModalTrigger>
+        <SalesFlowLinks
+          quote={{ kind: 'disabled', title: 'Serbest faturada teklif adımı yok' }}
+          order={{ kind: 'disabled', title: 'Serbest faturada sipariş adımı yok' }}
+          delivery={{ kind: 'disabled', title: 'Serbest faturada teslimat adımı yok' }}
+          invoice={{ kind: 'current', label: 'Serbest fatura' }}
+          credit={{ kind: 'disabled', title: 'İade için siparişli fatura veya iade akışını kullanın' }}
+        />
+      </SalesWorkspaceFlowModalTrigger>
+    ),
+    [],
+  );
+
+  const boundInvoiceHref = returnTo.trim()
+    ? `/dashboard/sales/fatura?returnTo=${encodeURIComponent(returnTo)}`
+    : '/dashboard/sales/fatura';
+
+  const freeInvoiceWorkspaceTopbar = (
+    <WorkspaceTopbar
+      title="Serbest satış faturası"
+      subtitle="Sipariş ve irsaliye olmadan doğrudan fatura kesimi."
+      backHref={backHref}
+      backLabel="Fatura listesine dön"
+      badges={
+        <>
+          <StatusPill label={freeInvoiceStatusLabel} tone={freeInvoiceStatusTone} />
+          <StatusPill label={selectedCurrencyCode} />
+          {freeInvoiceDocumentNo ? <StatusPill label={`Belge: ${freeInvoiceDocumentNo}`} /> : null}
+          {invoiceViewMode && loaded ? (
+            <div className="mr-3 hidden text-right sm:block">
+              <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
+              <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
+                {fmt(totals.grandIncVat, 2)} {selectedCurrencyCode}
+              </p>
+            </div>
+          ) : null}
+        </>
+      }
+      flowLinks={freeInvoiceFlowLinksRow}
+      utilityActions={
+        <>
+          {canSendEInvoiceFromToolbar ? (
+            <button
+              type="button"
+              onClick={() => void onSendEInvoice()}
+              disabled={eInvoiceSendBusy}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
+              title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
+            >
+              {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+              e-Fatura gönder
+            </button>
+          ) : null}
+          <Link
+            href={boundInvoiceHref}
+            className="hidden items-center rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-[11px] font-bold text-[var(--text-sm)] shadow-sm hover:bg-slate-50 sm:inline-flex"
+          >
+            Siparişli fatura
+          </Link>
+          <span className="hidden h-5 w-px bg-[var(--border)] sm:block" aria-hidden />
+          <button
+            type="button"
+            onClick={() => void loadRefs()}
+            className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
+            title="Yenile"
+            aria-label="Yenile"
+          >
+            <RefreshCw className={cn('h-4 w-4', refsLoading && 'animate-spin')} />
+          </button>
+        </>
+      }
+      className="top-2 z-[60] mb-3 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"
+    />
+  );
 
   return (
     <SalesWorkspaceShell style={pageVars} className="min-h-0 bg-[var(--bg)] text-[var(--text)]">
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
-        <form onSubmit={onSubmitForm} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
-            <div className="sticky top-2 z-[60] mb-1 flex h-[52px] items-center gap-2 rounded-xl border border-[var(--border)] bg-white/95 px-4 shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-md">
-              <Link
-                href={backHref}
-                aria-label="Satış menüsüne dön"
-                className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border)] text-[var(--text-xs)] transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-              <span className="text-[15px] font-bold">Serbest satış faturası</span>
-              <span
-                className={`ml-2 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                  isPosted
-                    ? 'border-[var(--green-bd)] bg-[var(--green-lt)] text-[var(--green)]'
-                    : 'border-[var(--brand-mid)] bg-[var(--brand-lt)] text-[var(--brand)]'
-                }`}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                {invoiceViewMode ? 'Görüntüleme' : isPosted ? 'Kaydedildi' : 'Taslak'}
-              </span>
-              {invoiceViewMode && loaded ? (
-                <div className="mr-3 hidden text-right sm:block">
-                  <p className="text-[9px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-xxs)]">Genel tutar</p>
-                  <p className="text-sm font-extrabold tabular-nums text-[var(--brand)]">
-                    {fmt(totals.grandIncVat, 2)} {selectedCurrencyCode}
-                  </p>
-                </div>
-              ) : null}
-              <span className="flex-1" />
-              <button
-                type="button"
-                onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-[var(--text-xs)] transition hover:bg-slate-100 hover:text-[var(--text-sm)]"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Yazdır
-              </button>
-              {canSendEInvoiceFromToolbar ? (
-                <button
-                  type="button"
-                  onClick={() => void onSendEInvoice()}
-                  disabled={eInvoiceSendBusy}
-                  className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary-soft px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:brightness-[0.97] disabled:opacity-60"
-                  title="e-Fatura gönderim kaydı oluşturur (entegrasyon öncesi yerel işaretleme)"
-                >
-                  {eInvoiceSendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                  e-Fatura gönder
-                </button>
-              ) : null}
-              <span className="h-5 w-px bg-[var(--border)]" />
-              <button
-                type="button"
-                onClick={() => void loadRefs()}
-                className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-xs)] transition hover:bg-[var(--brand-lt)] hover:text-[var(--brand)]"
-                title="Yenile"
-                aria-label="Yenile"
-              >
-                <RefreshCw className={cn('h-4 w-4', refsLoading && 'animate-spin')} />
-              </button>
-            </div>
-
-            {msg ? (
-              <div className="mb-1 flex items-center gap-2 rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3.5 py-2 text-sm text-[var(--green)]">
-                <Check className="h-4 w-4" />
-                {msg}
-              </div>
-            ) : null}
-            {error ? (
-              <div className="mb-1 flex items-center gap-2 rounded-lg border border-rose-300 bg-[var(--red-lt)] px-3.5 py-2 text-sm text-[var(--red)]">
-                <TriangleAlert className="h-4 w-4" />
-                {error}
-              </div>
-            ) : null}
-            {invoiceViewMode && eInvoiceLocked ? (
-              <div className="mb-1 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-[var(--text-sm)]">
-                <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--text-xs)]" />
-                Bu fatura e-Fatura kapsamında işlendi veya gönderim kaydı var; belge üzerinde değişiklik yapılamaz.
-              </div>
-            ) : null}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {freeInvoiceWorkspaceTopbar}
+          <form onSubmit={onSubmitForm} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
+            <SalesViewBannerStack items={freeInvoiceBannerItems} className="mb-1" />
 
             <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_272px]">
               <div className="space-y-3">
@@ -1351,7 +1387,7 @@ function StandaloneInvoiceEditor() {
                     ) : null}
                   </div>
                   <div className="overflow-x-auto p-2 pb-4">
-                    <table className="w-full min-w-[1180px] border-collapse text-[12px]">
+                    <table className={cn('w-full min-w-[1180px] border-collapse text-[12px]', invoiceViewMode && SALES_VIEW_TABLE_CLASS)}>
                       <thead>
                         <tr className="border-b border-[#ebebeb] bg-[#fafafa] text-[10px] font-bold uppercase tracking-wide text-[#888]">
                           <th className="w-8 px-1 py-2 text-center">#</th>
@@ -1806,34 +1842,75 @@ function StandaloneInvoiceEditor() {
             </div>
           </div>
 
-          <WorkspaceFooter className="shrink-0">
-            <div className={`${SALES_FOOTER_LIST_LINK} gap-2`}>
-              <Link href="/dashboard/sales/fatura" className="text-xs font-semibold text-primary underline">
-                Siparişli fatura
-              </Link>
-            </div>
-            <div className={`${SALES_FOOTER_PRIMARY_LINK} gap-2`}>
-              {isDraft && savedId ? (
-                <Button type="button" variant="ghost" className="rounded-xl text-rose-700" disabled={busy} onClick={() => void onDeleteDraft()}>
-                  Taslağı sil
-                </Button>
-              ) : null}
-              <Button type="submit" variant="primary" className="rounded-xl" disabled={busy || !canEdit}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Kaydet (taslak)
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                className="rounded-xl border border-[var(--brand-dk)] bg-[var(--brand-dk)]"
-                disabled={busy || !savedId || !isDraft}
-                onClick={() => void onPost()}
-              >
-                Onayla
-              </Button>
-            </div>
+          <WorkspaceFooter className="!relative z-20 mt-0 w-full max-w-full rounded-t-xl border-t border-x-0 sm:px-3 lg:px-5">
+            <WorkspaceFooterTotalsSection
+              metrics={
+                <>
+                  <span>
+                    Net:{' '}
+                    <strong className="tabular-nums text-[#111]">{formatMoneyTr(totals.netExAfterHeader, selectedCurrencyCode)}</strong>
+                  </span>
+                  <span>
+                    ÖTV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totals.otvTotal, selectedCurrencyCode)}</strong>
+                  </span>
+                  <span>
+                    KDV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totals.vatTotal, selectedCurrencyCode)}</strong>
+                  </span>
+                  <span className="font-semibold text-primary">
+                    Genel:{' '}
+                    <strong className="tabular-nums text-primary-strong">{formatMoneyTr(totals.grandIncVat, selectedCurrencyCode)}</strong>
+                  </span>
+                </>
+              }
+              rightSlot={
+                <SalesFooterProfitabilityButton
+                  disabled
+                  title="Kârlılık teklif ve sipariş ekranlarında kullanılabilir"
+                />
+              }
+            />
+
+            <WorkspaceFooterActionsSection
+              secondary={
+                <>
+                  <SalesFooterPrintPdfButton onClick={() => showToast('Fatura PDF hazırlanıyor…', 'gray')} />
+                  <SalesFooterListLink href={backHref} label="Fatura listesi" />
+                </>
+              }
+              primary={
+                <>
+                  {isDraft && savedId ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-red-700"
+                      disabled={busy}
+                      onClick={() => void onDeleteDraft()}
+                    >
+                      Taslağı sil
+                    </Button>
+                  ) : null}
+                  <Button type="submit" variant="primary" size="sm" disabled={busy || !canEdit}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    Kaydet (taslak)
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    className="border border-[var(--brand-dk)] bg-[var(--brand-dk)]"
+                    disabled={busy || !savedId || !isDraft}
+                    onClick={() => void onPost()}
+                  >
+                    Onayla
+                  </Button>
+                </>
+              }
+            />
           </WorkspaceFooter>
         </form>
+        </div>
       </SalesWorkspaceBody>
       <MaterialSearchHelpDialog
         open={materialShOpen}
@@ -1855,6 +1932,12 @@ function StandaloneInvoiceEditor() {
           {toast.message}
         </div>
       ) : null}
+      <SalesFlowActionPopup
+        open={flowPopup != null}
+        message={flowPopup?.message ?? ''}
+        actions={flowPopup?.actions ?? []}
+        onClose={() => setFlowPopup(null)}
+      />
     </SalesWorkspaceShell>
   );
 }

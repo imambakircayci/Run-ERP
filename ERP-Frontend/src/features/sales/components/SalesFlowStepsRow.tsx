@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ExternalLink, FileText, ReceiptText, RotateCcw, ShoppingCart, Truck, X, Zap } from 'lucide-react';
+import { ExternalLink, Factory, FileText, ReceiptText, RotateCcw, ShoppingCart, Truck, Waypoints, X, Zap } from 'lucide-react';
 
 import type { FlowPostedDocumentRef, FlowReturnOrderRef, SalesOrderFlowSummaryItem } from '@/features/sales/services/salesApi';
 import { cn } from '@/utils/cn';
@@ -78,8 +78,8 @@ function ReturnOrderListFlowStrip({
   const iadeSiparisiHref = `/dashboard/sales/siparis?id=${encodeURIComponent(orderId)}&mode=view&returnTo=${ret}`;
   const iadeFaturaWorkspaceHref =
     src !== ''
-      ? `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(orderId)}&sourceInvoiceId=${encodeURIComponent(src)}&returnTo=${ret}`
-      : `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(orderId)}&returnTo=${ret}`;
+      ? `/dashboard/sales/fatura?orderId=${encodeURIComponent(orderId)}&creditFlow=1&entry=credit&sourceInvoiceId=${encodeURIComponent(src)}&returnTo=${ret}`
+      : `/dashboard/sales/fatura?orderId=${encodeURIComponent(orderId)}&creditFlow=1&entry=credit&returnTo=${ret}`;
 
   const delItems = row.posted_deliveries ?? [];
   const cnItems = row.posted_credit_notes ?? [];
@@ -408,7 +408,7 @@ function FlowPostedDocsModal({ open, title, variant, items, buildHref, onClose, 
 
   return (
     <div
-      className="fixed inset-0 z-[240] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-[280] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -522,7 +522,7 @@ function FlowIadeProcessModal({
 
   return (
     <div
-      className="fixed inset-0 z-[240] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-[280] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -561,7 +561,7 @@ function FlowIadeProcessModal({
                 {returnOrders.map((ro) => {
                   const primary = ro.document_no?.trim() ? ro.document_no : `Sipariş ${ro.id.slice(0, 8)}…`;
                   const href = `/dashboard/sales/siparis?id=${encodeURIComponent(ro.id)}&mode=view&returnTo=${ret}`;
-                  const hrefIadeFat = `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(ro.id)}&returnTo=${ret}`;
+                  const hrefIadeFat = `/dashboard/sales/fatura?orderId=${encodeURIComponent(ro.id)}&creditFlow=1&entry=credit&returnTo=${ret}`;
                   return (
                     <li key={`ro:${ro.id}`} className="px-4 py-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -765,6 +765,28 @@ export function SalesFlowStepsRow({
       ),
   });
 
+  const ps = row.production_step ?? 'not_applicable';
+  let productionTone: StepTone = 'skip';
+  if (ps === 'pending') productionTone = 'progress';
+  else if (ps === 'partial') productionTone = 'partial';
+  else if (ps === 'done') productionTone = 'done';
+
+  const productionHref = `/dashboard/production/planlama?salesOrderId=${encodeURIComponent(orderId)}&returnTo=${ret}`;
+
+  steps.push({
+    key: 'uretim',
+    label: 'Üretim',
+    short: 'Üretim',
+    Icon: Factory,
+    tone: productionTone,
+    node:
+      ps === 'not_applicable' ? (
+        <FlowStaticStep label="Üretim — gerekli değil" short="Üretim" Icon={Factory} tone={productionTone} />
+      ) : (
+        <FlowLinkStep label="Üretim planını aç" short="Üretim" Icon={Factory} tone={productionTone} href={productionHref} />
+      ),
+  });
+
   if (!hideDeliveryStep) {
     const delShort = delItems.length > 1 ? 'Teslimat listesi' : 'Teslimat';
     let delNode: ReactNode;
@@ -898,11 +920,11 @@ export function SalesFlowStepsRow({
   const iadeHref =
     firstRo != null
       ? standardPostedForIade != null
-        ? `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(firstRo.id)}&sourceInvoiceId=${encodeURIComponent(standardPostedForIade)}&returnTo=${ret}`
-        : `/dashboard/sales/iade-siparisi?orderId=${encodeURIComponent(firstRo.id)}&returnTo=${ret}`
+        ? `/dashboard/sales/fatura?orderId=${encodeURIComponent(firstRo.id)}&creditFlow=1&entry=credit&sourceInvoiceId=${encodeURIComponent(standardPostedForIade)}&returnTo=${ret}`
+        : `/dashboard/sales/fatura?orderId=${encodeURIComponent(firstRo.id)}&creditFlow=1&entry=credit&returnTo=${ret}`
       : standardPostedForIade != null
-        ? `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(orderId)}&sourceInvoiceId=${encodeURIComponent(standardPostedForIade)}&returnTo=${ret}`
-        : `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(orderId)}&returnTo=${ret}`;
+        ? `/dashboard/sales/fatura?creditFlow=1&entry=credit&sourceInvoiceId=${encodeURIComponent(standardPostedForIade)}&returnTo=${ret}`
+        : `/dashboard/sales/fatura?creditFlow=1&entry=credit&returnTo=${ret}`;
 
   const iadeStepTone: StepTone =
     statusUp === 'CANCELLED' ? 'muted' : hasIadeActivity ? 'done' : iadeEligible ? 'progress' : 'muted';
@@ -1029,5 +1051,85 @@ export function SalesFlowStepsRow({
         }
       />
     </div>
+  );
+}
+
+/** Liste ve özet ekranlarında satır süreç akışını modalda gösterir. */
+export function SalesFlowStepsRowModalTrigger({
+  row,
+  returnTo,
+  className,
+}: {
+  row: SalesOrderFlowSummaryItem;
+  returnTo: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  const docNo = row.document_no?.trim();
+
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(
+          'inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-text-body shadow-sm transition hover:border-primary/30 hover:bg-primary-soft/50 hover:text-primary',
+          className,
+        )}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={(e) => {
+          stopRowSelect(e);
+          setOpen(true);
+        }}
+      >
+        <Waypoints className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Akış
+      </button>
+      {open ? (
+        <div
+          className="fixed inset-0 z-[270] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sales-flow-steps-row-modal-title"
+            className="max-h-[min(720px,92vh)] w-full max-w-4xl overflow-hidden rounded-2xl border border-border/80 bg-white shadow-xl"
+            onClick={stopRowSelect}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border/80 px-4 py-3">
+              <h2 id="sales-flow-steps-row-modal-title" className="text-sm font-semibold text-text-heading">
+                Süreç akışı
+                {docNo ? <span className="ml-2 font-mono text-xs font-normal text-text-muted">{docNo}</span> : null}
+              </h2>
+              <button
+                type="button"
+                className="rounded-lg p-1 text-text-muted transition hover:bg-slate-100 hover:text-text-heading"
+                aria-label="Kapat"
+                onClick={() => setOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-[min(640px,82vh)] overflow-auto p-4" onClick={stopRowSelect} role="presentation">
+              <SalesFlowStepsRow row={row} returnTo={returnTo} className="min-w-0" />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
