@@ -26,12 +26,12 @@ export default function AuthorizedImage({
     let localUrl = '';
 
     if (!src) {
-      setObjectUrl('');
-      return;
+      const timer = window.setTimeout(() => setObjectUrl(''), 0);
+      return () => window.clearTimeout(timer);
     }
     if (src.startsWith('blob:')) {
-      setObjectUrl(src);
-      return;
+      const timer = window.setTimeout(() => setObjectUrl(src), 0);
+      return () => window.clearTimeout(timer);
     }
 
     void api

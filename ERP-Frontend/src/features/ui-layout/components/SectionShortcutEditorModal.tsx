@@ -38,12 +38,15 @@ export default function SectionShortcutEditorModal({
 
   useEffect(() => {
     if (!open) return;
-    const hasConfig = initialPinnedIds.length > 0;
-    setSelectedOrdered(
-      hasConfig
-        ? initialPinnedIds.filter((id) => byId.has(id))
-        : candidates.map((c) => c.id),
-    );
+    const t = window.setTimeout(() => {
+      const hasConfig = initialPinnedIds.length > 0;
+      setSelectedOrdered(
+        hasConfig
+          ? initialPinnedIds.filter((id) => byId.has(id))
+          : candidates.map((c) => c.id),
+      );
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [open, initialPinnedIds, candidates, byId]);
 
   const toggle = useCallback((id: string) => {

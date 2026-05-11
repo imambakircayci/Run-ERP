@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useId, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';

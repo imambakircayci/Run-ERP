@@ -31,7 +31,7 @@ export function WorkspaceTopbar({
   const rightSlot = utilityActions ?? actions;
 
   return (
-    <div className={cn('sticky top-0 z-20 rounded-xl border border-border bg-white/95 p-4 shadow-sm backdrop-blur-sm', className)}>
+    <div className={cn('sticky top-0 z-20 rounded-[var(--radius-lg)] border border-border bg-white/95 p-4 shadow-sm backdrop-blur-sm', className)}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
@@ -40,7 +40,7 @@ export function WorkspaceTopbar({
                 ← {backLabel}
               </Link>
             ) : null}
-            <p className="text-base font-semibold tracking-tight text-text-heading">{title}</p>
+            <p className="font-display text-lg font-semibold tracking-tight text-text-heading">{title}</p>
             {subtitle ? <p className="text-xs text-text-muted">{subtitle}</p> : null}
             {badges ? <div className="flex flex-wrap items-center gap-2 pt-1">{badges}</div> : null}
           </div>

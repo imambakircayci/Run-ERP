@@ -1,19 +1,26 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
+  Bell,
   ChevronDown,
+  Command,
   LockKeyhole,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
   Settings,
+  UserCircle,
   Users,
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import AppChatbot from '@/components/ai/AppChatbot';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
@@ -212,6 +219,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     clearCatalog,
   } = useAuthorizationStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [topbarSearch, setTopbarSearch] = useState('');
+  const topbarSearchRef = useRef<HTMLInputElement>(null);
   /** BOM / Stok alt hub’ları: rota değişince ilgili dal otomatik açılır; chevron ile elle değiştirilebilir. */
   const [nestedNavExpanded, setNestedNavExpanded] = useState<Partial<Record<string, boolean>>>({});
   /** Ayarlar alt menüsü: ilk yüklemede kapalı; chevron veya satıra tıklanınca açılır. */
@@ -237,12 +249,63 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   );
   const showSettingsHub = true;
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const activeRouteLabel = useMemo(() => {
+    const allRoutes = [
+      ...primaryNavItems,
+      ...primaryNavItems.flatMap((item) =>
+        getSectionNavBranches(item.href, effectiveRoutes).flatMap((branch) => [branch.route, ...branch.children]),
+      ),
+      { href: '/dashboard/settings', label: 'Genel ayarlar' },
+      { href: '/dashboard/security', label: 'Güvenlik' },
+    ];
+    const match = allRoutes
+      .filter((route) => navItemActive(pathname, route.href, fisContext))
+      .sort((a, b) => hrefPathOnly(b.href).length - hrefPathOnly(a.href).length)[0];
+    return match?.label ?? 'Çalışma alanı';
+  }, [effectiveRoutes, fisContext, pathname, primaryNavItems]);
+  const searchableRoutes = useMemo(() => {
+    const routeMap = new Map<string, { href: string; label: string }>();
+    for (const item of primaryNavItems) {
+      routeMap.set(item.href, { href: item.href, label: item.label });
+      for (const branch of getSectionNavBranches(item.href, effectiveRoutes)) {
+        routeMap.set(branch.route.href, { href: branch.route.href, label: branch.route.label });
+        for (const child of branch.children) {
+          routeMap.set(child.href, { href: child.href, label: child.label });
+        }
+      }
+    }
+    routeMap.set('/dashboard/settings', { href: '/dashboard/settings', label: 'Genel ayarlar' });
+    routeMap.set('/dashboard/security', { href: '/dashboard/security', label: 'Güvenlik' });
+    return Array.from(routeMap.values());
+  }, [effectiveRoutes, primaryNavItems]);
+  const searchResults = useMemo(() => {
+    const q = topbarSearch.trim().toLocaleLowerCase('tr-TR');
+    if (!q) return [];
+    return searchableRoutes
+      .filter((route) => `${route.label} ${route.href}`.toLocaleLowerCase('tr-TR').includes(q))
+      .slice(0, 6);
+  }, [searchableRoutes, topbarSearch]);
   
   useEffect(() => {
     hydrate();
     const timer = window.setTimeout(() => setReady(true), 0);
     return () => window.clearTimeout(timer);
   }, [hydrate]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        topbarSearchRef.current?.focus();
+      }
+      if (event.key === 'Escape') {
+        setNotificationsOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   
   useEffect(() => {
     if (!catalogLoading) return;
@@ -336,49 +399,54 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   }, [ready, token, user, pathname, router, passwordGate]);
 
   useEffect(() => {
-    setNestedNavExpanded((prev) => {
-      const next = { ...prev };
-      const bomLike =
-        pathname.startsWith('/dashboard/bom') ||
-        pathname.startsWith('/dashboard/materials/paket-ve-recete') ||
-        pathname.startsWith('/dashboard/materials/paketler');
-      const stockLike =
-        pathname.startsWith('/dashboard/stock') || pathname.startsWith('/dashboard/materials/mal-kabul');
-      const matSection =
-        pathname === '/dashboard/materials' || pathname.startsWith('/dashboard/materials/');
+    const timer = window.setTimeout(() => {
+      setNestedNavExpanded((prev) => {
+        const next = { ...prev };
+        const bomLike =
+          pathname.startsWith('/dashboard/bom') ||
+          pathname.startsWith('/dashboard/materials/paket-ve-recete') ||
+          pathname.startsWith('/dashboard/materials/paketler');
+        const stockLike =
+          pathname.startsWith('/dashboard/stock') || pathname.startsWith('/dashboard/materials/mal-kabul');
+        const matSection =
+          pathname === '/dashboard/materials' || pathname.startsWith('/dashboard/materials/');
 
-      if (matSection) {
-        if (bomLike) {
-          next['dashboard-paket-recete-home'] = true;
-          next['dashboard-stock-home'] = false;
-        } else if (stockLike) {
-          next['dashboard-stock-home'] = true;
-          next['dashboard-paket-recete-home'] = false;
-        } else {
-          next['dashboard-paket-recete-home'] = false;
-          next['dashboard-stock-home'] = false;
+        if (matSection) {
+          if (bomLike) {
+            next['dashboard-paket-recete-home'] = true;
+            next['dashboard-stock-home'] = false;
+          } else if (stockLike) {
+            next['dashboard-stock-home'] = true;
+            next['dashboard-paket-recete-home'] = false;
+          } else {
+            next['dashboard-paket-recete-home'] = false;
+            next['dashboard-stock-home'] = false;
+          }
+
+          const malzemelerLike =
+            pathname.startsWith('/dashboard/materials/liste') ||
+            pathname.startsWith('/dashboard/materials/toplu-aktarim') ||
+            pathname.startsWith('/dashboard/materials/yeni') ||
+            pathname.startsWith('/dashboard/materials/gruplar') ||
+            pathname === '/dashboard/materials/malzemeler';
+
+          if (malzemelerLike) {
+            next['dashboard-materials-malzemeler-group'] = true;
+          }
         }
 
-        const malzemelerLike =
-          pathname.startsWith('/dashboard/materials/liste') ||
-          pathname.startsWith('/dashboard/materials/toplu-aktarim') ||
-          pathname.startsWith('/dashboard/materials/yeni') ||
-          pathname.startsWith('/dashboard/materials/gruplar') ||
-          pathname === '/dashboard/materials/malzemeler';
-
-        if (malzemelerLike) {
-          next['dashboard-materials-malzemeler-group'] = true;
-        }
-      }
-
-      return next;
-    });
+        return next;
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [pathname]);
 
   useEffect(() => {
     if (pathname.startsWith('/dashboard/settings') || pathname.startsWith('/dashboard/security')) {
-      setSettingsMenuOpen(true);
+      const timer = window.setTimeout(() => setSettingsMenuOpen(true), 0);
+      return () => window.clearTimeout(timer);
     }
+    return undefined;
   }, [pathname]);
 
   const firstAllowedRoute =
@@ -531,7 +599,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="flex h-screen overflow-hidden bg-background text-text-heading">
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/30 lg:hidden"
@@ -541,35 +609,48 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-white/60 bg-white/72 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex flex-col border-r border-border bg-slate-50 transition-[width,transform] duration-200 lg:static lg:translate-x-0',
+          sidebarCollapsed ? 'lg:w-16' : 'lg:w-60',
+          'w-60',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="page-banner m-4 flex min-h-24 items-center justify-center rounded-[1.5rem] p-5 text-white">
-          <div className="relative z-10 flex items-center justify-center">
-            <div className="relative h-12 w-12 overflow-hidden rounded-2xl">
+        <div className="flex h-[60px] shrink-0 items-center gap-3 border-b border-border px-4">
+          <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
               <Image
                 src="/logo.jpeg"
                 alt="RUN ERP logo"
                 fill
-                sizes="48px"
+                sizes="36px"
                 className="object-contain"
                 priority
                 unoptimized
               />
-            </div>
-            <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-white/78" aria-label="Menüyü kapat">
-              <X className="h-5 w-5" />
-            </button>
           </div>
+          {!sidebarCollapsed && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-display text-sm font-bold tracking-tight text-text-heading">RUN ERP</p>
+              <p className="truncate text-[10px] font-medium uppercase tracking-[0.16em] text-text-muted">
+                Operasyon merkezi
+              </p>
+            </div>
+          )}
+          <button onClick={() => setSidebarOpen(false)} className="ml-auto text-text-muted lg:hidden" aria-label="Menüyü kapat">
+              <X className="h-5 w-5" />
+          </button>
         </div>
 
-        <div className="mx-4 rounded-[1.5rem] border border-primary/10 bg-white/72 p-3 shadow-[0_18px_45px_rgba(8,31,72,0.08)]">
-          <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-[0.2em] text-text-muted">Menü</p>
-        </div>
+        {!sidebarCollapsed && (
+          <div className="px-4 pb-1 pt-4">
+            <p className="px-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-text-muted">Modüller</p>
+          </div>
+        )}
 
         <div className="flex min-h-0 flex-1 flex-col">
-        <nav className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
+        <nav
+          className={cn('min-h-0 flex-1 overflow-y-auto py-3', sidebarCollapsed ? 'space-y-1 px-2' : 'space-y-1.5 px-3')}
+          aria-label="Ana menü"
+        >
           {primaryNavItems.map((item) => {
             const branches = getSectionNavBranches(item.href, effectiveRoutes);
             const itemActive = navItemActive(pathname, item.href, fisContext, searchParams);
@@ -584,19 +665,21 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               <div key={item.href} className="space-y-1.5">
                 <Link
                   href={item.href}
+                  title={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition-all',
+                    'group relative flex items-center gap-3 rounded-[var(--radius-md)] text-sm font-medium transition-all',
+                    sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-3 py-2.5',
                     itemActive
-                      ? 'bg-gradient-to-r from-primary-strong to-primary text-white shadow-[0_18px_40px_rgba(0,102,204,0.26)]'
-                      : 'text-text-body hover:bg-primary-soft/80 hover:text-primary',
+                      ? 'border-l-[3px] border-primary bg-primary-soft text-primary'
+                      : 'border-l-[3px] border-transparent text-text-body hover:bg-slate-100 hover:text-text-heading',
                   )}
                   onClick={() => setSidebarOpen(false)}
                 >
                   <span className="flex min-w-0 items-center gap-3">
-                    <item.icon className="h-5 w-5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <item.icon className="h-[18px] w-[18px] shrink-0 stroke-[1.5]" />
+                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                   </span>
-                  {branches.length > 0 && (
+                  {branches.length > 0 && !sidebarCollapsed && (
                     <ChevronDown
                       className={cn(
                         'h-4 w-4 shrink-0 transition-transform',
@@ -606,13 +689,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                   )}
                 </Link>
 
-                {branches.length > 0 && sectionExpanded && (
+                {branches.length > 0 && sectionExpanded && !sidebarCollapsed && (
                   <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
                     {branches.map((branch) => {
                       const BranchIcon = branch.route.icon;
                       const branchActive = navItemActive(pathname, branch.route.href, fisContext, searchParams);
                       const branchKey = branch.route.id;
-                      const href = branch.route.href;
                       const hasNested = branch.children.length > 0;
                       const defaultNestedOpen =
                         branchActive ||
@@ -715,8 +797,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {showSettingsHub && (
-          <div className="shrink-0 border-t border-slate-200/80 px-4 pb-3 pt-2">
+        {showSettingsHub && !sidebarCollapsed && (
+          <div className="shrink-0 border-t border-border px-3 pb-3 pt-2">
             <div className="space-y-1.5">
               <div className="space-y-1">
                 <div className="flex items-stretch gap-0.5 rounded-2xl">
@@ -739,8 +821,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                     className={cn(
                       'flex min-w-0 flex-1 items-center gap-3 rounded-r-2xl px-3 py-3 text-sm font-medium transition-all',
                       settingsHubActive(pathname)
-                        ? 'bg-gradient-to-r from-primary-strong to-primary text-white shadow-[0_18px_40px_rgba(0,102,204,0.26)]'
-                        : 'text-text-body hover:bg-primary-soft/80 hover:text-primary',
+                        ? 'border-l-[3px] border-primary bg-primary-soft text-primary'
+                        : 'border-l-[3px] border-transparent text-text-body hover:bg-slate-100 hover:text-text-heading',
                     )}
                     onClick={() => {
                       setSettingsMenuOpen(true);
@@ -811,47 +893,167 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         )}
         </div>
 
-        <div className="border-t border-white/70 p-4">
-          <div className="rounded-[1.5rem] border border-primary/10 bg-white/72 p-4 shadow-[0_18px_45px_rgba(8,31,72,0.08)]">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary text-sm font-semibold">
+        <div className={cn('border-t border-border', sidebarCollapsed ? 'p-2' : 'p-3')}>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((value) => !value)}
+            className="mb-2 hidden w-full items-center justify-center rounded-[var(--radius-md)] border border-border bg-white py-2 text-text-muted shadow-sm hover:bg-slate-100 hover:text-text-heading lg:flex"
+            aria-label={sidebarCollapsed ? 'Menüyü genişlet' : 'Menüyü daralt'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
+          <div className={cn('rounded-[var(--radius-lg)] border border-border bg-white shadow-sm', sidebarCollapsed ? 'p-1.5' : 'p-3')}>
+            <div className={cn('flex items-center', sidebarCollapsed ? 'justify-center' : 'gap-3')}>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-soft text-sm font-semibold text-primary">
                 {user.full_name.charAt(0).toUpperCase()}
               </div>
-              <div className="min-w-0 flex-1">
+              {!sidebarCollapsed && <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-text-heading">{user.full_name}</p>
-              </div>
-              <button
+              </div>}
+              {!sidebarCollapsed && <button
                 onClick={handleLogout}
-                className="shrink-0 rounded-xl bg-error/8 p-2 text-text-muted hover:text-error transition-colors cursor-pointer"
+                className="shrink-0 rounded-xl bg-error/8 p-2 text-text-muted transition-colors hover:text-error cursor-pointer"
                 aria-label="Çıkış yap"
               >
                 <LogOut className="h-4 w-4" />
-              </button>
+              </button>}
             </div>
           </div>
         </div>
       </aside>
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 items-center gap-4 border-b border-white/70 bg-white/72 px-6 backdrop-blur-xl lg:hidden">
-          <button onClick={() => setSidebarOpen(true)} className="text-text-body" aria-label="Menüyü aç">
+        <header className="flex h-[60px] shrink-0 items-center justify-between gap-4 border-b border-border bg-white px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+          <button onClick={() => setSidebarOpen(true)} className="rounded-lg p-2 text-text-body hover:bg-slate-100 lg:hidden" aria-label="Menüyü aç">
             <Menu className="h-5 w-5" />
           </button>
-          <div className="relative h-9 w-9 overflow-hidden rounded-xl">
-            <Image
-              src="/logo.jpeg"
-              alt="RUN ERP logo"
-              fill
-              sizes="36px"
-              className="object-contain"
-              unoptimized
+          <div className="hidden min-w-0 items-center gap-2 text-sm lg:flex">
+            <span className="font-medium text-text-muted">RUN ERP</span>
+            <span className="text-text-muted">/</span>
+            <span className="truncate font-semibold text-text-heading">{activeRouteLabel}</span>
+          </div>
+          <div className="min-w-0 lg:hidden">
+            <p className="truncate text-sm font-semibold text-text-heading">{activeRouteLabel}</p>
+          </div>
+          </div>
+
+          <div className="relative hidden w-[320px] md:block">
+            <div className="flex items-center rounded-[var(--radius-md)] border border-border bg-slate-100 px-3 py-2 text-sm text-text-muted shadow-inner focus-within:border-primary focus-within:bg-white focus-within:ring-4 focus-within:ring-primary/12">
+            <Search className="mr-2 h-4 w-4 shrink-0" />
+            <input
+              ref={topbarSearchRef}
+              type="search"
+              value={topbarSearch}
+              onChange={(event) => setTopbarSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return;
+                const first = searchResults[0];
+                if (!first) return;
+                event.preventDefault();
+                setTopbarSearch('');
+                router.push(first.href);
+              }}
+              className="min-w-0 flex-1 bg-transparent text-sm text-text-heading outline-none placeholder:text-text-muted"
+              placeholder="Modül, işlem veya kayıt ara..."
+              aria-label="Global arama"
             />
+            <span className="ml-auto inline-flex items-center gap-1 rounded-md border border-border bg-white px-1.5 py-0.5 font-mono text-[11px] text-text-muted">
+              <Command className="h-3 w-3" />K
+            </span>
+            </div>
+            {searchResults.length > 0 && (
+              <div className="absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-white p-1 shadow-lg">
+                {searchResults.map((result) => (
+                  <button
+                    key={result.href}
+                    type="button"
+                    onClick={() => {
+                      setTopbarSearch('');
+                      router.push(result.href);
+                    }}
+                    className="flex w-full flex-col rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-primary-soft"
+                  >
+                    <span className="text-sm font-semibold text-text-heading">{result.label}</span>
+                    <span className="text-xs text-text-muted">{result.href}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="relative flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setNotificationsOpen((value) => !value);
+                setUserMenuOpen(false);
+              }}
+              className="relative rounded-[var(--radius-md)] border border-border bg-white p-2 text-text-body shadow-sm hover:bg-slate-100"
+              aria-expanded={notificationsOpen}
+              aria-label="Bildirimler"
+            >
+              <Bell className="h-4 w-4" />
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-error ring-2 ring-white" />
+            </button>
+            {notificationsOpen && (
+              <div className="absolute right-12 top-11 z-50 w-80 rounded-[var(--radius-lg)] border border-border bg-white p-2 shadow-lg">
+                <div className="border-b border-border px-3 py-2">
+                  <p className="text-sm font-semibold text-text-heading">Bildirimler</p>
+                  <p className="text-xs text-text-muted">Son sistem ve görev uyarıları</p>
+                </div>
+                <div className="space-y-1 py-2">
+                  <div className="rounded-[var(--radius-md)] bg-primary-soft px-3 py-2">
+                    <p className="text-sm font-medium text-text-heading">Dashboard güncellendi</p>
+                    <p className="text-xs text-text-muted">Yeni özetler ve görev panosu hazır.</p>
+                  </div>
+                  <div className="rounded-[var(--radius-md)] px-3 py-2 hover:bg-slate-50">
+                    <p className="text-sm font-medium text-text-heading">Bekleyen işlemleri kontrol edin</p>
+                    <p className="text-xs text-text-muted">Satınalma ve stok kayıtları için hızlı erişim kullanabilirsiniz.</p>
+                  </div>
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setUserMenuOpen((value) => !value);
+                setNotificationsOpen(false);
+              }}
+              className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-white px-2 py-1.5 shadow-sm hover:bg-slate-100"
+              aria-expanded={userMenuOpen}
+              aria-label="Kullanıcı menüsü"
+            >
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary">
+                {user.full_name.charAt(0).toUpperCase()}
+              </span>
+              <ChevronDown className="hidden h-4 w-4 text-text-muted sm:block" />
+            </button>
+            {userMenuOpen && (
+              <div className="absolute right-0 top-11 z-50 w-60 rounded-[var(--radius-lg)] border border-border bg-white p-2 shadow-lg">
+                <div className="flex items-center gap-3 border-b border-border px-2 py-2.5">
+                  <UserCircle className="h-8 w-8 text-text-muted" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-text-heading">{user.full_name}</p>
+                    <p className="truncate text-xs text-text-muted">{user.email}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="mt-1 flex w-full items-center gap-2 rounded-[var(--radius-md)] px-3 py-2 text-sm font-medium text-error hover:bg-red-50"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Çıkış yap
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
         <main
           className={cn(
-            'min-h-0 flex-1',
+            'page-enter min-h-0 flex-1',
             financeListeViewportStretch
               ? 'flex flex-col overflow-hidden'
               : 'overflow-y-auto',
@@ -878,6 +1080,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         onConfirm={confirmLogout}
         onClose={() => setLogoutConfirmOpen(false)}
       />
+      <AppChatbot />
     </div>
   );
 }

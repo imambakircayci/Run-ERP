@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useId, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -110,7 +110,10 @@ export default function MalzemeTransferiPage() {
     })();
   }, [canView]);
 
-  const balParams = multiWh && warehouseId ? { warehouse_id: warehouseId } : undefined;
+  const balParams = useMemo(
+    () => (multiWh && warehouseId ? { warehouse_id: warehouseId } : undefined),
+    [multiWh, warehouseId],
+  );
 
   const loadSourceBalance = useCallback(
     async (id: string) => {

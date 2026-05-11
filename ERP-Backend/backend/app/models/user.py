@@ -58,3 +58,5 @@ class User(TenantBase):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(),
     )
     ui_layout: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    notes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    tasks: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

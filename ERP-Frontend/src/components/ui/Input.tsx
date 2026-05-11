@@ -19,7 +19,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="space-y-1.5">
         {label && (
-          <label htmlFor={inputId} className="block text-sm font-semibold text-slate-800">
+          <label htmlFor={inputId} className="block text-xs font-medium tracking-[0.02em] text-text-body">
             {label}
           </label>
         )}
@@ -29,8 +29,8 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             type={isPassword && showPassword ? 'text' : type}
             className={cn(
-              'block w-full h-11 px-4 rounded-xl border bg-white/88 text-text-heading placeholder:text-text-muted text-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)]',
-              'transition-all focus:outline-none focus:ring-4 focus:ring-primary/12 focus:border-primary focus:bg-white',
+              'block h-10 w-full rounded-[var(--radius-md)] border bg-slate-100 px-3 text-sm text-text-heading placeholder:text-text-muted shadow-[inset_0_1px_1px_rgba(15,23,42,0.03)]',
+              'transition-all focus:border-primary focus:bg-white focus:outline-none focus:ring-4 focus:ring-primary/12',
               error ? 'border-error focus:ring-error/30 focus:border-error' : 'border-border',
               isDisabled && 'cursor-not-allowed bg-slate-100 text-slate-500 shadow-none',
               isPassword && 'pr-10',
@@ -44,7 +44,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-text-muted hover:bg-primary-soft/70 hover:text-text-body transition-colors"
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-text-muted transition-colors hover:bg-primary-soft hover:text-text-body"
               tabIndex={-1}
               aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
             >

@@ -9,6 +9,7 @@ from app.repositories.user_repository import UserRepository
 from app.core.ui_layout import filter_pinned_route_ids_for_user
 from app.schemas.ui_layout import UiLayoutPatchRequest
 from app.schemas.user import PasswordChange
+from app.schemas.user_notes import NotesUpdateRequest, TasksUpdateRequest
 
 
 class UserService:
@@ -41,6 +42,14 @@ class UserService:
 
         existing["sections"] = sections
         return await self._repo.update(user, {"ui_layout": existing})
+
+    async def update_notes(self, user: User, body: NotesUpdateRequest) -> User:
+        payload = body.model_dump()
+        return await self._repo.update(user, {"notes": payload if payload["pages"] else None})
+
+    async def update_tasks(self, user: User, body: TasksUpdateRequest) -> User:
+        payload = body.model_dump()
+        return await self._repo.update(user, {"tasks": payload if payload["tasks"] else None})
 
     async def change_password(
         self, user_id: uuid.UUID, data: PasswordChange,

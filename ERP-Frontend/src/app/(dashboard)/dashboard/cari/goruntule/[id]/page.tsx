@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { Eye, FileSpreadsheet, Pencil } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import Badge from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
 import { formatTrAmount } from '@/features/partners/cariMoney';
@@ -142,15 +143,15 @@ export default function CariGoruntulePage() {
 
   return (
     <div className="space-y-6">
-      <Card className="rounded-2xl border-slate-200/90 p-6 sm:p-8">
+      <Card className="rounded-[var(--radius-lg)] border-border p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700">
+            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-slate-50 px-3 py-1 text-xs font-semibold text-text-body">
               <Eye className="h-3.5 w-3.5" />
               Cari detay
             </div>
             <div>
-              <h1 className="text-2xl font-semibold text-text-heading">{partnerDisplayName(partner)}</h1>
+              <h1 className="font-display text-2xl font-bold text-text-heading">{partnerDisplayName(partner)}</h1>
               <p className="mt-1 text-sm text-text-body">
                 {partnerTypeLabel[partner.partner_type] ?? partner.partner_type} — cari kartı özeti ve iletişim
                 bilgileri.
@@ -158,22 +159,13 @@ export default function CariGoruntulePage() {
             </div>
             <div className="flex flex-wrap gap-2">
               {roleItems.map((role) => (
-                <span
-                  key={role}
-                  className="rounded-full border border-primary/10 bg-primary-soft/70 px-3 py-1 text-xs font-semibold text-primary"
-                >
+                <Badge key={role} tone="accent">
                   {role}
-                </span>
+                </Badge>
               ))}
-              <span
-                className={
-                  partner.status === 'ACTIVE'
-                    ? 'rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800'
-                    : 'rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600'
-                }
-              >
+              <Badge tone={partner.status === 'ACTIVE' ? 'success' : 'default'}>
                 {statusLabel[partner.status] ?? partner.status}
-              </span>
+              </Badge>
             </div>
           </div>
 
@@ -187,7 +179,7 @@ export default function CariGoruntulePage() {
             {canOpenFisList && (
               <Link
                 href={`/dashboard/cari/fis-kayitlari?partner_id=${encodeURIComponent(partner.id)}`}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-primary/20 bg-primary-soft/80 px-4 text-sm font-semibold text-primary shadow-sm transition hover:bg-primary-soft"
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-[var(--radius-md)] border border-primary/20 bg-primary-soft px-4 text-sm font-semibold text-primary shadow-sm transition hover:bg-indigo-100"
               >
                 <FileSpreadsheet className="h-4 w-4 shrink-0" aria-hidden />
                 Fiş listesi
@@ -231,7 +223,7 @@ export default function CariGoruntulePage() {
       )}
 
       {canSeeFisBalance && balanceLine ? (
-        <Card className="rounded-2xl border-slate-200/90 p-5">
+        <Card className="rounded-[var(--radius-lg)] border-border p-5 shadow-sm">
           <h2 className="text-sm font-semibold text-text-heading">Tutar özeti</h2>
           <dl className="mt-4 grid gap-3 sm:grid-cols-3">
             <div>

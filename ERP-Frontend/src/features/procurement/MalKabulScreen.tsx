@@ -64,7 +64,6 @@ import {
   parseNum,
   sanitizeTrDecimalInput,
   selectAllIfNumericZero,
-  selectClass as prSelectClass,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getTenantStockSettings } from '@/features/stock/services/stockApi';
@@ -1553,20 +1552,12 @@ export default function MalKabulScreen({
 
   const fldLbl = procShell ? 'pr-field-label' : fieldLabelClass;
   const inpCls = procShell ? cn(inputClass, 'pr-inp pr-inp-elevate w-full') : legacySelectClass;
-  const selCls = procShell ? cn(prSelectClass, 'pr-sel w-full') : legacySelectClass;
-
   const tblHeadRow = procShell
     ? 'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]'
     : 'border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted';
   const tblRow = procShell
     ? 'border-b border-[var(--pr-line)] transition-colors hover:bg-[#fafbff]'
     : 'border-b border-slate-100 transition-colors hover:bg-slate-50/80';
-  const selEmph = cn(
-    selCls,
-    procShell
-      ? 'border-[var(--pr-blue)]/30 bg-[var(--pr-white)] font-semibold text-[var(--pr-ink)]'
-      : 'border-primary/25 bg-card font-semibold text-text-heading',
-  );
   const hintMuted = procShell ? 'mt-1 text-[11px] text-[var(--pr-ink-3)]' : 'mt-1 text-[11px] text-text-muted';
   const tdQtyCls = procShell
     ? cn(inputClass, 'pr-inp h-8 text-right tabular-nums text-xs')
@@ -1576,7 +1567,6 @@ export default function MalKabulScreen({
     : 'w-full min-w-0';
   const cellMuted = procShell ? 'text-[var(--pr-ink-3)]' : 'text-text-muted';
   const cellStrong = procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading';
-  const cellAmt = procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-muted';
   const cellGross = procShell ? 'text-[var(--pr-blue)]' : 'text-text-heading';
   return (
     <div

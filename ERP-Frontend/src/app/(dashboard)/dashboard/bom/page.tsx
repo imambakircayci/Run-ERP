@@ -10,7 +10,6 @@ import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCan
 export default function BomHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
   const canView = true;
-  const canSuite = true;
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 

@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "dayjs": "^1.11.20",
+    "recharts": "^3.8.1",
+    "sortablejs": "^1.15.7"
+  }
+}

@@ -23,9 +23,12 @@ export function QuoteSearchHelpDialog({ open, onClose, partners, onSelect }: Pro
 
   useEffect(() => {
     if (!open) return;
-    setRows(loadQuoteIndex());
-    setQ('');
-    setStatus('ALL');
+    const t = window.setTimeout(() => {
+      setRows(loadQuoteIndex());
+      setQ('');
+      setStatus('ALL');
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [open]);
 
   const partnerById = useMemo(() => new Map(partners.map((p) => [p.id, p])), [partners]);
