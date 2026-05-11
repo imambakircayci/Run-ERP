@@ -448,7 +448,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               Çıkış
             </button>
           </header>
-          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+          <main className="page-enter flex-1 overflow-y-auto p-6">{children}</main>
         </div>
 
         <ConfirmDialog
@@ -487,7 +487,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               Çıkış
             </button>
           </header>
-          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+          <main className="page-enter flex-1 overflow-y-auto p-6">{children}</main>
         </div>
 
         <ConfirmDialog
@@ -851,7 +851,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'min-h-0 flex-1',
+            'page-enter min-h-0 flex-1',
             financeListeViewportStretch
               ? 'flex flex-col overflow-hidden'
               : 'overflow-y-auto',

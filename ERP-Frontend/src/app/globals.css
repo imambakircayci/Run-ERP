@@ -191,3 +191,17 @@ input {
   width: 4px;
   background: linear-gradient(180deg, #00a8e8, #0066cc);
 }
+
+/* fixed konumlandırma: transform kullanma (satınalma alt şeridi viewport hizası). */
+.page-enter {
+  animation: pageEnterFade 250ms ease forwards;
+}
+
+@keyframes pageEnterFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
