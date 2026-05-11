@@ -1739,15 +1739,21 @@
   color: var(--pr-ink-4);
 }
 
+/*
+ * Sabit alt çubuk — viewport’a sabit (main’de transform yok).
+ * lg+: sol ofset = kenar çubuğu (açık 15rem / daraltılmış 4rem); yatay iç boşluk = PROCUREMENT_SECTION_MAX_CLASS.
+ */
 .pr-visual-root .pr-sticky-footer {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
   z-index: 50;
+  box-sizing: border-box;
   background: var(--pr-white);
   border-top: 1px solid var(--pr-line);
-  padding: 14px 20px;
+  padding: 14px 1rem;
+  padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1755,9 +1761,22 @@
   flex-wrap: wrap;
 }
 
+@media (min-width: 640px) {
+  .pr-visual-root .pr-sticky-footer {
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+  }
+}
+
 @media (min-width: 1024px) {
   .pr-visual-root .pr-sticky-footer {
-    left: 18rem;
+    left: 15rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+
+  [data-dashboard-sidebar-collapsed='true'] .pr-visual-root .pr-sticky-footer {
+    left: 4rem;
   }
 }
 

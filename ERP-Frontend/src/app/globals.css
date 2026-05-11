@@ -185,18 +185,17 @@ textarea {
   color: var(--text-secondary);
 }
 
+/* Yalnızca opacity: transform, fixed/sticky konumlandırmayı "yanlış ataya" bağlar. */
 .page-enter {
-  animation: fadeSlideIn 250ms ease forwards;
+  animation: pageEnterFade 250ms ease forwards;
 }
 
-@keyframes fadeSlideIn {
+@keyframes pageEnterFade {
   from {
     opacity: 0;
-    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

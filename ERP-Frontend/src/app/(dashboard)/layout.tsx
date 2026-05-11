@@ -599,7 +599,10 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-text-heading">
+    <div
+      className="flex h-screen overflow-hidden bg-background text-text-heading"
+      data-dashboard-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+    >
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/30 lg:hidden"
