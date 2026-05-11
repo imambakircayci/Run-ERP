@@ -13,6 +13,12 @@ from app.schemas.security import (
 )
 from app.schemas.ui_layout import UiLayoutPatchRequest
 from app.schemas.user import PasswordChange, UserResponse
+from app.schemas.user_notes import (
+    NotesResponse,
+    NotesUpdateRequest,
+    TasksResponse,
+    TasksUpdateRequest,
+)
 from app.services.security_service import SecurityService
 from app.services.user_service import UserService
 
@@ -106,3 +112,53 @@ async def confirm_email_change(
         token=body.token.strip(),
     )
     return APIResponse(message="E-posta adresiniz güncellendi.")
+
+
+# ── Notes ──────────────────────────────────────────────────────────
+
+@router.get("/me/notes", response_model=APIResponse)
+async def get_my_notes(
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    raw = current_user.notes or {}
+    payload = NotesResponse(pages=raw.get("pages", []))
+    return APIResponse(data=payload.model_dump())
+
+
+@router.put("/me/notes", response_model=APIResponse)
+async def update_my_notes(
+    body: NotesUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    service = UserService(session)
+    user = await service.update_notes(current_user, body)
+    await session.commit()
+    raw = user.notes or {}
+    payload = NotesResponse(pages=raw.get("pages", []))
+    return APIResponse(message="Notlar kaydedildi.", data=payload.model_dump())
+
+
+# ── Tasks ──────────────────────────────────────────────────────────
+
+@router.get("/me/tasks", response_model=APIResponse)
+async def get_my_tasks(
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    raw = current_user.tasks or {}
+    payload = TasksResponse(tasks=raw.get("tasks", []))
+    return APIResponse(data=payload.model_dump())
+
+
+@router.put("/me/tasks", response_model=APIResponse)
+async def update_my_tasks(
+    body: TasksUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    service = UserService(session)
+    user = await service.update_tasks(current_user, body)
+    await session.commit()
+    raw = user.tasks or {}
+    payload = TasksResponse(tasks=raw.get("tasks", []))
+    return APIResponse(message="Görevler kaydedildi.", data=payload.model_dump())

@@ -140,8 +140,8 @@ export default function RootPage() {
       <main>
         {/* Hero */}
         <section id="hero" className="relative w-full overflow-hidden border-b border-white/10">
-          <div className="absolute inset-0 bg-gradient-to-br from-[#002d62] via-[#003f86] to-[#0066cc]" />
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_70%_-10%,rgba(0,168,232,0.45),transparent)]" />
+            <div className="absolute inset-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-indigo-700" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_70%_-10%,rgba(165,180,252,0.42),transparent)]" />
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_50%_40%_at_10%_100%,rgba(255,255,255,0.12),transparent)]" />
 
           <div className="relative mx-auto max-w-[1280px] px-4 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
@@ -156,7 +156,7 @@ export default function RootPage() {
 
                 <h1 className="mt-6 text-4xl font-bold leading-[1.12] tracking-tight text-white sm:text-5xl lg:text-[3.25rem]">
                   Şirketinizi buluta taşıyın,
-                  <span className="block bg-gradient-to-r from-white via-cyan-100 to-cyan-200 bg-clip-text text-transparent">
+                  <span className="block bg-gradient-to-r from-white via-indigo-100 to-indigo-200 bg-clip-text text-transparent">
                     dilediğiniz yerden yönetin
                   </span>
                 </h1>
@@ -169,14 +169,14 @@ export default function RootPage() {
                 <div className="mt-8 flex flex-wrap gap-3">
                   <Link
                     href="/register"
-                    className="inline-flex min-h-[3rem] min-w-[11rem] items-center justify-center gap-2 rounded-xl bg-white px-7 text-base font-semibold text-[#002d62] shadow-lg transition hover:bg-slate-100"
+                    className="inline-flex min-h-[3rem] min-w-[11rem] items-center justify-center gap-2 rounded-[var(--radius-lg)] bg-white px-7 text-base font-semibold text-slate-950 shadow-lg transition hover:bg-slate-100"
                   >
                     Ücretsiz başvuru
                     <ArrowRight className="h-5 w-5" />
                   </Link>
                   <Link
                     href="/login"
-                    className="inline-flex min-h-[3rem] min-w-[11rem] items-center justify-center rounded-xl border-2 border-white/35 bg-white/10 px-7 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-white/18"
+                    className="inline-flex min-h-[3rem] min-w-[11rem] items-center justify-center rounded-[var(--radius-lg)] border border-white/35 bg-white/10 px-7 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-white/18"
                   >
                     Giriş yap
                   </Link>

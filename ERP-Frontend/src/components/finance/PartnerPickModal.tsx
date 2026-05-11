@@ -108,14 +108,17 @@ export default function PartnerPickModal({
 
   useEffect(() => {
     if (!open) return;
-    const { freeText: ft, unvan: uv, aramaAdi: aa } = seedFieldsFromMainScreenQuery(initialSearchSeed);
-    setFreeText(ft);
-    setUnvan(uv);
-    setAramaAdi(aa);
-    setVkn('');
-    setEtiket('');
-    setBranchScope('any');
-    setSortKey('code_asc');
+    const timer = window.setTimeout(() => {
+      const { freeText: ft, unvan: uv, aramaAdi: aa } = seedFieldsFromMainScreenQuery(initialSearchSeed);
+      setFreeText(ft);
+      setUnvan(uv);
+      setAramaAdi(aa);
+      setVkn('');
+      setEtiket('');
+      setBranchScope('any');
+      setSortKey('code_asc');
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, initialSearchSeed]);
 
   useEffect(() => {
@@ -137,7 +140,7 @@ export default function PartnerPickModal({
     const unvanSameAsFree = q.length > 0 && qUnvan.length > 0 && q === qUnvan;
     const aramaSameAsFree = q.length > 0 && qArama.length > 0 && q === qArama;
 
-    let rows = partners.filter((row) => {
+    const rows = partners.filter((row) => {
       if (branchScope === 'current' && !partnerVisibleForBranch(row, currentBranchId)) return false;
 
       if (qVkn) {

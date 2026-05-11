@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useId, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -258,13 +258,6 @@ function emptyLine(): LineDraft {
     vat_rate_percent: '0',
     additional_tax_rate_percent: '0',
   };
-}
-
-function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): string {
-  if (!partnerId) return '—';
-  const p = suppliers.find((x) => x.id === partnerId);
-  if (!p) return partnerId.slice(0, 8);
-  return `${p.code} — ${p.legal_name || p.search_name || p.id}`;
 }
 
 function partnerOptionSubtitle(s: PartnerResponse): string | undefined {
@@ -975,20 +968,12 @@ export default function MalKabulScreen({
 
   const fldLbl = procShell ? 'pr-field-label' : fieldLabelClass;
   const inpCls = procShell ? cn(inputClass, 'pr-inp w-full') : legacySelectClass;
-  const selCls = procShell ? cn(prSelectClass, 'pr-sel w-full') : legacySelectClass;
-
   const tblHeadRow = procShell
     ? 'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]'
     : 'border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted';
   const tblRow = procShell
     ? 'border-b border-[var(--pr-line)] transition-colors hover:bg-[#fafbff]'
     : 'border-b border-slate-100 transition-colors hover:bg-slate-50/80';
-  const selEmph = cn(
-    selCls,
-    procShell
-      ? 'border-[var(--pr-blue)]/30 bg-[var(--pr-white)] font-semibold text-[var(--pr-ink)]'
-      : 'border-primary/25 bg-card font-semibold text-text-heading',
-  );
   const hintMuted = procShell ? 'mt-1 text-[11px] text-[var(--pr-ink-3)]' : 'mt-1 text-[11px] text-text-muted';
   const tdQtyCls = procShell
     ? cn(inputClass, 'pr-inp h-8 text-right tabular-nums text-xs')
@@ -998,7 +983,6 @@ export default function MalKabulScreen({
     : cn(tdSelectClass, 'h-9 rounded-md border border-border/70 bg-slate-50/80 px-2 text-left text-xs font-medium');
   const cellMuted = procShell ? 'text-[var(--pr-ink-3)]' : 'text-text-muted';
   const cellStrong = procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading';
-  const cellAmt = procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-muted';
   const cellGross = procShell ? 'text-[var(--pr-blue)]' : 'text-text-heading';
 
   return (

@@ -8,7 +8,6 @@ import { buildSectionShortcutCandidates } from '@/features/ui-layout/shortcutCan
 
 export default function SalesHubPage() {
   const catalogRoutes = useAuthorizationStore((s) => s.catalog?.routes);
-  const canSuite = true;
 
   const candidates = useMemo(
     () =>

@@ -363,36 +363,43 @@ export function CariFisShell(p: CariFisShellProps) {
   useEffect(() => {
     const id = p.selectedPartner?.id?.trim();
     if (!id) {
-      setVoucherBal(null);
-      setVoucherBalError(false);
-      return;
+      const timer = window.setTimeout(() => {
+        setVoucherBal(null);
+        setVoucherBalError(false);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
     let cancelled = false;
-    setVoucherBalLoading(true);
-    setVoucherBalError(false);
-    void getPartnerVoucherBalanceSummary(id)
-      .then((rows) => {
-        if (cancelled) return;
-        const hit =
-          rows.find((r) => r.partner_id === id) ?? (rows.length === 1 ? rows[0] : null);
-        setVoucherBal(hit ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setVoucherBal(null);
-          setVoucherBalError(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setVoucherBalLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setVoucherBalLoading(true);
+      setVoucherBalError(false);
+      void getPartnerVoucherBalanceSummary(id)
+        .then((rows) => {
+          if (cancelled) return;
+          const hit =
+            rows.find((r) => r.partner_id === id) ?? (rows.length === 1 ? rows[0] : null);
+          setVoucherBal(hit ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setVoucherBal(null);
+            setVoucherBalError(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setVoucherBalLoading(false);
+        });
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [p.selectedPartner?.id]);
 
   useEffect(() => {
-    setBalLinesMode(null);
+    const timer = window.setTimeout(() => setBalLinesMode(null), 0);
+    return () => window.clearTimeout(timer);
   }, [p.selectedPartner?.id]);
 
   useEffect(() => {
@@ -408,23 +415,27 @@ export function CariFisShell(p: CariFisShellProps) {
     const id = p.selectedPartner?.id?.trim();
     if (!balLinesMode || !id) return;
     let cancelled = false;
-    setBalLinesLoading(true);
-    setBalLinesError(false);
-    void getPartnerVoucherBalanceLines(id)
-      .then((rows) => {
-        if (!cancelled) setBalLines(rows);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setBalLines([]);
-          setBalLinesError(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setBalLinesLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setBalLinesLoading(true);
+      setBalLinesError(false);
+      void getPartnerVoucherBalanceLines(id)
+        .then((rows) => {
+          if (!cancelled) setBalLines(rows);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setBalLines([]);
+            setBalLinesError(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setBalLinesLoading(false);
+        });
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [balLinesMode, p.selectedPartner?.id]);
 

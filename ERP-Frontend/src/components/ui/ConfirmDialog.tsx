@@ -36,7 +36,7 @@ export default function ConfirmDialog({
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm">
       <Card
-        className="w-full max-w-md rounded-[1.6rem] border border-border/80 bg-white"
+        className="w-full max-w-md rounded-[var(--radius-xl)] border border-border bg-white p-5 shadow-lg"
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
@@ -51,18 +51,16 @@ export default function ConfirmDialog({
 
           {children}
 
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
               {cancelLabel}
             </Button>
             <Button
               type="button"
+              variant={tone === 'danger' ? 'danger' : 'primary'}
               onClick={onConfirm}
               loading={loading}
-              className={cn(
-                tone === 'danger' &&
-                  'bg-gradient-to-r from-error to-rose-600 text-white shadow-[0_16px_35px_rgba(220,38,38,0.24)] hover:shadow-[0_20px_45px_rgba(220,38,38,0.34)]',
-              )}
+              className={cn(tone === 'danger' && 'shadow-[0_8px_20px_rgba(239,68,68,0.22)]')}
             >
               {confirmLabel}
             </Button>

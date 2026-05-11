@@ -9,8 +9,8 @@ export default function Card({ className, noPadding, children, ...props }: CardP
   return (
     <div
       className={cn(
-        'surface-panel rounded-2xl border border-border shadow-[var(--shadow-soft)] backdrop-blur-sm',
-        !noPadding && 'p-6',
+        'surface-panel rounded-[var(--radius-lg)] bg-white text-text-heading shadow-sm',
+        !noPadding && 'p-5',
         className,
       )}
       {...props}

@@ -30,7 +30,6 @@ import {
 } from '@/features/procurement/procurementUi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { WarehouseResponse } from '@/types';
-import { cn } from '@/utils/cn';
 
 const PAGE_SIZE = 50;
 

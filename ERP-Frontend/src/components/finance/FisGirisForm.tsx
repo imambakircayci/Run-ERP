@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 
@@ -33,13 +32,8 @@ import {
 } from '@/features/finance/services/voucherEntryApi';
 import { isAxiosError } from 'axios';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
   Ban,
-  Check,
   CheckCircle2,
-  ChevronRight,
   CircleDollarSign,
   Copy,
   FileText,
@@ -52,7 +46,6 @@ import {
   Save,
   Search,
   Trash2,
-  User,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -1103,6 +1096,8 @@ export default function FisGirisForm({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  // The save/post handlers are declared later and are intentionally read at key time.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     entryCtx,
     submitting,
@@ -1128,7 +1123,7 @@ export default function FisGirisForm({
     } else {
       setLineDrafts([]);
     }
-  }, [loaded?.id]);
+  }, [loaded?.id, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -1151,12 +1146,12 @@ export default function FisGirisForm({
       );
     }
     if (loaded.bank_counterparty_label) setBankCounterpartyLabel(loaded.bank_counterparty_label);
-  }, [loaded?.id]);
+  }, [loaded?.id, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
     setFisDocumentNoDraft(loaded.document_number_10?.trim() ?? '');
-  }, [loaded?.id, loaded?.document_number_10]);
+  }, [loaded?.id, loaded?.document_number_10, loaded]);
 
   useEffect(() => {
     if (loaded) return;

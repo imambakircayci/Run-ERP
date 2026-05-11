@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { ArrowRight, FileText, ListOrdered, Plus } from 'lucide-react';
 import {
-  PROCUREMENT_FATURA_HREF,
   PROCUREMENT_FATURA_LISTE_HREF,
   PROCUREMENT_FATURA_YENI_HREF,
 } from '@/features/procurement/procurementUi';

@@ -8,6 +8,7 @@ import type { AxiosError } from 'axios';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
+import Badge from '@/components/ui/Badge';
 import { cn } from '@/utils/cn';
 import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
@@ -988,12 +989,14 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
 
   return (
     <div className="space-y-6">
-      <Card className="rounded-2xl border-slate-200/90 p-6 sm:p-8">
+      <div className="grid gap-6 lg:grid-cols-3 lg:items-start">
+      <Card className="rounded-[var(--radius-lg)] border-border p-5 shadow-sm sm:p-6 lg:col-span-2">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-text-heading">
+            <p className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">Cari kartı</p>
+            <h1 className="mt-1 font-display text-2xl font-bold text-text-heading">
               {mode === 'create' ? 'Yeni cari kartı' : mode === 'edit' ? 'Cari düzenle' : 'Cari görüntüle'}
-            </h2>
+            </h1>
             <p className="mt-1 text-sm text-text-body">
               {mode === 'view'
                 ? 'Cari kartı bilgileri görüntüleme modunda açıldı. Alanlar salt okunur olarak gösterilir.'
@@ -1002,7 +1005,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                 : 'Mevcut cari bilgileri yüklendi. Kaydet ile güncelleme yapılır; doğrulama kuralları yeni kayıt ile aynıdır.'}
             </p>
           </div>
-          <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
+          <div className="rounded-[var(--radius-lg)] border border-indigo-100 bg-primary-soft px-4 py-3 text-sm text-primary">
             {mode === 'view'
               ? 'Sekmeler arasında geçiş yapabilir, adres, ilgili kişi ve banka kayıtlarını daraltıp açabilirsiniz.'
               : 'En az 1 adres ve en az 1 rol zorunlu. Müşteri ve satıcı sekmeleri seçilen role göre açılır.'}
@@ -1010,17 +1013,17 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         </div>
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-8">
-          <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
+          <div className="flex flex-wrap gap-2 rounded-[var(--radius-lg)] border border-border bg-slate-50 p-2">
             {visibleTabs.map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
                 className={cn(
-                  'rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer',
+                  'rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium transition cursor-pointer',
                   activeTab === tab
-                    ? 'bg-emerald-700 text-white shadow-sm'
-                    : 'bg-white text-slate-700 hover:bg-slate-100',
+                    ? 'bg-primary text-white shadow-sm'
+                    : 'bg-white text-text-body hover:bg-slate-100 hover:text-text-heading',
                 )}
               >
                 {TAB_LABELS[tab]}
@@ -1955,13 +1958,13 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
           )}
 
           {!isReadOnly && (
-            <div className="flex flex-wrap gap-3">
+            <div className="sticky bottom-0 -mx-5 flex flex-wrap gap-3 border-t border-border bg-white/95 px-5 py-4 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur sm:-mx-6 sm:px-6">
               <Button type="submit" loading={formLoading}>
                 Kaydet
               </Button>
               <Link
                 href="/dashboard/cari/liste"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/15 bg-white/80 px-5 text-sm font-medium text-primary shadow-sm transition hover:border-primary/30 hover:bg-primary-soft/80"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-white px-4 text-sm font-medium text-text-heading shadow-sm transition hover:border-primary/30 hover:bg-primary-soft hover:text-primary"
               >
                 Listeye dön
               </Link>
@@ -1970,10 +1973,46 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         </form>
       </Card>
 
+      <aside className="space-y-4 lg:sticky lg:top-4">
+        <Card className="rounded-[var(--radius-lg)] border-border p-5 shadow-sm">
+          <p className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">Durum</p>
+          <h2 className="mt-1 font-display text-lg font-semibold text-text-heading">
+            {isReadOnly ? 'Görüntüleme modu' : mode === 'create' ? 'Yeni kayıt' : 'Düzenleniyor'}
+          </h2>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {form.roles.is_customer && <Badge tone="info">Müşteri</Badge>}
+            {form.roles.is_supplier && <Badge tone="warning">Satıcı</Badge>}
+            {form.roles.is_personnel && <Badge tone="accent">Personel</Badge>}
+          </div>
+          <dl className="mt-5 space-y-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-text-muted">Partner kodu</dt>
+              <dd className="font-mono font-medium text-text-heading">{form.code || 'Otomatik'}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-text-muted">Ülke</dt>
+              <dd className="font-medium text-text-heading">{form.country || 'TR'}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-text-muted">Adres</dt>
+              <dd className="font-medium text-text-heading">{form.addresses.length}</dd>
+            </div>
+          </dl>
+        </Card>
+
+        <Card className="rounded-[var(--radius-lg)] border-border p-5 shadow-sm">
+          <p className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">İpucu</p>
+          <p className="mt-2 text-sm leading-6 text-text-body">
+            Zorunlu alanları tamamlayıp kaydettiğinizde kullanıcı liste ekranına yönlendirilir. Hata mesajları alanların altında Türkçe gösterilir.
+          </p>
+        </Card>
+      </aside>
+      </div>
+
       {!isReadOnly && (
-        <p className="text-center text-sm text-slate-500">
+        <p className="text-center text-sm text-text-muted">
           Kayıt sonrası{' '}
-          <Link href="/dashboard/cari/liste" className="font-semibold text-emerald-800 hover:underline">
+          <Link href="/dashboard/cari/liste" className="font-semibold text-primary hover:underline">
             listeye
           </Link>{' '}
           yönlendirilirsiniz.

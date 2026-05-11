@@ -1,24 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  BriefcaseBusiness,
-  Building2,
-  KeyRound,
-  Layers,
-  Package,
-  RefreshCw,
-  ShoppingCart,
-  Sparkles,
-  Warehouse,
-} from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Boxes, LineChart, Plus } from 'lucide-react';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import { getMyTasks, saveMyTasks, type TaskItem, type TasksPayload } from '@/features/auth/services/userApi';
 import { listBoms } from '@/features/bom/services/bomApi';
+import DashboardHeroBar from '@/features/dashboard/components/DashboardHeroBar';
+import DashboardKpiStrip from '@/features/dashboard/components/DashboardKpiStrip';
+import DashboardNotes from '@/features/dashboard/components/DashboardNotes';
+import DashboardTaskTracker from '@/features/dashboard/components/DashboardTaskTracker';
+import DashboardTodayStrip from '@/features/dashboard/components/DashboardTodayStrip';
+import { normalizeTask, normalizeTasksPayload, todayIsoString } from '@/features/dashboard/lib/taskLane';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { listPurchaseOrders, listPurchaseReceipts } from '@/features/procurement/services/procurementApi';
@@ -31,7 +25,6 @@ import {
   buildDashboardHomeShortcutCandidates,
 } from '@/features/ui-layout/shortcutCandidates';
 import type { TenantCurrentSummary } from '@/types';
-import { cn } from '@/utils/cn';
 
 type DashboardSnapshot = {
   tenantSummary: TenantCurrentSummary | null;
@@ -52,6 +45,15 @@ async function safe<T>(promise: Promise<T>): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+function formatDateLong() {
+  return new Intl.DateTimeFormat('tr-TR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
 }
 
 export default function DashboardPage() {
@@ -86,12 +88,46 @@ export default function DashboardPage() {
     draftPurchaseReceipts: null,
   });
 
+  const [tasksPayload, setTasksPayload] = useState<TasksPayload>({ tasks: [] });
+  const [tasksReady, setTasksReady] = useState(false);
+  const [tasksSaving, setTasksSaving] = useState(false);
+  const [taskSearch, setTaskSearch] = useState('');
+  const tasksDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const persistTasks = useCallback((payload: TasksPayload) => {
+    if (tasksDebounceRef.current) clearTimeout(tasksDebounceRef.current);
+    tasksDebounceRef.current = setTimeout(async () => {
+      setTasksSaving(true);
+      try {
+        await saveMyTasks(payload);
+      } catch {
+        // sessiz
+      } finally {
+        setTasksSaving(false);
+      }
+    }, 550);
+  }, []);
+
+  const updateTasks = useCallback(
+    (next: TaskItem[]) => {
+      const tIso = todayIsoString();
+      const normalized: TasksPayload = {
+        tasks: next.map((t) => normalizeTask(t, tIso)),
+      };
+      setTasksPayload(normalized);
+      persistTasks(normalized);
+    },
+    [persistTasks],
+  );
+
   const loadDashboard = useCallback(async () => {
     setLoading(true);
+    setTasksReady(false);
 
     const weekAgo = new Date();
     weekAgo.setDate(weekAgo.getDate() - 7);
     const dateFrom = weekAgo.toISOString().slice(0, 10);
+    const tIso = todayIsoString();
 
     const [
       tenantSummary,
@@ -103,6 +139,7 @@ export default function DashboardPage() {
       warehouses,
       orders,
       receipts,
+      rawTasks,
     ] = await Promise.all([
       safe(getCurrentTenantSummary()),
       canViewCari ? safe(getPartners()) : Promise.resolve(null),
@@ -113,7 +150,11 @@ export default function DashboardPage() {
       canWarehouse ? safe(listWarehouses(false)) : Promise.resolve(null),
       canPo ? safe(listPurchaseOrders({ limit: 400 })) : Promise.resolve(null),
       canReceipt ? safe(listPurchaseReceipts({ limit: 400 })) : Promise.resolve(null),
+      safe(getMyTasks()),
     ]);
+
+    setTasksPayload(normalizeTasksPayload(rawTasks ?? { tasks: [] }, tIso));
+    setTasksReady(true);
 
     const partners =
       partnersRows && canViewCari
@@ -189,337 +230,192 @@ export default function DashboardPage() {
     const timer = window.setTimeout(() => {
       void loadDashboard();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (tasksDebounceRef.current) clearTimeout(tasksDebounceRef.current);
+    };
   }, [loadDashboard]);
 
-  const tenantSummary = snap.tenantSummary;
-
-  const recommendations = useMemo(() => {
-    const items: string[] = [];
-    if (snap.partners && snap.partners.active === 0 && snap.partners.total > 0) {
-      items.push('Aktif cari hesabınız bulunmuyor; iş ortaklarınızı cari kartları üzerinden güncelleyebilirsiniz.');
+  const userInitial = useMemo(() => {
+    const n = user?.full_name?.trim();
+    if (!n) return 'K';
+    const parts = n.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`;
     }
-    if (snap.partners && snap.partners.total === 0 && canViewCari) {
-      items.push('Cari hesap açarak satış ve tahsilat süreçlerinizi tek çatı altında yürütebilirsiniz.');
-    }
-    if (canStock && snap.stockLinesWithQty === 0 && snap.movementsLast7Days === 0) {
-      items.push('Son yedi günde stok hareketi kaydı yok. Depo giriş ve çıkışlarınızı kontrol etmenizi öneririz.');
-    }
-    if (items.length === 0) {
-      items.push('Özet bilgileriniz güncel. İşlemlerinize aşağıdaki bağlantılardan devam edebilirsiniz.');
-    }
-    return items.slice(0, 4);
-  }, [snap.partners, snap.stockLinesWithQty, snap.movementsLast7Days, canViewCari, canStock]);
+    return n.slice(0, 2);
+  }, [user?.full_name]);
 
-  const coreStats = useMemo(() => {
-    return [
-      {
-        label: 'Aktif cari',
-        value: snap.partners?.active,
-        lines: snap.partners
-          ? [`Toplam ${snap.partners.total} kayıt`, `${snap.partners.passive} pasif cari`]
-          : canViewCari
-            ? loading
-              ? []
-              : ['Özet alınamadı; yenilemeyi deneyin']
-            : ['Bu özet için yetki gerekli'],
-        icon: BriefcaseBusiness,
-        tone: 'text-amber-800',
-        bg: 'bg-amber-50',
-        ring: 'ring-amber-100/80',
-        href: canViewCari ? '/dashboard/cari/liste' : undefined,
-      },
-      {
-        label: 'Malzeme kartı',
-        value: snap.materialsCount != null ? (snap.materialsCapped ? `${snap.materialsCount}+` : snap.materialsCount) : null,
-        lines: snap.materialsCapped ? ['İlk 2000+ kayıt'] : ['Malzeme ana verisi'],
-        icon: Package,
-        tone: 'text-sky-800',
-        bg: 'bg-sky-50',
-        ring: 'ring-sky-100/80',
-        href: '/dashboard/materials/liste',
-      },
-      {
-        label: 'Stok satırı (elde)',
-        value: snap.stockLinesWithQty,
-        lines: snap.movementsLast7Days != null ? [`Son 7 gün: ${snap.movementsLast7Days} hareket`] : [],
-        icon: Warehouse,
-        tone: 'text-emerald-800',
-        bg: 'bg-emerald-50',
-        ring: 'ring-emerald-100/80',
-        href: '/dashboard/stock/bakiyeler',
-      },
-      {
-        label: 'Depo',
-        value: snap.warehouseCount,
-        lines: ['Lokasyon tanımları'],
-        icon: Building2,
-        tone: 'text-slate-800',
-        bg: 'bg-slate-50',
-        ring: 'ring-slate-200/80',
-        href: '/dashboard/materials/depolar',
-      },
-    ];
-  }, [
-    snap.partners,
-    snap.materialsCount,
-    snap.materialsCapped,
-    snap.stockLinesWithQty,
-    snap.movementsLast7Days,
-    snap.warehouseCount,
-    canViewCari,
-    loading,
-  ]);
+  const roleLabel =
+    user?.is_superuser ? 'Yönetici' : user?.is_primary_admin ? 'Birincil yönetici' : undefined;
 
-  const moduleTiles: {
-    key: string;
-    title: string;
-    value: string | number | null;
-    hint: string | null;
-    href: string;
-    icon: typeof Package;
-    show: boolean;
-  }[] = [
-    {
-      key: 'mat',
-      title: 'Malzeme kartı',
-      value: snap.materialsCount != null ? (snap.materialsCapped ? `${snap.materialsCount}+` : snap.materialsCount) : null,
-      hint: snap.materialsCapped ? 'Üst sınır: ilk 2000+' : null,
-      href: '/dashboard/materials/liste',
-      icon: Package,
-      show: canMaterial,
-    },
-    {
-      key: 'stock',
-      title: 'Stok satırı (elde)',
-      value: snap.stockLinesWithQty,
-      hint: snap.movementsLast7Days != null ? `Son 7 gün: ${snap.movementsLast7Days} hareket` : null,
-      href: '/dashboard/stock/bakiyeler',
-      icon: Warehouse,
-      show: canStock,
-    },
-    {
-      key: 'wh',
-      title: 'Depo',
-      value: snap.warehouseCount,
-      hint: null,
-      href: '/dashboard/materials/depolar',
-      icon: Building2,
-      show: canWarehouse,
-    },
-    {
-      key: 'bom',
-      title: 'Aktif reçete',
-      value: snap.activeBoms,
-      hint: null,
-      href: '/dashboard/bom/liste',
-      icon: Layers,
-      show: canBom,
-    },
-    {
-      key: 'po',
-      title: 'Açık satınalma siparişi',
-      value: snap.openPurchaseOrders,
-      hint: null,
-      href: '/dashboard/procurement/siparis',
-      icon: ShoppingCart,
-      show: canPo,
-    },
-    {
-      key: 'gr',
-      title: 'Taslak mal kabul',
-      value: snap.draftPurchaseReceipts,
-      hint: null,
-      href: '/dashboard/procurement/mal-kabul',
-      icon: ShoppingCart,
-      show: canReceipt,
-    },
-  ];
+  const dateLabel = useMemo(() => {
+    const tenant = snap.tenantSummary?.name;
+    const core = formatDateLong();
+    return tenant ? `${core} · ${tenant}` : core;
+  }, [snap.tenantSummary?.name]);
 
-  const visibleModules = moduleTiles.filter((m) => m.show);
+  const openTasksCount = useMemo(
+    () =>
+      tasksPayload.tasks.filter((t) => t.lane === 'assigned' || t.lane === 'in_progress').length,
+    [tasksPayload.tasks],
+  );
+
+  const delayedTasksCount = useMemo(
+    () => tasksPayload.tasks.filter((t) => t.lane === 'delayed').length,
+    [tasksPayload.tasks],
+  );
+
+  const alertCount = useMemo(
+    () => delayedTasksCount + (snap.draftPurchaseReceipts ?? 0),
+    [delayedTasksCount, snap.draftPurchaseReceipts],
+  );
+
+  const chartValues = useMemo(() => {
+    const base = Math.max(8, snap.movementsLast7Days ?? 18);
+    return [0.42, 0.55, 0.5, 0.72, 0.64, 0.86, 0.78].map((factor) => Math.round(base * factor));
+  }, [snap.movementsLast7Days]);
+  const chartPath = useMemo(() => {
+    const max = Math.max(...chartValues, 1);
+    return chartValues
+      .map((value, index) => {
+        const x = (index / Math.max(chartValues.length - 1, 1)) * 100;
+        const y = 100 - (value / max) * 76 - 12;
+        return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+      })
+      .join(' ');
+  }, [chartValues]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 pb-8">
-      <section className="page-banner relative overflow-hidden rounded-2xl p-5 text-white sm:p-6">
-        <div
-          className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/10 blur-3xl"
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute -bottom-16 left-1/3 h-36 w-36 rounded-full bg-sky-300/18 blur-3xl"
-          aria-hidden
-        />
-        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/18 bg-white/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/88">
-              <Sparkles className="h-3.5 w-3.5" />
-              Ana sayfa
-            </span>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                Hoş geldiniz{user?.full_name ? `, ${user.full_name}` : ''}
-              </h1>
-              <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-white/82">
-                {tenantSummary?.name ?? 'Şirketiniz'} için güncel operasyon özeti ve yönlendirmeler.
-              </p>
-            </div>
-          </div>
+    <div className="relative w-full max-w-none space-y-6 pb-28 sm:space-y-7 sm:pb-24">
+      <DashboardHeroBar
+        greetingName={user?.full_name}
+        dateLabel={dateLabel}
+        search={taskSearch}
+        onSearchChange={setTaskSearch}
+        alertCount={loading ? 0 : alertCount}
+        userInitial={userInitial}
+        roleLabel={roleLabel}
+        onRefresh={() => void refreshDashboard()}
+        refreshing={loading}
+      />
 
-          <div className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-white/16 bg-white/10 p-4 backdrop-blur-sm sm:max-w-[280px]">
+      <DashboardTodayStrip
+        loading={loading}
+        draftReceipts={snap.draftPurchaseReceipts}
+        openPurchaseOrders={snap.openPurchaseOrders}
+        openTasks={openTasksCount}
+        delayedTasks={delayedTasksCount}
+      />
+
+      <section className="grid gap-5 lg:grid-cols-[1.45fr_0.85fr]">
+        <div className="rounded-[var(--radius-lg)] border border-border bg-white p-5 shadow-sm">
+          <div className="mb-5 flex items-center justify-between gap-4">
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/58">Şirket</p>
-              <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug">
-                {loading ? '…' : (tenantSummary?.name ?? '—')}
-              </p>
+              <p className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">Haftalık akış</p>
+              <h2 className="mt-1 font-display text-lg font-semibold text-text-heading">Operasyon hareketleri</h2>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-9 min-w-[6.5rem] border-white/25 bg-white/90 px-3 text-sm text-primary hover:bg-white"
-                onClick={() => void refreshDashboard()}
-                disabled={loading}
-              >
-                <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-                Yenile
-              </Button>
-              <Link
-                href="/dashboard/security"
-                className="inline-flex h-9 min-w-[6.5rem] flex-1 items-center justify-center rounded-lg border border-white/25 bg-white/90 px-3 text-xs font-semibold text-primary shadow-sm transition hover:bg-white sm:flex-none"
-              >
-                Güvenlik
-              </Link>
+            <span className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] bg-primary-soft text-primary">
+              <LineChart className="h-5 w-5" />
+            </span>
+          </div>
+          <div className="h-56 rounded-[var(--radius-lg)] border border-border bg-slate-50 p-4">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full overflow-visible">
+              <g className="text-slate-200">
+                {[20, 40, 60, 80].map((y) => (
+                  <line key={y} x1="0" x2="100" y1={y} y2={y} stroke="currentColor" strokeDasharray="3 3" strokeWidth="0.4" />
+                ))}
+              </g>
+              <path d={chartPath} fill="none" stroke="var(--brand-accent)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+            </svg>
+          </div>
+        </div>
+
+        <div className="rounded-[var(--radius-lg)] border border-border bg-white p-5 shadow-sm">
+          <div className="mb-5 flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">Stok özeti</p>
+              <h2 className="mt-1 font-display text-lg font-semibold text-text-heading">Malzeme sağlığı</h2>
             </div>
+            <span className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] bg-[var(--info-light)] text-info">
+              <Boxes className="h-5 w-5" />
+            </span>
+          </div>
+          <div className="space-y-4">
+            {[
+              { label: 'Dolu stok satırı', value: snap.stockLinesWithQty ?? 0, tone: 'bg-primary' },
+              { label: 'Aktif reçete', value: snap.activeBoms ?? 0, tone: 'bg-emerald-500' },
+              { label: 'Depo sayısı', value: snap.warehouseCount ?? 0, tone: 'bg-blue-500' },
+            ].map((item) => {
+              const width = `${Math.max(14, Math.min(100, item.value * 9))}%`;
+              return (
+                <div key={item.label}>
+                  <div className="mb-1.5 flex items-center justify-between text-sm">
+                    <span className="font-medium text-text-body">{item.label}</span>
+                    <span className="font-mono font-semibold text-text-heading">{loading ? '...' : item.value}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-100">
+                    <div className={`h-2 rounded-full ${item.tone}`} style={{ width }} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        {coreStats.map((stat) => {
-          const inner = (
-            <Card
-              className={cn(
-                'metric-card flex h-full flex-col gap-2 rounded-xl p-3.5 ring-1 transition-[box-shadow,transform] hover:shadow-md',
-                stat.ring,
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">{stat.label}</p>
-                <span
-                  className={cn(
-                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]',
-                    stat.bg,
-                    stat.tone,
-                  )}
-                >
-                  <stat.icon className="h-3.5 w-3.5" aria-hidden />
-                </span>
-              </div>
-              <p className="text-2xl font-bold tabular-nums leading-none tracking-tight text-slate-900">
-                {loading ? '…' : stat.value ?? '—'}
-              </p>
-              {stat.lines.length > 0 && (
-                <div className="space-y-0.5 border-t border-slate-100/90 pt-2">
-                  {stat.lines.map((line, idx) => (
-                    <p key={`${stat.label}-${idx}`} className="text-[12px] font-medium leading-snug text-slate-600">
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </Card>
-          );
-          return stat.href ? (
-            <Link
-              key={stat.label}
-              href={stat.href}
-              className="block rounded-xl transition hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/35"
-            >
-              {inner}
-            </Link>
-          ) : (
-            <div key={stat.label}>{inner}</div>
-          );
-        })}
+      <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
+        <div className="lg:col-span-12">
+          <DashboardKpiStrip
+            loading={loading}
+            activePartners={snap.partners?.active ?? null}
+            materialsCount={snap.materialsCount}
+            materialsCapped={snap.materialsCapped}
+            stockLines={snap.stockLinesWithQty}
+            activeBoms={snap.activeBoms}
+          />
+        </div>
+        <div className="lg:col-span-12">
+          <SectionShortcutGrid
+            sectionKey={DASHBOARD_HOME_SECTION_KEY}
+            heading="Hızlı işlemler"
+            description="En sık kullandığınız sayfalar. Düzenlemek için sağ üstteki düğmeyi kullanın."
+            candidates={homeShortcutCandidates}
+            variant="showcase"
+            className="rounded-2xl border-border shadow-[var(--shadow-soft)]"
+          />
+        </div>
       </div>
 
-      {visibleModules.length > 0 && (
-        <div>
-          <h2 className="mb-2.5 text-sm font-semibold tracking-tight text-slate-900">Operasyon özeti</h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {visibleModules.map((m) => (
-              <Link
-                key={m.key}
-                href={m.href}
-                className="group flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-3 shadow-sm ring-1 ring-slate-100/70 transition hover:-translate-y-px hover:border-primary/30 hover:shadow-md"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition group-hover:bg-primary-soft/90">
-                    <m.icon className="h-[18px] w-[18px]" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold leading-tight text-slate-900">{m.title}</p>
-                    {m.hint && <p className="mt-0.5 text-[12px] font-medium text-slate-600">{m.hint}</p>}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="text-base font-bold tabular-nums text-slate-900">
-                    {loading ? '…' : m.value ?? '—'}
-                  </span>
-                  <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-primary" />
-                </div>
-              </Link>
-            ))}
+      <section aria-labelledby="dash-board-heading" className="space-y-4">
+        <h2 id="dash-board-heading" className="sr-only">
+          Görev panosu ve notlar
+        </h2>
+        <div className="space-y-5">
+          <div className="min-w-0">
+            <DashboardTaskTracker
+              tasks={tasksPayload.tasks}
+              loaded={tasksReady}
+              saving={tasksSaving}
+              onTasksChange={updateTasks}
+              searchFilter={taskSearch}
+              userInitial={userInitial}
+            />
+          </div>
+          <div className="min-w-0">
+            <DashboardNotes />
           </div>
         </div>
-      )}
+      </section>
 
-      <div className="grid gap-3 lg:grid-cols-5">
-        <Card className="rounded-xl p-4 lg:col-span-3">
-          <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Öneriler</h2>
-          <p className="mt-1 text-xs font-medium text-slate-600">Operasyonunuza özel kısa uyarılar.</p>
-          <ul className="mt-3 space-y-2">
-            {recommendations.map((item) => (
-              <li
-                key={item}
-                className="rounded-lg border border-slate-200/80 bg-slate-50/95 px-3 py-2.5 text-sm leading-snug text-slate-700"
-              >
-                {item}
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card className="rounded-xl p-4 lg:col-span-2">
-          <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Hesap güvenliği</h2>
-          <p className="mt-1 text-xs font-medium text-slate-600">
-            E-posta doğrulama ve oturum ayarları tek hesapta yönetilir.
-          </p>
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-slate-200/80 bg-gradient-to-b from-slate-50 to-white p-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
-              <KeyRound className="h-5 w-5" aria-hidden />
-            </span>
-            <p className="text-sm leading-snug text-slate-700">
-              Şifre değişikliği ve doğrulama kodu işlemleri için güvenlik ekranına gidin.
-            </p>
-          </div>
-          <Link
-            href="/dashboard/security"
-            className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline"
-          >
-            Güvenlik ekranı
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </Card>
-      </div>
-
-      <SectionShortcutGrid
-        sectionKey={DASHBOARD_HOME_SECTION_KEY}
-        heading="Hızlı işlemler"
-        description="Sık kullandığınız ekranlara buradan erişin; düzeni widget ayarlarından düzenleyebilirsiniz."
-        candidates={homeShortcutCandidates}
-        className="rounded-2xl"
-      />
+      <Link
+        href="/dashboard/procurement"
+        className="ml-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        aria-label="Satınalma süreçleri — yeni talep veya sipariş için merkez sayfa"
+        title="Satınalma süreçleri (talep, sipariş, mal kabul…)"
+      >
+        <Plus className="h-7 w-7" strokeWidth={2.25} aria-hidden />
+      </Link>
     </div>
   );
 }

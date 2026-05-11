@@ -36,7 +36,6 @@ import {
   deleteQuote,
   duplicateQuote,
   loadQuoteIndex,
-  type QuoteSnapshot,
   type QuoteStatus,
   QUOTE_STATUS_LABELS,
   upsertQuote,

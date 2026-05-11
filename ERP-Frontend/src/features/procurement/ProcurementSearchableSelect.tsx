@@ -108,8 +108,8 @@ export function ProcurementSearchableSelect({
 
   useEffect(() => {
     if (debounceMs <= 0) {
-      setQDebounced(q.trim());
-      return;
+      const t = window.setTimeout(() => setQDebounced(q.trim()), 0);
+      return () => window.clearTimeout(t);
     }
     const t = window.setTimeout(() => setQDebounced(q.trim()), debounceMs);
     return () => window.clearTimeout(t);
@@ -191,13 +191,18 @@ export function ProcurementSearchableSelect({
 
   useEffect(() => {
     if (!open) {
-      setQ('');
-      setListPeekExpanded(false);
+      const t = window.setTimeout(() => {
+        setQ('');
+        setListPeekExpanded(false);
+      }, 0);
+      return () => window.clearTimeout(t);
     }
+    return undefined;
   }, [open]);
 
   useEffect(() => {
-    setListPeekExpanded(false);
+    const t = window.setTimeout(() => setListPeekExpanded(false), 0);
+    return () => window.clearTimeout(t);
   }, [qDebounced]);
 
   const triggerText = (() => {

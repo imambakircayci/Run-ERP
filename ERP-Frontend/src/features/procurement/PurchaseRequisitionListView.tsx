@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { Calendar, Download, Eye, Info, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import {
-  PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
 } from '@/features/procurement/procurementUi';
@@ -363,7 +362,7 @@ export default function PurchaseRequisitionListView({
     const end = Math.min((listPage + 1) * pageSize, listTotal);
     const windowSize = 5;
     let from = Math.max(0, listPage - Math.floor(windowSize / 2));
-    let to = Math.min(listTotalPages - 1, from + windowSize - 1);
+    const to = Math.min(listTotalPages - 1, from + windowSize - 1);
     from = Math.max(0, to - windowSize + 1);
     const pageIndices: number[] = [];
     for (let i = from; i <= to; i++) pageIndices.push(i);

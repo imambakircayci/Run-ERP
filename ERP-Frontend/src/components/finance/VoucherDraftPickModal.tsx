@@ -32,20 +32,24 @@ export default function VoucherDraftPickModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoading(true);
-    setLoadErr('');
-    void listVoucherEntries({ status: 'DRAFT', limit: 100 })
-      .then((r) => {
-        if (!cancelled) setRows(r);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadErr('Taslak listesi yüklenemedi.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setLoading(true);
+      setLoadErr('');
+      void listVoucherEntries({ status: 'DRAFT', limit: 100 })
+        .then((r) => {
+          if (!cancelled) setRows(r);
+        })
+        .catch(() => {
+          if (!cancelled) setLoadErr('Taslak listesi yüklenemedi.');
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [open]);
 
