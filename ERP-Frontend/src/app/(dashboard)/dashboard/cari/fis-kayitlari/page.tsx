@@ -775,7 +775,10 @@ function CariFisKayitlariInner() {
   const [headerDocQuery, setHeaderDocQuery] = useState('');
   const [fisSearchAdvanced, setFisSearchAdvanced] = useState(() => ({ ...emptyFisListSearchState }));
   const [fisListSearchOpen, setFisListSearchOpen] = useState(false);
-  const [periodPreset, setPeriodPreset] = useState<FisListPeriodPreset>('all');
+  /** Cariye göre açılışta: dönem+tarih dar kalmasın (bakiye tüm hareketten, liste sık sık boş kalıyordu). */
+  const [periodPreset, setPeriodPreset] = useState<FisListPeriodPreset>(() =>
+    partnerFilterId ? 'all' : 'month',
+  );
   const [fTip, setFTip] = useState<TipFilter>('');
   const [fDurum, setFDurum] = useState<DurumFilter>('');
   const [fSube, setFSube] = useState<string>('');
@@ -783,13 +786,14 @@ function CariFisKayitlariInner() {
   const [sortDir, setSortDir] = useState(1);
   const [page, setPage] = useState(1);
   const [fiscalYearStr, setFiscalYearStr] = useState(() => String(new Date().getFullYear()));
-  /** Elle girilen fiş (belge) tarihi sınırı — API ile dönem aralığının kesişimi. Varsayılan: bulunduğumuz ay. */
-  const [manualDocDateFrom, setManualDocDateFrom] = useState(
-    () => dateRangeForPreset('month').document_date_from ?? '',
+  /** Elle girilen fiş (belge) tarihi — URL'de partner yoksa varsayılan bu ay; cariyle gelince boş (tüm tarihler). */
+  const [manualDocDateFrom, setManualDocDateFrom] = useState(() =>
+    partnerFilterId ? '' : (dateRangeForPreset('month').document_date_from ?? ''),
   );
-  const [manualDocDateTo, setManualDocDateTo] = useState(
-    () => dateRangeForPreset('month').document_date_to ?? '',
+  const [manualDocDateTo, setManualDocDateTo] = useState(() =>
+    partnerFilterId ? '' : (dateRangeForPreset('month').document_date_to ?? ''),
   );
+  const prevPartnerForListScopeRef = useRef<string | undefined>(undefined);
   const cariInputSyncedToUrlId = useRef<string | null>(null);
   const [balanceSummaryRows, setBalanceSummaryRows] = useState<PartnerVoucherBalanceRow[]>([]);
   const [balanceSummaryError, setBalanceSummaryError] = useState(false);
@@ -827,6 +831,25 @@ function CariFisKayitlariInner() {
 
   useEffect(() => {
     setBalLinesMode(null);
+  }, [partnerFilterId]);
+
+  /** Cari kartından / görüntülemeden gelince partner_id değişir; ay bazlı fiş tarihini sıfırla (bakiye tüm hareketten gelir). */
+  useEffect(() => {
+    const pid = partnerFilterId.trim();
+    const prev = prevPartnerForListScopeRef.current;
+    if (!pid) {
+      prevPartnerForListScopeRef.current = pid;
+      return;
+    }
+    if (prev === undefined) {
+      prevPartnerForListScopeRef.current = pid;
+      return;
+    }
+    if (prev === pid) return;
+    prevPartnerForListScopeRef.current = pid;
+    setPeriodPreset('all');
+    setManualDocDateFrom('');
+    setManualDocDateTo('');
   }, [partnerFilterId]);
 
   useEffect(() => {
@@ -902,6 +925,12 @@ function CariFisKayitlariInner() {
         manualDocDateFrom,
         manualDocDateTo,
       );
+      // Başlangıç ve bitiş belge tarihi birlikte verilmişse mali yıl + tarih AND'i sık sık
+      // boş liste üretir (DB'deki fiscal_year ile form/ekran uyuşmazlığı). Tarih aralığı yeterli.
+      if (filters.document_date_from != null && filters.document_date_to != null) {
+        delete filters.fiscal_year;
+      }
+      /** Fiş API hatası tüm yüklemede reject ederse cari listesi de boş kalırdı (PartnerPickModal 0 kayıt). */
       const [v, p, b, bal] = await Promise.all([
         listVoucherEntries({
           only_with_partner: true,
@@ -909,10 +938,10 @@ function CariFisKayitlariInner() {
           skip: 0,
           ...filters,
           ...(partnerFilterId ? { partner_id: partnerFilterId } : {}),
-        }),
-        getPartners(),
-        listBranches(),
-        getPartnerVoucherBalanceSummary(null),
+        }).catch(() => [] as VoucherEntryResponse[]),
+        getPartners().catch(() => [] as PartnerResponse[]),
+        listBranches().catch(() => [] as AccountingBranch[]),
+        getPartnerVoucherBalanceSummary(null).catch(() => [] as PartnerVoucherBalanceRow[]),
       ]);
       if (req !== loadRequestId.current) return;
       setRows(v);

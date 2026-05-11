@@ -1,8 +1,7 @@
 """user notes and tasks columns
 
-Revision ID: 20260427_01
+Revision ID: 20260427_02
 Revises: 20260420_01
-Create Date: 2026-04-27 11:00:00.000000
 """
 
 from collections.abc import Sequence
@@ -10,7 +9,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260427_01"
+revision: str = "20260427_02"
 down_revision: str | None = "20260420_01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
