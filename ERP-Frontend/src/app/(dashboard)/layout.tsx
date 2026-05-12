@@ -516,7 +516,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               Çıkış
             </button>
           </header>
-          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+          <main className="page-enter flex-1 overflow-y-auto p-6">{children}</main>
         </div>
 
         <ConfirmDialog
@@ -555,7 +555,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
               Çıkış
             </button>
           </header>
-          <main className="flex-1 overflow-y-auto p-6">{children}</main>
+          <main className="page-enter flex-1 overflow-y-auto p-6">{children}</main>
         </div>
 
         <ConfirmDialog

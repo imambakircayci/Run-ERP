@@ -1740,8 +1740,7 @@
 }
 
 /*
- * Sabit alt çubuk — viewport’a sabit (main’de transform yok).
- * lg+: sol ofset = kenar çubuğu (açık 15rem / daraltılmış 4rem); yatay iç boşluk = PROCUREMENT_SECTION_MAX_CLASS.
+ * Sabit alt çubuk — viewport sabit; lg+ w-72 kenar çubuğu = 18rem.
  */
 .pr-visual-root .pr-sticky-footer {
   position: fixed;
@@ -1770,13 +1769,9 @@
 
 @media (min-width: 1024px) {
   .pr-visual-root .pr-sticky-footer {
-    left: 15rem;
+    left: 18rem;
     padding-left: 2rem;
     padding-right: 2rem;
-  }
-
-  [data-dashboard-sidebar-collapsed='true'] .pr-visual-root .pr-sticky-footer {
-    left: 4rem;
   }
 }
 
