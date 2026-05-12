@@ -1,13 +1,15 @@
 import uuid
 from datetime import date
+from typing import Literal
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
 from app.models.sales.sales_invoice_delivery_link import SalesInvoiceDeliveryLink
 from app.models.sales.sales_invoice_header import SalesInvoiceHeader
+from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.repositories.base import BaseRepository
 
@@ -169,6 +171,93 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         )
         r = await self._session.execute(stmt)
         return list(r.scalars().all())
+
+    async def list_orders_for_document_flow_report(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        statuses: list[str] | None = None,
+        partner_id: uuid.UUID | None = None,
+        order_date_from: date | None = None,
+        order_date_to: date | None = None,
+        document_no: str | None = None,
+        currency_code: str | None = None,
+        order_kind_scope: Literal["normal_only", "returns_only", "all"] = "normal_only",
+        material_id: uuid.UUID | None = None,
+        delivery_date_from: date | None = None,
+        delivery_date_to: date | None = None,
+        invoice_date_from: date | None = None,
+        invoice_date_to: date | None = None,
+    ) -> list[SalesOrderHeader]:
+        """Sipariş + satır + teslimat satırları + fatura satırları (belge akış raporu için)."""
+        stmt = (
+            select(SalesOrderHeader)
+            .options(
+                selectinload(SalesOrderHeader.lines),
+                selectinload(SalesOrderHeader.deliveries).selectinload(SalesDeliveryHeader.lines),
+                selectinload(SalesOrderHeader.invoices).selectinload(SalesInvoiceHeader.lines),
+                selectinload(SalesOrderHeader.invoices).selectinload(
+                    SalesInvoiceHeader.invoice_delivery_links,
+                ).selectinload(SalesInvoiceDeliveryLink.delivery),
+            )
+        )
+        conds: list = []
+        if order_kind_scope == "normal_only":
+            conds.append(SalesOrderHeader.order_kind != "RETURN")
+        elif order_kind_scope == "returns_only":
+            conds.append(SalesOrderHeader.order_kind == "RETURN")
+        if statuses:
+            conds.append(SalesOrderHeader.status.in_(statuses))
+        if partner_id is not None:
+            conds.append(SalesOrderHeader.partner_id == partner_id)
+        if order_date_from is not None:
+            conds.append(SalesOrderHeader.order_date >= order_date_from)
+        if order_date_to is not None:
+            conds.append(SalesOrderHeader.order_date <= order_date_to)
+        if document_no and document_no.strip():
+            conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
+        if currency_code and currency_code.strip():
+            conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
+        if material_id is not None:
+            conds.append(
+                exists().where(
+                    SalesOrderLine.header_id == SalesOrderHeader.id,
+                    SalesOrderLine.material_id == material_id,
+                ),
+            )
+
+        invoice_date_any = invoice_date_from is not None or invoice_date_to is not None
+        if invoice_date_any:
+            inv_exist = SalesInvoiceHeader.sales_order_id == SalesOrderHeader.id
+            inv_subconds = []
+            if invoice_date_from is not None:
+                inv_subconds.append(SalesInvoiceHeader.invoice_date >= invoice_date_from)
+            if invoice_date_to is not None:
+                inv_subconds.append(SalesInvoiceHeader.invoice_date <= invoice_date_to)
+            stmt_inv = exists().where(and_(inv_exist, SalesInvoiceHeader.status == "POSTED", *inv_subconds))
+            conds.append(stmt_inv)
+
+        delivery_date_any = delivery_date_from is not None or delivery_date_to is not None
+        if delivery_date_any:
+            del_exist = SalesDeliveryHeader.sales_order_id == SalesOrderHeader.id
+            del_subconds = []
+            if delivery_date_from is not None:
+                del_subconds.append(SalesDeliveryHeader.delivery_date >= delivery_date_from)
+            if delivery_date_to is not None:
+                del_subconds.append(SalesDeliveryHeader.delivery_date <= delivery_date_to)
+            stmt_del = exists().where(and_(del_exist, SalesDeliveryHeader.status == "POSTED", *del_subconds))
+            conds.append(stmt_del)
+
+        if conds:
+            stmt = stmt.where(and_(*conds))
+        stmt = (
+            stmt.order_by(SalesOrderHeader.order_date.desc(), SalesOrderHeader.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        r = await self._session.execute(stmt)
+        return list(r.scalars().unique().all())
 
     async def list_headers_for_credit_check(
         self,

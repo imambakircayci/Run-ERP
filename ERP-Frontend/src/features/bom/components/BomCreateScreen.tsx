@@ -12,10 +12,12 @@ import { createBom } from '@/features/bom/services/bomApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import type { BomLineInput, MaterialResponse, UnitOfMeasureResponse } from '@/types';
+import { materialTypeLabel } from '@/features/materials/materialLabels';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
 import { BomMaterialPickerModal } from './BomMaterialPickerModal';
+import { filterMaterialsForBomHeader, isEligibleBomHeaderMaterial } from '@/features/bom/bomHeaderMaterialFilter';
 
 type LineDraft = {
   key: string;
@@ -67,8 +69,6 @@ function BomCreateInner() {
   const [formError, setFormError] = useState('');
 
   const [finishedMaterialId, setFinishedMaterialId] = useState('');
-  const [bomCode, setBomCode] = useState('');
-  const [name, setName] = useState('');
   const [version, setVersion] = useState('1');
   const [status, setStatus] = useState('DRAFT');
   const [baseQty, setBaseQty] = useState('1');
@@ -95,6 +95,21 @@ function BomCreateInner() {
   const [modalLineKey, setModalLineKey] = useState<string | null>(null);
 
   const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
+
+  const mamulPool = useMemo(() => filterMaterialsForBomHeader(materials), [materials]);
+
+  const headerMaterial = finishedMaterialId ? matById.get(finishedMaterialId) : undefined;
+
+  const derivedBomCode = useMemo(() => {
+    if (!headerMaterial) return '';
+    const v = Math.max(1, parseInt(version, 10) || 1);
+    return `${headerMaterial.material_number}-R${v}`.slice(0, 40);
+  }, [headerMaterial, version]);
+
+  const derivedBomName = useMemo(() => {
+    if (!headerMaterial) return '';
+    return `${headerMaterial.name} — Reçete`.slice(0, 200);
+  }, [headerMaterial]);
 
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
@@ -124,15 +139,22 @@ function BomCreateInner() {
   useEffect(() => {
     if (!preMaterialId || !materials.length) return;
     const m = materials.find((x) => x.id === preMaterialId);
-    if (m) {
-      setFinishedMaterialId(m.id);
-      setBaseUnitId(m.base_unit_of_measure_id);
-      setLines((prev) =>
-        prev.map((l, i) =>
-          i === 0 && !l.unit_of_measure_id ? { ...l, unit_of_measure_id: m.base_unit_of_measure_id } : l,
-        ),
-      );
+    if (!m || !isEligibleBomHeaderMaterial(m)) {
+      if (m && !isEligibleBomHeaderMaterial(m)) {
+        setFormError(
+          'URL ile gelen malzeme reçete başlığı için uygun değil (yarı mamul/mamul, üretim tedarikli, paket/set değil).',
+        );
+      }
+      return;
     }
+    setFinishedMaterialId(m.id);
+    setBaseUnitId(m.base_unit_of_measure_id);
+    setFormError('');
+    setLines((prev) =>
+      prev.map((l, i) =>
+        i === 0 && !l.unit_of_measure_id ? { ...l, unit_of_measure_id: m.base_unit_of_measure_id } : l,
+      ),
+    );
   }, [preMaterialId, materials]);
 
   const costs = useMemo(() => {
@@ -199,18 +221,20 @@ function BomCreateInner() {
 
   function onMamulPicked(m: MaterialResponse) {
     setFinishedMaterialId(m.id);
-    setBaseUnitId((prev) => prev || m.base_unit_of_measure_id);
+    setBaseUnitId(m.base_unit_of_measure_id);
+    setBaseQty('1');
+    setFormError('');
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
-    if (!finishedMaterialId.trim() || !bomCode.trim() || !name.trim()) {
-      setFormError('Mamul, BOM kodu ve ad zorunludur.');
+    if (!finishedMaterialId.trim() || !derivedBomCode.trim() || !derivedBomName.trim()) {
+      setFormError('Üretim malzemesi seçin. Kod ve ad, seçilen malzeme kartından otomatik üretilir.');
       return;
     }
     if (!baseUnitId) {
-      setFormError('Baz birim seçin.');
+      setFormError('Seçilen malzemenin kartında baz birim tanımlı olmalıdır.');
       return;
     }
     const payloadLines: BomLineInput[] = [];
@@ -241,8 +265,8 @@ function BomCreateInner() {
     try {
       const created = await createBom({
         material_id: finishedMaterialId,
-        bom_code: bomCode.trim(),
-        name: name.trim(),
+        bom_code: derivedBomCode.trim(),
+        name: derivedBomName.trim(),
         description: null,
         revision_note: revisionNote.trim() || null,
         valid_from: validFrom.trim() ? validFrom : null,
@@ -275,13 +299,13 @@ function BomCreateInner() {
 
   function onPickMaterial(m: MaterialResponse) {
     if (modalTarget === 'mamul') {
+      if (!isEligibleBomHeaderMaterial(m)) return;
       onMamulPicked(m);
       return;
     }
     if (modalLineKey) updateLine(modalLineKey, { component_material_id: m.id });
   }
 
-  const mamul = finishedMaterialId ? matById.get(finishedMaterialId) : undefined;
   const lineCount = lines.filter((l) => l.component_material_id).length;
 
   if (loadingRefs && !materials.length) {
@@ -326,33 +350,35 @@ function BomCreateInner() {
               <div className="be-card-hd">
                 <div>
                   <div className="be-card-title">Başlık Bilgileri</div>
-                  <div className="be-card-sub">Mamul, kod ve geçerlilik</div>
+                  <div className="be-card-sub">Üretim malzemesi ve geçerlilik (kod/ad malzeme kartından gelir)</div>
                 </div>
               </div>
               <div className="be-card-body">
                 <div style={{ marginBottom: 12 }}>
                   <label className="be-lbl">
-                    Üretilecek Mamul <span style={{ color: 'var(--be-red)' }}>*</span>
+                    Üretim malzemesi <span style={{ color: 'var(--be-red)' }}>*</span>
                   </label>
                   <button
                     type="button"
-                    className={`be-search-trigger ${mamul ? 'be-filled' : ''}`}
+                    className={`be-search-trigger ${headerMaterial ? 'be-filled' : ''}`}
                     onClick={openMamulModal}
                     disabled={loadingRefs}
                   >
                     <span style={{ fontSize: 15 }}>📦</span>
                     <span style={{ flex: 1, textAlign: 'left' }}>
-                      {mamul ? (
+                      {headerMaterial ? (
                         <>
                           <span style={{ fontWeight: 600, color: 'var(--be-text-h)', display: 'block', fontSize: 13 }}>
-                            {mamul.name}
+                            {headerMaterial.name}
                           </span>
                           <span style={{ fontSize: 11, color: 'var(--be-text-m)' }}>
-                            {mamul.material_number} · {mamul.material_type}
+                            {headerMaterial.material_number} · {materialTypeLabel(headerMaterial.material_type)}
                           </span>
                         </>
                       ) : (
-                        <span style={{ color: 'var(--be-text-m)', fontSize: 13 }}>Mamul seç…</span>
+                        <span style={{ color: 'var(--be-text-m)', fontSize: 13 }}>
+                          Yarı mamul / mamul seçin…
+                        </span>
                       )}
                     </span>
                     <span style={{ color: 'var(--be-text-m)', fontSize: 12 }}>🔍</span>
@@ -360,31 +386,6 @@ function BomCreateInner() {
                 </div>
 
                 <div className="be-g3">
-                  <div>
-                    <label className="be-lbl">
-                      BOM Kodu <span style={{ color: 'var(--be-red)' }}>*</span>
-                    </label>
-                    <input
-                      className="be-inp"
-                      value={bomCode}
-                      onChange={(e) => setBomCode(e.target.value)}
-                      required
-                      maxLength={40}
-                      placeholder="BOM-2026-0001"
-                    />
-                  </div>
-                  <div>
-                    <label className="be-lbl">
-                      Ad <span style={{ color: 'var(--be-red)' }}>*</span>
-                    </label>
-                    <input
-                      className="be-inp"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      required
-                      maxLength={200}
-                    />
-                  </div>
                   <div>
                     <label className="be-lbl">Durum</label>
                     <select className="be-sel" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -402,9 +403,10 @@ function BomCreateInner() {
                       value={version}
                       onChange={(e) => setVersion(e.target.value)}
                     />
+                    <div className="be-inp-hint">Kod soneki (ör. -R2) buna bağlı güncellenir</div>
                   </div>
                   <div>
-                    <label className="be-lbl">Baz Miktar</label>
+                    <label className="be-lbl">Baz miktar</label>
                     <input
                       className="be-inp"
                       type="number"
@@ -414,22 +416,24 @@ function BomCreateInner() {
                       onChange={(e) => setBaseQty(e.target.value)}
                     />
                   </div>
-                  <div>
-                    <label className="be-lbl">Baz Birim</label>
-                    <select
-                      className="be-sel"
-                      value={baseUnitId}
-                      onChange={(e) => setBaseUnitId(e.target.value)}
-                      required
-                      disabled={loadingRefs}
+                  <div className="be-span2">
+                    <label className="be-lbl">Baz birim</label>
+                    <div
+                      className="be-inp"
+                      style={{
+                        opacity: headerMaterial ? 1 : 0.7,
+                        cursor: 'default',
+                        background: 'var(--be-slate-lt)',
+                      }}
                     >
-                      <option value="">— Seçin —</option>
-                      {units.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.code} — {u.name}
-                        </option>
-                      ))}
-                    </select>
+                      {headerMaterial
+                        ? (() => {
+                            const u = units.find((x) => x.id === baseUnitId);
+                            return u ? `${u.code} — ${u.name}` : '—';
+                          })()
+                        : 'Önce üretim malzemesi seçin'}
+                    </div>
+                    <div className="be-inp-hint">Malzeme ana verisindeki temel birim</div>
                   </div>
                 </div>
 
@@ -493,7 +497,7 @@ function BomCreateInner() {
                       <th>Bileşen Malzeme</th>
                       <th style={{ width: 88 }}>Miktar</th>
                       <th style={{ width: 68 }}>Birim</th>
-                      <th style={{ width: 76 }}>Fire %</th>
+                      <th style={{ width: 92 }}>Bileşen fire %</th>
                       <th style={{ width: 80 }}>Birim Fiyat</th>
                       <th style={{ width: 36, textAlign: 'center' }}>KRT</th>
                       <th style={{ width: 130 }}>Not</th>
@@ -574,6 +578,7 @@ function BomCreateInner() {
                               style={{ width: 58 }}
                               value={l.scrap_rate}
                               onChange={(e) => updateLine(l.key, { scrap_rate: e.target.value })}
+                              title="Bileşen fire oranı (%)"
                             />
                           </td>
                           <td>
@@ -676,16 +681,20 @@ function BomCreateInner() {
                 <div className="be-card-title">Kontrol Listesi</div>
               </div>
               <div className="be-chk-row">
-                <div className={`be-chk-icon ${mamul ? 'be-chk-ok' : 'be-chk-err'}`}>{mamul ? '✓' : '✕'}</div>
-                <div>Mamul seçildi</div>
+                <div className={`be-chk-icon ${headerMaterial ? 'be-chk-ok' : 'be-chk-err'}`}>
+                  {headerMaterial ? '✓' : '✕'}
+                </div>
+                <div>Üretim malzemesi seçildi</div>
               </div>
               <div className="be-chk-row">
-                <div className={`be-chk-icon ${bomCode.trim() ? 'be-chk-ok' : 'be-chk-err'}`}>{bomCode.trim() ? '✓' : '✕'}</div>
-                <div>BOM kodu</div>
-              </div>
-              <div className="be-chk-row">
-                <div className={`be-chk-icon ${name.trim() ? 'be-chk-ok' : 'be-chk-err'}`}>{name.trim() ? '✓' : '✕'}</div>
-                <div>Ad tanımlı</div>
+                <div
+                  className={`be-chk-icon ${
+                    derivedBomCode.trim() && derivedBomName.trim() ? 'be-chk-ok' : 'be-chk-err'
+                  }`}
+                >
+                  {derivedBomCode.trim() && derivedBomName.trim() ? '✓' : '✕'}
+                </div>
+                <div>Reçete kodu ve adı (malzeme kartından)</div>
               </div>
               <div className="be-chk-row">
                 <div className={`be-chk-icon ${baseUnitId ? 'be-chk-ok' : 'be-chk-err'}`}>{baseUnitId ? '✓' : '✕'}</div>
@@ -708,7 +717,7 @@ function BomCreateInner() {
       <div className="be-save-bar">
         <div style={{ fontSize: 12, color: 'var(--be-text-m)' }}>
           <strong style={{ color: 'var(--be-text-h)' }}>Yeni reçete</strong>
-          {bomCode.trim() ? ` · ${bomCode.trim()}` : ''} · {lineCount} bileşen
+          {derivedBomCode.trim() ? ` · ${derivedBomCode.trim()}` : ''} · {lineCount} bileşen
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <Link href="/dashboard/bom/liste" className="be-btn be-btn-sec" style={{ textDecoration: 'none' }}>
@@ -722,8 +731,12 @@ function BomCreateInner() {
 
       <BomMaterialPickerModal
         open={modalOpen}
-        title={modalTarget === 'mamul' ? 'Mamul Seç' : 'Bileşen Seç'}
-        materials={materials.filter((m) => (modalTarget === 'mamul' ? true : m.id !== finishedMaterialId))}
+        title={modalTarget === 'mamul' ? 'Üretim malzemesi seç (yarı mamul / mamul)' : 'Bileşen seç'}
+        materials={
+          modalTarget === 'mamul'
+            ? mamulPool
+            : materials.filter((m) => m.id !== finishedMaterialId)
+        }
         units={units}
         excludeDynamicPackages={modalTarget === 'line'}
         onClose={() => setModalOpen(false)}

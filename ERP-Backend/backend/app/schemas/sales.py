@@ -629,3 +629,111 @@ class SalesOrderFlowSummaryItem(BaseModel):
         default=None,
         description="Kaynak satış faturası (yalnızca RETURN siparişi).",
     )
+
+
+class DocumentFlowReportQtyRef(BaseModel):
+    """Belge akış raporu — sipariş satırına düşen belge miktar özeti."""
+
+    document_id: uuid.UUID
+    document_no: str | None = Field(default=None, description="Bağlı teslim/fatura/iade belge no.")
+    document_date: date | None = Field(default=None, description="İrsaliye: teslim; fatura: fatura tarihi.")
+    quantity: Decimal = Field(ge=Decimal("0"), description="Bu satıra atanmış miktar.")
+    status: str = Field(default="POSTED", description="İşlem görmüş veya DRAFT/POSTING (include_drafts açıksa).")
+    invoice_kind: str | None = Field(
+        default=None,
+        description="Fatura için STANDARD / CREDIT_NOTE; teslimatte boş.",
+    )
+
+
+class DocumentFlowReportLine(BaseModel):
+    """Sipariş kalemi için teslim/fatura/iade dağılımı."""
+
+    sales_order_line_id: uuid.UUID
+    line_no: int
+    line_kind: str = Field(default="NORMAL")
+    parent_line_id: uuid.UUID | None = None
+    material_id: uuid.UUID | None = None
+    material_number_snapshot: str | None = None
+    material_name_snapshot: str | None = None
+    unit_of_measure_id: uuid.UUID | None = None
+
+    quantity: Decimal = Field(ge=Decimal("0"))
+    delivered_quantity: Decimal = Field(ge=Decimal("0"))
+    invoiced_quantity: Decimal = Field(ge=Decimal("0"), description="Sipariş satırından (standart fatura özeti)")
+    credited_quantity: Decimal = Field(
+        ge=Decimal("0"),
+        default=Decimal("0"),
+        description="Kaynaklı standart faturalardan iade faturası satırları ile eşleşen toplam",
+    )
+
+    open_delivery_quantity: Decimal
+    open_invoice_quantity: Decimal
+    net_invoiced_quantity: Decimal = Field(ge=Decimal("0"))
+    delivery_documents: list[DocumentFlowReportQtyRef] = Field(default_factory=list)
+    invoice_documents: list[DocumentFlowReportQtyRef] = Field(default_factory=list)
+    return_documents: list[DocumentFlowReportQtyRef] = Field(default_factory=list)
+    line_has_overage: bool = False
+
+
+class DocumentFlowReportHeaderTotals(BaseModel):
+    order_quantity: Decimal = Field(ge=Decimal("0"))
+    delivered_quantity: Decimal = Field(ge=Decimal("0"))
+    invoiced_quantity: Decimal = Field(ge=Decimal("0"))
+    credited_quantity: Decimal = Field(ge=Decimal("0"))
+    open_delivery_quantity: Decimal = Field(ge=Decimal("0"))
+    open_invoice_quantity: Decimal = Field(ge=Decimal("0"))
+    net_invoiced_quantity: Decimal = Field(ge=Decimal("0"))
+
+
+class DocumentFlowReportHeaderDocCounts(BaseModel):
+    deliveries: int = Field(ge=0)
+    standard_invoices: int = Field(ge=0)
+    credit_notes: int = Field(ge=0)
+
+
+FlowReportStatusLiteral = Literal["completed", "partial", "open", "has_return", "overage"]
+
+
+class DocumentFlowReportOrderHeader(BaseModel):
+    """Tek sipariş başlığı + kalem bazlı belge kırılımı."""
+
+    id: uuid.UUID
+    partner_id: uuid.UUID
+    order_date: date
+    due_date: date | None = None
+    document_no: str | None = None
+    reference_no: str | None = None
+    status: str
+    currency_code: str
+    order_kind: str = Field(default="NORMAL")
+    delivery_note_policy: str = Field(default="REQUIRED")
+    quote_reference: str | None = None
+    quote_date: date | None = None
+    source_invoice_id: uuid.UUID | None = None
+
+    flow_status: FlowReportStatusLiteral = Field(description="Liste durum rozeti (özet).")
+    doc_counts: DocumentFlowReportHeaderDocCounts
+    totals: DocumentFlowReportHeaderTotals
+    header_has_overage: bool = False
+    lines: list[DocumentFlowReportLine]
+
+
+class DocumentFlowReportPageSummary(BaseModel):
+    """Listelenen başlıklar için sayfa özet KPI."""
+
+    order_rows: int = Field(ge=0, description="Dönen sipariş sayısı (sayfa).")
+    total_order_quantity: Decimal = Field(ge=Decimal("0"))
+    total_delivered_quantity: Decimal = Field(ge=Decimal("0"))
+    total_invoiced_quantity: Decimal = Field(ge=Decimal("0"))
+    total_credited_quantity: Decimal = Field(ge=Decimal("0"))
+    total_open_delivery_quantity: Decimal = Field(ge=Decimal("0"))
+    total_open_invoice_quantity: Decimal = Field(ge=Decimal("0"))
+    completed_orders: int = Field(ge=0)
+    partial_orders: int = Field(ge=0)
+    open_orders: int = Field(ge=0)
+    return_tagged_orders: int = Field(ge=0)
+
+
+class SalesDocumentFlowReportResponse(BaseModel):
+    items: list[DocumentFlowReportOrderHeader]
+    summary: DocumentFlowReportPageSummary

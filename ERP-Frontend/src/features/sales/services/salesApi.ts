@@ -824,3 +824,135 @@ export async function sendSalesInvoiceEInvoice(invoiceId: string): Promise<Sales
   );
   return data.data!;
 }
+
+/** GET /sales/reports/document-flow — belge akış raporu. */
+export type FlowReportStatus = 'completed' | 'partial' | 'open' | 'has_return' | 'overage';
+
+export type DocumentFlowReportQtyRef = {
+  document_id: string;
+  document_no?: string | null;
+  document_date?: string | null;
+  quantity: string;
+  status: string;
+  invoice_kind?: string | null;
+};
+
+export type DocumentFlowReportLine = {
+  sales_order_line_id: string;
+  line_no: number;
+  line_kind: string;
+  parent_line_id?: string | null;
+  material_id?: string | null;
+  material_number_snapshot?: string | null;
+  material_name_snapshot?: string | null;
+  unit_of_measure_id?: string | null;
+  quantity: string;
+  delivered_quantity: string;
+  invoiced_quantity: string;
+  credited_quantity: string;
+  open_delivery_quantity: string;
+  open_invoice_quantity: string;
+  net_invoiced_quantity: string;
+  delivery_documents: DocumentFlowReportQtyRef[];
+  invoice_documents: DocumentFlowReportQtyRef[];
+  return_documents: DocumentFlowReportQtyRef[];
+  line_has_overage: boolean;
+};
+
+export type DocumentFlowReportHeaderTotals = {
+  order_quantity: string;
+  delivered_quantity: string;
+  invoiced_quantity: string;
+  credited_quantity: string;
+  open_delivery_quantity: string;
+  open_invoice_quantity: string;
+  net_invoiced_quantity: string;
+};
+
+export type DocumentFlowReportHeaderDocCounts = {
+  deliveries: number;
+  standard_invoices: number;
+  credit_notes: number;
+};
+
+export type DocumentFlowReportOrderHeader = {
+  id: string;
+  partner_id: string;
+  order_date: string;
+  due_date?: string | null;
+  document_no?: string | null;
+  reference_no?: string | null;
+  status: string;
+  currency_code: string;
+  order_kind: string;
+  delivery_note_policy: string;
+  quote_reference?: string | null;
+  quote_date?: string | null;
+  source_invoice_id?: string | null;
+  flow_status: FlowReportStatus;
+  doc_counts: DocumentFlowReportHeaderDocCounts;
+  totals: DocumentFlowReportHeaderTotals;
+  header_has_overage: boolean;
+  lines: DocumentFlowReportLine[];
+};
+
+export type DocumentFlowReportPageSummary = {
+  order_rows: number;
+  total_order_quantity: string;
+  total_delivered_quantity: string;
+  total_invoiced_quantity: string;
+  total_credited_quantity: string;
+  total_open_delivery_quantity: string;
+  total_open_invoice_quantity: string;
+  completed_orders: number;
+  partial_orders: number;
+  open_orders: number;
+  return_tagged_orders: number;
+};
+
+export type SalesDocumentFlowReportResponse = {
+  items: DocumentFlowReportOrderHeader[];
+  summary: DocumentFlowReportPageSummary;
+};
+
+export type ListSalesDocumentFlowReportParams = {
+  skip?: number;
+  limit?: number;
+  status?: string;
+  partner_id?: string;
+  order_date_from?: string;
+  order_date_to?: string;
+  document_no?: string;
+  currency_code?: string;
+  material_id?: string;
+  delivery_date_from?: string;
+  delivery_date_to?: string;
+  invoice_date_from?: string;
+  invoice_date_to?: string;
+  order_kind_scope?: 'normal_only' | 'returns_only' | 'all';
+  include_draft_documents?: boolean;
+};
+
+const emptyDocumentFlowSummary = (): DocumentFlowReportPageSummary => ({
+  order_rows: 0,
+  total_order_quantity: '0',
+  total_delivered_quantity: '0',
+  total_invoiced_quantity: '0',
+  total_credited_quantity: '0',
+  total_open_delivery_quantity: '0',
+  total_open_invoice_quantity: '0',
+  completed_orders: 0,
+  partial_orders: 0,
+  open_orders: 0,
+  return_tagged_orders: 0,
+});
+
+export async function listSalesDocumentFlowReport(
+  params?: ListSalesDocumentFlowReportParams,
+): Promise<SalesDocumentFlowReportResponse> {
+  const { data } = await api.get<APIResponse<SalesDocumentFlowReportResponse>>('/api/v1/sales/reports/document-flow', {
+    params,
+  });
+  const body = data.data;
+  return body ?? { items: [], summary: emptyDocumentFlowSummary() };
+}

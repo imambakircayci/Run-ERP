@@ -102,12 +102,9 @@ function navItemActive(
       pathname.startsWith('/dashboard/materials/gruplar')
     );
   }
+  /** Reçete listesi rotası; /dashboard/bom/* altında yanlışlıkla iki öğe birden vurgulanmasın. */
   if (hrefPath === '/dashboard/materials/paket-ve-recete') {
-    return (
-      pathname === hrefPath ||
-      pathname.startsWith('/dashboard/bom') ||
-      pathname.startsWith('/dashboard/materials/paketler')
-    );
+    return pathname === hrefPath;
   }
   if (hrefPath === '/dashboard/procurement/listeler') {
     if (pathname !== hrefPath) return false;
@@ -680,7 +677,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     <item.icon className="h-[18px] w-[18px] shrink-0 stroke-[1.5]" />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    {!sidebarCollapsed && (
+                      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug" title={item.label}>
+                        {item.label}
+                      </span>
+                    )}
                   </span>
                   {branches.length > 0 && !sidebarCollapsed && (
                     <ChevronDown
@@ -747,7 +748,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                             <Link
                               href={branch.route.href}
                               className={cn(
-                                'flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                                'flex min-w-0 flex-1 items-start gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
                                 hasNested ? 'rounded-l-none' : '',
                                 branchActive
                                   ? 'bg-primary-soft text-primary font-semibold'
@@ -760,8 +761,13 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                 }
                               }}
                             >
-                              <BranchIcon className="h-4 w-4 shrink-0" />
-                              <span className="truncate">{branch.route.label}</span>
+                              <BranchIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                              <span
+                                className="min-w-0 flex-1 whitespace-normal break-words leading-snug"
+                                title={branch.route.label}
+                              >
+                                {branch.route.label}
+                              </span>
                             </Link>
                           </div>
                           {hasNested && nestedOpen && (
@@ -775,15 +781,20 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                                       key={child.id}
                                       href={child.href}
                                       className={cn(
-                                        'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',
+                                        'flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors',
                                         childItemActive
                                           ? 'bg-primary-soft/80 text-primary font-semibold'
                                           : 'text-text-body hover:bg-slate-50 hover:text-primary',
                                       )}
                                       onClick={() => setSidebarOpen(false)}
                                     >
-                                      <ChildIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                                      <span className="truncate">{child.label}</span>
+                                      <ChildIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                                      <span
+                                        className="min-w-0 flex-1 whitespace-normal break-words leading-snug"
+                                        title={child.label}
+                                      >
+                                        {child.label}
+                                      </span>
                                     </Link>
                                   );
                                 })}

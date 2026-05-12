@@ -3,6 +3,7 @@
 import { useMemo, useState, useEffect } from 'react';
 
 import type { MaterialResponse, UnitOfMeasureResponse } from '@/types';
+import { materialTypeLabel, procurementTypeLabel } from '@/features/materials/materialLabels';
 
 type Props = {
   open: boolean;
@@ -96,7 +97,9 @@ export function BomMaterialPickerModal({
               <span style={{ flex: 1, fontWeight: 600, color: 'var(--be-text-h)', fontSize: 13, textAlign: 'left' }}>
                 {m.name}
               </span>
-              <span style={{ fontSize: 11, color: 'var(--be-text-m)' }}>{m.material_type}</span>
+              <span style={{ fontSize: 11, color: 'var(--be-text-m)' }}>
+                {materialTypeLabel(m.material_type)} · {procurementTypeLabel(m.procurement_type)}
+              </span>
               <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--be-brand)' }}>{unitCode(m, units)}</span>
             </button>
           ))}
