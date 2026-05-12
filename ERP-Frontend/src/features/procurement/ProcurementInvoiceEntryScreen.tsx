@@ -29,6 +29,7 @@ import {
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
 import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
+import { SupplierVoucherBalancePanel } from '@/features/procurement/SupplierVoucherBalancePanel';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import {
@@ -1091,6 +1092,7 @@ export default function ProcurementInvoiceEntryScreen() {
                       <p className="pr-invoice-field-help mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
                         Tedarikçi bilgisi seçili mal kabulden gelir.
                       </p>
+                      <SupplierVoucherBalancePanel partnerId={partnerId} procShell />
                     </div>
                   </div>
 

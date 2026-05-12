@@ -18,7 +18,6 @@ import {
   Link2,
   RefreshCw,
   Trash2,
-  Wallet,
 } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
@@ -26,8 +25,7 @@ import Card from '@/components/ui/Card';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
-import { formatTrAmount } from '@/features/partners/cariMoney';
-import { getPartnerVoucherBalanceSummary, getSuppliers } from '@/features/partners/services/partnerApi';
+import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   createAndPostPurchaseReceipt,
   getPurchaseOrderByLine,
@@ -53,6 +51,7 @@ import {
   ProcurementMultiPickToggleRow,
 } from '@/features/procurement/ProcurementMultiBelgePickField';
 import { ProcurementSearchableSelect, type ProcurementSelectOption } from '@/features/procurement/ProcurementSearchableSelect';
+import { SupplierVoucherBalancePanel } from '@/features/procurement/SupplierVoucherBalancePanel';
 import {
   formatCurrencyLikeInputTr,
   formatDecimal,
@@ -529,14 +528,6 @@ export default function MalKabulScreen({
   const [receiptWarehouseId, setReceiptWarehouseId] = useState('');
   const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
   const [receiptBranchId, setReceiptBranchId] = useState('');
-  const [supplierVoucherBal, setSupplierVoucherBal] = useState<{
-    borc: string;
-    alacak: string;
-    bakiye: string;
-  } | null>(null);
-  const [supplierBalLoading, setSupplierBalLoading] = useState(false);
-  const [supplierBalError, setSupplierBalError] = useState(false);
-
   const materialsForReceipt = useMemo(
     () => materials.filter(isProcurementMaterialSelectable),
     [materials],
@@ -662,41 +653,6 @@ export default function MalKabulScreen({
     if (receiptMode !== 'sas') return;
     void loadPurchaseOrdersForSas();
   }, [receiptMode, loadPurchaseOrdersForSas]);
-
-  useEffect(() => {
-    const pid = partnerId.trim();
-    if (!pid) {
-      setSupplierVoucherBal(null);
-      setSupplierBalError(false);
-      setSupplierBalLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSupplierBalLoading(true);
-    setSupplierBalError(false);
-    void getPartnerVoucherBalanceSummary(pid)
-      .then((rows) => {
-        if (cancelled) return;
-        const hit = rows[0];
-        setSupplierVoucherBal(
-          hit
-            ? { borc: hit.borc_total, alacak: hit.alacak_total, bakiye: hit.bakiye }
-            : { borc: '0', alacak: '0', bakiye: '0' },
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSupplierVoucherBal(null);
-          setSupplierBalError(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setSupplierBalLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [partnerId]);
 
   const sasHeaderOptions = useMemo(() => {
     const out: SasHeaderOption[] = [];
@@ -1466,83 +1422,6 @@ export default function MalKabulScreen({
     return makSasVersusSiparisSummary(lines, poForSas, postedViewReadOnly);
   }, [receiptMode, lines, poForSas, postedViewReadOnly]);
 
-  /** Tedarikçi seçilince — satın alma siparişi ekranı ile aynı kaynaklı borç/alacak/bakiye (TRY). */
-  const supplierVoucherBalancePanel = useMemo(() => {
-    const pid = partnerId.trim();
-    if (!pid) return null;
-    const money = (v: string) => `₺${formatTrAmount(v)}`;
-    const muted = procShell ? 'text-[var(--pr-ink-3)]' : 'text-slate-600';
-    const ink = procShell ? 'text-[var(--pr-ink)]' : 'text-slate-900';
-    const lineBr = procShell ? 'border-[var(--pr-line)]' : 'border-slate-200';
-    return (
-      <div
-        className={cn('mt-2 rounded-xl border bg-slate-50/90 p-2.5 shadow-sm', lineBr)}
-        role="region"
-        aria-label="Tedarikçi cari fiş özeti TRY"
-      >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className={cn('flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide', muted)}>
-            <Wallet className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden strokeWidth={2} />
-            CARİ BORÇ · ALACAK · BAKİYE
-          </span>
-          <Link
-            href={`/dashboard/cari/goruntule/${encodeURIComponent(pid)}`}
-            className={cn(
-              'shrink-0 text-[11px] font-semibold underline-offset-2 hover:underline',
-              procShell ? 'text-[var(--pr-blue)]' : 'text-primary',
-            )}
-            prefetch={false}
-          >
-            Cari detayı
-          </Link>
-        </div>
-        {supplierBalLoading ? (
-          <p className={cn('flex items-center gap-2 text-[12px]', muted)}>
-            <Loader2
-              className={cn('h-4 w-4 shrink-0 animate-spin', procShell ? 'text-[var(--pr-blue)]' : 'text-primary')}
-              aria-hidden
-            />
-            Fiş özeti getiriliyor…
-          </p>
-        ) : supplierBalError ? (
-          <p className="text-[12px] leading-snug text-rose-700" role="alert">
-            Borç/alacak özeti yüklenemedi. İzninizi veya ağı kontrol edin.
-          </p>
-        ) : supplierVoucherBal ? (
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-lg border border-rose-200/70 bg-rose-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-rose-900/90">Borç</div>
-              <div className={cn('mt-0.5 pr-mono text-[12px] font-semibold tabular-nums', ink)}>
-                {money(supplierVoucherBal.borc)}
-              </div>
-            </div>
-            <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-emerald-900/90">Alacak</div>
-              <div className={cn('mt-0.5 pr-mono text-[12px] font-semibold tabular-nums', ink)}>
-                {money(supplierVoucherBal.alacak)}
-              </div>
-            </div>
-            <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-indigo-900/90">Bakiye</div>
-              <div className={cn('mt-0.5 pr-mono text-[12px] font-semibold tabular-nums', ink)}>
-                {money(supplierVoucherBal.bakiye)}
-              </div>
-            </div>
-          </div>
-        ) : null}
-        <p
-          className={cn(
-            'mt-2 border-t pt-2 text-[10px] leading-snug',
-            muted,
-            procShell ? 'border-[var(--pr-line)]/70' : 'border-slate-200',
-          )}
-        >
-          Kaynak: onaylı muhasebe fişleri (TRY yerel tutar özeti); belge para biriminiz ile ayrıdır.
-        </p>
-      </div>
-    );
-  }, [partnerId, supplierBalLoading, supplierBalError, supplierVoucherBal, procShell]);
-
   if (!canView) {
     return (
       <div className="rounded-lg border border-border bg-card p-6 text-text-body">
@@ -1825,7 +1704,7 @@ export default function MalKabulScreen({
                               aria-label="Tedarikçi cari seçimi"
                               className="w-full"
                             />
-                            {supplierVoucherBalancePanel}
+                            <SupplierVoucherBalancePanel partnerId={partnerId} procShell={procShell} />
                             {receiptMode === 'sas' ? (
                               <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş üzerinden otomatik doldurulur.</p>
                             ) : null}
@@ -1998,7 +1877,7 @@ export default function MalKabulScreen({
                               aria-label="Tedarikçi cari seçimi"
                               className="w-full"
                             />
-                            {supplierVoucherBalancePanel}
+                            <SupplierVoucherBalancePanel partnerId={partnerId} procShell={procShell} />
                             {receiptMode === 'sas' ? (
                               <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş üzerinden otomatik doldurulur.</p>
                             ) : null}

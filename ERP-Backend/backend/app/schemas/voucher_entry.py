@@ -28,7 +28,14 @@ VoucherType = Literal[
 ]
 VoucherStatus = Literal["DRAFT", "APPROVED", "CANCELLED"]
 ExpenseSettlement = Literal["CASH", "BANK", "PARTNER"]
-SupplierInvoiceDocKind = Literal["E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"]
+SupplierInvoiceDocKind = Literal[
+    "E_INVOICE",
+    "E_ARCHIVE",
+    "PAPER",
+    "DELIVERY_NOTE",
+    # Satınalma iade faturası (SAFI → cari); belge şeklini liste/ekranda ayırmak için.
+    "INVOICE_RETURN",
+]
 
 
 class TotalMoneyIn(BaseModel):

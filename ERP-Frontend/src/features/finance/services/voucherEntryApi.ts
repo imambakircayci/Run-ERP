@@ -12,9 +12,16 @@ export type VoucherType =
   // Satınalma faturası alacak kaydı (PI). Cari etkisi PARTNER_CREDIT ile aynıdır;
   // raporlamada satınalma faturalarını manuel cari alacak fişlerinden ayırmak için
   // ayrı belge türü tutulur.
-  | 'SUPPLIER_PURCHASE_INVOICE';
+  | 'SUPPLIER_PURCHASE_INVOICE'
+  // Satınalma iade faturası (PRI serisi — otomatik SAFI ile oluşur; PI ile aynı başlık alanları).
+  | 'SUPPLIER_PURCHASE_RETURN_INVOICE';
 
-export type SupplierInvoiceDocKind = 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE';
+export type SupplierInvoiceDocKind =
+  | 'E_INVOICE'
+  | 'E_ARCHIVE'
+  | 'PAPER'
+  | 'DELIVERY_NOTE'
+  | 'INVOICE_RETURN';
 
 export type VoucherStatus = 'DRAFT' | 'APPROVED' | 'CANCELLED';
 
@@ -58,7 +65,7 @@ export type VoucherEntryCreatePayload = {
   user_bank_branch?: string | null;
   user_bank_acc_num?: string | null;
   bank_counterparty_label?: string | null;
-  /** SUPPLIER_PURCHASE_INVOICE (PI) — satınalma faturası alacak kaydı için ek alanlar.
+  /** PI / SATIN ALMA İADE — satınalma faturası ve iade için ek başlık alanları.
    *  Diğer voucher türlerinde gönderilmez / null bırakılır. */
   supplier_invoice_no?: string | null;
   supplier_invoice_date?: string | null;

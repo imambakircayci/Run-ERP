@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarDays,
   Check,
+  ChevronDown,
   FileText,
   Info,
   Link2,
@@ -22,12 +23,11 @@ import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementB
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
-import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
+import { SupplierVoucherBalancePanel } from '@/features/procurement/SupplierVoucherBalancePanel';
 import {
   PROCUREMENT_FATURA_IADE_YENI_HREF,
   PROCUREMENT_FATURA_LISTE_HREF,
   PROCUREMENT_LISTELER_IADE_HREF,
-  procurementMakGoruntuleHref,
 } from '@/features/procurement/procurementUi';
 import {
   createPurchaseReturn,
@@ -35,6 +35,7 @@ import {
   getReturnableSource,
   listPurchaseReceipts,
   type PurchaseReceiptHeaderResponse,
+  type PurchaseReceiptSourceRef,
   type PurchaseReturnableSourceResponse,
 } from '@/features/procurement/services/procurementApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
@@ -101,6 +102,142 @@ function receiptHeaderLocationCodes(
   return bits.length ? bits.join(' · ') : null;
 }
 
+/** Kaynak belge satırı: `document_no` her zaman ilgili MAK; `purchase_invoice_document_no` birleşik SAF ise birden fazla MAK’ta tekrar edebilir — tekrar, aynı satır iki kez değil iki ayrı mal kabul demektir. */
+function procurementKaynakSafStubHeader(ref: PurchaseReceiptSourceRef): PurchaseReceiptHeaderResponse {
+  const lines: PurchaseReceiptHeaderResponse['lines'] = [];
+  return {
+    id: ref.id,
+    partner_id: null,
+    receipt_date: '',
+    document_no: ref.document_no ?? null,
+    reference_no: null,
+    supplier_purchase_invoice_no: null,
+    supplier_invoice_date: null,
+    supplier_invoice_doc_kind: null,
+    supplier_invoice_payment_term_days: null,
+    supplier_invoice_due_date: null,
+    supplier_invoice_fx_rate: null,
+    purchase_invoice_document_no: ref.purchase_invoice_document_no ?? null,
+    supplier_purchase_invoice_group_id: null,
+    supplier_purchase_invoice_primary_receipt_id: null,
+    status: 'posted',
+    currency_code: 'TRY',
+    warehouse_id: null,
+    created_by: null,
+    posted_at: null,
+    created_at: '',
+    updated_at: '',
+    lines,
+    linked_purchase_orders: [],
+    kind: 'STANDARD',
+  } as PurchaseReceiptHeaderResponse;
+}
+
+function bindingKaynakSafSystemNo(members: PurchaseReceiptHeaderResponse[]): string {
+  if (members.length === 0) return '—';
+  const m0 = members[0];
+  const pid = String(m0.supplier_purchase_invoice_primary_receipt_id ?? '').trim();
+  const prim = pid ? members.find((x) => String(x.id) === pid) : undefined;
+  const head = prim ?? m0;
+  return (
+    head.purchase_invoice_document_no?.trim() ||
+    members.map((x) => x.purchase_invoice_document_no).find((v) => v && String(v).trim())?.trim() ||
+    head.document_no?.trim() ||
+    members[0].id.slice(0, 8)
+  );
+}
+
+/** Görüntülemek için: MAK başlık id → kayıtlı STANDARD başlık (limitli liste grupla birleştirilir). */
+function procurementReturnViewHeaderLookup(
+  postedHdr: PurchaseReceiptHeaderResponse,
+  standards: PurchaseReceiptHeaderResponse[],
+  grpMaks: PurchaseReceiptHeaderResponse[],
+): Map<string, PurchaseReceiptHeaderResponse> {
+  const m = new Map<string, PurchaseReceiptHeaderResponse>();
+  const put = (h: PurchaseReceiptHeaderResponse) => m.set(String(h.id).trim(), h);
+  for (const h of standards) put(h);
+  for (const h of grpMaks) put(h);
+  for (const ref of postedHdr.linked_source_receipts ?? []) {
+    const s = procurementKaynakSafStubHeader(ref);
+    const id = String(s.id ?? '').trim();
+    if (!m.has(id)) put(s);
+  }
+  const srcId = String(postedHdr.source_purchase_receipt_id ?? '').trim();
+  if (srcId && !m.has(srcId)) {
+    put(
+      procurementKaynakSafStubHeader({
+        id: srcId,
+        document_no: postedHdr.source_purchase_receipt_document_no ?? null,
+        purchase_invoice_document_no: null,
+      }),
+    );
+  }
+  return m;
+}
+
+/** Aynı sistem SAF kalemlerinde satır özet kartlarını tekilleştirmek için. */
+function browseViewSafAggKey(h: PurchaseReceiptHeaderResponse | undefined, hid: string): string {
+  const saf = (h?.purchase_invoice_document_no ?? '').trim();
+  if (saf) return saf;
+  const grp = (h?.supplier_purchase_invoice_group_id ?? '').trim();
+  if (grp) return `grp:${grp}`;
+  return hid.trim() ? `mak:${hid}` : '__';
+}
+
+/** Kart ve satır etiketi: önce sistem SAF no. */
+function browseViewSafAggLabel(h: PurchaseReceiptHeaderResponse | undefined, hid: string): string {
+  return (
+    (h?.purchase_invoice_document_no ?? '').trim() ||
+    (h?.supplier_purchase_invoice_no ?? '').trim() ||
+    (hid ? hid.slice(0, 8) : '—')
+  );
+}
+
+async function purchaseReturnResolveSourceSafBindingMaks(
+  returnHdr: PurchaseReceiptHeaderResponse,
+  standardsRaw: PurchaseReceiptHeaderResponse[],
+): Promise<PurchaseReceiptHeaderResponse[]> {
+  const anchorId =
+    String(returnHdr.source_purchase_receipt_id ?? '').trim() ||
+    (returnHdr.linked_source_receipts?.[0] && String(returnHdr.linked_source_receipts[0].id).trim()) ||
+    '';
+  if (!anchorId) return [];
+  const standards = standardsRaw ?? [];
+  let anchor: PurchaseReceiptHeaderResponse | undefined = standards.find((x) => String(x.id) === anchorId);
+  if (!anchor) {
+    try {
+      anchor = await getPurchaseReceipt(anchorId);
+    } catch {
+      return [];
+    }
+  }
+  const gid = anchor.supplier_purchase_invoice_group_id?.trim();
+  if (!gid) return [anchor];
+  const grouped = standards.filter((r) => (r.supplier_purchase_invoice_group_id?.trim() || '') === gid);
+  return grouped.length > 0 ? grouped : [anchor];
+}
+
+/** Kaynak seçim listesinden tamamen iadesi bitmiş SAF gruplarını düşür. */
+async function purchaseReturnGroupedHasRemainingEligible(
+  members: PurchaseReceiptHeaderResponse[],
+): Promise<boolean> {
+  if (members.length === 0) return false;
+  const m0 = members[0];
+  const pid = String(m0.supplier_purchase_invoice_primary_receipt_id || m0.id);
+  const primaryHeader = members.find((x) => String(x.id) === pid) ?? m0;
+  try {
+    const src = await getReturnableSource(primaryHeader.id);
+    let sumRem = 0;
+    for (const ln of src.lines ?? []) {
+      sumRem += Number(String(ln.remaining_quantity ?? 0).replace(',', '.')) || 0;
+    }
+    return sumRem > 1e-6;
+  } catch {
+    /* Ağ/sunucu hatasında seçimi sakın kilitleme; backend yine doğrular. */
+    return true;
+  }
+}
+
 export default function ProcurementReturnInvoiceScreen() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -113,6 +250,12 @@ export default function ProcurementReturnInvoiceScreen() {
   const [source, setSource] = useState<PurchaseReturnableSourceResponse | null>(null);
   /** Salt okunur modda yüklenen SAFI / RETURN başlığı (`?view=`). */
   const [postedReturnReceipt, setPostedReturnReceipt] = useState<PurchaseReceiptHeaderResponse | null>(null);
+  /** Görünüm modunda: kaynak SAF fatura grubundaki tam MAK başlıkları (fatura tablosuyla aynı kümle). */
+  const [viewSourceSafBindingMembers, setViewSourceSafBindingMembers] = useState<
+    PurchaseReceiptHeaderResponse[]
+  >([]);
+  /** Görünüm modunda: listelenen STANDARD faturalar (satır kaynağı ve çoklu SAF özetinde arama). */
+  const [viewStandardInvoices, setViewStandardInvoices] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [sourceHeader, setSourceHeader] = useState<PurchaseReceiptHeaderResponse | null>(null);
   const [returnableInvoices, setReturnableInvoices] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>(() => (sourceId ? [sourceId] : []));
@@ -130,9 +273,6 @@ export default function ProcurementReturnInvoiceScreen() {
   const [receiptDate, setReceiptDate] = useState(todayIsoDate());
   const [invoiceDate, setInvoiceDate] = useState(todayIsoDate());
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
-  const [supplierInvoiceDocKind, setSupplierInvoiceDocKind] = useState<
-    'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE'
-  >('E_INVOICE');
 
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -155,16 +295,26 @@ export default function ProcurementReturnInvoiceScreen() {
     setLoadError(null);
     try {
       const viewId = viewReceiptId.trim();
+      if (!viewId) {
+        setViewSourceSafBindingMembers([]);
+        setViewStandardInvoices([]);
+      }
       if (viewId) {
         setPostedReturnReceipt(null);
         setSource(null);
-        const [mats, ums, sups, whs, brs, hdr] = await Promise.all([
+        const [mats, ums, sups, whs, brs, hdr, standardsForBinding] = await Promise.all([
           listMaterials({ limit: 10000 }).catch(() => [] as MaterialResponse[]),
           listUnitsOfMeasure().catch(() => [] as UnitOfMeasureResponse[]),
           getSuppliers().catch(() => [] as PartnerResponse[]),
           listWarehouses().catch(() => [] as WarehouseResponse[]),
           listBranches().catch(() => [] as AccountingBranch[]),
           getPurchaseReceipt(viewId),
+          listPurchaseReceipts({
+            limit: 500,
+            status: 'posted',
+            kind: 'STANDARD',
+            has_supplier_purchase_invoice: true,
+          }).catch(() => [] as PurchaseReceiptHeaderResponse[]),
         ]);
         setMaterials(mats);
         setUnits(ums);
@@ -175,24 +325,30 @@ export default function ProcurementReturnInvoiceScreen() {
         const k = String(hdr.kind ?? '').toUpperCase();
         if (k !== 'RETURN_INV' && k !== 'RETURN') {
           setLoadError('Bu belge satınalma iade faturası (SAFI) kaydı değil.');
+          setViewSourceSafBindingMembers([]);
+          setViewStandardInvoices([]);
           setSourceHeader(null);
           setRows([]);
           return;
         }
+        const grpMaks = await purchaseReturnResolveSourceSafBindingMaks(hdr, standardsForBinding);
+        setViewSourceSafBindingMembers(grpMaks);
+        setViewStandardInvoices(standardsForBinding);
         setPostedReturnReceipt(hdr);
         setSourceHeader(hdr);
         setReceiptDate((hdr.receipt_date || '').slice(0, 10) || todayIsoDate());
         setInvoiceDate((hdr.supplier_invoice_date || hdr.receipt_date || '').slice(0, 10) || todayIsoDate());
         setSupplierInvoiceNo(String(hdr.supplier_purchase_invoice_no ?? '').trim());
-        const dk = hdr.supplier_invoice_doc_kind;
-        if (dk === 'E_INVOICE' || dk === 'E_ARCHIVE' || dk === 'PAPER' || dk === 'DELIVERY_NOTE') {
-          setSupplierInvoiceDocKind(dk);
-        } else {
-          setSupplierInvoiceDocKind('E_INVOICE');
-        }
-        const srcLabel = hdr.source_purchase_receipt_document_no?.trim() || 'Kaynak SAF';
+
+        const retHdrLookup = procurementReturnViewHeaderLookup(hdr, standardsForBinding, grpMaks);
+        const labelFallback =
+          hdr.source_purchase_receipt_document_no?.trim() || 'Kaynak SAF';
         setRows(
           (hdr.lines ?? []).map((ln) => {
+            let hid = (ln.source_purchase_receipt_header_id ?? '').trim();
+            if (!hid) hid = (hdr.source_purchase_receipt_id ?? '').trim();
+            const uh = hid ? retHdrLookup.get(hid) : undefined;
+            const srcLabel = browseViewSafAggLabel(uh, hid) || labelFallback;
             const qNum = Number(String(ln.quantity).replace(',', '.')) || 0;
             const up = Number(String(ln.unit_price).replace(',', '.')) || 0;
             const vr = Number(String(ln.vat_rate_percent).replace(',', '.')) || 0;
@@ -221,6 +377,8 @@ export default function ProcurementReturnInvoiceScreen() {
       }
 
       setPostedReturnReceipt(null);
+      setViewSourceSafBindingMembers([]);
+      setViewStandardInvoices([]);
 
       const [mats, ums, sups, whs, brs, invoices] = await Promise.all([
         listMaterials({ limit: 10000 }).catch(() => [] as MaterialResponse[]),
@@ -240,15 +398,41 @@ export default function ProcurementReturnInvoiceScreen() {
       setSuppliers(sups);
       setWarehouses(whs);
       setBranches(brs);
-      setReturnableInvoices(
-        invoices.filter((r) => {
-          if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
-          const invoicedQty = (r.lines ?? []).reduce((acc, ln) => acc + (Number(ln.quantity) || 0), 0);
-          return invoicedQty > 0.0001;
+      const invoicedFiltered = invoices.filter((r) => {
+        if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
+        const invoicedQty = (r.lines ?? []).reduce((acc, ln) => acc + (Number(ln.quantity) || 0), 0);
+        return invoicedQty > 0.0001;
+      });
+
+      /** Aynı tedarikçi fatura (group) → birincil MAK üzerinden kalan iade tavanı. */
+      const membersByGroupKey = new Map<string, PurchaseReceiptHeaderResponse[]>();
+      for (const r of invoicedFiltered) {
+        const gk = r.supplier_purchase_invoice_group_id?.trim() || r.id;
+        const arr = membersByGroupKey.get(gk) ?? [];
+        arr.push(r);
+        membersByGroupKey.set(gk, arr);
+      }
+
+      const eligibleByGroupResults = await Promise.all(
+        [...membersByGroupKey.entries()].map(async ([gk, members]) => {
+          const ok = await purchaseReturnGroupedHasRemainingEligible(members);
+          return [gk, ok] as const;
         }),
       );
+      const eligibleGroup = new Map<string, boolean>(eligibleByGroupResults);
+      const eligibleInvoices = invoicedFiltered.filter((r) => {
+        const gk = r.supplier_purchase_invoice_group_id?.trim() || r.id;
+        return eligibleGroup.get(gk) !== false;
+      });
+      setReturnableInvoices(eligibleInvoices);
 
-      if (sourceIds.length === 0) {
+      const allowHeaderIds = new Set(eligibleInvoices.map((x) => x.id));
+      const effectiveSourceIds = sourceIds.filter((id) => allowHeaderIds.has(id));
+      if (effectiveSourceIds.length !== sourceIds.length) {
+        setSelectedSourceIds(effectiveSourceIds);
+      }
+
+      if (effectiveSourceIds.length === 0) {
         setSource(null);
         setSourceHeader(null);
         setRows([]);
@@ -256,8 +440,8 @@ export default function ProcurementReturnInvoiceScreen() {
       }
 
       const [sources, srcHdr] = await Promise.all([
-        Promise.all(sourceIds.map((id) => getReturnableSource(id))),
-        getPurchaseReceipt(sourceIds[0]).catch(() => null),
+        Promise.all(effectiveSourceIds.map((id) => getReturnableSource(id))),
+        getPurchaseReceipt(effectiveSourceIds[0]).catch(() => null),
       ]);
       const primary = sources[0];
       setSource({
@@ -294,6 +478,8 @@ export default function ProcurementReturnInvoiceScreen() {
       setLoadError(msg);
       setSource(null);
       setPostedReturnReceipt(null);
+      setViewSourceSafBindingMembers([]);
+      setViewStandardInvoices([]);
       setSourceHeader(null);
       setRows([]);
     } finally {
@@ -392,16 +578,6 @@ export default function ProcurementReturnInvoiceScreen() {
     return { ok: true };
   }, [source, supplierInvoiceNo, receiptDate, invoiceDate, rows]);
 
-  const supplierInvoiceDocKindOptions = useMemo(
-    () => [
-      { value: 'E_INVOICE', title: 'e-Fatura', subtitle: 'Elektronik ortamda düzenlenen fatura' },
-      { value: 'E_ARCHIVE', title: 'e-Arşiv', subtitle: 'e-Arşiv fatura / internet satış vb.' },
-      { value: 'PAPER', title: 'Kağıt', subtitle: 'Basılı düzenlenen fatura' },
-      { value: 'DELIVERY_NOTE', title: 'İrsaliye', subtitle: 'Sevk irsaliyesi / teslimat belgesi' },
-    ],
-    [],
-  );
-
   const onSubmit = useCallback(async () => {
     if (!source || !validation.ok) return;
     setSubmitting(true);
@@ -419,7 +595,7 @@ export default function ProcurementReturnInvoiceScreen() {
         receipt_date: receiptDate,
         invoice_date: invoiceDate,
         supplier_purchase_invoice_no: supplierInvoiceNo.trim(),
-        supplier_invoice_doc_kind: supplierInvoiceDocKind,
+        supplier_invoice_doc_kind: 'INVOICE_RETURN',
         // Vade ve ödeme koşulu iade ekranında girilmez; backend
         // tedarikçi cari iade fişinin (borç) vade alanını boş geçer.
         payment_term_days: null,
@@ -445,7 +621,6 @@ export default function ProcurementReturnInvoiceScreen() {
     receiptDate,
     invoiceDate,
     supplierInvoiceNo,
-    supplierInvoiceDocKind,
     selectedSourceIds,
   ]);
 
@@ -545,6 +720,50 @@ export default function ProcurementReturnInvoiceScreen() {
     setSelectedSourceIds((prev) => prev.filter((x) => x !== id));
   }, []);
 
+  const browseOnlyDraft = Boolean(viewReceiptId.trim()) && postedReturnReceipt != null;
+
+  const browseReturnHeaderLookup = useMemo(() => {
+    if (!browseOnlyDraft || !postedReturnReceipt) return new Map<string, PurchaseReceiptHeaderResponse>();
+    return procurementReturnViewHeaderLookup(
+      postedReturnReceipt,
+      viewStandardInvoices,
+      viewSourceSafBindingMembers,
+    );
+  }, [browseOnlyDraft, postedReturnReceipt, viewStandardInvoices, viewSourceSafBindingMembers]);
+
+  const browseSelectedSafSnapshots = useMemo(() => {
+    if (!browseOnlyDraft || !postedReturnReceipt) return [];
+    const lines = postedReturnReceipt.lines ?? [];
+    const lk = browseReturnHeaderLookup;
+    type Card = { key: string; label: string; lineCount: number };
+    const accum = new Map<string, Card>();
+    for (const ln of lines) {
+      let hid = (ln.source_purchase_receipt_header_id ?? '').trim();
+      if (!hid) hid = (postedReturnReceipt.source_purchase_receipt_id ?? '').trim();
+      const uh = hid ? lk.get(hid) : undefined;
+      const k = browseViewSafAggKey(uh, hid);
+      const label = browseViewSafAggLabel(uh, hid);
+      const cur = accum.get(k) ?? { key: k, label: label || '—', lineCount: 0 };
+      cur.lineCount += 1;
+      if (label && label !== '—') cur.label = label;
+      accum.set(k, cur);
+    }
+    if (accum.size === 0 && lines.length > 0) {
+      const members =
+        viewSourceSafBindingMembers.length > 0
+          ? viewSourceSafBindingMembers
+          : (postedReturnReceipt.linked_source_receipts ?? []).map(procurementKaynakSafStubHeader);
+      const fb =
+        bindingKaynakSafSystemNo(members) ||
+        postedReturnReceipt.source_purchase_receipt_document_no?.trim() ||
+        'Kaynak SAF';
+      return [{ key: 'fb', label: fb, lineCount: lines.length }];
+    }
+    return [...accum.values()].sort((a, b) =>
+      String(a.label).localeCompare(String(b.label), 'tr'),
+    );
+  }, [browseOnlyDraft, postedReturnReceipt, browseReturnHeaderLookup, viewSourceSafBindingMembers]);
+
   if (loading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center gap-2 text-sm text-[var(--pr-ink-3)]">
@@ -554,7 +773,7 @@ export default function ProcurementReturnInvoiceScreen() {
     );
   }
 
-  const browseOnly = Boolean(viewReceiptId.trim()) && postedReturnReceipt != null;
+  const browseOnly = browseOnlyDraft;
   const hasSource = Boolean(source);
   const effectiveHasSource = browseOnly || hasSource;
   const supplierTxt = browseOnly
@@ -593,9 +812,13 @@ export default function ProcurementReturnInvoiceScreen() {
       ? postedReturnReceipt.currency_code ?? 'TRY'
       : source?.currency_code ?? 'TRY';
   const selectedSafNo = browseOnly
-    ? postedReturnReceipt!.source_purchase_receipt_document_no?.trim() ||
-      postedReturnReceipt!.source_purchase_receipt_id?.slice(0, 8) ||
-      '—'
+    ? browseSelectedSafSnapshots.length === 1
+      ? browseSelectedSafSnapshots[0].label
+      : browseSelectedSafSnapshots.length > 1
+        ? `${browseSelectedSafSnapshots.length} SAF`
+        : postedReturnReceipt!.source_purchase_receipt_document_no?.trim() ||
+          postedReturnReceipt!.source_purchase_receipt_id?.slice(0, 8) ||
+          '—'
     : selectedSourceReceipts.length > 1
       ? `${selectedSourceReceipts.length} SAF`
       : sourceHeader?.purchase_invoice_document_no?.trim() ||
@@ -603,13 +826,15 @@ export default function ProcurementReturnInvoiceScreen() {
         source?.source_document_no ||
         '';
   const sourceSupplierInvoiceNo = browseOnly
-    ? '—'
+    ? browseSelectedSafSnapshots.length > 1
+      ? `${browseSelectedSafSnapshots.length} kaynak fatura`
+      : '—'
     : selectedSourceReceipts.length > 1
       ? `${selectedSourceReceipts.length} kaynak fatura`
       : source?.source_supplier_invoice_no || '';
 
   return (
-    <div className="pr-page max-w-full">
+    <div className="pr-page pr-page-has-sticky-footer max-w-full">
       <div className="pr-page-hd pr-entry-header">
         <div className="min-w-0 flex-1">
           <div className="pr-page-eyebrow">Satın alma</div>
@@ -687,50 +912,78 @@ export default function ProcurementReturnInvoiceScreen() {
               </span>
             </div>
             <div className="pr-card-body space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-start lg:gap-x-3 lg:gap-y-3">
                 {browseOnly ? (
-                  <div className="min-w-0 space-y-3 sm:col-span-2 lg:col-span-2">
-                    <div className="min-w-0">
-                      <label className={cn(lbl, 'flex items-center gap-1')}>
-                        <RotateCcw className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden />
-                        SAFI belge no
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        aria-readonly
-                        className={cn(inpReadonly, 'pr-mono text-sm font-semibold text-[var(--pr-ink)]')}
-                        value={postedReturnReceipt!.purchase_invoice_document_no?.trim() || '—'}
-                      />
-                    </div>
+                  <div
+                    className={cn(
+                      'min-w-0 space-y-3 sm:col-span-2',
+                      browseOnly ? 'lg:col-span-5' : 'lg:col-span-3',
+                    )}
+                  >
                     <div className="min-w-0">
                       <label className={cn(lbl, 'flex items-center gap-1')}>
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                        Kaynak SAF
+                        Satın alma fatura no (SAF)
                       </label>
-                      {postedReturnReceipt!.source_purchase_receipt_id ? (
-                        <Link
-                          href={procurementMakGoruntuleHref(postedReturnReceipt!.source_purchase_receipt_id)}
-                          className={cn(
-                            inpReadonly,
-                            'flex h-11 items-center pr-mono text-sm font-medium text-[var(--pr-blue)] underline underline-offset-2 hover:bg-sky-50',
-                          )}
-                        >
-                          {selectedSafNo}
-                        </Link>
-                      ) : (
-                        <input
-                          type="text"
-                          readOnly
-                          aria-readonly
-                          className={cn(inpReadonly, 'pr-mono text-sm')}
-                          value={selectedSafNo}
-                        />
-                      )}
+                      <div
+                        className={cn(
+                          inpReadonly,
+                          'flex h-11 w-full cursor-not-allowed items-center justify-between px-3',
+                        )}
+                        role="presentation"
+                        aria-hidden
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate font-bold text-[var(--pr-ink)]">
+                            {browseSelectedSafSnapshots.length > 0
+                              ? `${browseSelectedSafSnapshots.length} SAF seçildi`
+                              : 'Kaynak SAF yok'}
+                          </span>
+                          <span className="block truncate text-[11px] text-[var(--pr-ink-3)]">
+                            Bu kayıtta kullanılmış kaynak SAF belgeleri (salt okunur)
+                          </span>
+                        </span>
+                        <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700">
+                          <ListChecks className="h-3.5 w-3.5" aria-hidden />
+                          Özet
+                        </span>
+                      </div>
                     </div>
+                    {browseSelectedSafSnapshots.length > 0 ? (
+                      <div className="rounded-xl border border-[var(--pr-line)] bg-white p-2 shadow-sm">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
+                            Seçilen kaynak faturalar
+                          </div>
+                          <div className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-900">
+                            {browseSelectedSafSnapshots.length} SAF
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          {browseSelectedSafSnapshots.map((card, idx) => (
+                            <div
+                              key={card.key}
+                              className="flex min-w-0 items-start gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-950"
+                            >
+                              <span className="inline-flex mt-px h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] text-white">
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline gap-2 font-bold">
+                                  <span className="pr-mono truncate">{card.label}</span>
+                                </div>
+                                <div className="mt-0.5 text-[10px] font-medium text-sky-800">
+                                  {card.lineCount} satır iade tablosuna eklendi
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 ) : (
-                  <div className="min-w-0">
+                  <div className="min-w-0 lg:col-span-3">
                     <label className={cn(lbl, 'flex items-center gap-1')}>
                       <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                       Satın alma fatura no (SAF)
@@ -811,7 +1064,7 @@ export default function ProcurementReturnInvoiceScreen() {
                     ) : null}
                   </div>
                 )}
-                <div className="min-w-0">
+                <div className={cn('min-w-0', browseOnly ? 'lg:col-span-4' : 'lg:col-span-5')}>
                   <label className={cn(lbl, 'flex items-center gap-1')}>
                     <Building2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                     Tedarikçi
@@ -824,8 +1077,14 @@ export default function ProcurementReturnInvoiceScreen() {
                     value={supplierTxt}
                     title={supplierTxt}
                   />
+                  <SupplierVoucherBalancePanel
+                    partnerId={
+                      browseOnly ? postedReturnReceipt?.partner_id ?? null : source?.partner_id ?? null
+                    }
+                    procShell
+                  />
                 </div>
-                <div className="min-w-0">
+                <div className={cn('min-w-0', browseOnly ? 'lg:col-span-2' : 'lg:col-span-3')}>
                   <label className={cn(lbl, 'flex items-center gap-1')}>
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                     Tedarikçi alış fatura no
@@ -838,13 +1097,16 @@ export default function ProcurementReturnInvoiceScreen() {
                     value={sourceSupplierInvoiceNo || '—'}
                   />
                 </div>
-                <div className="min-w-0">
-                  <label className={lbl}>Para birimi</label>
+                <div className="flex min-h-0 w-full max-w-[6.85rem] min-w-0 flex-col lg:col-span-1 lg:justify-self-start">
+                  <label className={cn(lbl, 'flex items-center gap-1')}>
+                    <FileText className="pointer-events-none h-3.5 w-3.5 shrink-0 opacity-0" aria-hidden />
+                    Para birimi
+                  </label>
                   <input
                     type="text"
                     readOnly
                     aria-readonly
-                    className={cn(inpReadonly, 'text-sm font-medium text-[var(--pr-ink-2)]')}
+                    className={cn(inpReadonly, 'text-center tabular-nums text-sm font-medium text-[var(--pr-ink-2)]')}
                     value={sourceCurrency}
                   />
                 </div>
@@ -889,30 +1151,22 @@ export default function ProcurementReturnInvoiceScreen() {
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-doctype-trigger">
+                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-doctype-ro">
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                     Fatura türü
                   </label>
-                  <ProcurementSearchableSelect
-                    id="ret-doctype-trigger"
-                    value={supplierInvoiceDocKind}
-                    onChange={(v) =>
-                      setSupplierInvoiceDocKind(v as 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE')
-                    }
-                    options={supplierInvoiceDocKindOptions}
-                    placeholder="Tür seçiniz"
-                    searchPlaceholder="Tür ara…"
-                    debounceMs={0}
-                    searchHelp="e-Fatura, e-Arşiv, kağıt veya irsaliye seçimini yazarak filtreleyin."
-                    presentation="modal"
-                    modalTitle="Fatura türü"
-                    modalSubtitle="İade kaydı için mali belge sınıfı"
-                    aria-label="Fatura türü"
-                    className="w-full"
-                    disabled={browseOnly || !effectiveHasSource}
+                  <input
+                    id="ret-doctype-ro"
+                    type="text"
+                    readOnly
+                    aria-readonly
+                    tabIndex={-1}
+                    className={inpReadonly}
+                    value="Fatura iadesi"
                   />
                   <p className="pr-return-field-help mt-1 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                    Search help ile mali belge sınıfını seçin.
+                    Satın alma iade faturası için belge türü her zaman <strong className="text-[var(--pr-ink-2)]">fatura iadesi</strong> (cari
+                    fişte PRI) olarak kaydedilir.
                   </p>
                 </div>
                 <div className="min-w-0">
@@ -1119,7 +1373,8 @@ export default function ProcurementReturnInvoiceScreen() {
                             >
                               {matName(r.material_id)}
                             </span>
-                            {selectedSourceReceipts.length > 1 && !browseOnly ? (
+                            {((browseOnly && browseSelectedSafSnapshots.length > 1) ||
+                              (!browseOnly && selectedSourceReceipts.length > 1)) ? (
                               <span className="mt-0.5 block truncate text-[10px] font-semibold text-[var(--pr-ink-3)]">
                                 Kaynak: <span className="pr-mono">{r.source_label}</span>
                               </span>
@@ -1213,15 +1468,38 @@ export default function ProcurementReturnInvoiceScreen() {
               </div>
 
               {!browseOnly ? (
-              <div className="border-t border-[var(--pr-line)] px-4 py-3 text-[11px] leading-relaxed text-[var(--pr-ink-3)]">
-                <Info className="-mt-0.5 mr-1.5 inline h-3.5 w-3.5 text-sky-500" aria-hidden />
-                Onaylandığında <strong className="text-[var(--pr-ink-2)]">SAFI</strong> belge numarası atanır,{' '}
-                <strong className="text-[var(--pr-ink-2)]">122</strong> stok hareketi ile iade edilen miktar
-                stoktan düşer (malzeme MAP'i yeniden hesaplanır) ve{' '}
-                <strong className="text-[var(--pr-ink-2)]">SUPPLIER_PURCHASE_RETURN_INVOICE</strong>{' '}
-                türünde tedarikçi cari fişi (borç yönü) otomatik kesinleşir. Aynı SAF üzerinden birden fazla
-                kısmi iade düzenlenebilir; her birinin kendi SAFI numarası olur.
-              </div>
+                rows.length > 10 ? (
+                  <details className="border-t border-[var(--pr-line)] bg-slate-50/55 px-4 py-0 [open]:bg-[var(--pr-white)]/90">
+                    <summary className="cursor-pointer select-none px-0 py-2.5 text-[11px] font-semibold leading-relaxed text-[var(--pr-ink-2)] [&::-webkit-details-marker]:hidden">
+                      <span className="inline-flex items-start gap-1.5">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden />
+                        <span>
+                          Kayıt onayı: stok, MAP ve cari fiş (<span className="pr-mono font-medium">SUPPLIER_PURCHASE_RETURN_INVOICE</span>
+                          ); ayrıntıları göster
+                        </span>
+                        <ChevronDown className="ml-auto mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pr-ink-3)] lg:ml-0" />
+                      </span>
+                    </summary>
+                    <div className="pb-3 pl-6 text-[11px] leading-relaxed text-[var(--pr-ink-3)]">
+                      Onaylandığında <strong className="text-[var(--pr-ink-2)]">SAFI</strong> belge numarası atanır,{' '}
+                      <strong className="text-[var(--pr-ink-2)]">122</strong> stok hareketi ile iade edilen miktar stoktan
+                      düşer (malzeme MAP&apos;i yeniden hesaplanır) ve{' '}
+                      <strong className="text-[var(--pr-ink-2)]">SUPPLIER_PURCHASE_RETURN_INVOICE</strong> türünde
+                      tedarikçi cari fişi (borç yönü) otomatik kesinleşir. Aynı SAF üzerinden birden fazla kısmi iade
+                      düzenlenebilir; her birinin kendi SAFI numarası olur.
+                    </div>
+                  </details>
+                ) : (
+                  <div className="border-t border-[var(--pr-line)] px-4 py-3 text-[11px] leading-relaxed text-[var(--pr-ink-3)]">
+                    <Info className="-mt-0.5 mr-1.5 inline h-3.5 w-3.5 text-sky-500" aria-hidden />
+                    Onaylandığında <strong className="text-[var(--pr-ink-2)]">SAFI</strong> belge numarası atanır,{' '}
+                    <strong className="text-[var(--pr-ink-2)]">122</strong> stok hareketi ile iade edilen miktar stoktan
+                    düşer (malzeme MAP&apos;i yeniden hesaplanır) ve{' '}
+                    <strong className="text-[var(--pr-ink-2)]">SUPPLIER_PURCHASE_RETURN_INVOICE</strong> türünde
+                    tedarikçi cari fişi (borç yönü) otomatik kesinleşir. Aynı SAF üzerinden birden fazla kısmi iade
+                    düzenlenebilir; her birinin kendi SAFI numarası olur.
+                  </div>
+                )
               ) : null}
 
               {fullyReturnable ? (

@@ -541,12 +541,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-white/60 bg-white/72 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-slate-200/90 bg-white transition-transform lg:static lg:z-auto lg:translate-x-0',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="page-banner m-4 flex min-h-24 items-center justify-center rounded-[1.5rem] p-5 text-white">
-          <div className="relative z-10 flex items-center justify-center">
+        <div className="page-banner flex min-h-24 shrink-0 items-center justify-center px-4 py-5 text-white">
+          <div className="relative z-10 flex w-full items-center justify-center gap-3">
             <div className="relative h-12 w-12 overflow-hidden rounded-2xl">
               <Image
                 src="/logo.jpeg"
@@ -558,18 +558,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
                 unoptimized
               />
             </div>
-            <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-white/78" aria-label="Menüyü kapat">
+            <button onClick={() => setSidebarOpen(false)} className="lg:hidden ml-auto text-white/78" aria-label="Menüyü kapat">
               <X className="h-5 w-5" />
             </button>
           </div>
         </div>
 
-        <div className="mx-4 rounded-[1.5rem] border border-primary/10 bg-white/72 p-3 shadow-[0_18px_45px_rgba(8,31,72,0.08)]">
-          <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-[0.2em] text-text-muted">Menü</p>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col">
-        <nav className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-2" aria-label="Ana menü">
+        <div className="flex min-h-0 flex-1 flex-col border-t border-slate-100">
+        <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-4" aria-label="Ana menü">
+          <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-[0.2em] text-text-muted">Menü</p>
           {primaryNavItems.map((item) => {
             const branches = getSectionNavBranches(item.href, effectiveRoutes);
             const itemActive = navItemActive(pathname, item.href, fisContext, searchParams);
@@ -811,23 +808,21 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         )}
         </div>
 
-        <div className="border-t border-white/70 p-4">
-          <div className="rounded-[1.5rem] border border-primary/10 bg-white/72 p-4 shadow-[0_18px_45px_rgba(8,31,72,0.08)]">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary text-sm font-semibold">
-                {user.full_name.charAt(0).toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-text-heading">{user.full_name}</p>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="shrink-0 rounded-xl bg-error/8 p-2 text-text-muted hover:text-error transition-colors cursor-pointer"
-                aria-label="Çıkış yap"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
+        <div className="shrink-0 border-t border-slate-200/90 bg-slate-50/80 p-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary text-sm font-semibold">
+              {user.full_name.charAt(0).toUpperCase()}
             </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-text-heading">{user.full_name}</p>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="shrink-0 rounded-xl bg-error/8 p-2 text-text-muted hover:text-error transition-colors cursor-pointer"
+              aria-label="Çıkış yap"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
       </aside>

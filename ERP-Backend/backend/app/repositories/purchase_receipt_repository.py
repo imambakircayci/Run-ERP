@@ -1,9 +1,9 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.procurement_constants import (
     PURCHASE_HEADER_RETURN_KINDS,
@@ -91,6 +91,45 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         result = await self._session.execute(stmt)
         return list(result.scalars().unique().all())
 
+    async def list_returns_referencing_source_header(
+        self,
+        source_header_id: uuid.UUID,
+        *,
+        skip: int = 0,
+        limit: int = 200,
+    ) -> list[PurchaseReceiptHeader]:
+        """Kaynak SAF'ın herhangi bir satırına iade satırı ile bağlı RETURN/RETURN_INV başlıkları.
+
+        Çoklu kaynak tek SAFI senaryosunda ``source_purchase_receipt_id`` yalnızca birincil SAF'ı
+        gösterir; mükerrer iade no ve liste için satır referansına göre arama gerekir.
+        """
+        src_line = aliased(PurchaseReceiptLine)
+        ret_line = aliased(PurchaseReceiptLine)
+        stmt = (
+            select(PurchaseReceiptHeader)
+            .options(selectinload(PurchaseReceiptHeader.lines))
+            .where(
+                PurchaseReceiptHeader.kind.in_(PURCHASE_HEADER_RETURN_KINDS),
+                PurchaseReceiptHeader.status.in_(("draft", "posted")),
+                exists(
+                    select(1)
+                    .select_from(ret_line)
+                    .where(
+                        ret_line.header_id == PurchaseReceiptHeader.id,
+                        ret_line.source_purchase_receipt_line_id.is_not(None),
+                        ret_line.source_purchase_receipt_line_id.in_(
+                            select(src_line.id).where(src_line.header_id == source_header_id),
+                        ),
+                    ),
+                ),
+            )
+            .order_by(PurchaseReceiptHeader.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().unique().all())
+
     async def count_by_status(self, status: str) -> int:
         stmt = select(func.count()).select_from(PurchaseReceiptHeader).where(
             PurchaseReceiptHeader.status == status,
@@ -105,23 +144,29 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         """Bir SAF için, satır bazında daha önce iade edilen toplam miktar (DRAFT + POSTED).
 
         İade ekranında her kaynak satırın kalan iade tavanı = invoiced - bu toplam.
+        Filtre, iade başlığındaki ``source_purchase_receipt_id`` yerine kaynak satır id'sine
+        dayanır (çoklu SAF tek SAFI: FK yalnızca birincil SAF'ı işaret edebilir).
         """
+        src_line = aliased(PurchaseReceiptLine)
+        ret_line = aliased(PurchaseReceiptLine)
         stmt = (
             select(
-                PurchaseReceiptLine.source_purchase_receipt_line_id,
-                func.coalesce(func.sum(PurchaseReceiptLine.quantity), 0),
+                ret_line.source_purchase_receipt_line_id,
+                func.coalesce(func.sum(ret_line.quantity), 0),
             )
             .join(
                 PurchaseReceiptHeader,
-                PurchaseReceiptHeader.id == PurchaseReceiptLine.header_id,
+                PurchaseReceiptHeader.id == ret_line.header_id,
             )
             .where(
                 PurchaseReceiptHeader.kind.in_(PURCHASE_HEADER_RETURN_KINDS),
-                PurchaseReceiptHeader.source_purchase_receipt_id == source_header_id,
-                PurchaseReceiptLine.source_purchase_receipt_line_id.is_not(None),
+                ret_line.source_purchase_receipt_line_id.is_not(None),
                 PurchaseReceiptHeader.status.in_(("draft", "posted")),
+                ret_line.source_purchase_receipt_line_id.in_(
+                    select(src_line.id).where(src_line.header_id == source_header_id),
+                ),
             )
-            .group_by(PurchaseReceiptLine.source_purchase_receipt_line_id)
+            .group_by(ret_line.source_purchase_receipt_line_id)
         )
         rows = (await self._session.execute(stmt)).all()
         out: dict[uuid.UUID, Decimal] = {}
@@ -132,17 +177,23 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
 
     async def has_active_returns(self, source_header_id: uuid.UUID) -> bool:
         """Kaynak SAF'a bağlı en az bir DRAFT/POSTED iade belgesi var mı (silme kilidi)."""
+        src_line = aliased(PurchaseReceiptLine)
+        ret_line = aliased(PurchaseReceiptLine)
         stmt = (
             select(func.count())
             .select_from(PurchaseReceiptHeader)
+            .join(ret_line, ret_line.header_id == PurchaseReceiptHeader.id)
             .where(
                 PurchaseReceiptHeader.kind.in_(PURCHASE_HEADER_RETURN_KINDS),
-                PurchaseReceiptHeader.source_purchase_receipt_id == source_header_id,
                 PurchaseReceiptHeader.status.in_(("draft", "posted")),
+                ret_line.source_purchase_receipt_line_id.is_not(None),
+                ret_line.source_purchase_receipt_line_id.in_(
+                    select(src_line.id).where(src_line.header_id == source_header_id),
+                ),
             )
         )
-        n = (await self._session.execute(stmt)).scalar_one() or 0
-        return int(n) > 0
+        n = int((await self._session.execute(stmt)).scalar_one() or 0)
+        return n > 0
 
 
 class PurchaseReceiptLineRepository(BaseRepository[PurchaseReceiptLine]):

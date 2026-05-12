@@ -19,6 +19,7 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  RotateCcw,
   ArrowLeftRight,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -55,7 +56,7 @@ import { cn } from '@/utils/cn';
 import { parseDecimalFlexible } from '@/utils/amountInput';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import type { ExchangeRateDatePayload, PartnerResponse, TurkeyVatRateOption, UserResponse } from '@/types';
-import type { VoucherType } from '@/features/finance/services/voucherEntryApi';
+import type { SupplierInvoiceDocKind, VoucherType } from '@/features/finance/services/voucherEntryApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import {
   getPartnerVoucherBalanceLines,
@@ -63,6 +64,10 @@ import {
   type PartnerVoucherBalanceLine,
   type PartnerVoucherBalanceRow,
 } from '@/features/partners/services/partnerApi';
+
+function cariUsesSupplierPurchaseBlock(vt: VoucherType): boolean {
+  return vt === 'SUPPLIER_PURCHASE_INVOICE' || vt === 'SUPPLIER_PURCHASE_RETURN_INVOICE';
+}
 
 /** Mal kabul ekranındaki KDV/ÖTV oran setiyle birebir uyumlu. API çekimi başarısız olursa bu set kullanılır. */
 const FALLBACK_TURKEY_VAT_OPTIONS: TurkeyVatRateOption[] = [
@@ -227,8 +232,8 @@ export type CariFisShellProps = {
   setPiSupplierInvoiceNo: (v: string) => void;
   piSupplierInvoiceDate: string;
   setPiSupplierInvoiceDate: (v: string) => void;
-  piSupplierInvoiceDocKind: '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE';
-  setPiSupplierInvoiceDocKind: (v: '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE') => void;
+  piSupplierInvoiceDocKind: SupplierInvoiceDocKind | '';
+  setPiSupplierInvoiceDocKind: (v: SupplierInvoiceDocKind | '') => void;
   piPaymentTermDays: string;
   setPiPaymentTermDays: (v: string) => void;
   piDueDate: string;
@@ -453,7 +458,7 @@ export function CariFisShell(p: CariFisShellProps) {
 
   /** PI seçildiğinde KDV/ÖTV listbox'ı için katalog yükle (yalnız bir kez). */
   useEffect(() => {
-    if (p.voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    if (!cariUsesSupplierPurchaseBlock(p.voucherType)) return;
     if (piVatRateCatalog.length > 0) return;
     let alive = true;
     listTurkeyVatRates()
@@ -776,14 +781,19 @@ export function CariFisShell(p: CariFisShellProps) {
       </div>
 
       {(() => {
-        const showPiCard = p.voucherTypeOptions.some(
-          (o) => o.value === 'SUPPLIER_PURCHASE_INVOICE',
-        );
+        const purchaseVtOption =
+          p.voucherTypeOptions.find(
+            (o) =>
+              o.value === 'SUPPLIER_PURCHASE_INVOICE' ||
+              o.value === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
+          )?.value ?? null;
+        const showPurchaseCard = purchaseVtOption !== null;
+        const isPriPurchase = purchaseVtOption === 'SUPPLIER_PURCHASE_RETURN_INVOICE';
         return (
       <div
         className={cn(
           'mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2',
-          showPiCard ? 'xl:grid-cols-2 2xl:grid-cols-4' : 'xl:grid-cols-3',
+          showPurchaseCard ? 'xl:grid-cols-2 2xl:grid-cols-4' : 'xl:grid-cols-3',
         )}
       >
         <button
@@ -864,31 +874,53 @@ export function CariFisShell(p: CariFisShellProps) {
             İki cari arası virman: borç cari, alacak cari. Seri: <strong>CV</strong>
           </p>
         </button>
-        {showPiCard ? (
+        {showPurchaseCard && purchaseVtOption ? (
         <button
           type="button"
           disabled={p.docLocked}
-          onClick={() => p.setVoucherType('SUPPLIER_PURCHASE_INVOICE')}
+          onClick={() => p.setVoucherType(purchaseVtOption)}
           className={cn(
             'group rounded-2xl border bg-white p-5 text-left shadow-[0_4px_28px_rgba(15,23,42,0.05)] transition hover:-translate-y-0.5',
-            p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'
+            p.voucherType === purchaseVtOption
               ? 'border-primary/60 ring-2 ring-primary/20'
               : 'border-slate-200 hover:border-primary/30',
           )}
         >
           <div className="mb-3 flex items-center justify-between">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
-              <ShoppingBag className="h-5 w-5" aria-hidden />
+            <span
+              className={cn(
+                'flex h-11 w-11 items-center justify-center rounded-xl',
+                isPriPurchase ? 'bg-amber-50 text-amber-800' : 'bg-violet-50 text-violet-700',
+              )}
+            >
+              {isPriPurchase ? (
+                <RotateCcw className="h-5 w-5" aria-hidden />
+              ) : (
+                <ShoppingBag className="h-5 w-5" aria-hidden />
+              )}
             </span>
-            {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? (
+            {p.voucherType === purchaseVtOption ? (
               <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
                 Seçili
               </span>
             ) : null}
           </div>
-          <h3 className="font-semibold text-text-heading">Satınalma Faturası Alacak Kaydı</h3>
+          <h3 className="font-semibold text-text-heading">
+            {isPriPurchase
+              ? 'Satınalma İade Faturası Borç Kaydı'
+              : 'Satınalma Faturası Alacak Kaydı'}
+          </h3>
           <p className="mt-1 text-xs leading-relaxed text-text-muted">
-            Tedarikçi satınalma faturası: cariye alacak. Seri: <strong>PI</strong>
+            {isPriPurchase ? (
+              <>
+                Kayıtlı iade düzenlemeniz — tedarikçi borç kaydı (alacağı azaltır). Seri:{' '}
+                <strong>PRI</strong>
+              </>
+            ) : (
+              <>
+                Tedarikçi satınalma faturası: cariye alacak. Seri: <strong>PI</strong>
+              </>
+            )}
           </p>
         </button>
         ) : null}
@@ -1553,13 +1585,17 @@ export function CariFisShell(p: CariFisShellProps) {
                 </div>
               ))}
 
-              {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'
+              {cariUsesSupplierPurchaseBlock(p.voucherType)
                 ? cariSectionShell(
                     4,
-                    'Satınalma faturası bilgileri',
+                    p.voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+                      ? 'Satınalma iade faturası bilgileri'
+                      : 'Satınalma faturası bilgileri',
                     p.linkedPurchaseReceiptId?.trim()
                       ? 'Satınalma süreçlerinden aktarıldı; fatura bilgileri salt okunur.'
-                      : 'Tedarikçi faturasına özgü alanlar (PI serisi). Tarih ve oranlar girildikçe brüt otomatik hesaplanır ve aşağıdaki «Tutar» alanına yansır.',
+                      : p.voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+                        ? 'Tedarikçi iadesine özgü alanlar (PRI serisi). PI ile aynı yapıdadır; brüt otomatik hesaplanır.'
+                        : 'Tedarikçi faturasına özgü alanlar (PI serisi). Tarih ve oranlar girildikçe brüt otomatik hesaplanır ve aşağıdaki «Tutar» alanına yansır.',
                     (
                       <div className="space-y-5">
                         {/* — Belge başlığı: fatura no + belge türü — */}
@@ -1590,16 +1626,12 @@ export function CariFisShell(p: CariFisShellProps) {
                               disabled={piSatinalmaAlanlariDisabled}
                               onChange={(e) =>
                                 p.setPiSupplierInvoiceDocKind(
-                                  e.target.value as
-                                    | ''
-                                    | 'E_INVOICE'
-                                    | 'E_ARCHIVE'
-                                    | 'PAPER'
-                                    | 'DELIVERY_NOTE',
+                                  (e.target.value || '') as SupplierInvoiceDocKind | '',
                                 )
                               }
                             >
                               <option value="">— Seçiniz —</option>
+                              <option value="INVOICE_RETURN">Fatura iadesi</option>
                               <option value="E_INVOICE">e-Fatura</option>
                               <option value="E_ARCHIVE">e-Arşiv fatura</option>
                               <option value="PAPER">Kağıt fatura</option>
@@ -1810,7 +1842,7 @@ export function CariFisShell(p: CariFisShellProps) {
                   )
                 : null}
 
-              {cariSectionShell(p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? 5 : 4, 'Açıklama', undefined, (
+              {cariSectionShell(cariUsesSupplierPurchaseBlock(p.voucherType) ? 5 : 4, 'Açıklama', undefined, (
                 <div className="grid grid-cols-12 gap-4">
                   <label className="col-span-12 space-y-1 text-sm">
                     <span className="text-text-muted">Açıklama</span>
@@ -1846,7 +1878,7 @@ export function CariFisShell(p: CariFisShellProps) {
               ))}
 
               {cariSectionShell(
-                p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? 6 : 5,
+                cariUsesSupplierPurchaseBlock(p.voucherType) ? 6 : 5,
                 'Tutar',
                 p.generalRatesData
                   ? `Kur tarihi: ${p.generalRatesData.resolved_date}${p.generalRatesData.used_fallback ? ' (fallback)' : ''}`
@@ -1929,7 +1961,7 @@ export function CariFisShell(p: CariFisShellProps) {
                           p.currencyCode.toUpperCase() === 'TRY' ? p.amountLocal : p.amountForeign
                         }
                         disabled={p.docLocked}
-                        readOnly={p.voucherType === 'SUPPLIER_PURCHASE_INVOICE'}
+                        readOnly={cariUsesSupplierPurchaseBlock(p.voucherType)}
                         onChange={(v) => {
                           if (p.currencyCode.toUpperCase() === 'TRY') {
                             p.setAmountLocal(v);
@@ -1938,9 +1970,11 @@ export function CariFisShell(p: CariFisShellProps) {
                           }
                         }}
                       />
-                      {p.voucherType === 'SUPPLIER_PURCHASE_INVOICE' ? (
+                      {cariUsesSupplierPurchaseBlock(p.voucherType) ? (
                         <p className="mt-1 text-[11px] text-text-muted">
-                          PI fişinde tutar; matrah ve KDV/ÖTV oranlarından otomatik hesaplanır.
+                          {p.voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+                            ? 'PRI fişinde tutar; matrah ve KDV/ÖTV oranlarından otomatik hesaplanır.'
+                            : 'PI fişinde tutar; matrah ve KDV/ÖTV oranlarından otomatik hesaplanır.'}
                         </p>
                       ) : null}
                     </label>

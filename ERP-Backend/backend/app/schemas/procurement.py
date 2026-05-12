@@ -48,6 +48,12 @@ class PurchaseReceiptLineResponse(BaseModel):
     stock_movement_id: uuid.UUID | None
     branch_id: uuid.UUID | None = None
     warehouse_id: uuid.UUID | None = None
+    # İade (RETURN / RETURN_INV) satırları: kaynak SAF satırı ve başlığı (çoklu MAK tek SAFI cap / UI kilidi).
+    source_purchase_receipt_line_id: uuid.UUID | None = None
+    source_purchase_receipt_header_id: uuid.UUID | None = Field(
+        default=None,
+        description="Kaynak SAF (MAK) başlık id; satır `source_purchase_receipt_line_id` üzerinden çözülür.",
+    )
 
     model_config = {"from_attributes": True}
 
@@ -57,6 +63,14 @@ class PurchaseReceiptLinkedOrderRef(BaseModel):
 
     id: uuid.UUID
     document_no: str | None = None
+
+
+class PurchaseReceiptSourceRef(BaseModel):
+    """İade (RETURN / RETURN_INV) satırlarının işaret ettiği kaynak SAF özeti."""
+
+    id: uuid.UUID
+    document_no: str | None = None
+    purchase_invoice_document_no: str | None = None
 
 
 class PurchaseReceiptHeaderResponse(BaseModel):
@@ -108,6 +122,10 @@ class PurchaseReceiptHeaderResponse(BaseModel):
         default=None,
         description="Kaynak SAF belge no (görüntüleme).",
     )
+    linked_source_receipts: list[PurchaseReceiptSourceRef] = Field(
+        default_factory=list,
+        description="RETURN / RETURN_INV: kaynak SAF satır referansından türetilen tüm kaynak başlıklar (distinct).",
+    )
 
     model_config = {"from_attributes": True}
 
@@ -158,10 +176,14 @@ class PurchaseReturnCreate(BaseModel):
         description="Vade tarihi; verilmezse fatura tarihi + ödeme koşulundan hesaplanır.",
     )
     supplier_invoice_doc_kind: Literal[
-        "E_INVOICE", "E_ARCHIVE", "PAPER", "DELIVERY_NOTE"
+        "E_INVOICE",
+        "E_ARCHIVE",
+        "PAPER",
+        "DELIVERY_NOTE",
+        "INVOICE_RETURN",
     ] | None = Field(
         default=None,
-        description="Tedarikçi iade fatura türü (e-Fatura, e-Arşiv, kağıt, irsaliyeli).",
+        description="İade cari fişinde belge türü; INVOICE_RETURN = düzenlenen iade faturası kaydı.",
     )
     lines: list[PurchaseReturnLineCreate] = Field(min_length=1)
 
