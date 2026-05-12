@@ -201,6 +201,24 @@ export default function ProcurementFaturaBelgeListView({
     [suppliers],
   );
 
+  const groupMembersByKey = useMemo(() => {
+    const m = new Map<string, PurchaseReceiptHeaderResponse[]>();
+    for (const r of receipts) {
+      const key = r.supplier_purchase_invoice_group_id?.trim() || r.id;
+      const arr = m.get(key) ?? [];
+      arr.push(r);
+      m.set(key, arr);
+    }
+    return m;
+  }, [receipts]);
+
+  /** Aynı tedarikçi fatura grubuna (birleşik SAF) dahil MAK başlıkları (tek MAK için tek öğeli). */
+  const groupedSafMembers = useCallback(
+    (r: PurchaseReceiptHeaderResponse) =>
+      groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? [r],
+    [groupMembersByKey],
+  );
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -212,20 +230,33 @@ export default function ProcurementFaturaBelgeListView({
           kind: 'STANDARD',
         }),
         getSuppliers().catch(() => [] as PartnerResponse[]),
-        listPurchaseReceipts({ limit: 500, status: 'posted', kind: 'RETURN' }).catch(
-          () => [] as PurchaseReceiptHeaderResponse[],
-        ),
+        // Taslak iade kayıtları da backend'de SAF silinmesini kilitleyecek; durum filtresi yok.
+        listPurchaseReceipts({ limit: 500, kind: 'RETURN' }).catch(() => [] as PurchaseReceiptHeaderResponse[]),
       ]);
       setReceipts(rows);
       setSuppliers(sup);
-      // Kaynak SAF başına iade miktar toplamı; SAF silme butonu yalnızca toplam = 0 iken etkin.
+      // Kaynak MAK (saf) başına iade miktarı: satır `source_purchase_receipt_header_id` (RETURN_INV / çoklu MAK).
       const acc: Record<string, number> = {};
       for (const ret of returns) {
-        const src = ret.source_purchase_receipt_id;
-        if (!src) continue;
-        let sum = 0;
-        for (const ln of ret.lines ?? []) sum += Number(ln.quantity) || 0;
-        acc[src] = (acc[src] ?? 0) + sum;
+        const linkedSingles =
+          Array.isArray(ret.linked_source_receipts) &&
+          ret.linked_source_receipts.length === 1 &&
+          ret.linked_source_receipts[0]?.id
+            ? ret.linked_source_receipts[0].id
+            : null;
+        for (const ln of ret.lines ?? []) {
+          const qty = Number(ln.quantity) || 0;
+          if (!(qty > 1e-6)) continue;
+          const hdrFromLine =
+            (ln.source_purchase_receipt_header_id && ln.source_purchase_receipt_header_id.trim()) ||
+            null;
+          const hdrHeader =
+            !hdrFromLine && linkedSingles ? linkedSingles : null;
+          const hdrFallback =
+            !hdrFromLine && !hdrHeader ? (ret.source_purchase_receipt_id?.trim() || null) : null;
+          const hid = hdrFromLine || hdrHeader || hdrFallback;
+          if (hid) acc[hid] = (acc[hid] ?? 0) + qty;
+        }
       }
       setReturnedTotalsBySource(acc);
     } catch {
@@ -241,39 +272,41 @@ export default function ProcurementFaturaBelgeListView({
     void load();
   }, [load]);
 
-  const hasActiveReturns = useCallback(
-    (r: PurchaseReceiptHeaderResponse): boolean => (returnedTotalsBySource[r.id] ?? 0) > 0.0001,
-    [returnedTotalsBySource],
+  /** Gruba bağlı herhangi bir MAK üzerinde iade miktarı (kısmen veya tam). */
+  const safGroupHasReturnActivity = useCallback(
+    (r: PurchaseReceiptHeaderResponse): boolean =>
+      groupedSafMembers(r).some((m) => (returnedTotalsBySource[m.id] ?? 0) > 0.0001),
+    [groupedSafMembers, returnedTotalsBySource],
   );
 
-  /** Faturalanan toplam miktar (satır quantity'leri) − halihazırda iade edilmiş toplam.
-   *  > 0 ise yeni iade kesilebilir (satıra "İade" aksiyonu açılır). */
-  const remainingReturnableQty = useCallback(
+  /** Fatura grubundaki kalemlerin faturalanan toplam miktarı − grup içi tüm MAK'lara düşen iadeler. */
+  const remainingReturnableQtyGrouped = useCallback(
     (r: PurchaseReceiptHeaderResponse): number => {
       let invoiced = 0;
       for (const ln of r.lines ?? []) invoiced += Number(ln.quantity) || 0;
-      const returned = returnedTotalsBySource[r.id] ?? 0;
+      let returned = 0;
+      for (const m of groupedSafMembers(r)) returned += returnedTotalsBySource[m.id] ?? 0;
       return invoiced - returned;
     },
-    [returnedTotalsBySource],
+    [groupedSafMembers, returnedTotalsBySource],
   );
 
   const canIadeSafRow = useCallback(
     (r: PurchaseReceiptHeaderResponse): boolean => {
       if (isProcurementPurchaseReturnReceiptKind(r.kind)) return false;
       if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
-      return remainingReturnableQty(r) > 0.0001;
+      return remainingReturnableQtyGrouped(r) > 0.0001;
     },
-    [remainingReturnableQty],
+    [remainingReturnableQtyGrouped],
   );
 
   const canDeleteSafRow = useCallback(
     (r: PurchaseReceiptHeaderResponse): boolean => {
       if (isProcurementPurchaseReturnReceiptKind(r.kind)) return false;
       if (!String(r.supplier_purchase_invoice_no ?? '').trim()) return false;
-      return !hasActiveReturns(r);
+      return !safGroupHasReturnActivity(r);
     },
-    [hasActiveReturns],
+    [safGroupHasReturnActivity],
   );
 
   const runDeleteSafInvoice = useCallback(
@@ -315,17 +348,6 @@ export default function ProcurementFaturaBelgeListView({
     () => procurementNormalizeDateRange(effDateFrom, effDateTo),
     [effDateFrom, effDateTo],
   );
-
-  const groupMembersByKey = useMemo(() => {
-    const m = new Map<string, PurchaseReceiptHeaderResponse[]>();
-    for (const r of receipts) {
-      const key = r.supplier_purchase_invoice_group_id?.trim() || r.id;
-      const arr = m.get(key) ?? [];
-      arr.push(r);
-      m.set(key, arr);
-    }
-    return m;
-  }, [receipts]);
 
   const groupedReceipts = useMemo(() => {
     const rows: PurchaseReceiptHeaderResponse[] = [];
@@ -665,11 +687,11 @@ export default function ProcurementFaturaBelgeListView({
                   Bağlı mal kabul
                 </th>
                 <th className="pr-c-title pr-fat-col-supplier pr-th-wrap">Tedarikçi</th>
-                <th className="pr-c-amt" title="Matrah toplamı (KDV ve ÖTV hariç)">
+                <th className="pr-c-amt pr-amt-col-net" title="Matrah toplamı (KDV ve ÖTV hariç)">
                   Net
                 </th>
-                <th className="pr-c-amt">KDV</th>
-                <th className="pr-c-amt" title="KDV ve ÖTV dahil">
+                <th className="pr-c-amt pr-amt-col-vat">KDV</th>
+                <th className="pr-c-amt pr-amt-col-total" title="KDV ve ÖTV dahil">
                   Toplam
                 </th>
                 <th className="pr-c-branch">PB</th>
@@ -766,9 +788,9 @@ export default function ProcurementFaturaBelgeListView({
                           {supplierTxt}
                         </span>
                       </td>
-                      <td className="pr-c-amt text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
-                      <td className="pr-c-amt text-[var(--pr-ink-3)]">{fmtMoney(t.vat)}</td>
-                      <td className="pr-c-amt font-medium text-[var(--pr-blue)]">{fmtMoney(t.gross)}</td>
+                      <td className="pr-c-amt pr-amt-col-net">{fmtMoney(t.net)}</td>
+                      <td className="pr-c-amt pr-amt-col-vat">{fmtMoney(t.vat)}</td>
+                      <td className="pr-c-amt pr-amt-col-total">{fmtMoney(t.gross)}</td>
                       <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>

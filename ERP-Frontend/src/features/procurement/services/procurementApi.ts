@@ -42,11 +42,21 @@ export type PurchaseReceiptLineResponse = {
   stock_movement_id: string | null;
   branch_id?: string | null;
   warehouse_id?: string | null;
+  /** RETURN / RETURN_INV satırında: kaynak SAF (MAK) satırı ve başlık id — cap ve liste silme kilidi. */
+  source_purchase_receipt_line_id?: string | null;
+  source_purchase_receipt_header_id?: string | null;
 };
 
 export type PurchaseReceiptLinkedOrderRef = {
   id: string;
   document_no?: string | null;
+};
+
+/** RETURN / RETURN_INV: kaynak SAF başlığı özeti */
+export type PurchaseReceiptSourceRef = {
+  id: string;
+  document_no?: string | null;
+  purchase_invoice_document_no?: string | null;
 };
 
 export type PurchaseReceiptHeaderResponse = {
@@ -91,6 +101,8 @@ export type PurchaseReceiptHeaderResponse = {
   /** Yalnızca RETURN / RETURN_INV belgelerde dolu: kaynak SAF başlığı. */
   source_purchase_receipt_id?: string | null;
   source_purchase_receipt_document_no?: string | null;
+  /** Çoklu kaynak tek SAFI: tüm kaynak SAF başlıkları */
+  linked_source_receipts?: PurchaseReceiptSourceRef[];
 };
 
 export type PurchaseOrderLineInput = {
@@ -207,7 +219,13 @@ export type RegisterSupplierPurchaseInvoicePayload = {
   /** Verilirse cari fiş tutarı bu satırlardan hesaplanır (tüm MAK satırları bir kez). */
   lines?: RegisterSupplierPurchaseInvoiceLinePayload[];
   /** Voucher header'a yansıyan fatura türü (cari fişi PI bölümü). */
-  supplier_invoice_doc_kind?: 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE' | null;
+  supplier_invoice_doc_kind?:
+    | 'E_INVOICE'
+    | 'E_ARCHIVE'
+    | 'PAPER'
+    | 'DELIVERY_NOTE'
+    | 'INVOICE_RETURN'
+    | null;
   /** Ödeme koşulu (gün) — voucher header'a yazılır. */
   payment_term_days?: number | null;
   /** Vade tarihi (YYYY-MM-DD) — verilmezse sunucu belge tarihi + ödeme koşulundan hesaplar. */
@@ -304,7 +322,13 @@ export type PurchaseReturnCreatePayload = {
   fx_rate?: number | null;
   payment_term_days?: number | null;
   due_date?: string | null;
-  supplier_invoice_doc_kind?: 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE' | null;
+  supplier_invoice_doc_kind?:
+    | 'INVOICE_RETURN'
+    | 'E_INVOICE'
+    | 'E_ARCHIVE'
+    | 'PAPER'
+    | 'DELIVERY_NOTE'
+    | null;
   /** En az bir satır > 0; satır başı miktar, kalan iade tavanı kontrolüne tabidir. */
   lines: PurchaseReturnLinePayload[];
 };

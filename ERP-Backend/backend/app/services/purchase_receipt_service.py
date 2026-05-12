@@ -1313,9 +1313,8 @@ class PurchaseReceiptService:
         # Aynı kaynak SAF için aynı tedarikçi iade fatura no tek kez kullanılabilir.
         inv_no = body.supplier_purchase_invoice_no.strip()
         for source_header in source_headers:
-            existing = await self._header_repo.list_recent(
-                kind=RECEIPT_KIND_RETURN,
-                source_purchase_receipt_id=source_header.id,
+            existing = await self._header_repo.list_returns_referencing_source_header(
+                source_header.id,
                 limit=200,
             )
             for ex in existing:
@@ -1612,7 +1611,7 @@ class PurchaseReceiptService:
                 resolved_due_date = None
 
         marker = self._supplier_purchase_return_invoice_marker(header.id)
-        inv_doc_kind = body.supplier_invoice_doc_kind or "E_INVOICE"
+        inv_doc_kind = body.supplier_invoice_doc_kind or "INVOICE_RETURN"
 
         header.supplier_purchase_invoice_no = body.supplier_purchase_invoice_no.strip()
         header.supplier_invoice_date = body.invoice_date
@@ -1649,8 +1648,8 @@ class PurchaseReceiptService:
             voucher_body = VoucherEntryCreate(
                 branch_id=branch_id,
                 voucher_type="SUPPLIER_PURCHASE_RETURN_INVOICE",
-                # Satınalma faturası (PI) ile aynı seri; ayırım `voucher_type` ile.
-                series_code="PI",
+                # PI (satınalma fatura alacağı) ile aynı yapı alanları; seri kodu ile ayrışır (PRI).
+                series_code="PRI",
                 fiscal_year=body.invoice_date.year,
                 document_date=body.invoice_date,
                 total_money=TotalMoneyIn(

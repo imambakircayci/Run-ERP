@@ -31,6 +31,7 @@ import {
   patchVoucherEntryHeader,
   updateVoucherDraft,
   updateVoucherEntry,
+  type SupplierInvoiceDocKind,
   type VoucherEntryCreatePayload,
   type VoucherEntryResponse,
   type VoucherLineIn,
@@ -168,6 +169,7 @@ const VOUCHER_TYPES: { value: VoucherType; label: string }[] = [
   { value: 'PARTNER_CREDIT', label: 'Cari alacak' },
   { value: 'PARTNER_VIRMAN', label: 'Cari virman' },
   { value: 'SUPPLIER_PURCHASE_INVOICE', label: 'Satınalma faturası alacak' },
+  { value: 'SUPPLIER_PURCHASE_RETURN_INVOICE', label: 'Satınalma iade faturası (borç)' },
   { value: 'CASH_RECEIPT', label: 'Kasa tahsilat' },
   { value: 'BANK_PAYMENT', label: 'Banka ödemesi' },
   { value: 'EXPENSE', label: 'Gider' },
@@ -272,7 +274,9 @@ function voucherTypesForEntry(
         t.value === 'PARTNER_CREDIT' ||
         t.value === 'PARTNER_VIRMAN' ||
         (t.value === 'SUPPLIER_PURCHASE_INVOICE' &&
-          loadedVoucherType === 'SUPPLIER_PURCHASE_INVOICE'),
+          loadedVoucherType === 'SUPPLIER_PURCHASE_INVOICE') ||
+        (t.value === 'SUPPLIER_PURCHASE_RETURN_INVOICE' &&
+          loadedVoucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'),
     );
   }
   if (ctx === 'kasa') {
@@ -425,6 +429,7 @@ function voucherTypeTitle(v: VoucherType): string {
   if (v === 'PARTNER_CREDIT') return 'Cari Alacak Fişi';
   if (v === 'PARTNER_VIRMAN') return 'Cari Virman Fişi';
   if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'Satınalma Faturası Alacak Kaydı';
+  if (v === 'SUPPLIER_PURCHASE_RETURN_INVOICE') return 'Satınalma İade Faturası Borç Kaydı';
   return VOUCHER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
@@ -538,6 +543,7 @@ function cariBelgeTuru(v: VoucherType): string {
   if (v === 'PARTNER_VIRMAN') return 'CV';
   if (v === 'PARTNER_DEBIT') return 'CB';
   if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'PI';
+  if (v === 'SUPPLIER_PURCHASE_RETURN_INVOICE') return 'PRI';
   return 'CB';
 }
 
@@ -662,7 +668,8 @@ function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
     vt === 'PARTNER_DEBIT' ||
     vt === 'PARTNER_CREDIT' ||
     vt === 'PARTNER_VIRMAN' ||
-    vt === 'SUPPLIER_PURCHASE_INVOICE'
+    vt === 'SUPPLIER_PURCHASE_INVOICE' ||
+    vt === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
   )
     return 'cari';
   if (vt === 'CASH_RECEIPT') return 'kasa';
@@ -793,9 +800,9 @@ export default function FisGirisForm({
   // Yalnız PI türü seçildiğinde anlamlıdır; diğer cari türlerinde payload'a eklenmez.
   const [piSupplierInvoiceNo, setPiSupplierInvoiceNo] = useState('');
   const [piSupplierInvoiceDate, setPiSupplierInvoiceDate] = useState('');
-  const [piSupplierInvoiceDocKind, setPiSupplierInvoiceDocKind] = useState<
-    '' | 'E_INVOICE' | 'E_ARCHIVE' | 'PAPER' | 'DELIVERY_NOTE'
-  >('');
+  const [piSupplierInvoiceDocKind, setPiSupplierInvoiceDocKind] = useState<SupplierInvoiceDocKind | ''>(
+    '',
+  );
   const [piPaymentTermDays, setPiPaymentTermDays] = useState('');
   const [piDueDate, setPiDueDate] = useState('');
   const [piTaxableAmount, setPiTaxableAmount] = useState('');
@@ -860,14 +867,18 @@ export default function FisGirisForm({
     if (v.dc_indicator === 'B' || v.dc_indicator === 'A') {
       setDcIndicator(v.dc_indicator);
     }
-    if (v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') {
+    if (v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' || v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE') {
       setPiSupplierInvoiceNo(v.supplier_invoice_no ?? '');
       const supInvYmd = ymdPrefixFromApi(v.supplier_invoice_date ?? undefined);
       const piBelgeYmd = supInvYmd || docDateInput;
       setPiSupplierInvoiceDate(piBelgeYmd);
       const dk = v.supplier_invoice_doc_kind ?? '';
       setPiSupplierInvoiceDocKind(
-        dk === 'E_INVOICE' || dk === 'E_ARCHIVE' || dk === 'PAPER' || dk === 'DELIVERY_NOTE'
+        dk === 'E_INVOICE' ||
+          dk === 'E_ARCHIVE' ||
+          dk === 'PAPER' ||
+          dk === 'DELIVERY_NOTE' ||
+          dk === 'INVOICE_RETURN'
           ? dk
           : '',
       );
@@ -1179,10 +1190,16 @@ export default function FisGirisForm({
     };
   }, [initialEntryId, canView, loading, hydrateFormFromVoucher]);
 
-  /** Mal kabul bağlantılı PI: eksik / yanlış yorumlanan belge tarihi, özet vergi ve belge türünü MAK’tan tamamla. */
+  /** Mal kabul / SAFI bağlantılı PI ve PRI: eksik tarih, özet vergi ve belge türünü ilgili makbuz başlığından tamamla. */
   useEffect(() => {
     const v = loaded;
-    if (!v || v.voucher_type !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    if (
+      !v ||
+      (v.voucher_type !== 'SUPPLIER_PURCHASE_INVOICE' &&
+        v.voucher_type !== 'SUPPLIER_PURCHASE_RETURN_INVOICE')
+    )
+      return;
+    const isPri = v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE';
     const rid = v.linked_purchase_receipt_id?.trim();
     if (!rid) return;
 
@@ -1205,7 +1222,7 @@ export default function FisGirisForm({
         const dk = v.supplier_invoice_doc_kind;
         const dkMissing = dk == null || String(dk).trim() === '';
         if (dkMissing) {
-          setPiSupplierInvoiceDocKind((prev) => prev || 'E_INVOICE');
+          setPiSupplierInvoiceDocKind((prev) => prev || (isPri ? 'INVOICE_RETURN' : 'E_INVOICE'));
         }
 
         const taxMissing = taxableN() <= 0;
@@ -1330,7 +1347,7 @@ export default function FisGirisForm({
     if (voucherType === 'PARTNER_VIRMAN') setSeriesCode('CV');
     else if (voucherType === 'PARTNER_DEBIT') setSeriesCode('CB');
     else if (voucherType === 'PARTNER_CREDIT') setSeriesCode('CA');
-    else if (voucherType === 'SUPPLIER_PURCHASE_INVOICE') setSeriesCode('PI');
+    else if (voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE') setSeriesCode('PRI');
   }, [voucherType, entryCtx, loaded]);
 
   /**
@@ -1338,7 +1355,7 @@ export default function FisGirisForm({
    * Belge tarihi boşsa fiş üstündeki belge tarihi (`documentDate`) kullanılır (satınalma blok yardım metniyle uyumlu).
    */
   useEffect(() => {
-    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE' && voucherType !== 'SUPPLIER_PURCHASE_RETURN_INVOICE') return;
     const baseYmd = piSupplierInvoiceDate?.trim() || documentDate?.trim();
     const dayStr = piPaymentTermDays?.trim();
     if (!baseYmd || !dayStr) return;
@@ -1364,7 +1381,7 @@ export default function FisGirisForm({
    *   - amountTryManual flag'ini sıfırlamayız; kur tarafı normal akışta hesaplar.
    */
   useEffect(() => {
-    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE') return;
+    if (voucherType !== 'SUPPLIER_PURCHASE_INVOICE' && voucherType !== 'SUPPLIER_PURCHASE_RETURN_INVOICE') return;
     const matrah = parseDecimalInput(piTaxableAmount);
     if (!Number.isFinite(matrah) || matrah <= 0) return;
     const vatRate = parseDecimalInput(piVatRate);
@@ -1777,8 +1794,8 @@ export default function FisGirisForm({
   const cariLineAmountIsDocumentGross = useMemo(
     () =>
       voucherType === 'SUPPLIER_PURCHASE_INVOICE' ||
-      loaded?.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
-    [voucherType, loaded?.voucher_type],
+      voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
+    [voucherType],
   );
   const lineNetTotal = useMemo(
     () => lineDrafts.reduce((sum, row) => sum + parseDecimalInput(row.amount_local), 0),
@@ -1902,8 +1919,11 @@ export default function FisGirisForm({
     if (bankCounterpartyLabel.trim()) {
       body.bank_counterparty_label = bankCounterpartyLabel.trim();
     }
-    // SUPPLIER_PURCHASE_INVOICE (PI) — yalnız PI türünde alanları payload'a koy.
-    if (voucherType === 'SUPPLIER_PURCHASE_INVOICE') {
+    // PI / SATIN ALMA İADE — başlıkta tedarikçi fatura alanları
+    if (
+      voucherType === 'SUPPLIER_PURCHASE_INVOICE' ||
+      voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+    ) {
       const trim = (s: string) => s.trim();
       const ifFilled = (s: string) => (trim(s) ? trim(s) : null);
       const ifNum = (s: string) => {
@@ -2297,7 +2317,11 @@ export default function FisGirisForm({
           return;
         }
       }
-      if (entryCtx === 'cari' && voucherType === 'SUPPLIER_PURCHASE_INVOICE') {
+      if (
+        entryCtx === 'cari' &&
+        (voucherType === 'SUPPLIER_PURCHASE_INVOICE' ||
+          voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE')
+      ) {
         if (!partnerId.trim()) {
           setErr('Tedarikçi cari seçimi zorunludur.');
           setSubmitting(false);
@@ -2342,7 +2366,14 @@ export default function FisGirisForm({
       ? kasaRequiresPartner(cashTransTypeNum)
       : entryCtx === 'banka'
         ? bankRequiresPartner(cashTransTypeNum)
-        : ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'SUPPLIER_PURCHASE_INVOICE', 'CASH_RECEIPT', 'BANK_PAYMENT'].includes(voucherType) ||
+        : [
+              'PARTNER_DEBIT',
+              'PARTNER_CREDIT',
+              'SUPPLIER_PURCHASE_INVOICE',
+              'SUPPLIER_PURCHASE_RETURN_INVOICE',
+              'CASH_RECEIPT',
+              'BANK_PAYMENT',
+            ].includes(voucherType) ||
           (voucherType === 'EXPENSE' && expenseSettlement === 'PARTNER');
   const showCash =
     voucherType === 'CASH_RECEIPT' ||
@@ -2405,7 +2436,9 @@ export default function FisGirisForm({
     Boolean(partnerId.trim()) &&
     (voucherType !== 'PARTNER_VIRMAN' || Boolean(counterpartyPartnerId.trim())) &&
     (voucherType !== 'PARTNER_VIRMAN' || partnerId.trim() !== counterpartyPartnerId.trim()) &&
-    (voucherType !== 'SUPPLIER_PURCHASE_INVOICE' || Boolean(piSupplierInvoiceNo.trim())) &&
+    ((voucherType !== 'SUPPLIER_PURCHASE_INVOICE' &&
+      voucherType !== 'SUPPLIER_PURCHASE_RETURN_INVOICE') ||
+      Boolean(piSupplierInvoiceNo.trim())) &&
     parseDecimalInput(currencyCode.toUpperCase() === 'TRY' ? amountLocal : amountForeign) > 0;
 
   const handleTaslakKaydet = async () => {

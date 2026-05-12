@@ -297,7 +297,9 @@ def _patch_service_for_return(
     svc._header_repo.cumulative_returned_qty_by_source_line = AsyncMock(  # type: ignore[method-assign]
         return_value=cumulative or {},
     )
-    svc._header_repo.list_recent = AsyncMock(return_value=existing_returns or [])  # type: ignore[method-assign]
+    svc._header_repo.list_returns_referencing_source_header = AsyncMock(  # type: ignore[method-assign]
+        return_value=existing_returns or [],
+    )
     svc._partner_repo.get_by_id = AsyncMock(  # type: ignore[method-assign]
         return_value=SimpleNamespace(id=src.partner_id, is_supplier=True, is_customer=False),
     )
@@ -478,7 +480,7 @@ async def test_create_and_post_return_blocks_when_source_not_posted() -> None:
 def test_supplier_purchase_return_invoice_in_partner_family_and_debit_side() -> None:
     assert "SUPPLIER_PURCHASE_RETURN_INVOICE" in vse._PARTNER_FAMILY_TYPES
     assert "SUPPLIER_PURCHASE_RETURN_INVOICE" in vse._DEBIT_SIDE_TYPES
-    # PI alacak, PI iade borç — aynı listede olmamalıdır.
+    # PI alacak (CA yönü), iade borç — seri koduyla (PRI) ayrılır.
     assert "SUPPLIER_PURCHASE_RETURN_INVOICE" not in vse._CREDIT_SIDE_TYPES
     assert "SUPPLIER_PURCHASE_INVOICE" in vse._CREDIT_SIDE_TYPES
     assert "SUPPLIER_PURCHASE_INVOICE" not in vse._DEBIT_SIDE_TYPES
@@ -777,3 +779,36 @@ async def test_reverse_purchase_return_122_rejects_non_122_origin() -> None:
         await svc.reverse_purchase_return_122(original_movement_122_id=orig.id, user_id=None)
 
     assert exc.value.status_code == 400
+
+
+def test_multi_source_cumulative_aggregate_uses_source_line_link_not_only_return_header_fk() -> None:
+    """Tek SAFI altında birden fazla kaynak SAF: toplamlar iade başlığı FK'sına güvenmez."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "app" / "repositories" / "purchase_receipt_repository.py"
+    txt = root.read_text()
+    i = txt.index("async def cumulative_returned_qty_by_source_line")
+    j = txt.index("async def has_active_returns", i)
+    block = txt[i:j]
+    assert "source_purchase_receipt_id == source_header_id" not in block
+    assert "ret_line.source_purchase_receipt_line_id.in_" in block
+
+
+def test_multi_source_has_active_returns_uses_return_lines_not_only_return_header_fk() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "app" / "repositories" / "purchase_receipt_repository.py"
+    txt = root.read_text()
+    i = txt.index("async def has_active_returns")
+    j = txt.index("class PurchaseReceiptLineRepository", i)
+    block = txt[i:j]
+    assert "source_purchase_receipt_id == source_header_id" not in block
+    assert ".join(ret_line" in block
+
+
+def test_duplicate_supplier_invoice_check_uses_list_returns_referencing_source_header() -> None:
+    from pathlib import Path
+
+    svc = Path(__file__).resolve().parent.parent / "app" / "services" / "purchase_receipt_service.py"
+    text = svc.read_text()
+    assert "list_returns_referencing_source_header" in text

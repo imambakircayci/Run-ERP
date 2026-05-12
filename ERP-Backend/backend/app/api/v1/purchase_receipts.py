@@ -10,16 +10,19 @@ from app.api.deps import (
     get_tenant_session,
 )
 from app.core.exceptions import ERPException
+from app.core.procurement_constants import PURCHASE_HEADER_RETURN_KINDS
 from app.models.finance.voucher_entry import VoucherEntryHeader
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.models.procurement.purchase_receipt_header import PurchaseReceiptHeader
+from app.models.procurement.purchase_receipt_line import PurchaseReceiptLine as PReceiptLineRow
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.schemas.procurement import (
     PurchaseReceiptCreate,
     PurchaseReceiptHeaderResponse,
     PurchaseReceiptLineResponse,
     PurchaseReceiptLinkedOrderRef,
+    PurchaseReceiptSourceRef,
     PurchaseReturnCreate,
     PurchaseReturnableSourceResponse,
     RegisterSupplierPurchaseInvoice,
@@ -51,6 +54,43 @@ async def _requisition_doc_map(
     return {r[0]: (r[1] or None) for r in result.all()}
 
 
+async def _linked_source_receipt_refs(
+    session: AsyncSession,
+    hdr_kind: str | None,
+    receipt_lines: list,
+) -> list[PurchaseReceiptSourceRef]:
+    """RETURN / RETURN_INV: iade satırlarındaki kaynak satır id'lerinden distinct kaynak SAF listesi."""
+    kind = (hdr_kind or "").strip().upper()
+    if kind not in PURCHASE_HEADER_RETURN_KINDS:
+        return []
+    line_ids = [
+        ln.source_purchase_receipt_line_id
+        for ln in receipt_lines
+        if getattr(ln, "source_purchase_receipt_line_id", None) is not None
+    ]
+    if not line_ids:
+        return []
+    hid_sq = (
+        select(PReceiptLineRow.header_id)
+        .where(PReceiptLineRow.id.in_(line_ids))
+        .distinct()
+    )
+    stmt = (
+        select(PurchaseReceiptHeader)
+        .where(PurchaseReceiptHeader.id.in_(hid_sq))
+        .order_by(PurchaseReceiptHeader.created_at.asc(), PurchaseReceiptHeader.id.asc())
+    )
+    hdrs = (await session.execute(stmt)).scalars().unique().all()
+    return [
+        PurchaseReceiptSourceRef(
+            id=x.id,
+            document_no=x.document_no,
+            purchase_invoice_document_no=x.purchase_invoice_document_no,
+        )
+        for x in hdrs
+    ]
+
+
 async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -> dict:
     """Satırları async güvenli yükle: başlık expire olunca `h.lines` lazy → MissingGreenlet (500)."""
     receipt_repo = PurchaseReceiptRepository(session)
@@ -59,6 +99,16 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
         raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
 
     lines = sorted(hdr.lines, key=lambda x: x.line_no)
+    src_ln_ids = [ln.source_purchase_receipt_line_id for ln in lines if ln.source_purchase_receipt_line_id is not None]
+    src_line_hdr: dict[uuid.UUID, uuid.UUID] = {}
+    if src_ln_ids:
+        ln_hdr_stmt = select(PReceiptLineRow.id, PReceiptLineRow.header_id).where(
+            PReceiptLineRow.id.in_(src_ln_ids),
+        )
+        for lid, hid in (await session.execute(ln_hdr_stmt)).all():
+            if lid is not None and hid is not None:
+                src_line_hdr[lid] = hid
+
     po_repo = PurchaseOrderRepository(session)
 
     ordered_po: list[tuple[uuid.UUID, str | None]] = []
@@ -120,6 +170,8 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
             supplier_invoice_due_date = voucher.due_date
             supplier_invoice_fx_rate = voucher.fx_rate
 
+    linked_sources = await _linked_source_receipt_refs(session, hdr.kind, lines)
+
     payload = PurchaseReceiptHeaderResponse(
         id=hdr.id,
         partner_id=hdr.partner_id,
@@ -142,7 +194,16 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
         posted_at=hdr.posted_at,
         created_at=hdr.created_at,
         updated_at=hdr.updated_at,
-        lines=[PurchaseReceiptLineResponse.model_validate(x) for x in lines],
+        lines=[
+            PurchaseReceiptLineResponse.model_validate(x).model_copy(
+                update={
+                    "source_purchase_receipt_header_id": src_line_hdr.get(x.source_purchase_receipt_line_id)
+                    if x.source_purchase_receipt_line_id is not None
+                    else None,
+                },
+            )
+            for x in lines
+        ],
         purchase_order_id=po_id,
         purchase_order_document_no=po_doc,
         linked_purchase_orders=linked_po_models,
@@ -151,6 +212,7 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
         kind=(hdr.kind or "STANDARD"),
         source_purchase_receipt_id=hdr.source_purchase_receipt_id,
         source_purchase_receipt_document_no=src_doc_no,
+        linked_source_receipts=linked_sources,
     )
     return payload.model_dump(mode="json")
 

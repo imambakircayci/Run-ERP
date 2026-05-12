@@ -64,6 +64,15 @@ export function procurementMakGoruntuleHref(receiptId: string): string {
 export const PROCUREMENT_FATURA_HREF = '/dashboard/procurement/fatura';
 export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=fatura`;
 export const PROCUREMENT_FATURA_YENI_HREF = `${PROCUREMENT_FATURA_HREF}/yeni`;
+/**
+ * Liste / satır: kesinleşmiş tedarikçi alış faturası kaydını MAK başlığı id ile salt okunur açmak.
+ * (Fatura belge listesinde görüntüle ile aynı desen.)
+ */
+export function procurementSupplierInvoiceFormHref(standardReceiptHeaderId: string): string {
+  const p = new URLSearchParams();
+  p.set('mak', standardReceiptHeaderId);
+  return `${PROCUREMENT_FATURA_YENI_HREF}?${p.toString()}`;
+}
 /** Eski yol; sunucu yönlendirmesi `fatura/yeni` adresine taşır. */
 export const PROCUREMENT_FATURA_OLUSTUR_HREF = `${PROCUREMENT_FATURA_HREF}/olustur`;
 /** Satınalma iade faturası (SAFI + stok iadesi) — fatura listesinde "İade" aksiyonu üzerinden açılır. */

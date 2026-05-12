@@ -45,6 +45,12 @@
   padding-bottom: 2rem;
 }
 
+/* Sabit .pr-sticky-footer akıştan düşük; içerik en alta kaydırılınca alt şeritte kalmalı. */
+.pr-visual-root .pr-page.pr-page-has-sticky-footer {
+  padding-bottom: max(10rem, 152px);
+  scroll-padding-bottom: max(10rem, 152px);
+}
+
 .pr-visual-root .pr-page-hd {
   display: flex;
   align-items: flex-end;
@@ -1340,8 +1346,12 @@
  *   3) Vergi & tutar sütunları (B. fiyat, Net, KDV %, ÖTV %, Satır toplam)
  *      — Satır toplam highlight edilir
  * ========================================================================= */
+/* İade kalemleri: liste uzayınca sayfa süzülmesin; bilgi şeridi + sabit footer için üst görünümde yer kalsın. */
 .pr-visual-root .pr-iade-tbl-wrap {
-  max-height: clamp(24rem, 56vh, 38rem);
+  max-height: min(
+    clamp(18rem, 46vh, 32rem),
+    calc(100dvh - max(22rem, 320px))
+  );
   background: var(--pr-white);
   scrollbar-gutter: stable;
 }
@@ -1453,9 +1463,15 @@
 
 .pr-visual-root .pr-iade-tbl tfoot tr.pr-iade-foot td {
   padding: 13px 10px;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   background: linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
   border-top: 2px solid var(--pr-line);
   border-bottom: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 -4px 10px rgba(15, 23, 42, 0.05);
 }
 
 .pr-visual-root .pr-iade-tbl tfoot tr.pr-iade-foot td.pr-iade-td-grp {
@@ -2838,6 +2854,56 @@
 .pr-visual-root .pr-listeler-modern .pr-tbl-wrap .pr-tbl tbody td svg {
   font-size: initial !important;
   line-height: normal !important;
+}
+
+/* —— Satın alma belge listeleri: tutar sütunları (kutu/şekil yok; renk + ince alt çizgi) —— */
+.pr-visual-root .pr-tbl thead th.pr-c-amt.pr-amt-col-net {
+  color: #475569;
+  background: var(--pr-paper);
+  border-bottom-color: var(--pr-line);
+}
+.pr-visual-root .pr-tbl thead th.pr-c-amt.pr-amt-col-vat {
+  color: #15803d;
+  background: var(--pr-paper);
+  border-bottom-color: var(--pr-line);
+}
+.pr-visual-root .pr-tbl thead th.pr-c-amt.pr-amt-col-total {
+  color: var(--pr-blue, #2453d6);
+  background: var(--pr-paper);
+  border-bottom-color: var(--pr-line);
+}
+.pr-visual-root .pr-tbl tbody td.pr-c-amt.pr-amt-col-net {
+  background: transparent;
+  color: #0f172a;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(100, 116, 139, 0.42);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  box-shadow: none;
+}
+.pr-visual-root .pr-tbl tbody td.pr-c-amt.pr-amt-col-vat {
+  background: transparent;
+  color: #166534;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(34, 197, 94, 0.45);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  box-shadow: none;
+}
+.pr-visual-root .pr-tbl tbody td.pr-c-amt.pr-amt-col-total {
+  background: transparent;
+  color: #1d4ed8;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: rgba(37, 99, 235, 0.5);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  box-shadow: none;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl tbody td.pr-c-amt.pr-amt-col-total {
+  font-weight: 700;
 }
 
 /* —— Talep üst bilgiler: şube / tarih / depo / personel nizami hizalama —— */

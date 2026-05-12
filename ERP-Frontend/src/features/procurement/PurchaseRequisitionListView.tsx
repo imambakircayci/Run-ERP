@@ -731,7 +731,7 @@ export default function PurchaseRequisitionListView({
               <th className="pr-c-branch">Şube</th>
               <th className="pr-c-depot">Depo</th>
               <th className="pr-c-lines">#</th>
-              <th className="pr-c-amt">Tutar</th>
+              <th className="pr-c-amt pr-amt-col-total">Tutar</th>
               <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
               <th className="pr-c-date" title="Belgenin efektif tarihi (eskiden 'Talep tarihi')">Belge tarihi</th>
               <th className="pr-c-stat">Durum</th>
@@ -793,7 +793,7 @@ export default function PurchaseRequisitionListView({
                       {wh ? `${wh.code}` : '—'}
                     </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
-                    <td className="pr-amt pr-c-amt text-[var(--pr-ink)]">
+                    <td className="pr-amt pr-c-amt pr-amt-col-total">
                       ₺{headerTotalFromApi(r).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}
                     </td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(r.created_at)}</td>

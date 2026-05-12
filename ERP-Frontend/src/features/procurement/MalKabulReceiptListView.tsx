@@ -676,9 +676,9 @@ export default function MalKabulReceiptListView({
                   Bağlı sipariş
                 </th>
                 <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
-                <th className="pr-c-amt">Net</th>
-                <th className="pr-c-amt">KDV</th>
-                <th className="pr-c-amt">Toplam</th>
+                <th className="pr-c-amt pr-amt-col-net">Net</th>
+                <th className="pr-c-amt pr-amt-col-vat">KDV</th>
+                <th className="pr-c-amt pr-amt-col-total">Toplam</th>
                 <th className="pr-c-branch">PB</th>
                 <th className="pr-mak-col-durum pr-th-wrap" title="Stoğa işlenme ve tedarikçi faturası kaydı">
                   Durum
@@ -788,9 +788,9 @@ export default function MalKabulReceiptListView({
                       <td className="pr-c-title pr-cell-title text-[var(--pr-ink-2)]">
                         {partnerLabel(r.partner_id, suppliers)}
                       </td>
-                      <td className="pr-c-amt text-[var(--pr-ink)]">{fmtMoney(t.net)}</td>
-                      <td className="pr-c-amt text-[var(--pr-ink-3)]">{fmtMoney(t.vat)}</td>
-                      <td className="pr-c-amt font-medium text-[var(--pr-blue)]">{fmtMoney(t.gross)}</td>
+                      <td className="pr-c-amt pr-amt-col-net">{fmtMoney(t.net)}</td>
+                      <td className="pr-c-amt pr-amt-col-vat">{fmtMoney(t.vat)}</td>
+                      <td className="pr-c-amt pr-amt-col-total">{fmtMoney(t.gross)}</td>
                       <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
