@@ -40,7 +40,6 @@ def _header_to_response(
         purchase_requisition_id=h.purchase_requisition_id,
         purchase_requisition_document_no=pr_document_no,
         branch_id=h.branch_id,
-        warehouse_id=h.warehouse_id,
         status=h.status,
         currency_code=h.currency_code,
         created_by=h.created_by,

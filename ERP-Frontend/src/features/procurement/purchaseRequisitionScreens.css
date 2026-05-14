@@ -629,6 +629,12 @@
   min-width: 4.25rem;
   width: 1%;
 }
+/* Para birimi (PB): dar sütun — `pr-c-branch` muhasebe şubesi için ayrıldı */
+.pr-visual-root .pr-c-ccy {
+  min-width: 2.75rem;
+  width: 1%;
+  white-space: nowrap;
+}
 .pr-visual-root .pr-c-depot {
   min-width: 4.75rem;
   width: 1%;
@@ -1141,26 +1147,84 @@
 }
 
 .pr-visual-root .pr-stepper {
+  position: relative;
   display: flex;
-  align-items: center;
-  background: linear-gradient(180deg, var(--pr-white) 0%, rgba(247, 248, 252, 0.96) 100%);
-  border: 1px solid var(--pr-line);
-  border-radius: var(--pr-r);
-  padding: 0 16px;
+  align-items: stretch;
+  isolation: isolate;
+  gap: 4px;
+  background: linear-gradient(
+    125deg,
+    #f8fafc 0%,
+    #eef2ff 28%,
+    #e0f2fe 56%,
+    #f1f5f9 100%
+  );
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  border-radius: 16px;
+  padding: 12px 14px;
   margin-bottom: 24px;
-  min-height: 64px;
+  min-height: 76px;
   overflow-x: auto;
-  box-shadow: var(--pr-shadow-sm);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 14px 36px -18px rgba(59, 130, 246, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.pr-visual-root .pr-stepper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 42%,
+    rgba(255, 255, 255, 0.08) 55%,
+    transparent 72%
+  );
+  background-size: 220% 100%;
+  animation: pr-stepper-sheen 14s ease-in-out infinite;
+  opacity: 0.85;
+}
+
+@keyframes pr-stepper-sheen {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
 }
 
 .pr-visual-root .pr-step-item {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 11px;
-  position: relative;
+  gap: 12px;
   min-width: 140px;
-  padding: 12px 8px;
+  padding: 12px 12px;
+  border-radius: 12px;
+  transition:
+    background-color 0.28s ease,
+    box-shadow 0.28s ease,
+    transform 0.22s ease;
+}
+
+.pr-visual-root .pr-step-item-active {
+  background: linear-gradient(165deg, rgba(59, 130, 246, 0.11) 0%, rgba(99, 102, 241, 0.05) 55%, transparent 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 4px 18px -10px rgba(37, 99, 235, 0.35);
+}
+
+.pr-visual-root .pr-step-item-done:not(.pr-step-item-active) {
+  background: linear-gradient(165deg, rgba(34, 197, 94, 0.06) 0%, transparent 70%);
 }
 
 .pr-visual-root .pr-step-item:not(:last-child)::after {
@@ -1170,13 +1234,49 @@
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
-  height: 28px;
-  background: var(--pr-line);
+  height: 40px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.5) 28%,
+    rgba(148, 163, 184, 0.5) 72%,
+    transparent 100%
+  );
+  transition:
+    background 0.35s ease,
+    box-shadow 0.35s ease,
+    width 0.25s ease;
+}
+
+/* Tamamlanan segment: sonraki adıma geçiş çizgisi */
+.pr-visual-root .pr-stepper[data-active-step='2'] .pr-step-item:nth-child(1)::after,
+.pr-visual-root .pr-stepper[data-active-step='3'] .pr-step-item:nth-child(1)::after {
+  width: 2px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(59, 130, 246, 0.65) 35%,
+    rgba(99, 102, 241, 0.55) 65%,
+    transparent 100%
+  );
+  box-shadow: 0 0 14px rgba(59, 130, 246, 0.28);
+}
+
+.pr-visual-root .pr-stepper[data-active-step='3'] .pr-step-item:nth-child(2)::after {
+  width: 2px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(59, 130, 246, 0.65) 35%,
+    rgba(99, 102, 241, 0.55) 65%,
+    transparent 100%
+  );
+  box-shadow: 0 0 14px rgba(59, 130, 246, 0.28);
 }
 
 .pr-visual-root .pr-step-num {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1184,38 +1284,87 @@
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
-  border: 1.5px solid var(--pr-line-2);
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
   color: var(--pr-ink-4);
-  background: var(--pr-white);
+  background: linear-gradient(165deg, #ffffff 0%, #f1f5f9 100%);
+  transition:
+    transform 0.26s cubic-bezier(0.34, 1.2, 0.64, 1),
+    box-shadow 0.26s ease,
+    border-color 0.22s ease,
+    background 0.26s ease,
+    color 0.22s ease;
 }
 
 .pr-visual-root .pr-step-item-done .pr-step-num {
-  background: var(--pr-green);
-  border-color: var(--pr-green);
+  border-color: rgba(22, 163, 74, 0.85);
   color: #fff;
+  background: linear-gradient(145deg, #34d399 0%, #22c55e 42%, #15803d 100%);
+  box-shadow:
+    0 2px 10px rgba(22, 163, 74, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .pr-visual-root .pr-step-item-active .pr-step-num {
-  background: var(--pr-blue);
-  border-color: var(--pr-blue);
+  border-color: rgba(37, 99, 235, 0.55);
   color: #fff;
-  box-shadow: 0 0 0 4px var(--pr-blue-bg);
+  background: linear-gradient(145deg, #60a5fa 0%, #3b82f6 38%, #2563eb 72%, #1d4ed8 100%);
+  box-shadow:
+    0 3px 14px rgba(37, 99, 235, 0.42),
+    0 0 0 4px rgba(59, 130, 246, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transform: scale(1.07);
 }
 
 .pr-visual-root .pr-step-label {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--pr-ink-3);
+  transition: color 0.22s ease;
 }
 
 .pr-visual-root .pr-step-item-active .pr-step-label {
   color: var(--pr-ink);
 }
 
+.pr-visual-root .pr-step-item-done:not(.pr-step-item-active) .pr-step-label {
+  color: rgba(21, 128, 61, 0.92);
+}
+
 .pr-visual-root .pr-step-desc {
   font-size: 11px;
+  line-height: 1.35;
   color: var(--pr-ink-4);
-  margin-top: 1px;
+  margin-top: 2px;
+  transition: color 0.22s ease;
+}
+
+.pr-visual-root .pr-step-item-active .pr-step-desc {
+  color: var(--pr-ink-3);
+}
+
+.pr-visual-root .pr-step-item-done:not(.pr-step-item-active) .pr-step-desc {
+  color: rgba(22, 101, 52, 0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-visual-root .pr-stepper::before {
+    animation: none;
+    opacity: 0.35;
+    background-position: 50% 50%;
+  }
+
+  .pr-visual-root .pr-step-item,
+  .pr-visual-root .pr-step-num,
+  .pr-visual-root .pr-step-label,
+  .pr-visual-root .pr-step-desc,
+  .pr-visual-root .pr-step-item:not(:last-child)::after {
+    transition-duration: 0.01ms !important;
+  }
+
+  .pr-visual-root .pr-step-item-active .pr-step-num {
+    transform: none;
+  }
 }
 
 .pr-visual-root .pr-form-layout {
@@ -1224,10 +1373,93 @@
   gap: 20px;
   align-items: start;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   padding-bottom: 100px;
 }
 
+/* Mal kabul & satın alma talebi: özet sütunu aynı genişlik bandı (ana kolona tablo için yer). */
+.pr-visual-root .pr-form-layout.pr-mak-form-layout,
+.pr-visual-root .pr-form-layout.pr-talep-form-layout,
+.pr-visual-root .pr-form-layout.pr-sas-form-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(188px, 248px);
+  gap: 14px;
+}
+
+.pr-visual-root .pr-form-layout.pr-mak-form-layout > div:first-child,
+.pr-visual-root .pr-form-layout.pr-talep-form-layout > div:first-child,
+.pr-visual-root .pr-form-layout.pr-sas-form-layout > div:first-child {
+  min-width: 0;
+}
+
+/* Belge & mali yıl — SAT/SAS/Mak yan panel ve sayfa düzeni (talep üst kartına yakın yüzey) */
+.pr-visual-root .pr-bf-shell {
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: linear-gradient(165deg, #ffffff 0%, #f8fafc 46%, #eef2f7 100%);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 12px 28px -12px rgba(37, 99, 235, 0.14);
+  overflow: hidden;
+}
+
+.pr-visual-root .pr-bf-shell-hd {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.95);
+  background: linear-gradient(
+    118deg,
+    rgba(239, 246, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.92) 48%,
+    rgba(248, 250, 252, 0.96) 100%
+  );
+  padding: 10px 12px;
+}
+
+.pr-visual-root .pr-bf-shell-hd-page {
+  align-items: flex-start;
+}
+
+.pr-visual-root .pr-bf-kutu {
+  border-radius: 12px;
+  border: 1px solid rgba(226, 232, 240, 0.98);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  padding: 11px 12px 10px;
+}
+
+.pr-visual-root .pr-bf-inp-ro {
+  display: flex;
+  min-height: 2.5rem;
+  align-items: center;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--pr-line) 88%, var(--pr-ink-3) 8%);
+  background: #fff;
+  padding: 0 12px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.pr-visual-root .pr-bf-fiscal-pill {
+  display: flex;
+  min-width: 4rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  padding: 8px 14px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(59, 130, 246, 0.18);
+}
+
 @media (max-width: 1100px) {
+  .pr-visual-root .pr-form-layout.pr-mak-form-layout,
+  .pr-visual-root .pr-form-layout.pr-talep-form-layout,
+  .pr-visual-root .pr-form-layout.pr-sas-form-layout,
   .pr-visual-root .pr-form-layout {
     grid-template-columns: 1fr;
   }
@@ -1326,6 +1558,7 @@
     linear-gradient(180deg, rgba(42, 91, 218, 0.08), rgba(42, 91, 218, 0)) border-box;
 }
 
+/* Eski sınıf; yeni fatura tablosu pr-iade-tbl / pr-fatura-kalem-tbl kullanır. */
 .pr-visual-root .pr-invoice-lines-table thead th {
   position: sticky;
   top: 0;
@@ -1378,6 +1611,205 @@
 .pr-visual-root .pr-iade-tbl col.pr-iade-c-money { width: 108px; }
 .pr-visual-root .pr-iade-tbl col.pr-iade-c-rate { width: 64px; }
 .pr-visual-root .pr-iade-tbl col.pr-iade-c-total { width: 132px; }
+.pr-visual-root .pr-iade-tbl col.pr-mak-c-wh { width: 172px; }
+.pr-visual-root .pr-iade-tbl col.pr-mak-c-act { width: 44px; }
+
+/* Mal kabul kalemleri: kart genişliğine sığsın (iade tablosundan ayrı — daha fazla sütun, daha dar alan). */
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl {
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-no { width: 3%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-mat { width: 30%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-mak-c-wh { width: 11%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-uom { width: 5%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-qty { width: 7%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-money { width: 9%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-rate { width: 6%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-iade-c-total { width: 11%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl col.pr-mak-c-act { width: 3%; }
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl thead th {
+  padding: 8px 5px;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: bottom;
+  hyphens: none;
+  word-break: break-word;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl tbody td {
+  padding: 7px 5px;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl td.pr-mak-td-clip {
+  overflow: hidden;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl td.pr-mak-td-clip > * {
+  min-width: 0;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl tbody td.pr-iade-td-total {
+  font-size: 12px;
+}
+
+/* SAT talep kalemleri: mal kabul tablosu (pr-mak-kalem-tbl) + dar genişlet sütunu */
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-sat-c-expand {
+  width: 3%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-no {
+  width: 3%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-mat {
+  width: 26%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-mak-c-wh {
+  width: 14%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-uom {
+  width: 13%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-qty {
+  width: 8%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-money {
+  width: 10%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-iade-c-total {
+  width: 11%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl col.pr-mak-c-act {
+  width: 4%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sat-kalem-tbl td.pr-sat-td-uom {
+  min-width: 5.25rem;
+}
+
+/* SAS sipariş kalemleri: mal kabul tablosu (pr-mak-kalem-tbl) + SAS sütun oranları */
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-no {
+  width: 3%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-mat {
+  width: 26%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-mak-c-wh {
+  width: 13%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-uom {
+  width: 12%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-qty {
+  width: 9%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-money {
+  width: 11%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-iade-c-total {
+  width: 11%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl col.pr-mak-c-act {
+  width: 4%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl td.pr-sas-td-uom {
+  min-width: 5.25rem;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl tbody td.pr-iade-td-total {
+  font-size: 12px;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl {
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-no {
+  width: 4%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-mat {
+  width: 34%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-uom {
+  width: 8%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-qty {
+  width: 10%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-money {
+  width: 16%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl col.pr-iade-c-rate {
+  width: 14%;
+}
+
+/* Satın alma faturası kalemleri: mal kabul tablosu görünümü + yedi sütun (mak widths yanlış oranlamasın diye) */
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-no {
+  width: 4%;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-mat {
+  width: 34%;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-uom {
+  width: 9%;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-qty {
+  width: 11%;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-money {
+  width: 16%;
+}
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl col.pr-iade-c-rate {
+  width: 13%;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl thead th {
+  padding: 8px 5px;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: bottom;
+  hyphens: none;
+  word-break: break-word;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl tbody td {
+  padding: 7px 5px;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl td.pr-mak-td-clip,
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl td.pr-mak-td-clip,
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl td.pr-mak-td-clip {
+  overflow: hidden;
+}
+
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-fatura-kalem-tbl td.pr-mak-td-clip > *,
+.pr-visual-root .pr-iade-tbl.pr-mak-kalem-tbl.pr-sas-kalem-tbl td.pr-mak-td-clip > *,
+.pr-visual-root .pr-iade-tbl.pr-fatura-kalem-tbl td.pr-mak-td-clip > * {
+  min-width: 0;
+}
 
 .pr-visual-root .pr-iade-tbl thead th {
   position: sticky;
@@ -1610,6 +2042,69 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.pr-visual-root .pr-side-panel.pr-mak-side-panel {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Mal kabul: “Belge & mali yıl” ile aynı çerçeve hissi — başlık şeridi + tam genişlik gövde */
+.pr-visual-root .pr-mak-summary-card {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 1rem;
+  border: 1px solid color-mix(in srgb, var(--pr-line) 55%, var(--pr-ink-3) 22%);
+  background: var(--pr-white);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.07);
+}
+
+.pr-visual-root .pr-mak-summary-card-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pr-line);
+  background: linear-gradient(
+    90deg,
+    rgba(239, 246, 255, 0.72) 0%,
+    #fff 52%,
+    rgba(248, 250, 252, 0.95) 100%
+  );
+}
+
+.pr-visual-root .pr-mak-summary-card-hd-icon {
+  display: flex;
+  height: 2rem;
+  width: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: linear-gradient(145deg, var(--pr-blue) 0%, var(--pr-blue-dk) 100%);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.pr-visual-root .pr-mak-summary-card-hd-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pr-ink);
+  letter-spacing: -0.01em;
+}
+
+.pr-visual-root .pr-mak-summary-card-body {
+  padding: 14px 14px 16px;
+}
+
+.pr-visual-root .pr-mak-summary-card-body .pr-summary-total-val {
+  font-size: 1.375rem;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
 }
 
 .pr-visual-root .pr-mini-card {
@@ -2180,12 +2675,20 @@
   box-shadow: none;
   overflow: hidden;
 }
+/* Gömülü liste kökü: flex içinde min-content genişlemesini kes; tablo yatay kaydırması çalışsın */
+.pr-visual-root .pr-listeler-list-slot > .pr-page {
+  min-width: 0;
+  width: 100%;
+}
 .pr-visual-root .pr-listeler-modern .pr-listeler-list-slot .pr-tbl-scroll {
   border-radius: 12px;
   min-width: 0;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
 }
 .pr-visual-root .pr-listeler-modern .pr-tbl thead th {
   background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
@@ -2319,6 +2822,52 @@
   width: 100% !important;
   min-width: 1280px;
   table-layout: auto !important;
+}
+/* Mal kabul belge listesi (MAK): compact modda fixed layout + %100 genişlik İşlem / «Fatura» sütununu kesiyordu */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) {
+  max-width: none !important;
+  width: 100% !important;
+  min-width: 1160px;
+  table-layout: auto !important;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) thead th.pr-c-act,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-c-act {
+  width: 11rem !important;
+  min-width: 11rem !important;
+  max-width: 12rem !important;
+  box-sizing: border-box;
+}
+/* Gömülü liste: taşan aksiyonlar scroll genişliğine girsin; hücre içinde sar */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-c-act {
+  overflow: hidden !important;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) .pr-act-cell {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  gap: 5px;
+}
+/* Tedarikçi / sipariş metni kartı taşırmasın — ellipsis + dar üst sınır */
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) thead th.pr-mak-col-supplier,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-mak-col-supplier {
+  max-width: 10.5rem;
+  min-width: 6.75rem;
+  width: 11%;
+  box-sizing: border-box;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-mak-col-supplier {
+  white-space: nowrap !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) thead th.pr-mak-col-siparis,
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-mak-col-siparis {
+  max-width: 11.5rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler:not(.pr-tbl-fatura-belgeler) tbody td.pr-mak-col-siparis {
+  white-space: nowrap !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pr-visual-root .pr-listeler-compact .pr-tbl-wrap .pr-tbl-scroll {
   min-width: 0;
@@ -2486,29 +3035,40 @@
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-updated,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-date,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-date {
-  min-width: 6.5rem;
-  width: 6.5rem;
+  /* dd.mm.yyyy için sabit 6.5rem fazla boşluk bırakıyordu; içeriğe + başlığa göre daralsın */
+  min-width: 5rem;
+  width: 1%;
   white-space: nowrap;
-  padding-left: 0.4rem;
-  padding-right: 0.6rem;
+  text-align: center;
+  padding-left: 0.3rem;
+  padding-right: 0.3rem;
+  font-variant-numeric: tabular-nums;
 }
 /* Açıklama sütunu uzun metinleri sarsın (auto-layout'ta tek satıra gidip
    diğer kolonları sıkıştırmasın) */
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-title,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-title {
-  min-width: 14rem;
-  max-width: 22rem;
+  min-width: 18rem;
+  max-width: 32rem;
+  width: 32%;
   white-space: normal;
 }
 
-/* Mal kabul belge tablosu: Belge | Kayıt | Belge | Sipariş | Tedarikçi | … tutarlar | PB | Durum | İşlem | Fatura */
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler thead th.pr-c-amt.pr-amt-col-total,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-talep-belgeler tbody td.pr-c-amt.pr-amt-col-total {
+  min-width: 8rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
+
+/* Mal kabul belge tablosu: Belge | Kayıt | Belge | Sipariş | Tedarikçi | Şube | … tutarlar | PB | Durum | İşlem | Fatura */
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler {
   /* Yeni "Kayıt tarihi" + "İşlem (Fatura)" beraber sıkışmasın diye yatay scroll devreye girsin.
      `pr-listeler-compact` kapsayıcı altında `table-layout: fixed` veriliyor; bu mod
      yan yana iki tarih sütununu eşit dar paya bölüp içerikleri taşırıyor — auto-layout
      ile her sütun gerçek genişliğinde renderlanır, taşma min-width sayesinde
      yatay scroll'a düşer. */
-  min-width: 1320px;
+  min-width: 1420px;
   table-layout: auto !important;
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-mak-belgeler thead th.pr-mak-col-belge,
@@ -2565,7 +3125,7 @@
   /* max-content: geniş kartta tablo dar kalıp İşlem sonrası boşluk bırakıyordu */
   width: 100%;
   max-width: none;
-  min-width: 1280px;
+  min-width: 1340px;
   table-layout: auto !important;
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-mak-col-belge,
@@ -2618,6 +3178,12 @@
 }
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-c-branch,
 .pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler tbody td.pr-c-branch {
+  width: 5%;
+  min-width: 4rem;
+  white-space: nowrap;
+}
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler thead th.pr-c-ccy,
+.pr-visual-root .pr-tbl-wrap .pr-tbl.pr-tbl-fatura-belgeler tbody td.pr-c-ccy {
   width: 3.5%;
   min-width: 2.75rem;
   white-space: nowrap;
@@ -2712,6 +3278,10 @@
 .pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-branch {
   width: 3.5%;
   min-width: 3rem;
+}
+.pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-ccy {
+  width: 3%;
+  min-width: 2.5rem;
 }
 .pr-visual-root .pr-listeler-compact .pr-tbl .pr-c-lines {
   width: 2.5%;
@@ -2924,28 +3494,161 @@
 .pr-visual-root .pr-talep-form-layout .pr-card-body {
   padding: 18px;
 }
-.pr-visual-root .pr-talep-form-layout .pr-talep-field {
+.pr-visual-root .pr-talep-form-layout .pr-talep-field,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field {
   display: flex;
   min-width: 0;
   flex-direction: column;
 }
 .pr-visual-root .pr-talep-form-layout .pr-talep-field .pr-field-label,
-.pr-visual-root .pr-talep-form-layout .pr-talep-field > label {
+.pr-visual-root .pr-talep-form-layout .pr-talep-field > label,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field .pr-field-label,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field > label,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field .pr-field-label,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field > label {
   min-height: 18px;
   margin-bottom: 6px;
   line-height: 18px;
 }
 .pr-visual-root .pr-talep-form-layout .pr-talep-field .pr-inp,
-.pr-visual-root .pr-talep-form-layout .pr-talep-field .pr-select-trigger {
+.pr-visual-root .pr-talep-form-layout .pr-talep-field .pr-select-trigger,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field .pr-inp,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field .pr-select-trigger,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field .pr-inp,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field .pr-select-trigger {
   min-height: 38px;
 }
-.pr-visual-root .pr-talep-form-layout .pr-talep-field-help {
+.pr-visual-root .pr-talep-form-layout .pr-talep-field-help,
+.pr-visual-root .pr-sas-form-layout .pr-talep-field-help,
+.pr-visual-root .pr-mak-form-layout .pr-talep-field-help {
   min-height: 2.35em;
   line-height: 1.18;
 }
 .pr-visual-root .pr-talep-form-layout .pr-tarea.pr-tarea-elevate {
   min-height: 72px;
 }
+
+/* Talep üst bilgiler + SAS / mal kabul belge kartı — aynı modern yüzey */
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card {
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: linear-gradient(165deg, #ffffff 0%, #f8fafc 42%, #f1f5f9 100%);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 12px 28px -12px rgba(37, 99, 235, 0.14);
+  margin-bottom: 18px;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card-hd,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card-hd,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card-hd,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card-hd,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card-hd {
+  padding: 15px 22px;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.95);
+  background: linear-gradient(
+    118deg,
+    rgba(239, 246, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.92) 48%,
+    rgba(248, 250, 252, 0.96) 100%
+  );
+  gap: 12px;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card-title,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card-title,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card-title,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card-title,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card-title {
+  align-items: flex-start;
+  gap: 12px;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card .pr-card-num,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card .pr-card-num,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card .pr-card-num,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card .pr-card-num,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card .pr-card-num {
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  font-size: 12px;
+  background: linear-gradient(145deg, #3b82f6 0%, #1d4ed8 52%, #1e40af 100%);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.38);
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card-hint,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card-hint,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card-hint,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card-hint,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card-hint {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--pr-blue);
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-ust-card-body,
+.pr-visual-root .pr-invoice-form-layout .pr-invoice-ust-card-body,
+.pr-visual-root .pr-return-form-layout .pr-return-ust-card-body,
+.pr-visual-root .pr-sas-form-layout .pr-sas-belge-card-body,
+.pr-visual-root .pr-mak-form-layout .pr-mak-belge-card-body {
+  padding: 20px 22px 22px;
+}
+
+/* Personel + açıklama aynı satır (md+) */
+.pr-visual-root .pr-talep-personel-aciklama-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem 1.5rem;
+  align-items: start;
+}
+@media (min-width: 768px) {
+  .pr-visual-root .pr-talep-personel-aciklama-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    gap: 1.25rem 1.75rem;
+  }
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-field-panel,
+.pr-visual-root .pr-invoice-form-layout .pr-talep-field-panel,
+.pr-visual-root .pr-return-form-layout .pr-talep-field-panel {
+  padding: 14px 14px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-personel-aciklama-row .pr-talep-field-help,
+.pr-visual-root .pr-invoice-form-layout .pr-talep-personel-aciklama-row .pr-talep-field-help,
+.pr-visual-root .pr-return-form-layout .pr-talep-personel-aciklama-row .pr-talep-field-help {
+  min-height: 0;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-aciklama-area {
+  resize: vertical;
+  border-radius: 11px;
+  border-color: rgba(148, 163, 184, 0.42) !important;
+  background: rgba(248, 250, 252, 0.92);
+  line-height: 1.45;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-aciklama-area:hover:not(:disabled) {
+  border-color: rgba(100, 116, 139, 0.55) !important;
+}
+.pr-visual-root .pr-talep-form-layout .pr-talep-aciklama-area:focus {
+  outline: none;
+  border-color: rgba(37, 99, 235, 0.55) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  background: #fff;
+}
+
 /* —— Aranabilir select: kaydırma çubuğu (uzun listeler) —— */
 .pr-visual-root .pr-select-list-scroll {
   scrollbar-width: thin;
@@ -2966,4 +3669,23 @@
 }
 .pr-visual-root .pr-select-list-scroll::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, rgba(42, 91, 218, 0.6), rgba(42, 91, 218, 0.4));
+}
+
+/* Liste seçici tetikleyici (ör. mal kabul kalemi): düz yazı alanı değil; arama yalnızca panelde */
+.pr-visual-root button.pr-select-trigger[data-appearance='picker'] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--pr-line) 82%, var(--pr-line-2));
+  background: color-mix(in srgb, var(--pr-paper) 72%, var(--pr-white));
+  color: var(--pr-ink);
+  box-shadow: none;
+}
+.pr-visual-root button.pr-select-trigger[data-appearance='picker']:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--pr-blue) 32%, var(--pr-line));
+  background: color-mix(in srgb, var(--pr-blue-bg) 38%, var(--pr-paper));
+}
+.pr-visual-root button.pr-select-trigger[data-appearance='picker'][aria-expanded='true'] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--pr-blue) 42%, var(--pr-line));
+  background: color-mix(in srgb, var(--pr-blue-bg) 28%, var(--pr-white));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pr-blue) 14%, transparent);
 }

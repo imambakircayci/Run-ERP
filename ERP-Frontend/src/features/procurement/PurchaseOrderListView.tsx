@@ -31,7 +31,6 @@ import {
 } from '@/features/procurement/procurementListDateRange';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
-import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import { purchaseOrderDeletable } from '@/features/procurement/purchaseOrderDeletable';
 import {
@@ -39,7 +38,7 @@ import {
   listPurchaseOrders,
   type PurchaseOrderHeaderResponse,
 } from '@/features/procurement/services/procurementApi';
-import type { PartnerResponse, WarehouseResponse } from '@/types';
+import type { PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import { cn } from '@/utils/cn';
@@ -225,7 +224,6 @@ export default function PurchaseOrderListView({
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
-  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dateFrom, setDateFrom] = useState(defRange.dateFrom);
@@ -272,7 +270,6 @@ export default function PurchaseOrderListView({
 
   const supplierById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
-  const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
 
   /** Belge listesi kabuğu: durum (`sas`) ve sıralama URL ile gelir */
   const listelerSira: ListelerSira =
@@ -284,22 +281,19 @@ export default function PurchaseOrderListView({
     setLoading(true);
     setError('');
     try {
-      const [rows, sup, br, wh] = await Promise.all([
+      const [rows, sup, br] = await Promise.all([
         listPurchaseOrders({ limit: 500 }).catch(() => [] as PurchaseOrderHeaderResponse[]),
         getSuppliers().catch(() => [] as PartnerResponse[]),
         listBranches().catch(() => [] as AccountingBranch[]),
-        listWarehouses(true).catch(() => [] as WarehouseResponse[]),
       ]);
       setOrders(rows);
       setSuppliers(sup);
       setBranches(br.filter((b) => b.is_active));
-      setWarehouses(wh);
     } catch (e) {
       setError(getAxiosErrorMessage(e as AxiosError));
       setOrders([]);
       setSuppliers([]);
       setBranches([]);
-      setWarehouses([]);
     } finally {
       setLoading(false);
     }
@@ -325,7 +319,6 @@ export default function PurchaseOrderListView({
         const sup = supplierById.get(o.partner_id);
         const tot = formatPoGrandTotal(poHeaderGrandTotal(o), o.currency_code);
         const br = o.branch_id ? branchById.get(o.branch_id) : undefined;
-        const wh = o.warehouse_id ? warehouseById.get(o.warehouse_id) : undefined;
         const hay = [
           sasBelgeNoDisplay(o),
           o.document_no,
@@ -341,8 +334,6 @@ export default function PurchaseOrderListView({
           sup?.search_name,
           br?.code,
           br?.name,
-          wh?.code,
-          wh?.name,
           o.order_date,
           o.updated_at,
           o.status,
@@ -385,7 +376,6 @@ export default function PurchaseOrderListView({
     listelerSasFilter,
     listelerSira,
     branchById,
-    warehouseById,
   ]);
 
   const poListTotalPages = Math.max(1, Math.ceil(filteredOrders.length / listPageSize));
@@ -437,7 +427,6 @@ export default function PurchaseOrderListView({
         'Tedarikçi',
         'Bağlı talep belge no',
         'Şube kodu',
-        'Depo kodu',
         'Kalem sayısı',
         'Tutar (satır toplamı)',
         'PB',
@@ -455,7 +444,6 @@ export default function PurchaseOrderListView({
             o.partner_id) ?? '',
           talepBelgeCsvCell(o),
           o.branch_id ? branchById.get(o.branch_id)?.code ?? '' : '',
-          o.warehouse_id ? warehouseById.get(o.warehouse_id)?.code ?? '' : '',
           String(o.lines?.length ?? 0),
           String(poHeaderGrandTotal(o)),
           o.currency_code,
@@ -473,7 +461,7 @@ export default function PurchaseOrderListView({
     } finally {
       setExporting(false);
     }
-  }, [filteredOrders, effectiveRangeFrom, effectiveRangeTo, supplierById, branchById, warehouseById]);
+  }, [filteredOrders, effectiveRangeFrom, effectiveRangeTo, supplierById, branchById]);
 
   return (
     <div className="pr-page max-w-full">
@@ -682,7 +670,6 @@ export default function PurchaseOrderListView({
                 <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
                 <th className="pr-c-no pr-th-wrap">Bağlı talep</th>
                 <th className="pr-c-branch">Şube</th>
-                <th className="pr-c-depot">Depo</th>
                 <th className="pr-c-lines">#</th>
                 <th className="pr-c-amt pr-amt-col-total">Tutar</th>
                 <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
@@ -696,7 +683,7 @@ export default function PurchaseOrderListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={10}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -705,7 +692,7 @@ export default function PurchaseOrderListView({
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={10}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {orders.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen sipariş yok'}
@@ -749,7 +736,6 @@ export default function PurchaseOrderListView({
                   const total = poHeaderGrandTotal(o);
                   const polForMak = firstPoLineIdForMalKabul(o);
                   const br = o.branch_id ? branchById.get(o.branch_id) : undefined;
-                  const wh = o.warehouse_id ? warehouseById.get(o.warehouse_id) : undefined;
                   return (
                   <tr key={o.id}>
                     <td className="pr-c-no">
@@ -783,7 +769,6 @@ export default function PurchaseOrderListView({
                       )}
                     </td>
                     <td className="pr-c-branch text-[var(--pr-ink-2)]">{br ? br.code : '—'}</td>
-                    <td className="pr-c-depot text-[var(--pr-ink-2)]">{wh ? wh.code : '—'}</td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{o.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt pr-amt-col-total">{formatPoGrandTotal(total, o.currency_code)}</td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(o.created_at)}</td>

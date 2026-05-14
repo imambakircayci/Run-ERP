@@ -159,7 +159,6 @@ function procurementKaynakSafStubHeader(ref: PurchaseReceiptSourceRef): Purchase
     supplier_purchase_invoice_primary_receipt_id: null,
     status: 'posted',
     currency_code: 'TRY',
-    warehouse_id: null,
     created_by: null,
     posted_at: null,
     created_at: '',

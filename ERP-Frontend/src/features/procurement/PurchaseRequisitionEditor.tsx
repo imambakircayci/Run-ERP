@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, Suspense, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ClipboardList,
   FilePenLine,
+  FileText,
   ListChecks,
   Loader2,
   Plus,
@@ -18,7 +19,6 @@ import {
   ShoppingBag,
   Trash2,
   UserRound,
-  Warehouse,
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import {
@@ -113,7 +113,6 @@ function EditorInner() {
   const [notes, setNotes] = useState('');
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
-  const [warehouseId, setWarehouseId] = useState('');
   /** Cari kartında 'personel' rolü olan iş ortağı (API: partner_id). */
   const [personnelPartnerId, setPersonnelPartnerId] = useState('');
   const [requisitionId, setRequisitionId] = useState<string | null>(urlId);
@@ -150,11 +149,16 @@ function EditorInner() {
   }, [personnelPartners, partners, personnelPartnerId]);
 
   useEffect(() => {
-    if (!warehouseId) return;
-    /* Referanslar gelmeden depo temizlenmesin; aksi halde ?id= ile açılan talepte depo boş kalıyordu. */
     if (loading) return;
-    if (!warehousesForBranch.some((w) => w.id === warehouseId)) setWarehouseId('');
-  }, [warehousesForBranch, warehouseId, loading]);
+    setLines((prev) =>
+      prev.map((line) => {
+        const w = line.warehouse_id?.trim();
+        if (!w) return line;
+        if (warehousesForBranch.some((x) => x.id === w)) return line;
+        return { ...line, warehouse_id: '' };
+      }),
+    );
+  }, [branchId, warehousesForBranch, loading]);
 
   const branchSelectOptions = useMemo(() => {
     const base = branches.map((b) => ({
@@ -174,25 +178,6 @@ function EditorInner() {
     return base;
   }, [branches, branchId]);
 
-  const warehouseSelectOptions = useMemo(() => {
-    const base = warehousesForBranch.map((w) => ({
-      value: w.id,
-      title: `${w.code} — ${w.name}`,
-      subtitle: w.is_default ? 'Varsayılan depo' : undefined,
-    }));
-    const wid = warehouseId.trim();
-    if (!wid) return base;
-    if (base.some((o) => o.value === wid)) return base;
-    const w = warehouses.find((x) => x.id === wid);
-    const short = wid.replace(/-/g, '').slice(0, 8).toUpperCase();
-    base.push({
-      value: wid,
-      title: w ? `${w.code} — ${w.name}` : `Depo (${short})`,
-      subtitle: w ? 'Seçili şube filtresi dışında; talep kaydındaki değer korunur.' : 'Tanım listesinde bulunamadı.',
-    });
-    return base;
-  }, [warehousesForBranch, warehouseId, warehouses]);
-
   const personnelSelectOptions = useMemo(
     () =>
       personnelOptions.map((p) => ({
@@ -204,60 +189,89 @@ function EditorInner() {
   );
 
   const branchMaterialFilterActive = Boolean(branchId.trim());
-  const locationMaterialFilterActive = Boolean(branchId.trim() && warehouseId.trim());
 
   const materialModalSubtitle = useMemo(() => {
     const base =
       'Satın alma talep satırına eklenecek malzemeyi numara, ad veya tür ile arayın.';
     if (!branchMaterialFilterActive) {
-      return `${base} Şube seçildiğinde liste önce şubeye göre daralır; depo seçilince karttaki varsayılan depo kuralı da uygulanır.`;
+      return `${base} Şube seçildiğinde liste önce şubeye göre daralır; satırda teslimat deposu seçildiğinde karttaki varsayılan depo kuralı da uygulanır.`;
     }
-    if (!locationMaterialFilterActive) {
-      return `${base} Liste şu an seçili şubedeki tanıma göre süzülüyor. Talep deposunu seçtiğinizde varsayılan depo uyumu da devreye girer.`;
-    }
-    return `${base} Şube (veya «tüm şubeler») ve talep deposu: karttaki varsayılan depo seçiliyse bu depo ile tutmayan kalemler çıkar; varsayılan depo boşsa yalnızca şube uyumu yeterlidir.`;
-  }, [branchMaterialFilterActive, locationMaterialFilterActive]);
+    return `${base} Liste şubeye göre süzülür; ilgili satırda depo seçildiğinde malzeme kartındaki varsayılan depo kuralı da devreye girer.`;
+  }, [branchMaterialFilterActive]);
 
-  const materialSelectOptions = useMemo(() => {
+  const materialSelectOptionsByLineKey = useMemo(() => {
     const selectable = materials.filter(isProcurementMaterialSelectable);
-    const scoped =
-      branchId.trim() && warehouseId.trim()
-        ? selectable.filter((m) => materialMatchesProcurementLocation(m, branchId, warehouseId))
-        : branchId.trim()
-          ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, branchId))
-          : selectable;
-    const base = scoped.map((m) => ({
-      value: m.id,
-      prefix: m.material_number,
-      title: m.name,
-      subtitle: materialTypeLabel(m.material_type ?? ''),
-    }));
-    const seen = new Set(base.map((o) => o.value));
+    const buildScoped = (lineWh: string) => {
+      const wh = lineWh.trim();
+      const scoped =
+        branchId.trim() && wh
+          ? selectable.filter((m) => materialMatchesProcurementLocation(m, branchId, wh))
+          : branchId.trim()
+            ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, branchId))
+            : selectable;
+      return scoped.map((m) => ({
+        value: m.id,
+        prefix: m.material_number,
+        title: m.name,
+        subtitle: materialTypeLabel(m.material_type ?? ''),
+      }));
+    };
+
+    const byKey = new Map<string, { value: string; prefix?: string; title: string; subtitle?: string }[]>();
     for (const line of lines) {
+      let opts = [...buildScoped(line.warehouse_id ?? '')];
+      const seen = new Set(opts.map((o) => o.value));
       const mid = line.material_id?.trim();
-      if (!mid || seen.has(mid)) continue;
-      const m = materials.find((x) => x.id === mid);
-      if (m && isProcurementMaterialSelectable(m)) {
-        seen.add(mid);
-        base.push({
-          value: m.id,
-          prefix: m.material_number,
-          title: m.name,
-          subtitle: materialTypeLabel(m.material_type ?? ''),
-        });
+      if (mid && !seen.has(mid)) {
+        const m = materials.find((x) => x.id === mid);
+        if (m && isProcurementMaterialSelectable(m)) {
+          opts.push({
+            value: m.id,
+            prefix: m.material_number,
+            title: m.name,
+            subtitle: materialTypeLabel(m.material_type ?? ''),
+          });
+        } else {
+          const short = mid.replace(/-/g, '').slice(0, 8).toUpperCase();
+          opts.push({
+            value: mid,
+            prefix: '—',
+            title: `Malzeme (${short})`,
+            subtitle: 'Katalogda yok; talep satırındaki kayıt',
+          });
+        }
+      }
+      byKey.set(line.key, opts);
+    }
+    return byKey;
+  }, [materials, lines, branchId]);
+
+  const lineWarehouseOptsByKey = useMemo(() => {
+    const m = new Map<string, { value: string; title: string; subtitle?: string }[]>();
+    for (const line of lines) {
+      const base = warehousesForBranch.map((w) => ({
+        value: w.id,
+        title: `${w.code} — ${w.name}`,
+        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
+      }));
+      const wid = line.warehouse_id?.trim() ?? '';
+      if (!wid || base.some((o) => o.value === wid)) {
+        m.set(line.key, base);
         continue;
       }
-      seen.add(mid);
-      const short = mid.replace(/-/g, '').slice(0, 8).toUpperCase();
-      base.push({
-        value: mid,
-        prefix: '—',
-        title: `Malzeme (${short})`,
-        subtitle: 'Katalogda yok; talep satırındaki kayıt',
-      });
+      const w = warehouses.find((x) => x.id === wid);
+      const short = wid.replace(/-/g, '').slice(0, 8).toUpperCase();
+      m.set(line.key, [
+        ...base,
+        {
+          value: wid,
+          title: w ? `${w.code} — ${w.name}` : `Depo (${short})`,
+          subtitle: w ? 'Şube filtresi dışında; kayıttaki değer korunur.' : 'Tanım listesinde bulunamadı.',
+        },
+      ]);
     }
-    return base;
-  }, [materials, lines, branchId, warehouseId]);
+    return m;
+  }, [lines, warehousesForBranch, warehouses]);
 
   const unitSelectOptions = useMemo(() => {
     const base = units.map((u) => ({
@@ -321,7 +335,6 @@ function EditorInner() {
       setRecordCreatedAt(todayIsoDate());
       setNotes('');
       setBranchId('');
-      setWarehouseId('');
       setPersonnelPartnerId('');
       setLines([emptyLine()]);
       setExpanded({});
@@ -348,7 +361,6 @@ function EditorInner() {
         );
         setNotes(h.notes ?? '');
         setBranchId(h.branch_id ?? '');
-        setWarehouseId(h.warehouse_id ?? '');
         setPersonnelPartnerId(h.partner_id ?? '');
         setLines(linesFromServerHeader(h));
         setExpanded({});
@@ -493,7 +505,7 @@ function EditorInner() {
   const validLineCount = useMemo(
     () =>
       lines.filter((l) => {
-        if (!l.material_id || !l.unit_of_measure_id) return false;
+        if (!l.material_id || !l.unit_of_measure_id || !l.warehouse_id?.trim()) return false;
         if ((parseNum(l.quantity) ?? 0) <= 0) return false;
         const up = parseNum(l.unit_price);
         return up != null && Number.isFinite(up) && up >= 0;
@@ -507,15 +519,12 @@ function EditorInner() {
   );
 
   const stepActive = useMemo(() => {
-    if (!requestDateOk || !branchId.trim() || !warehouseId.trim()) return 1;
+    if (!requestDateOk || !branchId.trim()) return 1;
     if (validLineCount === 0) return 2;
     return 3;
-  }, [requestDateOk, branchId, warehouseId, validLineCount]);
+  }, [requestDateOk, branchId, validLineCount]);
 
-  const headerContext = useMemo(
-    () => ({ branchId, warehouseId, partnerId: personnelPartnerId }),
-    [branchId, warehouseId, personnelPartnerId],
-  );
+  const headerContext = useMemo(() => ({ branchId, partnerId: personnelPartnerId }), [branchId, personnelPartnerId]);
 
   const doSave = useCallback(async () => {
     setReqNotice(null);
@@ -531,10 +540,6 @@ function EditorInner() {
       setReqNotice({ ok: false, text: 'Şube seçilmelidir.' });
       return null;
     }
-    if (!warehouseId.trim()) {
-      setReqNotice({ ok: false, text: 'Talep deposu seçilmelidir.' });
-      return null;
-    }
     const payload = buildPayload(lines, requestDate, notes, headerContext);
     if (!payload) {
       setReqNotice({
@@ -548,7 +553,7 @@ function EditorInner() {
       return updatePurchaseRequisition(requisitionId, payload);
     }
     return createPurchaseRequisition(payload);
-  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, warehouseId]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId]);
 
   /** Yalnızca onay sürecindeki kayıtta içerik güncellemesi. */
   const saveSubmittedChanges = useCallback(async () => {
@@ -595,10 +600,6 @@ function EditorInner() {
       setReqNotice({ ok: false, text: 'Şube seçilmelidir.' });
       return;
     }
-    if (!warehouseId.trim()) {
-      setReqNotice({ ok: false, text: 'Talep deposu seçilmelidir.' });
-      return;
-    }
     const payload = buildPayload(lines, requestDate, notes, headerContext);
     if (!payload) {
       setReqNotice({
@@ -637,7 +638,7 @@ function EditorInner() {
     } finally {
       setSubmittingReq(false);
     }
-  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, warehouseId]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId]);
 
   const executeDeleteRequisition = useCallback(async () => {
     if (!requisitionId) return;
@@ -653,6 +654,14 @@ function EditorInner() {
     }
   }, [requisitionId, router]);
 
+  const warehouseSummaryLabel = useMemo(() => {
+    const ids = [...new Set(lines.map((l) => l.warehouse_id?.trim()).filter(Boolean))] as string[];
+    if (ids.length === 0) return '—';
+    const codes = ids.map((id) => warehouses.find((w) => w.id === id)?.code ?? id.replace(/-/g, '').slice(0, 8).toUpperCase());
+    if (codes.length <= 3) return codes.join(' · ');
+    return `${codes.length} depo`;
+  }, [lines, warehouses]);
+
   if (loadDoc) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center gap-2 text-sm text-slate-600">
@@ -662,7 +671,6 @@ function EditorInner() {
     );
   }
 
-  const whName = warehouseId ? warehouses.find((w) => w.id === warehouseId)?.name : null;
   const branchLabel = branchId
     ? (() => {
         const b = branchById.get(branchId);
@@ -693,7 +701,7 @@ function EditorInner() {
               : isReadOnly
                 ? 'Bu kayıt siparişe hazır durumdadır; alanlar salt okunur. Bağlı sipariş yoksa talebi silebilirsiniz. Yeni ihtiyaç için yeni talep oluşturun.'
                 : !requisitionId
-                  ? 'Şube ve talep deposu zorunludur. Kalemleri girdikten sonra talebi siparişe hazır duruma getirebilirsiniz. Listeden açtığınız kayıtlar bu ekranda düzenlenir.'
+                  ? 'Şube zorunludur; her satırda teslimat deposu, malzeme ve fiyat tanımlanır. Kalemleri girdikten sonra talebi siparişe hazır duruma getirebilirsiniz. Listeden açtığınız kayıtlar bu ekranda düzenlenir.'
                   : 'Üst bilgileri ve kalemleri güncelleyebilir, talebi siparişe hazır duruma getirebilirsiniz.'}
           </p>
         </div>
@@ -702,11 +710,11 @@ function EditorInner() {
         </div>
       </div>
 
-      <div className="pr-stepper" aria-hidden>
+      <div className="pr-stepper" data-active-step={stepActive} aria-hidden>
         {(
           [
-            { n: 1, label: 'Üst bilgiler', desc: 'Şube, depo, talep eden, talep tarihi' },
-            { n: 2, label: 'Talep kalemleri', desc: 'Malzeme, ölçü birimi ve fiyat' },
+            { n: 1, label: 'Üst bilgiler', desc: 'Şube, talep eden, talep tarihi' },
+            { n: 2, label: 'Talep kalemleri', desc: 'Depo, malzeme, birim ve fiyat' },
             { n: 3, label: 'Kayıt', desc: 'Kaydetme ve siparişe hazırlama' },
           ] as const
         ).map((s) => (
@@ -719,7 +727,7 @@ function EditorInner() {
             )}
           >
             <div className="pr-step-num">{stepActive > s.n ? '✓' : s.n}</div>
-            <div>
+            <div className="min-w-0">
               <div className="pr-step-label">{s.label}</div>
               <div className="pr-step-desc">{s.desc}</div>
             </div>
@@ -737,15 +745,22 @@ function EditorInner() {
           ) : null}
           {!loading ? (
             <>
-              <div className="pr-card">
-                <div className="pr-card-hd">
-                  <div className="pr-card-title">
+              <div className="pr-card pr-talep-ust-card">
+                <div className="pr-card-hd pr-talep-ust-card-hd">
+                  <div className="pr-card-title pr-talep-ust-card-title">
                     <span className="pr-card-num">1</span>
-                    Talep üst bilgileri
+                    <div className="min-w-0">
+                      <span className="block leading-tight">Talep üst bilgileri</span>
+                      <span className="mt-0.5 block text-[11px] font-medium leading-snug text-[var(--pr-ink-3)]">
+                        Şube ve belge tarihi zorunlu; talep personeli ile açıklama isteğe bağlı.
+                      </span>
+                    </div>
                   </div>
-                  <span className="pr-card-hint">Şube ve depo zorunludur; tarih ve açıklama</span>
+                  <span className="pr-card-hint pr-talep-ust-card-hint shrink-0">
+                    Genel bilgiler
+                  </span>
                 </div>
-                <div className="pr-card-body space-y-4">
+                <div className="pr-card-body pr-talep-ust-card-body space-y-5">
                   <div className="pr-talep-ust-bilgi-row">
                     <div className="pr-talep-field min-w-0 max-w-full">
                       <label className="pr-field-label flex items-center gap-1">
@@ -762,7 +777,7 @@ function EditorInner() {
                         searchHelp="Kod veya ad yazın; liste kaydırılarak gezilir."
                         presentation="modal"
                         modalTitle="Şube seçimi"
-                        modalSubtitle="Talebin muhasebe ve depo bağlamını belirleyen şubeyi arayın."
+                        modalSubtitle="Talebin muhasebe bağlamını belirleyen şubeyi arayın."
                         aria-label="Şube seçimi"
                       />
                       <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
@@ -801,38 +816,10 @@ function EditorInner() {
                       </div>
                     </div>
                   </div>
-                  <div className="pr-grid-2 pr-grid-gap">
-                    <div className="pr-talep-field">
+                  <div className="pr-talep-personel-aciklama-row">
+                    <div className="pr-talep-field pr-talep-field-panel min-w-0">
                       <label className="pr-field-label flex items-center gap-1">
-                        <Warehouse className="h-3.5 w-3.5 text-[var(--pr-blue)]" />
-                        Talep deposu
-                      </label>
-                      <ProcurementSearchableSelect
-                        value={warehouseId}
-                        onChange={setWarehouseId}
-                        options={warehouseSelectOptions}
-                        placeholder={branchId ? 'Depo seçiniz (zorunlu)' : 'Önce şube seçiniz'}
-                        searchPlaceholder="Depo kodu veya adı…"
-                        searchHelp="Kod veya ad yazın; liste kaydırılarak gezilir."
-                        disabled={isReadOnly || !branchId}
-                        presentation="modal"
-                        modalTitle="Talep deposu"
-                        modalSubtitle="Seçili şubeye bağlı talep deposunu arayın ve seçin."
-                        aria-label="Talep deposu"
-                      />
-                      {!isReadOnly && !branchId ? (
-                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">Depo seçmek için önce şube seçiniz.</p>
-                      ) : branchId ? (
-                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                          Yalnızca seçilen şubeye bağlı depolar listelenir.
-                        </p>
-                      ) : (
-                        <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">&nbsp;</p>
-                      )}
-                    </div>
-                    <div className="pr-talep-field">
-                      <label className="pr-field-label flex items-center gap-1">
-                        <UserRound className="h-3.5 w-3.5 text-[var(--pr-blue)]" />
+                        <UserRound className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" />
                         Talep personeli
                       </label>
                       <ProcurementSearchableSelect
@@ -863,38 +850,57 @@ function EditorInner() {
                         </p>
                       )}
                     </div>
-                  </div>
-                  <div className="pr-talep-field">
-                    <label className="pr-field-label">Açıklama ve talimatlar (isteğe bağlı)</label>
-                    <textarea
-                      className={cn(inputClass, 'pr-tarea pr-tarea-elevate min-h-[5.5rem]')}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      maxLength={4000}
-                      placeholder="Bölüm, proje veya yönetim notu (isteğe bağlı)"
-                      disabled={isReadOnly}
-                    />
+                    <div className="pr-talep-field pr-talep-field-panel min-w-0">
+                      <label className="pr-field-label flex flex-wrap items-center gap-1">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" />
+                        <span>Açıklama ve talimatlar</span>
+                        <span className="font-normal text-[var(--pr-ink-3)]">(isteğe bağlı)</span>
+                      </label>
+                      <textarea
+                        className={cn(
+                          inputClass,
+                          'pr-tarea pr-tarea-elevate pr-talep-aciklama-area min-h-[7.25rem] w-full md:min-h-[9rem]',
+                        )}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        maxLength={4000}
+                        placeholder="Bölüm, proje veya yönetim notu…"
+                        disabled={isReadOnly}
+                        rows={5}
+                      />
+                      <p className="pr-talep-field-help mt-1 text-[11px] text-[var(--pr-ink-3)]">
+                        Onay ve sipariş sürecinde görülecek kısa not veya talimat.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div className="pr-card">
                 <div className="pr-card-hd">
-                  <div className="pr-card-title">
-                    <span className="pr-card-num">2</span>
-                    Talep kalemleri
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="pr-card-title">
+                      <span className="pr-card-num">2</span>
+                      Talep kalemleri
+                    </div>
+                    {lines.length > 0 ? (
+                      <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900">
+                        {lines.length} kalem · tablo içinde kaydır
+                      </span>
+                    ) : null}
                   </div>
                   <span className="pr-card-hint">
                     {lines.length} satır, {validLineCount} geçerli kalem
-                    {locationMaterialFilterActive ? (
+                    {branchMaterialFilterActive ? (
                       <span className="mt-1 block font-normal normal-case text-[var(--pr-ink-3)]">
-                        Malzeme listesi şube uyumuna göre süzülür; kartta varsayılan depo seçiliyse talep deposuyla eşleşmeyenler gösterilmez.
+                        Şube seçildikten sonra her satırda teslimat deposu seçin; malzeme listesi şube ve satır deposuna göre
+                        süzülür (kartta varsayılan depo kuralı uygulanır).
                       </span>
                     ) : null}
                   </span>
                 </div>
                 <div className="pr-card-body border-t-0 p-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-4 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-2 sm:px-4">
                     <p className="text-[11px] font-semibold text-[var(--pr-ink-3)]">Kalem satırları</p>
                     {!isReadOnly ? (
                       <button type="button" className="pr-btn pr-btn-outline pr-btn-sm" onClick={addLine}>
@@ -903,339 +909,458 @@ function EditorInner() {
                       </button>
                     ) : null}
                   </div>
-              <div className="space-y-3 p-4">
-                {lines.map((line, index) => {
-                  const material = line.material_id ? materialById.get(line.material_id) : undefined;
-                  const isBundle = Boolean(material?.bundle_type);
-                  const componentRows = bundleComponentsByLine[line.key] ?? [];
-                  const lineExpanded = Boolean(expanded[line.key]);
-                  const lineLoading = Boolean(bundleLoadingByLine[line.key]);
-                  return (
-                    <div key={line.key} className="pr-line-card overflow-hidden">
-                      <div className="grid gap-3 px-3 py-3 sm:grid-cols-12">
-                        <div className="sm:col-span-1">
-                          <button
-                            type="button"
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/80 text-slate-500"
-                            onClick={() => toggleExpand(line)}
-                            aria-expanded={lineExpanded}
-                          >
-                            {lineExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                          </button>
-                        </div>
-                        <div className="sm:col-span-4">
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Malzeme</label>
-                          <ProcurementSearchableSelect
-                            key={`sat-mat-${branchId}-${warehouseId}-${line.key}`}
-                            value={line.material_id}
-                            onChange={(v) => updateLine(line.key, { material_id: v })}
-                            options={materialSelectOptions}
-                            placeholder="Malzeme seçiniz"
-                            searchPlaceholder="Malzeme no, ad veya tür…"
-                            disabled={isReadOnly}
-                            allowEmpty
-                            emptyLabel="Malzeme seçilmedi"
-                            debounceMs={120}
-                            searchHelp="No, ad veya tür yazın. Üstteki sayı, süzülmüş kayıt sayısıdır."
-                            presentation="modal"
-                            modalTitle="Malzeme seçimi"
-                            modalSubtitle={materialModalSubtitle}
-                            aria-label={`Satır ${index + 1} malzeme`}
-                            compact
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Birim</label>
-                          <ProcurementSearchableSelect
-                            value={line.unit_of_measure_id}
-                            onChange={(v) => updateLine(line.key, { unit_of_measure_id: v })}
-                            options={unitSelectOptions}
-                            placeholder="—"
-                            searchPlaceholder="Birim kodu veya adı…"
-                            searchHelp="Kod veya ad; liste kaydırmalıdır."
-                            disabled={isReadOnly}
-                            allowEmpty
-                            emptyLabel="Birim seçilmedi"
-                            presentation="modal"
-                            modalTitle="Ölçü birimi"
-                            modalSubtitle="Satırda kullanılacak ölçü birimini kod veya ad ile arayın."
-                            aria-label={`Satır ${index + 1} ölçü birimi`}
-                            compact
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Miktar</label>
-                          <input
-                            className={inputClass}
-                            value={line.quantity}
-                            inputMode="decimal"
-                            onChange={(e) => updateLine(line.key, { quantity: sanitizeDecimalInput(e.target.value) })}
-                            onFocus={(e) => selectAllIfNumericZero(e, line.quantity)}
-                            onKeyDown={(e) =>
-                              onLoneZeroDigitKeyDown(
-                                e,
-                                line.quantity,
-                                sanitizeDecimalInput,
-                                (next) => updateLine(line.key, { quantity: next }),
-                              )
-                            }
-                            onBlur={() =>
-                              updateLine(line.key, { quantity: formatDecimal(lines.find((l) => l.key === line.key)?.quantity ?? '', 3) })
-                            }
-                            disabled={isReadOnly}
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Birim fiyat</label>
-                          <input
-                            className={inputClass}
-                            value={line.unit_price}
-                            inputMode="decimal"
-                            onChange={(e) => updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })}
-                            onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
-                            onKeyDown={(e) =>
-                              onLoneZeroDigitKeyDown(
-                                e,
-                                line.unit_price,
-                                sanitizeTrDecimalInput,
-                                (next) =>
-                                  updateLine(line.key, {
-                                    unit_price: next,
-                                    price_source: 'revised',
-                                  }),
-                              )
-                            }
-                            onBlur={() =>
-                              updateLine(line.key, {
-                                unit_price: formatCurrencyLikeInputTr(lines.find((l) => l.key === line.key)?.unit_price ?? ''),
-                                price_source: 'revised',
-                              })
-                            }
-                            disabled={isReadOnly}
-                          />
-                        </div>
-                        <div className="sm:col-span-1 flex items-end justify-end">
-                          {!isReadOnly ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-rose-700"
-                              onClick={() => removeLine(line.key)}
-                              disabled={lines.length <= 1}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 border-t border-indigo-100/60 bg-slate-50/50 px-3 py-2 text-[11px]">
-                        <span className="rounded-full bg-white/90 px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200/80">
-                          Satır {index + 1}
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5',
-                            line.price_source === 'master' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800',
-                          )}
-                        >
-                          {line.price_source === 'master'
-                            ? 'Birim fiyat: malzeme kartı'
-                            : 'Birim fiyat: güncellendi'}
-                        </span>
-                        {isBundle ? (
-                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-indigo-800">
-                            Paket malzeme ({material?.bundle_type})
-                          </span>
-                        ) : null}
-                        <span className="ml-auto font-semibold tabular-nums text-indigo-800">
-                          {lineTotal(line.quantity, line.unit_price).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} TRY
-                        </span>
-                      </div>
-                      {lineExpanded && material ? (
-                        <div className="space-y-3 border-t border-indigo-100/50 bg-indigo-50/20 px-3 py-3">
-                          <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                            <p>
-                              <span className="text-slate-500">Malzeme kodu:</span>{' '}
-                              <span className="font-medium">{material.material_number}</span>
-                            </p>
-                            <p>
-                              <span className="text-slate-500">Tanım:</span> <span className="font-medium">{material.name}</span>
-                            </p>
-                            <p>
-                              <span className="text-slate-500">Malzeme sınıfı:</span>{' '}
-                              <span className="font-medium">{materialTypeLabel(material.material_type)}</span>
-                            </p>
-                            <p>
-                              <span className="text-slate-500">Malzeme kartı birim fiyatı:</span>{' '}
-                              <span className="font-medium">{formatDecimal(material.sales_price, 4)}</span>
-                            </p>
-                          </div>
-                          {isBundle ? (
-                            <div className="rounded-xl border border-indigo-100/80 bg-white/90 p-3 shadow-sm">
-                              <div className="mb-2 flex items-center justify-between gap-2">
-                                <p className="text-sm font-semibold text-slate-900">Paket bileşenleri tutarı</p>
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => commitBundleRevisionToParent(line.key)}
-                                  disabled={lineLoading || componentRows.length === 0 || isReadOnly}
-                                >
-                                  Birim fiyatı bileşenlere göre güncelle
-                                </Button>
-                              </div>
-                              {lineLoading ? (
-                                <div className="flex items-center gap-2 text-xs text-slate-500">
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                  Paket detayı yüklenmektedir…
-                                </div>
-                              ) : componentRows.length === 0 ? (
-                                <p className="text-xs text-slate-500">
-                                  Bu paket malzeme için tanımlı bileşen listesi bulunmamaktadır.
-                                </p>
-                              ) : (
-                                <div className="overflow-x-auto">
-                                  <table className="w-full min-w-[600px] text-xs">
-                                    <thead>
-                                      <tr className="border-b text-left text-slate-500">
-                                        <th className="py-2 pr-2">Bileşen</th>
-                                        <th className="py-2 pr-2 text-right">Miktar</th>
-                                        <th className="py-2 pr-2 text-right">Kart fiyatı</th>
-                                        <th className="py-2 pr-2 text-right">Revize</th>
-                                        <th className="py-2 text-right">Etki</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {componentRows.map((c) => {
-                                        const rev = parseNum(c.revised_sales_price) ?? c.master_sales_price;
-                                        const effect = rev * c.quantity;
-                                        return (
-                                          <tr key={c.material_id} className="border-b border-slate-100">
-                                            <td className="py-2 pr-2">
-                                              {c.material_number} - {c.material_name}
-                                            </td>
-                                            <td className="py-2 pr-2 text-right">
-                                              {c.quantity.toLocaleString('tr-TR')} {c.unit_code}
-                                            </td>
-                                            <td className="py-2 pr-2 text-right">{c.master_sales_price.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}</td>
-                                            <td className="py-2 pr-2 text-right">
-                                              <input
-                                                className={cn(inputClass, 'h-8 w-28 text-right text-xs')}
-                                                value={c.revised_sales_price}
-                                                inputMode="decimal"
-                                                onChange={(e) => reviseBundleComponentPrice(line.key, c.material_id, e.target.value)}
-                                                onFocus={(e) => selectAllIfNumericZero(e, c.revised_sales_price)}
-                                                onKeyDown={(e) =>
-                                                  onLoneZeroDigitKeyDown(
-                                                    e,
-                                                    c.revised_sales_price,
-                                                    sanitizeDecimalInput,
-                                                    (next) =>
-                                                      reviseBundleComponentPrice(line.key, c.material_id, next),
-                                                  )
-                                                }
-                                                onBlur={() =>
-                                                  reviseBundleComponentPrice(
-                                                    line.key,
-                                                    c.material_id,
-                                                    formatDecimal(
-                                                      (bundleComponentsByLine[line.key] ?? []).find((r) => r.material_id === c.material_id)?.revised_sales_price ?? '',
-                                                      4,
-                                                    ),
-                                                  )
-                                                }
-                                                disabled={isReadOnly}
-                                              />
-                                            </td>
-                                            <td className="py-2 text-right font-semibold text-slate-800">{effect.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}</td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              )}
-                            </div>
-                          ) : null}
+                  <div className="border-b border-[var(--pr-line)] bg-[var(--pr-white)]">
+                    <div className="pr-iade-tbl-wrap pr-mak-tbl-wrap overflow-auto px-2 py-3 sm:px-3">
+                      {lines.length > 8 ? (
+                        <div className="sticky top-0 z-[4] mb-2 rounded-xl border border-sky-200 bg-sky-50/95 px-3 py-2 text-[12px] font-semibold text-sky-950 shadow-sm">
+                          Bu alanda {lines.length} talep kalemi var. Kalemleri görmek için tablo içinde kaydırın; sayfa sabit
+                          kalır.
                         </div>
                       ) : null}
+                      <table className="pr-iade-tbl pr-mak-kalem-tbl pr-sat-kalem-tbl">
+                        <colgroup>
+                          <col className="pr-sat-c-expand" />
+                          <col className="pr-iade-c-no" />
+                          <col className="pr-iade-c-mat" />
+                          <col className="pr-mak-c-wh" />
+                          <col className="pr-iade-c-uom" />
+                          <col className="pr-iade-c-qty" />
+                          <col className="pr-iade-c-money" />
+                          <col className="pr-iade-c-total" />
+                          <col className="pr-mak-c-act" />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th className="text-center">
+                              <span className="sr-only">Detay</span>
+                            </th>
+                            <th className="text-center">#</th>
+                            <th className="text-left">Malzeme</th>
+                            <th className="text-left">Giriş deposu</th>
+                            <th className="text-center" title="Ölçü birimi">
+                              Birim
+                            </th>
+                            <th className="pr-iade-th-grp text-right">Miktar</th>
+                            <th className="text-right">B. fiyat</th>
+                            <th className="pr-iade-th-total text-right">Satır toplam</th>
+                            <th className="text-center">
+                              <span className="sr-only">Satır işlemleri</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {lines.flatMap((line, index) => {
+                            const material = line.material_id ? materialById.get(line.material_id) : undefined;
+                            const isBundle = Boolean(material?.bundle_type);
+                            const componentRows = bundleComponentsByLine[line.key] ?? [];
+                            const lineExpanded = Boolean(expanded[line.key]);
+                            const lineLoading = Boolean(bundleLoadingByLine[line.key]);
+                            const satTblQtyCls = cn(
+                              inputClass,
+                              'pr-inp pr-iade-input h-8 min-h-0 w-full min-w-0 max-w-full text-right tabular-nums text-[12px] font-semibold',
+                            );
+                            const rowNodes: ReactNode[] = [];
+                            rowNodes.push(
+                              <tr key={`${line.key}-main`}>
+                                <td className="text-center align-middle">
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--pr-line)]/90 bg-white text-[var(--pr-ink-3)] shadow-sm transition-colors hover:bg-[var(--pr-paper)]"
+                                    onClick={() => toggleExpand(line)}
+                                    aria-expanded={lineExpanded}
+                                    aria-label={`Satır ${index + 1} paket ve kart detayı`}
+                                  >
+                                    {lineExpanded ? (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                </td>
+                                <td className="text-center text-[12px] font-semibold tabular-nums text-[var(--pr-ink-3)]">
+                                  {index + 1}
+                                </td>
+                                <td className="align-middle pr-mak-td-clip min-w-0">
+                                  <ProcurementSearchableSelect
+                                    key={`sat-mat-${branchId}-${line.warehouse_id}-${line.key}`}
+                                    value={line.material_id}
+                                    onChange={(v) => updateLine(line.key, { material_id: v })}
+                                    options={materialSelectOptionsByLineKey.get(line.key) ?? []}
+                                    placeholder="Malzeme seçiniz"
+                                    searchPlaceholder="Malzeme numarası, adı veya türü…"
+                                    disabled={isReadOnly}
+                                    allowEmpty
+                                    emptyLabel="Malzeme atanmadı"
+                                    debounceMs={120}
+                                    searchHelp="No, ad veya tür yazın. Üstteki sayı, süzülmüş kayıt sayısıdır."
+                                    presentation="modal"
+                                    modalTitle="Malzeme seçimi"
+                                    modalSubtitle={materialModalSubtitle}
+                                    triggerAppearance="picker"
+                                    aria-label={`Satır ${index + 1} malzeme`}
+                                    compact
+                                    className="w-full min-w-0 max-w-full"
+                                  />
+                                </td>
+                                <td className="align-middle pr-mak-td-clip min-w-0">
+                                  <ProcurementSearchableSelect
+                                    value={line.warehouse_id}
+                                    onChange={(v) => updateLine(line.key, { warehouse_id: v })}
+                                    options={lineWarehouseOptsByKey.get(line.key) ?? []}
+                                    placeholder={branchId ? 'Depo seçiniz (zorunlu)' : 'Önce şube seçiniz'}
+                                    searchPlaceholder="Depo kodu veya adı…"
+                                    disabled={isReadOnly || !branchId}
+                                    presentation="modal"
+                                    modalTitle="Satır giriş deposu"
+                                    modalSubtitle="Bu talep satırı için seçili şubeye bağlı depoyu seçin."
+                                    triggerAppearance="picker"
+                                    aria-label={`Satır ${index + 1} giriş deposu`}
+                                    compact
+                                    className="w-full min-w-0"
+                                  />
+                                </td>
+                                <td className="align-middle min-w-0 pr-sat-td-uom">
+                                  <ProcurementSearchableSelect
+                                    value={line.unit_of_measure_id}
+                                    onChange={(v) => updateLine(line.key, { unit_of_measure_id: v })}
+                                    options={unitSelectOptions}
+                                    placeholder="—"
+                                    searchPlaceholder="Birim kodu veya adı…"
+                                    searchHelp="Kod veya ad; liste kaydırmalıdır."
+                                    disabled={isReadOnly}
+                                    allowEmpty
+                                    emptyLabel="Birim seçilmedi"
+                                    presentation="modal"
+                                    modalTitle="Ölçü birimi"
+                                    modalSubtitle="Satırda kullanılacak ölçü birimini kod veya ad ile arayın."
+                                    triggerAppearance="picker"
+                                    aria-label={`Satır ${index + 1} ölçü birimi`}
+                                    compact
+                                    className="w-full min-w-[4.75rem]"
+                                  />
+                                </td>
+                                <td className="pr-iade-td-grp text-right align-middle">
+                                  <input
+                                    className={satTblQtyCls}
+                                    value={line.quantity}
+                                    inputMode="decimal"
+                                    onChange={(e) => updateLine(line.key, { quantity: sanitizeDecimalInput(e.target.value) })}
+                                    onFocus={(e) => selectAllIfNumericZero(e, line.quantity)}
+                                    onKeyDown={(e) =>
+                                      onLoneZeroDigitKeyDown(
+                                        e,
+                                        line.quantity,
+                                        sanitizeDecimalInput,
+                                        (next) => updateLine(line.key, { quantity: next }),
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      updateLine(line.key, {
+                                        quantity: formatDecimal(
+                                          lines.find((l) => l.key === line.key)?.quantity ?? '',
+                                          3,
+                                        ),
+                                      })
+                                    }
+                                    disabled={isReadOnly}
+                                    placeholder="0"
+                                    aria-label={`Satır ${index + 1} miktar`}
+                                  />
+                                </td>
+                                <td className="align-middle">
+                                  <input
+                                    className={satTblQtyCls}
+                                    value={line.unit_price}
+                                    inputMode="decimal"
+                                    onChange={(e) => updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })}
+                                    onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
+                                    onKeyDown={(e) =>
+                                      onLoneZeroDigitKeyDown(
+                                        e,
+                                        line.unit_price,
+                                        sanitizeTrDecimalInput,
+                                        (next) =>
+                                          updateLine(line.key, {
+                                            unit_price: next,
+                                            price_source: 'revised',
+                                          }),
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      updateLine(line.key, {
+                                        unit_price: formatCurrencyLikeInputTr(
+                                          lines.find((l) => l.key === line.key)?.unit_price ?? '',
+                                        ),
+                                        price_source: 'revised',
+                                      })
+                                    }
+                                    disabled={isReadOnly}
+                                    placeholder="0"
+                                    aria-label={`Satır ${index + 1} birim fiyat`}
+                                  />
+                                </td>
+                                <td className="pr-iade-td-total text-right align-middle text-[13px] font-semibold tabular-nums text-[var(--pr-blue)]">
+                                  {lineTotal(line.quantity, line.unit_price).toLocaleString('tr-TR', {
+                                    maximumFractionDigits: 2,
+                                  })}{' '}
+                                  TRY
+                                </td>
+                                <td className="text-center align-middle px-1">
+                                  {!isReadOnly ? (
+                                    <button
+                                      type="button"
+                                      title="Satırı sil"
+                                      className={cn(
+                                        'inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors disabled:opacity-40',
+                                        'text-[var(--pr-ink-3)] hover:bg-[var(--pr-paper)] hover:text-[var(--pr-ink)]',
+                                      )}
+                                      onClick={() => removeLine(line.key)}
+                                      disabled={lines.length <= 1}
+                                      aria-label={`Satır ${index + 1} sil`}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  ) : null}
+                                </td>
+                              </tr>,
+                            );
+                            if (lineExpanded && material) {
+                              rowNodes.push(
+                                <tr key={`${line.key}-exp`} className="bg-indigo-50/25">
+                                  <td colSpan={9} className="border-b border-[var(--pr-line)] px-3 py-3 align-top">
+                                    <div className="space-y-3">
+                                      <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                                        <p>
+                                          <span className="text-slate-500">Malzeme kodu:</span>{' '}
+                                          <span className="font-medium">{material.material_number}</span>
+                                        </p>
+                                        <p>
+                                          <span className="text-slate-500">Tanım:</span>{' '}
+                                          <span className="font-medium">{material.name}</span>
+                                        </p>
+                                        <p>
+                                          <span className="text-slate-500">Malzeme sınıfı:</span>{' '}
+                                          <span className="font-medium">{materialTypeLabel(material.material_type)}</span>
+                                        </p>
+                                        <p>
+                                          <span className="text-slate-500">Malzeme kartı birim fiyatı:</span>{' '}
+                                          <span className="font-medium">{formatDecimal(material.sales_price, 4)}</span>
+                                        </p>
+                                      </div>
+                                      {isBundle ? (
+                                        <div className="rounded-xl border border-indigo-100/80 bg-white/90 p-3 shadow-sm">
+                                          <div className="mb-2 flex items-center justify-between gap-2">
+                                            <p className="text-sm font-semibold text-slate-900">Paket bileşenleri tutarı</p>
+                                            <Button
+                                              type="button"
+                                              variant="secondary"
+                                              size="sm"
+                                              onClick={() => commitBundleRevisionToParent(line.key)}
+                                              disabled={lineLoading || componentRows.length === 0 || isReadOnly}
+                                            >
+                                              Birim fiyatı bileşenlere göre güncelle
+                                            </Button>
+                                          </div>
+                                          {lineLoading ? (
+                                            <div className="flex items-center gap-2 text-xs text-slate-500">
+                                              <Loader2 className="h-4 w-4 animate-spin" />
+                                              Paket detayı yüklenmektedir…
+                                            </div>
+                                          ) : componentRows.length === 0 ? (
+                                            <p className="text-xs text-slate-500">
+                                              Bu paket malzeme için tanımlı bileşen listesi bulunmamaktadır.
+                                            </p>
+                                          ) : (
+                                            <div className="overflow-x-auto">
+                                              <table className="w-full min-w-[600px] text-xs">
+                                                <thead>
+                                                  <tr className="border-b text-left text-slate-500">
+                                                    <th className="py-2 pr-2">Bileşen</th>
+                                                    <th className="py-2 pr-2 text-right">Miktar</th>
+                                                    <th className="py-2 pr-2 text-right">Kart fiyatı</th>
+                                                    <th className="py-2 pr-2 text-right">Revize</th>
+                                                    <th className="py-2 text-right">Etki</th>
+                                                  </tr>
+                                                </thead>
+                                                <tbody>
+                                                  {componentRows.map((c) => {
+                                                    const rev = parseNum(c.revised_sales_price) ?? c.master_sales_price;
+                                                    const effect = rev * c.quantity;
+                                                    return (
+                                                      <tr key={c.material_id} className="border-b border-slate-100">
+                                                        <td className="py-2 pr-2">
+                                                          {c.material_number} - {c.material_name}
+                                                        </td>
+                                                        <td className="py-2 pr-2 text-right">
+                                                          {c.quantity.toLocaleString('tr-TR')} {c.unit_code}
+                                                        </td>
+                                                        <td className="py-2 pr-2 text-right">
+                                                          {c.master_sales_price.toLocaleString('tr-TR', {
+                                                            maximumFractionDigits: 4,
+                                                          })}
+                                                        </td>
+                                                        <td className="py-2 pr-2 text-right">
+                                                          <input
+                                                            className={cn(inputClass, 'h-8 w-28 text-right text-xs')}
+                                                            value={c.revised_sales_price}
+                                                            inputMode="decimal"
+                                                            onChange={(e) =>
+                                                              reviseBundleComponentPrice(line.key, c.material_id, e.target.value)
+                                                            }
+                                                            onFocus={(e) => selectAllIfNumericZero(e, c.revised_sales_price)}
+                                                            onKeyDown={(e) =>
+                                                              onLoneZeroDigitKeyDown(
+                                                                e,
+                                                                c.revised_sales_price,
+                                                                sanitizeDecimalInput,
+                                                                (next) =>
+                                                                  reviseBundleComponentPrice(line.key, c.material_id, next),
+                                                              )
+                                                            }
+                                                            onBlur={() =>
+                                                              reviseBundleComponentPrice(
+                                                                line.key,
+                                                                c.material_id,
+                                                                formatDecimal(
+                                                                  (bundleComponentsByLine[line.key] ?? []).find(
+                                                                    (r) => r.material_id === c.material_id,
+                                                                  )?.revised_sales_price ?? '',
+                                                                  4,
+                                                                ),
+                                                              )
+                                                            }
+                                                            disabled={isReadOnly}
+                                                          />
+                                                        </td>
+                                                        <td className="py-2 text-right font-semibold text-slate-800">
+                                                          {effect.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}
+                                                        </td>
+                                                      </tr>
+                                                    );
+                                                  })}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  </td>
+                                </tr>,
+                              );
+                            }
+                            rowNodes.push(
+                              <tr key={`${line.key}-foot`} className="bg-[var(--pr-paper)]/55">
+                                <td colSpan={9} className="border-b border-[var(--pr-line)] px-3 py-2 align-middle">
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                    <span className="rounded-full bg-white/90 px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200/80">
+                                      Satır {index + 1}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'rounded-full px-2 py-0.5',
+                                        line.price_source === 'master'
+                                          ? 'bg-emerald-50 text-emerald-800'
+                                          : 'bg-amber-50 text-amber-800',
+                                      )}
+                                    >
+                                      {line.price_source === 'master'
+                                        ? 'Birim fiyat: malzeme kartı'
+                                        : 'Birim fiyat: güncellendi'}
+                                    </span>
+                                    {isBundle ? (
+                                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-indigo-800">
+                                        Paket malzeme ({material?.bundle_type})
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </td>
+                              </tr>,
+                            );
+                            return rowNodes;
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
                 </div>
               </div>
             </>
             ) : null}
             </div>
 
-            <aside className="pr-side-panel" aria-label="Satın alma talebi özeti">
+            <aside className="pr-side-panel pr-mak-side-panel w-full min-w-0" aria-label="Satın alma talebi özeti">
               <ProcurementBelgeFiscalBlock
                 belgeValue={documentNo ?? ''}
                 isUnassigned={!requisitionId || !String(documentNo ?? '').trim()}
               />
               {loading ? null : (
                 <>
-              <div className="pr-mini-card">
-                <div className="pr-mini-card-title">
-                  <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
-                  Talep özeti
-                </div>
-                <div className="pr-summary-total-val pr-mono">
-                  ₺{grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </div>
-                <div className="pr-summary-label">Tahmini tutar (KDV hariç; birim fiyatlar üzerinden)</div>
-                <div className="mt-3 space-y-1.5 border-t border-[var(--pr-line)] pt-3 text-[12px]">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Şube</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {branchLabel ?? '—'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Depo</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {whName ?? '—'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Geçerli kalem sayısı</span>
-                    <span className="font-semibold">{validLineCount}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
-                    <span className="font-semibold text-[var(--pr-ink-3)]">
-                      {requisitionId
-                        ? purchaseRequisitionStatusLabel(documentStatus || 'draft')
-                        : 'Yeni'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pr-mini-card">
-                <div className="pr-mini-card-title">
-                  <ClipboardList className="h-3.5 w-3.5" strokeWidth={2} />
-                  Tamamlanma kontrolleri
-                </div>
-                {(
-                  [
-                    { ok: requestDateOk, label: 'Talep tarihi geçerli formatta' },
-                    { ok: Boolean(branchId.trim()), label: 'Şube seçildi (zorunlu)' },
-                    { ok: Boolean(warehouseId.trim()), label: 'Talep deposu seçildi (zorunlu)' },
-                    { ok: notes.trim().length >= 5, label: 'Açıklama metni (önerilen, en az 5 karakter)' },
-                    { ok: validLineCount > 0, label: 'En az bir geçerli talep kalemi (fiyat dahil)' },
-                  ] as const
-                ).map((row) => (
-                  <div key={row.label} className="pr-check-item">
-                    <div className={cn('pr-check-icon', row.ok ? 'pr-ci-ok' : 'pr-ci-no')}>
-                      {row.ok ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                  <div className="pr-mak-summary-card">
+                    <div className="pr-mak-summary-card-hd">
+                      <div className="pr-mak-summary-card-hd-icon" aria-hidden>
+                        <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
+                      </div>
+                      <p className="pr-mak-summary-card-hd-title">Talep özeti</p>
                     </div>
-                    <span>{row.label}</span>
+                    <div className="pr-mak-summary-card-body">
+                      <div className="pr-summary-total-val pr-mono">
+                        ₺{grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                      <div className="pr-summary-label">Tahmini tutar (KDV hariç; birim fiyatlar üzerinden)</div>
+                      <div className="mt-3 space-y-1.5 border-t border-[var(--pr-line)] pt-3 text-[11.5px] leading-snug">
+                        <div className="flex justify-between gap-2">
+                          <span className="shrink-0 text-[var(--pr-ink-3)]">Şube</span>
+                          <span className="min-w-0 text-right font-semibold text-[var(--pr-ink-2)] break-words">
+                            {branchLabel ?? '—'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="shrink-0 text-[var(--pr-ink-3)]">Depo</span>
+                          <span className="min-w-0 text-right font-semibold text-[var(--pr-ink-2)] break-words">
+                            {warehouseSummaryLabel}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-[var(--pr-ink-3)]">Geçerli kalem sayısı</span>
+                          <span className="font-semibold tabular-nums">{validLineCount}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
+                          <span className="font-semibold text-[var(--pr-ink-3)]">
+                            {requisitionId
+                              ? purchaseRequisitionStatusLabel(documentStatus || 'draft')
+                              : 'Yeni'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
+
+                  <div className="pr-mak-summary-card">
+                    <div className="pr-mak-summary-card-hd">
+                      <div className="pr-mak-summary-card-hd-icon" aria-hidden>
+                        <ClipboardList className="h-3.5 w-3.5" strokeWidth={2} />
+                      </div>
+                      <p className="pr-mak-summary-card-hd-title">Tamamlanma kontrolleri</p>
+                    </div>
+                    <div className="pr-mak-summary-card-body pt-2">
+                      {(
+                        [
+                          { ok: requestDateOk, label: 'Talep tarihi geçerli formatta' },
+                          { ok: Boolean(branchId.trim()), label: 'Şube seçildi (zorunlu)' },
+                          { ok: validLineCount > 0, label: 'Geçerli kalem (depo, malzeme, birim, fiyat)' },
+                        ] as const
+                      ).map((row) => (
+                        <div key={row.label} className="pr-check-item">
+                          <div className={cn('pr-check-icon', row.ok ? 'pr-ci-ok' : 'pr-ci-no')}>
+                            {row.ok ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                          </div>
+                          <span>{row.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </>
               )}
             </aside>
@@ -1319,7 +1444,6 @@ function EditorInner() {
                     submittingReq ||
                     loading ||
                     !branchId.trim() ||
-                    !warehouseId.trim() ||
                     !requestDateOk ||
                     validLineCount === 0
                   }

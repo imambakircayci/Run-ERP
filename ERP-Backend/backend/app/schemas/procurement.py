@@ -16,7 +16,7 @@ class PurchaseReceiptLineCreate(BaseModel):
     additional_tax_rate_percent: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=100)]
     purchase_order_line_id: uuid.UUID | None = None
     branch_id: uuid.UUID | None = None
-    warehouse_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID = Field(description="Stok giriş deposu (101 hareketi hedefi).")
 
 
 class PurchaseReceiptCreate(BaseModel):
@@ -25,7 +25,6 @@ class PurchaseReceiptCreate(BaseModel):
     document_no: str | None = Field(None, max_length=64)
     reference_no: str | None = Field(None, max_length=128)
     currency_code: str = Field(default="TRY", max_length=3)
-    warehouse_id: uuid.UUID = Field(description="Giriş deposu (stok 101 hedefi).")
     lines: list[PurchaseReceiptLineCreate] = Field(min_length=1)
 
 
@@ -93,7 +92,6 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     supplier_purchase_invoice_primary_receipt_id: uuid.UUID | None = None
     status: str
     currency_code: str
-    warehouse_id: uuid.UUID | None
     created_by: uuid.UUID | None
     posted_at: object | None
     created_at: object
@@ -227,7 +225,6 @@ class PurchaseReturnableSourceResponse(BaseModel):
     source_supplier_invoice_no: str | None = None
     source_invoice_date: date | None = None
     partner_id: uuid.UUID | None = None
-    warehouse_id: uuid.UUID | None = None
     currency_code: str
     lines: list[PurchaseReturnableLine] = Field(default_factory=list)
 
@@ -308,7 +305,7 @@ class PurchaseOrderLineCreate(BaseModel):
     unit_price: Annotated[Decimal, Field(ge=0)]
     purchase_requisition_line_id: uuid.UUID | None = None
     branch_id: uuid.UUID | None = None
-    warehouse_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID = Field(description="Teslimat deposu (SAT satırı ile uyumlu olmalıdır).")
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -322,7 +319,6 @@ class PurchaseOrderCreate(BaseModel):
         description="Onaylı satın alma talebi (SAT) ile ilişkilendirme.",
     )
     branch_id: uuid.UUID = Field(description="Muhasebe şubesi (branches).")
-    warehouse_id: uuid.UUID = Field(description="Teslimat / stok şubesi deposu (warehouses).")
     lines: list[PurchaseOrderLineCreate] = Field(min_length=1)
 
 
@@ -370,7 +366,6 @@ class PurchaseOrderHeaderResponse(BaseModel):
         description="Bağlı SAT başlıkları; satırlar farklı taleplerden ise birden fazla kayıt döner.",
     )
     branch_id: uuid.UUID | None = None
-    warehouse_id: uuid.UUID | None = None
     status: str
     currency_code: str
     created_by: uuid.UUID | None
@@ -398,13 +393,13 @@ class PurchaseRequisitionLineCreate(BaseModel):
     unit_of_measure_id: uuid.UUID
     quantity: Annotated[Decimal, Field(gt=0)]
     unit_price: Annotated[Decimal, Field(ge=0)]
+    warehouse_id: uuid.UUID = Field(description="Talep kaleminin teslimat deposu (seçili şubeye bağlı).")
 
 
 class PurchaseRequisitionCreate(BaseModel):
     request_date: date
     notes: str | None = Field(None, max_length=4000)
     branch_id: uuid.UUID = Field(description="Muhasebe şube kaydı (branches).")
-    warehouse_id: uuid.UUID
     partner_id: uuid.UUID | None = Field(
         None,
         description="Cari servisinde personel rolü olan iş ortağı (partners.is_personnel).",
@@ -421,6 +416,7 @@ class PurchaseRequisitionLineResponse(BaseModel):
     unit_of_measure_id: uuid.UUID
     quantity: Decimal
     unit_price: Decimal | None
+    warehouse_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 
@@ -432,7 +428,6 @@ class PurchaseRequisitionHeaderResponse(BaseModel):
     status: str
     notes: str | None
     branch_id: uuid.UUID | None = None
-    warehouse_id: uuid.UUID | None = None
     partner_id: uuid.UUID | None = None
     contact_person: str | None = None
     created_by: uuid.UUID | None

@@ -41,12 +41,6 @@ class PurchaseOrderHeader(TenantBase):
         nullable=True,
         index=True,
     )
-    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("warehouses.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
 

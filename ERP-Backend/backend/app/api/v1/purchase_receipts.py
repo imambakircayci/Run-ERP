@@ -189,7 +189,6 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
         supplier_purchase_invoice_primary_receipt_id=hdr.supplier_purchase_invoice_primary_receipt_id,
         status=hdr.status,
         currency_code=hdr.currency_code,
-        warehouse_id=hdr.warehouse_id,
         created_by=hdr.created_by,
         posted_at=hdr.posted_at,
         created_at=hdr.created_at,

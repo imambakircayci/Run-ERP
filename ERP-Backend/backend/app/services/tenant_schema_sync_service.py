@@ -847,17 +847,6 @@ class TenantSchemaSyncService:
         )
 
         await connection.execute(
-            text(f'ALTER TABLE "{sn}".purchase_receipt_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
-        )
-        await connection.execute(
-            text(
-                f'DO $f$ BEGIN '
-                f'ALTER TABLE "{sn}".purchase_receipt_headers ADD CONSTRAINT fk_purchase_receipt_headers_warehouse_id '
-                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
-                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
-            ),
-        )
-        await connection.execute(
             text(
                 f'ALTER TABLE "{sn}".purchase_receipt_headers '
                 f"ADD COLUMN IF NOT EXISTS supplier_purchase_invoice_no VARCHAR(64)",
@@ -920,9 +909,6 @@ class TenantSchemaSyncService:
             text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
         )
         await connection.execute(
-            text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
-        )
-        await connection.execute(
             text(f'ALTER TABLE "{sn}".purchase_requisition_headers ADD COLUMN IF NOT EXISTS partner_id UUID'),
         )
         await connection.execute(
@@ -956,18 +942,27 @@ class TenantSchemaSyncService:
             text(
                 f'DO $f$ BEGIN '
                 f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
-                f'fk_purchase_requisition_headers_warehouse_id '
+                f'fk_purchase_requisition_headers_partner_id '
+                f'FOREIGN KEY (partner_id) REFERENCES "{sn}".partners(id) ON DELETE SET NULL; '
+                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+            ),
+        )
+        await connection.execute(
+            text(f'ALTER TABLE "{sn}".purchase_requisition_lines ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD CONSTRAINT '
+                f'fk_purchase_requisition_lines_warehouse_id '
                 f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
                 f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
             ),
         )
         await connection.execute(
             text(
-                f'DO $f$ BEGIN '
-                f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
-                f'fk_purchase_requisition_headers_partner_id '
-                f'FOREIGN KEY (partner_id) REFERENCES "{sn}".partners(id) ON DELETE SET NULL; '
-                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
+                f'CREATE INDEX IF NOT EXISTS idx_purchase_requisition_lines_warehouse_id '
+                f'ON "{sn}".purchase_requisition_lines (warehouse_id)',
             ),
         )
 
@@ -988,23 +983,11 @@ class TenantSchemaSyncService:
             text(f'ALTER TABLE "{sn}".purchase_order_headers ADD COLUMN IF NOT EXISTS branch_id UUID'),
         )
         await connection.execute(
-            text(f'ALTER TABLE "{sn}".purchase_order_headers ADD COLUMN IF NOT EXISTS warehouse_id UUID'),
-        )
-        await connection.execute(
             text(
                 f'DO $f$ BEGIN '
                 f'ALTER TABLE "{sn}".purchase_order_headers ADD CONSTRAINT '
                 f'fk_purchase_order_headers_branch_id '
                 f'FOREIGN KEY (branch_id) REFERENCES "{sn}".branches(id) ON DELETE SET NULL; '
-                f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
-            ),
-        )
-        await connection.execute(
-            text(
-                f'DO $f$ BEGIN '
-                f'ALTER TABLE "{sn}".purchase_order_headers ADD CONSTRAINT '
-                f'fk_purchase_order_headers_warehouse_id '
-                f'FOREIGN KEY (warehouse_id) REFERENCES "{sn}".warehouses(id) ON DELETE SET NULL; '
                 f"EXCEPTION WHEN duplicate_object THEN NULL; END $f$;",
             ),
         )
@@ -1069,27 +1052,10 @@ class TenantSchemaSyncService:
         )
         await connection.execute(
             text(
-                f'UPDATE "{sn}".purchase_order_lines l '
-                f'SET warehouse_id = h.warehouse_id '
-                f'FROM "{sn}".purchase_order_headers h '
-                f'WHERE l.header_id = h.id AND l.warehouse_id IS NULL',
-            ),
-        )
-        await connection.execute(
-            text(
-                f'UPDATE "{sn}".purchase_receipt_lines l '
-                f'SET warehouse_id = h.warehouse_id '
-                f'FROM "{sn}".purchase_receipt_headers h '
-                f'WHERE l.header_id = h.id AND l.warehouse_id IS NULL',
-            ),
-        )
-        await connection.execute(
-            text(
                 f'UPDATE "{sn}".purchase_receipt_lines l '
                 f'SET branch_id = w.branch_id '
-                f'FROM "{sn}".purchase_receipt_headers h '
-                f'JOIN "{sn}".warehouses w ON w.id = h.warehouse_id '
-                f'WHERE l.header_id = h.id AND l.branch_id IS NULL',
+                f'FROM "{sn}".warehouses w '
+                f'WHERE l.warehouse_id = w.id AND l.branch_id IS NULL',
             ),
         )
 

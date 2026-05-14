@@ -11,6 +11,8 @@ export type PurchaseReceiptLineInput = {
   /** ÖTV vb. ek vergi % (0–100) */
   additional_tax_rate_percent?: number;
   purchase_order_line_id?: string | null;
+  /** Stok giriş deposu (101); SAS satırındaki teslimat deposu ile uyumlu olmalıdır. */
+  warehouse_id: string;
 };
 
 export type PurchaseReceiptCreatePayload = {
@@ -19,7 +21,6 @@ export type PurchaseReceiptCreatePayload = {
   document_no?: string | null;
   reference_no?: string | null;
   currency_code?: string;
-  warehouse_id: string;
   lines: PurchaseReceiptLineInput[];
 };
 
@@ -83,7 +84,6 @@ export type PurchaseReceiptHeaderResponse = {
   supplier_purchase_invoice_primary_receipt_id?: string | null;
   status: string;
   currency_code: string;
-  warehouse_id: string | null;
   created_by: string | null;
   posted_at: string | null;
   created_at: string;
@@ -112,6 +112,7 @@ export type PurchaseOrderLineInput = {
   unit_price: number;
   /** Onaylı SAT seçildiyse ilgili talep satırı */
   purchase_requisition_line_id?: string | null;
+  warehouse_id: string;
 };
 
 export type PurchaseOrderCreatePayload = {
@@ -123,7 +124,6 @@ export type PurchaseOrderCreatePayload = {
   /** Onaylı satın alma talebi ile ilişki */
   purchase_requisition_id?: string | null;
   branch_id: string;
-  warehouse_id: string;
   lines: PurchaseOrderLineInput[];
 };
 
@@ -158,7 +158,6 @@ export type PurchaseOrderHeaderResponse = {
   /** Siparişe bağlı tüm SAT başlıkları (birleşik sipariş). */
   linked_purchase_requisitions?: PurchaseOrderLinkedRequisitionRef[];
   branch_id?: string | null;
-  warehouse_id?: string | null;
   status: string;
   currency_code: string;
   /** Mal kabul satırı bu siparişe bağlıysa true (taslak dahil). */
@@ -298,7 +297,6 @@ export type PurchaseReturnableSourceResponse = {
   source_supplier_invoice_no: string | null;
   source_invoice_date: string | null;
   partner_id: string | null;
-  warehouse_id: string | null;
   currency_code: string;
   lines: PurchaseReturnableLine[];
 };
@@ -404,13 +402,13 @@ export type PurchaseRequisitionLineInput = {
   unit_of_measure_id: string;
   quantity: number;
   unit_price: number;
+  warehouse_id: string;
 };
 
 export type PurchaseRequisitionCreatePayload = {
   request_date: string;
   notes?: string | null;
   branch_id: string;
-  warehouse_id: string;
   partner_id?: string | null;
   contact_person?: string | null;
   lines: PurchaseRequisitionLineInput[];
@@ -424,6 +422,7 @@ export type PurchaseRequisitionLineResponse = {
   unit_of_measure_id: string;
   quantity: string;
   unit_price: string | null;
+  warehouse_id?: string | null;
 };
 
 export type PurchaseRequisitionHeaderResponse = {
@@ -433,7 +432,6 @@ export type PurchaseRequisitionHeaderResponse = {
   status: string;
   notes: string | null;
   branch_id?: string | null;
-  warehouse_id?: string | null;
   partner_id?: string | null;
   contact_person?: string | null;
   created_by: string | null;

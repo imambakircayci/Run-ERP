@@ -595,7 +595,7 @@ export function BtnProcurement({
       : variant === 'secondary'
         ? 'border border-indigo-200 bg-white text-indigo-700 shadow-sm hover:border-indigo-300 hover:bg-indigo-50/80'
         : variant === 'danger'
-          ? 'border border-rose-200 bg-white text-rose-700 shadow-sm hover:bg-rose-50'
+          ? 'border border-slate-200 bg-white text-slate-600 shadow-sm hover:border-rose-200 hover:bg-rose-50/80 hover:text-rose-800'
           : 'border border-slate-200 bg-white text-slate-600 shadow-sm hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900';
   const { type, ...btnRest } = rest;
   return (

@@ -98,7 +98,7 @@ class RequirementsPlanningService:
             )
         )
         if warehouse_id is not None:
-            po_stmt = po_stmt.where(PurchaseOrderHeader.warehouse_id == warehouse_id)
+            po_stmt = po_stmt.where(PurchaseOrderLine.warehouse_id == warehouse_id)
         po_stmt = po_stmt.group_by(PurchaseOrderLine.material_id)
         po_res = await self._session.execute(po_stmt)
         on_order_by_mat: dict[uuid.UUID, Decimal] = {r[0]: _d(r[1]) for r in po_res.all()}
@@ -140,7 +140,7 @@ class RequirementsPlanningService:
             )
         )
         if warehouse_id is not None:
-            pr_stmt = pr_stmt.where(PurchaseRequisitionHeader.warehouse_id == warehouse_id)
+            pr_stmt = pr_stmt.where(PurchaseRequisitionLine.warehouse_id == warehouse_id)
         pr_stmt = pr_stmt.group_by(PurchaseRequisitionLine.material_id)
         pr_res = await self._session.execute(pr_stmt)
         pipe_by_mat: dict[uuid.UUID, Decimal] = {r[0]: _d(r[1]) for r in pr_res.all()}

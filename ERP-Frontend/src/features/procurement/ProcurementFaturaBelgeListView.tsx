@@ -31,6 +31,7 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import type { PartnerResponse } from '@/types';
 import {
   procurementDefaultDateRange,
@@ -150,6 +151,20 @@ function partnerOptionSubtitle(s: PartnerResponse): string | undefined {
   return undefined;
 }
 
+function receiptBranchCodesText(
+  r: PurchaseReceiptHeaderResponse,
+  branchById: Map<string, AccountingBranch>,
+): string {
+  const ids = new Set<string>();
+  for (const ln of r.lines ?? []) {
+    const bid = ln.branch_id?.trim();
+    if (bid) ids.add(bid);
+  }
+  if (ids.size === 0) return '—';
+  const codes = [...ids].map((id) => branchById.get(id)?.code?.trim() || id.slice(0, 8));
+  return codes.join(', ');
+}
+
 type ProcurementFaturaBelgeListViewProps = {
   embedded?: boolean;
   filterShell?: boolean;
@@ -172,6 +187,7 @@ export default function ProcurementFaturaBelgeListView({
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
   const [dateTo, setDateTo] = useState(defDr.dateTo);
@@ -201,6 +217,8 @@ export default function ProcurementFaturaBelgeListView({
     [suppliers],
   );
 
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+
   const groupMembersByKey = useMemo(() => {
     const m = new Map<string, PurchaseReceiptHeaderResponse[]>();
     for (const r of receipts) {
@@ -222,7 +240,7 @@ export default function ProcurementFaturaBelgeListView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [rows, sup, returns] = await Promise.all([
+      const [rows, sup, returns, brList] = await Promise.all([
         listPurchaseReceipts({
           limit: 500,
           status: 'posted',
@@ -232,9 +250,11 @@ export default function ProcurementFaturaBelgeListView({
         getSuppliers().catch(() => [] as PartnerResponse[]),
         // Taslak iade kayıtları da backend'de SAF silinmesini kilitleyecek; durum filtresi yok.
         listPurchaseReceipts({ limit: 500, kind: 'RETURN' }).catch(() => [] as PurchaseReceiptHeaderResponse[]),
+        listBranches().catch(() => [] as AccountingBranch[]),
       ]);
       setReceipts(rows);
       setSuppliers(sup);
+      setBranches(brList);
       // Kaynak MAK (saf) başına iade miktarı: satır `source_purchase_receipt_header_id` (RETURN_INV / çoklu MAK).
       const acc: Record<string, number> = {};
       for (const ret of returns) {
@@ -262,6 +282,7 @@ export default function ProcurementFaturaBelgeListView({
     } catch {
       setReceipts([]);
       setSuppliers([]);
+      setBranches([]);
       setReturnedTotalsBySource({});
     } finally {
       setLoading(false);
@@ -380,6 +401,7 @@ export default function ProcurementFaturaBelgeListView({
         inv,
         r.partner_id ?? '',
         partnerLabel(r.partner_id, suppliers),
+        receiptBranchCodesText(r, branchById),
         r.purchase_order_document_no ?? '',
         ...(groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? []).map(
           (x) => x.document_no ?? '',
@@ -389,7 +411,7 @@ export default function ProcurementFaturaBelgeListView({
         .toLowerCase();
       return blob.includes(q);
     });
-  }, [groupedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, groupMembersByKey]);
+  }, [groupedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, groupMembersByKey, branchById]);
 
   const fromListelerFat = filterShell && listelerSiraFromPage;
   const effFatSira: ListelerSira = fromListelerFat ? listelerSiraFromPage.sira : 'date-desc';
@@ -447,6 +469,7 @@ export default function ProcurementFaturaBelgeListView({
         'Fatura numarasi',
         'Bagli mal kabul',
         'Tedarikci',
+        'Sube',
         'Net',
         'KDV',
         'Toplam',
@@ -467,6 +490,7 @@ export default function ProcurementFaturaBelgeListView({
           invNo,
           makNo,
           partnerLabel(r.partner_id, suppliers),
+          receiptBranchCodesText(r, branchById),
           fmtMoney(t.net),
           fmtMoney(t.vat),
           fmtMoney(t.gross),
@@ -482,7 +506,7 @@ export default function ProcurementFaturaBelgeListView({
     } finally {
       setExporting(false);
     }
-  }, [displayRows, groupMembersByKey, suppliers, rangeFrom, rangeTo]);
+  }, [displayRows, groupMembersByKey, suppliers, rangeFrom, rangeTo, branchById]);
 
   return (
     <div className="pr-page max-w-full min-w-0">
@@ -687,6 +711,7 @@ export default function ProcurementFaturaBelgeListView({
                   Bağlı mal kabul
                 </th>
                 <th className="pr-c-title pr-fat-col-supplier pr-th-wrap">Tedarikçi</th>
+                <th className="pr-c-branch">Şube</th>
                 <th className="pr-c-amt pr-amt-col-net" title="Matrah toplamı (KDV ve ÖTV hariç)">
                   Net
                 </th>
@@ -694,7 +719,7 @@ export default function ProcurementFaturaBelgeListView({
                 <th className="pr-c-amt pr-amt-col-total" title="KDV ve ÖTV dahil">
                   Toplam
                 </th>
-                <th className="pr-c-branch">PB</th>
+                <th className="pr-c-ccy">PB</th>
                 <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                   İşlem
                 </th>
@@ -703,7 +728,7 @@ export default function ProcurementFaturaBelgeListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={12}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -712,7 +737,7 @@ export default function ProcurementFaturaBelgeListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={12}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {receipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -748,6 +773,7 @@ export default function ProcurementFaturaBelgeListView({
                   const recKey = formatRecordDate(r.updated_at || r.created_at);
                   const invNo = (r.supplier_purchase_invoice_no ?? '').trim() || '—';
                   const supplierTxt = partnerLabel(r.partner_id, suppliers);
+                  const branchTxt = receiptBranchCodesText(r, branchById);
                   return (
                     <tr key={r.id}>
                       <td className="pr-c-no pr-mak-col-belge">
@@ -788,10 +814,13 @@ export default function ProcurementFaturaBelgeListView({
                           {supplierTxt}
                         </span>
                       </td>
+                      <td className="pr-c-branch text-[var(--pr-ink-2)]" title={branchTxt}>
+                        {branchTxt}
+                      </td>
                       <td className="pr-c-amt pr-amt-col-net">{fmtMoney(t.net)}</td>
                       <td className="pr-c-amt pr-amt-col-vat">{fmtMoney(t.vat)}</td>
                       <td className="pr-c-amt pr-amt-col-total">{fmtMoney(t.gross)}</td>
-                      <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
+                      <td className="pr-c-ccy tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
                       <td className="pr-c-act">

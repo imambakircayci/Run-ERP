@@ -57,7 +57,6 @@ def _header_to_response(
         status=h.status,
         notes=h.notes,
         branch_id=h.branch_id,
-        warehouse_id=h.warehouse_id,
         partner_id=h.partner_id,
         contact_person=h.contact_person,
         created_by=h.created_by,

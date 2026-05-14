@@ -24,8 +24,7 @@ import { listBranches, type AccountingBranch } from '@/features/finance/services
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
-import { listWarehouses } from '@/features/stock/services/warehouseApi';
-import type { PartnerResponse, WarehouseResponse } from '@/types';
+import type { PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import { cn } from '@/utils/cn';
@@ -184,7 +183,6 @@ export default function PurchaseRequisitionListView({
   const pathname = usePathname();
   const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
-  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [items, setItems] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [listTotal, setListTotal] = useState(0);
@@ -210,7 +208,6 @@ export default function PurchaseRequisitionListView({
 
   const listTotalPages = Math.max(1, Math.ceil(listTotal / pageSize));
 
-  const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
   const effDateFrom = filterShell ? (shellDateFrom ?? defDr.dateFrom) : dateFrom;
@@ -248,11 +245,9 @@ export default function PurchaseRequisitionListView({
 
   useEffect(() => {
     void Promise.all([
-      listWarehouses(true).catch(() => [] as WarehouseResponse[]),
       listBranches().catch(() => [] as AccountingBranch[]),
       getPartners().catch(() => [] as PartnerResponse[]),
-    ]).then(([wh, br, pr]) => {
-      setWarehouses(wh);
+    ]).then(([br, pr]) => {
       setBranches(br.filter((b) => b.is_active));
       setPartners(pr);
     });
@@ -371,7 +366,6 @@ export default function PurchaseRequisitionListView({
         'Açıklama',
         'Durum',
         'Şube kodu',
-        'Depo kodu',
         'Kalem sayısı',
         'Tutar (KDV hariç TRY)',
         'Talep tarihi',
@@ -380,14 +374,12 @@ export default function PurchaseRequisitionListView({
       ];
       const lines = rows.map((r) => {
         const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
-        const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
         const amt = headerTotalFromApi(r);
         return [
           belgeNoDisplay(r),
           r.notes?.trim() || '',
           purchaseRequisitionStatusLabel(r.status),
           br?.code ?? '',
-          wh?.code ?? '',
           String(r.lines?.length ?? 0),
           amt.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
           r.request_date,
@@ -730,7 +722,6 @@ export default function PurchaseRequisitionListView({
               <th className="pr-c-no">Belge no</th>
               <th className="pr-c-title pr-th-wrap">Açıklama / bağlam</th>
               <th className="pr-c-branch">Şube</th>
-              <th className="pr-c-depot">Depo</th>
               <th className="pr-c-lines">#</th>
               <th className="pr-c-amt pr-amt-col-total">Tutar</th>
               <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
@@ -744,7 +735,7 @@ export default function PurchaseRequisitionListView({
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={9}>
                   <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                     <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                     Veriler yüklenmektedir…
@@ -753,7 +744,7 @@ export default function PurchaseRequisitionListView({
               </tr>
             ) : sortedItems.length === 0 ? (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={9}>
                   <div className="pr-empty">
                     <p className="mb-1 font-semibold text-[var(--pr-ink)]">Kayıt bulunmuyor</p>
                     <p className="text-sm">
@@ -773,10 +764,9 @@ export default function PurchaseRequisitionListView({
                   !linkedPo &&
                   (r.status === 'draft' || r.status === 'submitted' || r.status === 'approved');
                 const note = r.notes?.trim() || '';
-                const title = note ? (note.length > 80 ? `${note.slice(0, 80)}…` : note) : 'Açıklama tanımlanmamış';
+                const title = note ? (note.length > 120 ? `${note.slice(0, 120)}…` : note) : 'Açıklama tanımlanmamış';
                 const sub =
                   [r.contact_person?.trim(), creatorDisplayLine(r)].filter(Boolean).join(' · ') || '—';
-                const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
                 const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
                 return (
                   <tr key={r.id}>
@@ -789,9 +779,6 @@ export default function PurchaseRequisitionListView({
                     </td>
                     <td className="pr-c-branch text-[var(--pr-ink-2)]">
                       {br ? br.code : '—'}
-                    </td>
-                    <td className="pr-c-depot text-[var(--pr-ink-2)]">
-                      {wh ? `${wh.code}` : '—'}
                     </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt pr-amt-col-total">

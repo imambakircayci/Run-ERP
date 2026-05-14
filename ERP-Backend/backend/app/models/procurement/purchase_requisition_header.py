@@ -36,12 +36,6 @@ class PurchaseRequisitionHeader(TenantBase):
         nullable=True,
         index=True,
     )
-    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("warehouses.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
     partner_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("partners.id", ondelete="SET NULL"),

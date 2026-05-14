@@ -24,6 +24,7 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import type { PartnerResponse } from '@/types';
@@ -142,6 +143,21 @@ function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): s
   return `${p.code} — ${p.legal_name || p.search_name || p.id}`;
 }
 
+/** MAK satırlarındaki `branch_id` → şube kodu (birleşik belgede birden fazla kod virgülle). */
+function receiptBranchCodesText(
+  r: PurchaseReceiptHeaderResponse,
+  branchById: Map<string, AccountingBranch>,
+): string {
+  const ids = new Set<string>();
+  for (const ln of r.lines ?? []) {
+    const bid = ln.branch_id?.trim();
+    if (bid) ids.add(bid);
+  }
+  if (ids.size === 0) return '—';
+  const codes = [...ids].map((id) => branchById.get(id)?.code?.trim() || id.slice(0, 8));
+  return codes.join(', ');
+}
+
 function isDraftReceipt(r: PurchaseReceiptHeaderResponse): boolean {
   return String(r.status ?? '').toLowerCase() === 'draft';
 }
@@ -238,6 +254,7 @@ export default function MalKabulReceiptListView({
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -254,6 +271,8 @@ export default function MalKabulReceiptListView({
   );
   const [deleteError, setDeleteError] = useState('');
   const listPageSize = PROCUREMENT_BELGE_LISTE_PAGE_SIZE;
+
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
   const supplierSelectOptions = useMemo(
     () =>
@@ -277,10 +296,14 @@ export default function MalKabulReceiptListView({
       setLoadError(getAxiosErrorMessage(e as AxiosError));
     }
     try {
-      const sRows = await getSuppliers().catch(() => [] as PartnerResponse[]);
+      const [sRows, bRows] = await Promise.all([
+        getSuppliers().catch(() => [] as PartnerResponse[]),
+        listBranches().catch(() => [] as AccountingBranch[]),
+      ]);
       setSuppliers(sRows);
+      setBranches(bRows);
     } catch {
-      // Tedarikçi listesi opsiyonel; mal kabul listesi yine de gösterilir
+      // Tedarikçi / şube listesi opsiyonel; mal kabul listesi yine de gösterilir
     } finally {
       setLoading(false);
     }
@@ -342,17 +365,19 @@ export default function MalKabulReceiptListView({
     return rows.filter((r) => {
       const doc = (r.document_no ?? '').toLowerCase();
       const sup = partnerLabel(r.partner_id, suppliers).toLowerCase();
+      const branchTxt = receiptBranchCodesText(r, branchById).toLowerCase();
       const poBlob = procurementLinkedPurchaseOrdersFromReceipt(r)
         .map((o) => `${procurementLinkedPoDocLabel(o)} ${o.id}`.toLowerCase())
         .join(' ');
       return (
         doc.includes(q) ||
         sup.includes(q) ||
+        branchTxt.includes(q) ||
         r.id.toLowerCase().includes(q) ||
         poBlob.includes(q)
       );
     });
-  }, [statusScopedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers]);
+  }, [statusScopedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, branchById]);
 
   const fromListelerMak = filterShell && listelerSiraFromPage;
   const effMakSira: ListelerSira = fromListelerMak ? listelerSiraFromPage.sira : 'date-desc';
@@ -419,6 +444,7 @@ export default function MalKabulReceiptListView({
         'Tarih',
         'Bağlı sipariş',
         'Tedarikçi',
+        'Şube',
         'Net',
         'KDV',
         'ÖTV',
@@ -434,6 +460,7 @@ export default function MalKabulReceiptListView({
           receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '',
           procurementLinkedPurchaseOrdersFromReceipt(r).map(procurementLinkedPoDocLabel).join('; '),
           partnerLabel(r.partner_id, suppliers),
+          receiptBranchCodesText(r, branchById),
           fmtMoney(t.net),
           fmtMoney(t.vat),
           fmtMoney(t.otv),
@@ -447,7 +474,7 @@ export default function MalKabulReceiptListView({
     } finally {
       setExporting(false);
     }
-  }, [displayRows, suppliers]);
+  }, [displayRows, suppliers, branchById]);
 
   return (
     <div className="pr-page max-w-full">
@@ -675,11 +702,12 @@ export default function MalKabulReceiptListView({
                 >
                   Bağlı sipariş
                 </th>
-                <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
+                <th className="pr-c-title pr-mak-col-supplier pr-th-wrap">Tedarikçi</th>
+                <th className="pr-c-branch">Şube</th>
                 <th className="pr-c-amt pr-amt-col-net">Net</th>
                 <th className="pr-c-amt pr-amt-col-vat">KDV</th>
                 <th className="pr-c-amt pr-amt-col-total">Toplam</th>
-                <th className="pr-c-branch">PB</th>
+                <th className="pr-c-ccy">PB</th>
                 <th className="pr-mak-col-durum pr-th-wrap" title="Stoğa işlenme ve tedarikçi faturası kaydı">
                   Durum
                 </th>
@@ -694,7 +722,7 @@ export default function MalKabulReceiptListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={12}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -703,7 +731,7 @@ export default function MalKabulReceiptListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={12}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {loadError
@@ -785,13 +813,19 @@ export default function MalKabulReceiptListView({
                           );
                         })()}
                       </td>
-                      <td className="pr-c-title pr-cell-title text-[var(--pr-ink-2)]">
+                      <td
+                        className="pr-c-title pr-cell-title pr-mak-col-supplier text-[var(--pr-ink-2)]"
+                        title={partnerLabel(r.partner_id, suppliers)}
+                      >
                         {partnerLabel(r.partner_id, suppliers)}
+                      </td>
+                      <td className="pr-c-branch text-[var(--pr-ink-2)]" title={receiptBranchCodesText(r, branchById)}>
+                        {receiptBranchCodesText(r, branchById)}
                       </td>
                       <td className="pr-c-amt pr-amt-col-net">{fmtMoney(t.net)}</td>
                       <td className="pr-c-amt pr-amt-col-vat">{fmtMoney(t.vat)}</td>
                       <td className="pr-c-amt pr-amt-col-total">{fmtMoney(t.gross)}</td>
-                      <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
+                      <td className="pr-c-ccy tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
                       <td className="pr-c-stat pr-mak-col-durum align-middle">

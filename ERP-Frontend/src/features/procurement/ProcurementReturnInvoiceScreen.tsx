@@ -35,6 +35,7 @@ import {
   getReturnableSource,
   listPurchaseReceipts,
   type PurchaseReceiptHeaderResponse,
+  type PurchaseReceiptLineResponse,
   type PurchaseReceiptSourceRef,
   type PurchaseReturnableSourceResponse,
 } from '@/features/procurement/services/procurementApi';
@@ -88,18 +89,65 @@ function partnerLabel(partnerId: string | null, suppliers: PartnerResponse[]): s
   return `${p.code} — ${p.legal_name || p.search_name || p.id}`;
 }
 
-function receiptHeaderLocationCodes(
+function lineResolvedBranchId(
+  ln: PurchaseReceiptLineResponse,
+  whById: Map<string, WarehouseResponse>,
+): string | null {
+  const bid = ln.branch_id?.trim();
+  if (bid) return bid;
+  const wid = ln.warehouse_id?.trim();
+  if (!wid) return null;
+  return whById.get(wid)?.branch_id?.trim() ?? null;
+}
+
+function singleReceiptBranchId(
+  r: PurchaseReceiptHeaderResponse | null | undefined,
+  whById: Map<string, WarehouseResponse>,
+): string | null {
+  if (!r?.lines?.length) return null;
+  const s = new Set<string>();
+  for (const ln of r.lines) {
+    const b = lineResolvedBranchId(ln, whById);
+    if (b) s.add(b);
+  }
+  return s.size === 1 ? [...s][0]! : null;
+}
+
+function receiptStockLocationSummary(
   r: PurchaseReceiptHeaderResponse | null | undefined,
   whById: Map<string, WarehouseResponse>,
   brById: Map<string, AccountingBranch>,
 ): string | null {
-  const wid = r?.warehouse_id?.trim();
+  if (!r?.lines?.length) return null;
+  const bits = new Set<string>();
+  for (const ln of r.lines) {
+    const wid = ln.warehouse_id?.trim();
+    if (!wid) continue;
+    const wh = whById.get(wid);
+    const brFromLine = ln.branch_id?.trim();
+    const brId = brFromLine || wh?.branch_id;
+    const brCode = brId ? brById.get(brId)?.code?.trim() || brId.slice(0, 8) : null;
+    const whCode = wh?.code?.trim() || wid.replace(/-/g, '').slice(0, 8).toUpperCase();
+    bits.add(brCode ? `${brCode} · ${whCode}` : whCode);
+  }
+  if (!bits.size) return null;
+  return bits.size === 1 ? [...bits][0]! : `${bits.size} depo`;
+}
+
+function faturaLineLocationSummary(
+  branchId: string | null,
+  warehouseId: string | null,
+  whById: Map<string, WarehouseResponse>,
+  brById: Map<string, AccountingBranch>,
+): string | null {
+  const wid = warehouseId?.trim();
   if (!wid) return null;
   const wh = whById.get(wid);
-  const brCode = wh?.branch_id ? brById.get(wh.branch_id)?.code?.trim() || null : null;
-  const whCode = wh?.code?.trim() || null;
-  const bits = [brCode, whCode].filter(Boolean);
-  return bits.length ? bits.join(' · ') : null;
+  const brFromLine = branchId?.trim();
+  const brId = brFromLine || wh?.branch_id;
+  const brCode = brId ? brById.get(brId)?.code?.trim() || brId.slice(0, 8) : null;
+  const whCode = wh?.code?.trim() || wid.replace(/-/g, '').slice(0, 8).toUpperCase();
+  return brCode ? `${brCode} · ${whCode}` : whCode;
 }
 
 /** Kaynak belge satırı: `document_no` her zaman ilgili MAK; `purchase_invoice_document_no` birleşik SAF ise birden fazla MAK’ta tekrar edebilir — tekrar, aynı satır iki kez değil iki ayrı mal kabul demektir. */
@@ -122,7 +170,6 @@ function procurementKaynakSafStubHeader(ref: PurchaseReceiptSourceRef): Purchase
     supplier_purchase_invoice_primary_receipt_id: null,
     status: 'posted',
     currency_code: 'TRY',
-    warehouse_id: null,
     created_by: null,
     posted_at: null,
     created_at: '',
@@ -503,16 +550,6 @@ export default function ProcurementReturnInvoiceScreen() {
     return m;
   }, [branches]);
 
-  const receiptLineParentHeader = useMemo(() => {
-    const lookup = new Map<string, PurchaseReceiptHeaderResponse>();
-    for (const h of returnableInvoices) {
-      for (const ln of h.lines ?? []) {
-        lookup.set(ln.id, h);
-      }
-    }
-    return lookup;
-  }, [returnableInvoices]);
-
   const updateRow = useCallback((sid: string, value: string) => {
     setRows((prev) =>
       prev.map((r) =>
@@ -577,6 +614,25 @@ export default function ProcurementReturnInvoiceScreen() {
       return { ok: false, reason: "En az bir satırda iade miktarı 0'dan büyük olmalıdır." };
     return { ok: true };
   }, [source, supplierInvoiceNo, receiptDate, invoiceDate, rows]);
+
+  /** Üst bilgiler / kalemler / kayıt — tedarikçi fatura girişi stepper ile aynı mantık (salt görsel). */
+  const returnStepActive = useMemo(() => {
+    const browse = Boolean(viewReceiptId.trim()) && postedReturnReceipt != null;
+    const effSrc = browse || Boolean(source);
+    if (browse) return 3;
+    if (!effSrc) return 1;
+    if (!supplierInvoiceNo.trim() || !receiptDate.trim() || !invoiceDate.trim()) return 1;
+    if (!validation.ok) return 2;
+    return 3;
+  }, [
+    viewReceiptId,
+    postedReturnReceipt,
+    source,
+    supplierInvoiceNo,
+    receiptDate,
+    invoiceDate,
+    validation.ok,
+  ]);
 
   const onSubmit = useCallback(async () => {
     if (!source || !validation.ok) return;
@@ -668,6 +724,7 @@ export default function ProcurementReturnInvoiceScreen() {
 
   const sourcePickerRows = useMemo(() => {
     const q = sourcePickerQuery.trim().toLowerCase();
+    const anchorBranch = sourcePickerAnchor ? singleReceiptBranchId(sourcePickerAnchor, warehouseById) : null;
     return groupedReturnableInvoices.filter((r) => {
       const draftSelected = sourceDraftIds.includes(r.id);
       if (
@@ -675,10 +732,13 @@ export default function ProcurementReturnInvoiceScreen() {
         !draftSelected &&
         (r.partner_id !== sourcePickerAnchor.partner_id ||
           (r.currency_code || 'TRY').trim().toUpperCase() !==
-            (sourcePickerAnchor.currency_code || 'TRY').trim().toUpperCase() ||
-          String(r.warehouse_id ?? '') !== String(sourcePickerAnchor.warehouse_id ?? ''))
+            (sourcePickerAnchor.currency_code || 'TRY').trim().toUpperCase())
       ) {
         return false;
+      }
+      if (sourcePickerAnchor && !draftSelected && anchorBranch) {
+        const br = singleReceiptBranchId(r, warehouseById);
+        if (br && br !== anchorBranch) return false;
       }
       if (!q) return true;
       const members = returnableInvoiceMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? [r];
@@ -699,6 +759,7 @@ export default function ProcurementReturnInvoiceScreen() {
     sourcePickerAnchor,
     sourcePickerQuery,
     suppliers,
+    warehouseById,
   ]);
 
   const openSourcePicker = useCallback(() => {
@@ -795,7 +856,10 @@ export default function ProcurementReturnInvoiceScreen() {
   // Üst-bilgi salt-okunur input/label sınıfları (normal fatura ekranıyla aynı).
   const lbl = 'pr-field-label';
   const inp = cn(inputClass, 'pr-inp pr-inp-elevate w-full');
-  const inpReadonly = cn(inputClass, 'pr-inp w-full cursor-not-allowed bg-[var(--pr-paper)]/80');
+  const inpReadonly = cn(
+    inputClass,
+    'pr-inp pr-inp-elevate w-full min-h-9 cursor-not-allowed bg-[var(--pr-paper)]/80',
+  );
 
   const remainingSum = rows.reduce((acc, r) => acc + (Number(r.remaining_quantity) || 0), 0);
   const enteredQtySum = rows.reduce(
@@ -898,173 +962,210 @@ export default function ProcurementReturnInvoiceScreen() {
         </div>
       ) : null}
 
-      <div className="pr-form-layout pr-return-form-layout">
-        <div>
+      <div className="pr-stepper" data-active-step={returnStepActive} aria-hidden>
+        {(
+          [
+            {
+              n: 1,
+              label: 'Üst bilgiler',
+              desc: 'Kaynak SAF seçimi, cari bilgisi ve iade fatura üst alanları',
+            },
+            { n: 2, label: 'İade kalemleri', desc: 'Satır bazında iade miktarı ve tutar özeti' },
+            {
+              n: 3,
+              label: 'Kayıt',
+              desc: 'Onay sonrası SAFI numarası, stok çıkışı ve tedarikçi cari iade fişi',
+            },
+          ] as const
+        ).map((s) => (
+          <div
+            key={s.n}
+            className={cn(
+              'pr-step-item',
+              returnStepActive === s.n && 'pr-step-item-active',
+              returnStepActive > s.n && 'pr-step-item-done',
+            )}
+          >
+            <div className="pr-step-num">{returnStepActive > s.n ? '✓' : s.n}</div>
+            <div className="min-w-0">
+              <div className="pr-step-label">{s.label}</div>
+              <div className="pr-step-desc">{s.desc}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="pr-form-layout pr-return-form-layout pr-mak-form-layout">
+        <div className="flex min-w-0 flex-col gap-5">
           {/* 1 — Kaynak fatura bilgileri (salt okunur) */}
-          <div className="pr-card">
-            <div className="pr-card-hd">
-              <div className="pr-card-title">
+          <div className="pr-card pr-return-ust-card">
+            <div className="pr-card-hd pr-return-ust-card-hd">
+              <div className="pr-card-title pr-return-ust-card-title">
                 <span className="pr-card-num">1</span>
-                Kaynak fatura
+                <div className="min-w-0">
+                  <span className="block leading-tight">Kaynak fatura</span>
+                  <span className="mt-0.5 block text-[11px] font-medium leading-snug text-[var(--pr-ink-3)]">
+                    {browseOnly
+                      ? 'Bu kayıtta kullanılan kaynak SAF belgeleri ve cari bilgisi salt okunur.'
+                      : 'İade edilecek SAF belgelerini çoklu seçimle seçin; tedarikçi ve para birimi kaynak faturalardan gelir.'}
+                  </span>
+                </div>
               </div>
-              <span className="pr-card-hint">
-                {browseOnly ? 'Kayıtlı belge — salt okunur' : 'İade edilecek SAF belgelerini çoklu seçimle seçin'}
+              <span className="pr-card-hint pr-return-ust-card-hint shrink-0">
+                {browseOnly ? 'Salt okunur' : 'Kaynak SAF'}
               </span>
             </div>
-            <div className="pr-card-body space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-start lg:gap-x-3 lg:gap-y-3">
-                {browseOnly ? (
-                  <div
-                    className={cn(
-                      'min-w-0 space-y-3 sm:col-span-2',
-                      browseOnly ? 'lg:col-span-5' : 'lg:col-span-3',
-                    )}
-                  >
-                    <div className="min-w-0">
+            <div className="pr-card-body pr-return-ust-card-body space-y-5">
+              <div className="pr-talep-ust-bilgi-row">
+                <div className="pr-talep-field min-w-0 max-w-full">
+                  {browseOnly ? (
+                    <>
+                      <div className="min-w-0">
+                        <label className={cn(lbl, 'flex items-center gap-1')}>
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                          Satın alma fatura no (SAF)
+                        </label>
+                        <div
+                          className={cn(
+                            inpReadonly,
+                            'flex h-11 w-full cursor-not-allowed items-center justify-between px-3',
+                          )}
+                          role="presentation"
+                          aria-hidden
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-bold text-[var(--pr-ink)]">
+                              {browseSelectedSafSnapshots.length > 0
+                                ? `${browseSelectedSafSnapshots.length} SAF seçildi`
+                                : 'Kaynak SAF yok'}
+                            </span>
+                            <span className="block truncate text-[11px] text-[var(--pr-ink-3)]">
+                              Bu kayıtta kullanılmış kaynak SAF belgeleri (salt okunur)
+                            </span>
+                          </span>
+                          <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700">
+                            <ListChecks className="h-3.5 w-3.5" aria-hidden />
+                            Özet
+                          </span>
+                        </div>
+                      </div>
+                      {browseSelectedSafSnapshots.length > 0 ? (
+                        <div className="mt-2 rounded-xl border border-[var(--pr-line)] bg-white p-2 shadow-sm">
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
+                              Seçilen kaynak faturalar
+                            </div>
+                            <div className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-900">
+                              {browseSelectedSafSnapshots.length} SAF
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            {browseSelectedSafSnapshots.map((card, idx) => (
+                              <div
+                                key={card.key}
+                                className="flex min-w-0 items-start gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-950"
+                              >
+                                <span className="inline-flex mt-px h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] text-white">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-baseline gap-2 font-bold">
+                                    <span className="pr-mono truncate">{card.label}</span>
+                                  </div>
+                                  <div className="mt-0.5 text-[10px] font-medium text-sky-800">
+                                    {card.lineCount} satır iade tablosuna eklendi
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
                       <label className={cn(lbl, 'flex items-center gap-1')}>
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                         Satın alma fatura no (SAF)
                       </label>
-                      <div
+                      <button
+                        type="button"
                         className={cn(
-                          inpReadonly,
-                          'flex h-11 w-full cursor-not-allowed items-center justify-between px-3',
+                          'flex h-11 w-full items-center justify-between rounded-xl border px-3 text-left text-sm shadow-sm transition',
+                          groupedReturnableInvoices.length === 0
+                            ? 'cursor-not-allowed border-[var(--pr-line)] bg-[var(--pr-paper)] text-[var(--pr-ink-3)]'
+                            : 'border-sky-300 bg-white text-[var(--pr-ink)] hover:border-sky-500 hover:bg-sky-50',
                         )}
-                        role="presentation"
-                        aria-hidden
+                        onClick={openSourcePicker}
+                        disabled={groupedReturnableInvoices.length === 0}
+                        aria-label="Çoklu kaynak SAF seçimi aç"
                       >
                         <span className="min-w-0">
-                          <span className="block truncate font-bold text-[var(--pr-ink)]">
-                            {browseSelectedSafSnapshots.length > 0
-                              ? `${browseSelectedSafSnapshots.length} SAF seçildi`
-                              : 'Kaynak SAF yok'}
+                          <span className="block truncate font-bold">
+                            {selectedSourceReceipts.length > 0
+                              ? `${selectedSourceReceipts.length} SAF seçildi`
+                              : 'Çoklu SAF seç'}
                           </span>
                           <span className="block truncate text-[11px] text-[var(--pr-ink-3)]">
-                            Bu kayıtta kullanılmış kaynak SAF belgeleri (salt okunur)
+                            Checkbox ile birden fazla kaynak faturayı işaretleyin
                           </span>
                         </span>
-                        <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700">
+                        <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-bold text-white">
                           <ListChecks className="h-3.5 w-3.5" aria-hidden />
-                          Özet
+                          Seç
                         </span>
-                      </div>
-                    </div>
-                    {browseSelectedSafSnapshots.length > 0 ? (
-                      <div className="rounded-xl border border-[var(--pr-line)] bg-white p-2 shadow-sm">
-                        <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
-                            Seçilen kaynak faturalar
-                          </div>
-                          <div className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-900">
-                            {browseSelectedSafSnapshots.length} SAF
-                          </div>
-                        </div>
-                        <div className="space-y-1.5">
-                          {browseSelectedSafSnapshots.map((card, idx) => (
-                            <div
-                              key={card.key}
-                              className="flex min-w-0 items-start gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-950"
-                            >
-                              <span className="inline-flex mt-px h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] text-white">
-                                {idx + 1}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-baseline gap-2 font-bold">
-                                  <span className="pr-mono truncate">{card.label}</span>
-                                </div>
-                                <div className="mt-0.5 text-[10px] font-medium text-sky-800">
-                                  {card.lineCount} satır iade tablosuna eklendi
-                                </div>
-                              </div>
+                      </button>
+                      {selectedSourceReceipts.length > 0 ? (
+                        <div className="mt-2 rounded-xl border border-[var(--pr-line)] bg-white p-2 shadow-sm">
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
+                              Seçilen kaynak faturalar
                             </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="min-w-0 lg:col-span-3">
-                    <label className={cn(lbl, 'flex items-center gap-1')}>
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                      Satın alma fatura no (SAF)
-                    </label>
-                    <button
-                      type="button"
-                      className={cn(
-                        'flex h-11 w-full items-center justify-between rounded-xl border px-3 text-left text-sm shadow-sm transition',
-                        groupedReturnableInvoices.length === 0
-                          ? 'cursor-not-allowed border-[var(--pr-line)] bg-[var(--pr-paper)] text-[var(--pr-ink-3)]'
-                          : 'border-sky-300 bg-white text-[var(--pr-ink)] hover:border-sky-500 hover:bg-sky-50',
-                      )}
-                      onClick={openSourcePicker}
-                      disabled={groupedReturnableInvoices.length === 0}
-                      aria-label="Çoklu kaynak SAF seçimi aç"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate font-bold">
-                          {selectedSourceReceipts.length > 0
-                            ? `${selectedSourceReceipts.length} SAF seçildi`
-                            : 'Çoklu SAF seç'}
-                        </span>
-                        <span className="block truncate text-[11px] text-[var(--pr-ink-3)]">
-                          Checkbox ile birden fazla kaynak faturayı işaretleyin
-                        </span>
-                      </span>
-                      <span className="ml-3 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-bold text-white">
-                        <ListChecks className="h-3.5 w-3.5" aria-hidden />
-                        Seç
-                      </span>
-                    </button>
-                    {selectedSourceReceipts.length > 0 ? (
-                      <div className="mt-2 rounded-xl border border-[var(--pr-line)] bg-white p-2 shadow-sm">
-                        <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
-                            Seçilen kaynak faturalar
+                            <div className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-900">
+                              {selectedSourceReceipts.length} SAF
+                            </div>
                           </div>
-                          <div className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-900">
-                            {selectedSourceReceipts.length} SAF
-                          </div>
-                        </div>
-                        <div className="space-y-1.5">
-                          {selectedSourceReceipts.map((r, idx) => {
-                            const label =
-                              r.purchase_invoice_document_no?.trim() ||
-                              r.supplier_purchase_invoice_no?.trim() ||
-                              r.id.slice(0, 8);
-                            const lineCount = r.lines?.length ?? 0;
-                            return (
-                              <div
-                                key={r.id}
-                                className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-950"
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 font-bold">
-                                    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] text-white">
-                                      {idx + 1}
-                                    </span>
-                                    <span className="pr-mono truncate">{label}</span>
-                                  </div>
-                                  <div className="mt-0.5 text-[10px] font-medium text-sky-800">
-                                    {lineCount} satır iade tablosuna eklendi
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="shrink-0 rounded-md border border-sky-200 bg-white px-2 py-1 text-[10px] font-bold text-sky-800 hover:border-sky-300 hover:bg-sky-50"
-                                  onClick={() => removeSelectedSource(r.id)}
-                                  aria-label={`${label} seçimini kaldır`}
+                          <div className="space-y-1.5">
+                            {selectedSourceReceipts.map((r, idx) => {
+                              const label =
+                                r.purchase_invoice_document_no?.trim() ||
+                                r.supplier_purchase_invoice_no?.trim() ||
+                                r.id.slice(0, 8);
+                              const lineCount = r.lines?.length ?? 0;
+                              return (
+                                <div
+                                  key={r.id}
+                                  className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-sky-950"
                                 >
-                                  Kaldır
-                                </button>
-                              </div>
-                            );
-                          })}
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 font-bold">
+                                      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] text-white">
+                                        {idx + 1}
+                                      </span>
+                                      <span className="pr-mono truncate">{label}</span>
+                                    </div>
+                                    <div className="mt-0.5 text-[10px] font-medium text-sky-800">
+                                      {lineCount} satır iade tablosuna eklendi
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="shrink-0 rounded-md border border-sky-200 bg-white px-2 py-1 text-[10px] font-bold text-sky-800 hover:border-sky-300 hover:bg-sky-50"
+                                    onClick={() => removeSelectedSource(r.id)}
+                                    aria-label={`${label} seçimini kaldır`}
+                                  >
+                                    Kaldır
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-                <div className={cn('min-w-0', browseOnly ? 'lg:col-span-4' : 'lg:col-span-5')}>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+                <div className="pr-talep-field min-w-0 max-w-full">
                   <label className={cn(lbl, 'flex items-center gap-1')}>
                     <Building2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                     Tedarikçi
@@ -1084,7 +1185,9 @@ export default function ProcurementReturnInvoiceScreen() {
                     procShell
                   />
                 </div>
-                <div className={cn('min-w-0', browseOnly ? 'lg:col-span-2' : 'lg:col-span-3')}>
+              </div>
+              <div className="pr-talep-personel-aciklama-row">
+                <div className="pr-talep-field pr-talep-field-panel min-w-0">
                   <label className={cn(lbl, 'flex items-center gap-1')}>
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                     Tedarikçi alış fatura no
@@ -1097,7 +1200,7 @@ export default function ProcurementReturnInvoiceScreen() {
                     value={sourceSupplierInvoiceNo || '—'}
                   />
                 </div>
-                <div className="flex min-h-0 w-full max-w-[6.85rem] min-w-0 flex-col lg:col-span-1 lg:justify-self-start">
+                <div className="pr-talep-field pr-talep-field-panel min-w-0">
                   <label className={cn(lbl, 'flex items-center gap-1')}>
                     <FileText className="pointer-events-none h-3.5 w-3.5 shrink-0 opacity-0" aria-hidden />
                     Para birimi
@@ -1106,7 +1209,7 @@ export default function ProcurementReturnInvoiceScreen() {
                     type="text"
                     readOnly
                     aria-readonly
-                    className={cn(inpReadonly, 'text-center tabular-nums text-sm font-medium text-[var(--pr-ink-2)]')}
+                    className={cn(inpReadonly, 'tabular-nums text-sm font-medium text-[var(--pr-ink-2)]')}
                     value={sourceCurrency}
                   />
                 </div>
@@ -1115,102 +1218,115 @@ export default function ProcurementReturnInvoiceScreen() {
           </div>
 
           {/* 2 — İade fatura bilgileri */}
-          <div className="pr-card">
-            <div className="pr-card-hd">
-              <div className="pr-card-title">
+          <div className="pr-card pr-return-ust-card">
+            <div className="pr-card-hd pr-return-ust-card-hd">
+              <div className="pr-card-title pr-return-ust-card-title">
                 <span className="pr-card-num">2</span>
-                İade fatura bilgileri
+                <div className="min-w-0">
+                  <span className="block leading-tight">İade fatura bilgileri</span>
+                  <span className="mt-0.5 block text-[11px] font-medium leading-snug text-[var(--pr-ink-3)]">
+                    {browseOnly
+                      ? 'Kayıtlı iade belgesinin numara ve tarih alanları salt okunur.'
+                      : 'Tedarikçi iade fatura numarası zorunlu; belge tarihleri kayıt için gereklidir.'}
+                  </span>
+                </div>
               </div>
-              <span className="pr-card-hint">
-                {browseOnly
-                  ? 'Kayıtlı iade faturası alanları'
-                  : 'Tedarikçi iade fatura no (zorunlu) + iade ve belge tarihi'}
+              <span className="pr-card-hint pr-return-ust-card-hint shrink-0">
+                {browseOnly ? 'Salt okunur' : 'İade tanımı'}
               </span>
             </div>
-            <div className="pr-card-body space-y-4">
-              <div className="pr-return-info-grid grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="min-w-0">
-                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-supplier-no">
-                    <Link2 className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden />
-                    Tedarikçi iade fatura no {!browseOnly ? <span className="text-rose-600">*</span> : null}
-                  </label>
-                  <input
-                    id="ret-supplier-no"
-                    type="text"
-                    className={browseOnly ? inpReadonly : inp}
-                    readOnly={browseOnly}
-                    value={supplierInvoiceNo}
-                    onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-                    placeholder="Örn. IADE-2026-000123"
-                    maxLength={64}
-                    disabled={!browseOnly && !effectiveHasSource}
-                  />
-                  <p className="pr-return-field-help mt-1 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                    Tedarikçinin (e-Fatura mükellefi ise) düzenlediği iade faturasındaki resmi numaradır;
-                    e-Fatura kullanıcıları için iadeyi alıcı düzenliyorsa kendi iade faturanızın numarası.
-                  </p>
+            <div className="pr-card-body pr-return-ust-card-body space-y-5">
+              <div className="pr-talep-personel-aciklama-row">
+                <div className="pr-talep-field pr-talep-field-panel min-w-0">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="pr-talep-field min-w-0">
+                      <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-supplier-no">
+                        <Link2 className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden />
+                        Tedarikçi iade fatura no {!browseOnly ? <span className="text-rose-600">*</span> : null}
+                      </label>
+                      <input
+                        id="ret-supplier-no"
+                        type="text"
+                        className={cn(browseOnly ? inpReadonly : inp, 'min-h-9')}
+                        readOnly={browseOnly}
+                        value={supplierInvoiceNo}
+                        onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                        placeholder="Örn. IADE-2026-000123"
+                        maxLength={64}
+                        disabled={!browseOnly && !effectiveHasSource}
+                      />
+                      <p className="pr-talep-field-help mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                        Tedarikçinin (e-Fatura mükellefi ise) düzenlediği iade faturasındaki resmi numaradır;
+                        e-Fatura kullanıcıları için iadeyi alıcı düzenliyorsa kendi iade faturanızın numarası.
+                      </p>
+                    </div>
+                    <div className="pr-talep-field min-w-0">
+                      <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-doctype-ro">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Fatura türü
+                      </label>
+                      <input
+                        id="ret-doctype-ro"
+                        type="text"
+                        readOnly
+                        aria-readonly
+                        tabIndex={-1}
+                        className={inpReadonly}
+                        value="Fatura iadesi"
+                      />
+                      <p className="pr-talep-field-help mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                        Satın alma iade faturası için belge türü her zaman{' '}
+                        <strong className="text-[var(--pr-ink-2)]">fatura iadesi</strong> (cari fişte PRI) olarak
+                        kaydedilir.
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-doctype-ro">
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                    Fatura türü
-                  </label>
-                  <input
-                    id="ret-doctype-ro"
-                    type="text"
-                    readOnly
-                    aria-readonly
-                    tabIndex={-1}
-                    className={inpReadonly}
-                    value="Fatura iadesi"
-                  />
-                  <p className="pr-return-field-help mt-1 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                    Satın alma iade faturası için belge türü her zaman <strong className="text-[var(--pr-ink-2)]">fatura iadesi</strong> (cari
-                    fişte PRI) olarak kaydedilir.
-                  </p>
-                </div>
-                <div className="min-w-0">
-                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-receipt-date">
-                    <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                    İade belge tarihi
-                  </label>
-                  <input
-                    id="ret-receipt-date"
-                    type="date"
-                    className={browseOnly ? inpReadonly : inp}
-                    value={receiptDate}
-                    onChange={(e) => setReceiptDate(e.target.value)}
-                    disabled={browseOnly || !effectiveHasSource}
-                  />
-                  <p className="pr-return-field-help mt-1 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                    İade kaydının işlem / belge takvim günü (mal kabul listesinde ayrı satır oluşturmaz).
-                  </p>
-                </div>
-                <div className="min-w-0">
-                  <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-invoice-date">
-                    <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                    Belge tarihi (SAFI)
-                  </label>
-                  <input
-                    id="ret-invoice-date"
-                    type="date"
-                    className={browseOnly ? inpReadonly : inp}
-                    value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
-                    disabled={browseOnly || !effectiveHasSource}
-                  />
-                  <p className="pr-return-field-help mt-1 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-                    İade faturasının efektif tarihi; mali yıl bu tarihten türetilir.
-                  </p>
+                <div className="pr-talep-field pr-talep-field-panel min-w-0">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="pr-talep-field min-w-0">
+                      <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-receipt-date">
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        İade belge tarihi
+                      </label>
+                      <input
+                        id="ret-receipt-date"
+                        type="date"
+                        className={cn(browseOnly ? inpReadonly : inp, 'min-h-9')}
+                        value={receiptDate}
+                        onChange={(e) => setReceiptDate(e.target.value)}
+                        disabled={browseOnly || !effectiveHasSource}
+                      />
+                      <p className="pr-talep-field-help mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                        İade kaydının işlem / belge takvim günü (mal kabul listesinde ayrı satır oluşturmaz).
+                      </p>
+                    </div>
+                    <div className="pr-talep-field min-w-0">
+                      <label className={cn(lbl, 'flex items-center gap-1')} htmlFor="ret-invoice-date">
+                        <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Belge tarihi (SAFI)
+                      </label>
+                      <input
+                        id="ret-invoice-date"
+                        type="date"
+                        className={cn(browseOnly ? inpReadonly : inp, 'min-h-9')}
+                        value={invoiceDate}
+                        onChange={(e) => setInvoiceDate(e.target.value)}
+                        disabled={browseOnly || !effectiveHasSource}
+                      />
+                      <p className="pr-talep-field-help mt-1 text-[11px] leading-snug text-[var(--pr-ink-3)]">
+                        İade faturasının efektif tarihi; mali yıl bu tarihten türetilir.
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
-
             </div>
           </div>
         </div>
 
         {/* Sağ bilgi paneli — toplam özeti alttaki sabit bara taşındı. */}
-        <aside className="pr-side-panel" aria-label="İade faturası belge bilgisi">
+        <aside className="pr-side-panel pr-mak-side-panel w-full min-w-0" aria-label="İade faturası belge bilgisi">
           <ProcurementBelgeFiscalBlock
             belgeValue={
               browseOnly
@@ -1353,8 +1469,12 @@ export default function ProcurementReturnInvoiceScreen() {
                         inputQty > 0 && inputQty - r.remaining_quantity > 0.0001;
                       const remainingAfterInput = r.remaining_quantity - Math.max(0, inputQty);
                       const isFullyReturned = r.remaining_quantity <= 0.0001;
-                      const parentHdr = receiptLineParentHeader.get(r.source_purchase_receipt_line_id);
-                      const hdrLoc = receiptHeaderLocationCodes(parentHdr, warehouseById, branchById);
+                      const hdrLoc = faturaLineLocationSummary(
+                        r.branch_id,
+                        r.warehouse_id,
+                        warehouseById,
+                        branchById,
+                      );
                       return (
                         <tr
                           key={r.source_purchase_receipt_line_id}
@@ -1614,13 +1734,14 @@ export default function ProcurementReturnInvoiceScreen() {
               </div>
               {sourcePickerAnchor ? (
                 <p className="mt-2 text-[11px] font-medium text-[var(--pr-ink-3)]">
-                  İlk seçime göre liste aynı tedarikçi, para birimi ve giriş deposu ile sınırlandı:{' '}
+                  İlk seçime göre liste aynı tedarikçi, para birimi ve şube (MAK satır depolarından) ile sınırlandı:{' '}
                   <span className="font-bold text-[var(--pr-ink-2)]">
                     {partnerLabel(sourcePickerAnchor.partner_id, suppliers)} ·{' '}
                     {(sourcePickerAnchor.currency_code || 'TRY').trim()}
-                    {sourcePickerAnchor.warehouse_id
-                      ? ` · ${receiptHeaderLocationCodes(sourcePickerAnchor, warehouseById, branchById) ?? `depo ${warehouseById.get(sourcePickerAnchor.warehouse_id)?.code ?? sourcePickerAnchor.warehouse_id.slice(0, 8)}`}`
-                      : ''}
+                    {(() => {
+                      const loc = receiptStockLocationSummary(sourcePickerAnchor, warehouseById, branchById);
+                      return loc ? ` · ${loc}` : '';
+                    })()}
                   </span>
                 </p>
               ) : (
