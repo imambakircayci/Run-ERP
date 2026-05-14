@@ -25,6 +25,7 @@ from app.api.v1 import (
     sales_hub_kpi,
     sales_invoices,
     sales_orders,
+    sales_reports,
     sales_settings,
     stock,
     tenants,
@@ -82,6 +83,7 @@ api_v1_router.include_router(
 api_v1_router.include_router(sales_settings.router, prefix="/sales/settings", tags=["Sales settings"])
 api_v1_router.include_router(sales_hub_kpi.router, prefix="/sales", tags=["Sales hub"])
 api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])
+api_v1_router.include_router(sales_reports.router, prefix="/sales/reports", tags=["Sales reports"])
 api_v1_router.include_router(sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"])
 api_v1_router.include_router(sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"])
 api_v1_router.include_router(

@@ -35,6 +35,7 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 
 import { BomMaterialPickerModal } from './BomMaterialPickerModal';
+import { filterMaterialsForBomHeader, isEligibleBomHeaderMaterial } from '@/features/bom/bomHeaderMaterialFilter';
 
 type LineDraft = {
   key: string;
@@ -230,6 +231,7 @@ function BomEditorInner() {
   const [modalLineKey, setModalLineKey] = useState<string | null>(null);
 
   const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
+  const mamulPool = useMemo(() => filterMaterialsForBomHeader(materials), [materials]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -526,6 +528,7 @@ function BomEditorInner() {
 
   function onPickMaterial(m: MaterialResponse) {
     if (modalTarget === 'mamul') {
+      if (!isEligibleBomHeaderMaterial(m)) return;
       setFinishedMaterialId(m.id);
       if (!isReadOnly) setDirty(true);
       return;
@@ -1325,11 +1328,16 @@ function BomEditorInner() {
 
       <BomMaterialPickerModal
         open={modalOpen}
-        title={modalTarget === 'mamul' ? 'Mamul Seç' : 'Bileşen Seç'}
-        materials={materials.filter((m) => {
-          if (modalTarget === 'mamul') return true;
-          return m.id !== finishedMaterialId;
-        })}
+        title={
+          modalTarget === 'mamul'
+            ? 'Üretim malzemesi seç (yarı mamul / mamul)'
+            : 'Bileşen seç'
+        }
+        materials={
+          modalTarget === 'mamul'
+            ? mamulPool
+            : materials.filter((m) => m.id !== finishedMaterialId)
+        }
         units={units}
         excludeDynamicPackages={modalTarget === 'line'}
         onClose={() => setModalOpen(false)}

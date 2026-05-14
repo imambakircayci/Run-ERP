@@ -22,3 +22,43 @@ export async function patchMyUiLayout(payload: {
   }
   return data.data;
 }
+
+// ── Notes ──────────────────────────────────────────────────────────
+
+export type NotePage = { id: string; title: string; content: string };
+export type NotesPayload = { pages: NotePage[] };
+
+export async function getMyNotes(): Promise<NotesPayload> {
+  const { data } = await api.get<APIResponse<NotesPayload>>('/api/v1/users/me/notes');
+  return data.data ?? { pages: [] };
+}
+
+export async function saveMyNotes(payload: NotesPayload): Promise<NotesPayload> {
+  const { data } = await api.put<APIResponse<NotesPayload>>('/api/v1/users/me/notes', payload);
+  return data.data ?? payload;
+}
+
+// ── Tasks ──────────────────────────────────────────────────────────
+
+export type TaskLane = 'assigned' | 'in_progress' | 'delayed' | 'completed';
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export type TaskItem = {
+  id: string;
+  text: string;
+  done: boolean;
+  date: string;
+  lane?: TaskLane | null;
+  priority?: TaskPriority | null;
+};
+export type TasksPayload = { tasks: TaskItem[] };
+
+export async function getMyTasks(): Promise<TasksPayload> {
+  const { data } = await api.get<APIResponse<TasksPayload>>('/api/v1/users/me/tasks');
+  return data.data ?? { tasks: [] };
+}
+
+export async function saveMyTasks(payload: TasksPayload): Promise<TasksPayload> {
+  const { data } = await api.put<APIResponse<TasksPayload>>('/api/v1/users/me/tasks', payload);
+  return data.data ?? payload;
+}

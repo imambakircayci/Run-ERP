@@ -64,7 +64,6 @@ import {
   parseNum,
   sanitizeTrDecimalInput,
   selectAllIfNumericZero,
-  selectClass as prSelectClass,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getTenantStockSettings } from '@/features/stock/services/stockApi';
@@ -1648,6 +1647,12 @@ export default function MalKabulScreen({
       ? 'border-[var(--pr-blue)]/30 bg-[var(--pr-white)] font-semibold text-[var(--pr-ink)]'
       : 'border-primary/25 bg-card font-semibold text-text-heading',
   );
+  const tblHeadRow = procShell
+    ? 'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]'
+    : 'border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted';
+  const tblRow = procShell
+    ? 'border-b border-[var(--pr-line)] transition-colors hover:bg-[#fafbff]'
+    : 'border-b border-slate-100 transition-colors hover:bg-slate-50/80';
   const hintMuted = procShell ? 'mt-1 text-[11px] text-[var(--pr-ink-3)]' : 'mt-1 text-[11px] text-text-muted';
   const tdQtyCls = procShell
     ? cn(inputClass, 'pr-inp h-8 text-right tabular-nums text-[11px]')
@@ -2473,7 +2478,7 @@ export default function MalKabulScreen({
                             <col className="pr-mak-c-act" />
                           </colgroup>
                           <thead>
-                            <tr>
+                            <tr className={tblHeadRow}>
                               <th className="text-center">#</th>
                               <th className="text-left">Malzeme</th>
                               <th className="text-left">Giriş deposu</th>
@@ -2527,6 +2532,7 @@ export default function MalKabulScreen({
                                   <tr
                                     key={line.key}
                                     className={cn(
+                                      tblRow,
                                       invalid && 'pr-iade-row-over',
                                       rowSapmaSas && !invalid && '[&>td]:bg-amber-50/45',
                                     )}
@@ -2728,7 +2734,7 @@ export default function MalKabulScreen({
                                 if (!rowSapmaSas) return [mainRow];
 
                                 const sasRow = (
-                                  <tr key={`${line.key}-sas`} className="[&>td]:bg-amber-50/55">
+                                  <tr key={`${line.key}-sas`} className={cn(tblRow, '[&>td]:bg-amber-50/55')}>
                                     <td colSpan={11} className="border-b border-amber-100 px-3 py-2 text-[10px] leading-snug text-amber-950 sm:text-[11px]">
                                       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                                         {polMissingSas ? (

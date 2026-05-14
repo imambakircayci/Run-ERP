@@ -8,7 +8,6 @@ import {
   PROCUREMENT_LISTELER_PATH,
   PROCUREMENT_SIPARIS_YENI_HREF,
   procurementSiparisYeniHrefWithFreshQuery,
-  PROCUREMENT_TALEP_LISTE_HREF,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
 } from '@/features/procurement/procurementUi';

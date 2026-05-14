@@ -21,7 +21,7 @@ export function sanitizeAmountInput(raw: string, maxFractionDigits = 2): string 
 
   let intPart = m[1] ?? '';
   const hasDot = m[2] === '.';
-  let frac = (m[3] ?? '').replace(/\D/g, '').slice(0, maxFractionDigits);
+  const frac = (m[3] ?? '').replace(/\D/g, '').slice(0, maxFractionDigits);
 
   if (hasDot && intPart === '' && frac.length > 0) {
     intPart = '0';
