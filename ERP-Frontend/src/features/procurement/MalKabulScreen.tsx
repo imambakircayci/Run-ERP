@@ -1639,14 +1639,6 @@ export default function MalKabulScreen({
 
   const fldLbl = procShell ? 'pr-field-label' : fieldLabelClass;
   const inpCls = procShell ? cn(inputClass, 'pr-inp pr-inp-elevate w-full min-w-0 min-h-9') : legacySelectClass;
-  const selCls = procShell ? cn(prSelectClass, 'pr-sel w-full') : legacySelectClass;
-
-  const selEmph = cn(
-    selCls,
-    procShell
-      ? 'border-[var(--pr-blue)]/30 bg-[var(--pr-white)] font-semibold text-[var(--pr-ink)]'
-      : 'border-primary/25 bg-card font-semibold text-text-heading',
-  );
   const tblHeadRow = procShell
     ? 'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]'
     : 'border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted';
