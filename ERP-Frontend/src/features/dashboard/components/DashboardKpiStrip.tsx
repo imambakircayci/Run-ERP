@@ -19,22 +19,34 @@ function hashToSpark(seed: string, pointCount: number, base: number): number[] {
   return out;
 }
 
-function DecorativeSparkline({ seed, base = 50 }: { seed: string; base?: number }) {
-  const d = useMemo(() => {
+function DecorativeSparkline({ seed, base = 50, color }: { seed: string; base?: number; color: string }) {
+  const { d, fillD, gradId } = useMemo(() => {
     const pts = hashToSpark(seed, 12, base);
-    return pts
+    const line = pts
       .map((y, i) => `${i === 0 ? 'M' : 'L'} ${(i / Math.max(pts.length - 1, 1)) * 100} ${100 - y}`)
       .join(' ');
+    return {
+      d: line,
+      fillD: `${line} L 100 100 L 0 100 Z`,
+      gradId: `kpiSpark-${seed.replace(/[^a-z0-9]/gi, '')}`,
+    };
   }, [seed, base]);
 
   return (
     <svg
       viewBox="0 0 100 100"
-      className="h-10 w-full max-w-[120px] text-primary/70"
+      className="h-10 w-full max-w-[120px]"
       preserveAspectRatio="none"
       aria-hidden
     >
-      <path d={d} fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={fillD} fill={`url(#${gradId})`} stroke="none" />
+      <path d={d} fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -47,6 +59,11 @@ type KpiCard = {
   href: string;
   sparkSeed: string;
   sparkBase: number;
+  sparkColor: string;
+  /** sol şerit (metric stripe) gradient'i */
+  stripe: string;
+  iconBg: string;
+  iconColor: string;
   Icon: typeof Package;
 };
 
@@ -76,9 +93,13 @@ export default function DashboardKpiStrip({
       label: 'Aktif cari',
       hint: 'Kayıtlı hesaplar',
       value: activePartners,
-      href: '/dashboard/cari/liste',
+      href: '/dashboard/cari',
       sparkSeed: 'kpi-cari',
       sparkBase: 52,
+      sparkColor: '#0066cc',
+      stripe: 'linear-gradient(180deg,#00a8e8,#0066cc)',
+      iconBg: 'var(--primary-soft)',
+      iconColor: 'var(--primary)',
       Icon: BriefcaseBusiness,
     },
     {
@@ -89,6 +110,10 @@ export default function DashboardKpiStrip({
       href: '/dashboard/materials/liste',
       sparkSeed: 'kpi-mat',
       sparkBase: 46,
+      sparkColor: '#16a34a',
+      stripe: 'linear-gradient(180deg,#34d399,#16a34a)',
+      iconBg: '#dcfce7',
+      iconColor: '#15803d',
       Icon: Package,
     },
     {
@@ -99,6 +124,10 @@ export default function DashboardKpiStrip({
       href: '/dashboard/stock/bakiyeler',
       sparkSeed: 'kpi-stk',
       sparkBase: 58,
+      sparkColor: '#d97706',
+      stripe: 'linear-gradient(180deg,#fbbf24,#d97706)',
+      iconBg: '#fef3c7',
+      iconColor: '#b45309',
       Icon: Warehouse,
     },
     {
@@ -109,18 +138,23 @@ export default function DashboardKpiStrip({
       href: '/dashboard/bom/liste',
       sparkSeed: 'kpi-bom',
       sparkBase: 44,
+      sparkColor: '#7c3aed',
+      stripe: 'linear-gradient(180deg,#a78bfa,#7c3aed)',
+      iconBg: '#ede9fe',
+      iconColor: '#6d28d9',
       Icon: Building2,
     },
   ];
 
   return (
-    <section className="rounded-[var(--radius-lg)] border border-border bg-white p-5 shadow-sm">
+    <section className="surface-panel rounded-[var(--radius-xl)] p-5 sm:p-6">
       <div className="mb-5 flex items-center gap-2.5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] bg-primary-soft text-primary">
-          <BarChart3 className="h-4 w-4" aria-hidden />
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary ring-1 ring-primary/10">
+          <BarChart3 className="h-5 w-5" aria-hidden />
         </div>
         <div>
-          <h2 className="font-display text-lg font-semibold tracking-tight text-text-heading">Genel bakış</h2>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Özet</p>
+          <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-text-heading">Genel bakış</h2>
           <p className="text-sm text-text-muted">
             Özet sayılar. Çizgiler görsel; yalnızca büyük rakam gerçek veridir.
           </p>
@@ -135,18 +169,27 @@ export default function DashboardKpiStrip({
               key={card.key}
               href={card.href}
               className={cn(
-                'group flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-slate-50/50 p-4 transition hover:-translate-y-px hover:border-primary/30 hover:bg-white hover:shadow-md',
+                'group relative flex flex-col gap-3 overflow-hidden rounded-[var(--radius-lg)] border border-border-soft bg-white/80 p-4 backdrop-blur transition',
+                'hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-[0_18px_45px_rgba(8,31,72,0.10)]',
                 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/35 focus-visible:ring-offset-2',
               )}
             >
-                <div className="flex items-start justify-between gap-2 rounded-[var(--radius-md)] bg-white p-2 ring-1 ring-slate-100">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary-soft text-primary ring-1 ring-indigo-100">
-                    <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
+              <span
+                aria-hidden
+                className="absolute inset-y-0 left-0 w-1"
+                style={{ background: card.stripe }}
+              />
+              <div className="flex items-start justify-between gap-2 pl-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-inner"
+                    style={{ background: card.iconBg, color: card.iconColor }}
+                  >
+                    <Icon className="h-[18px] w-[18px]" strokeWidth={1.85} aria-hidden />
                   </span>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-text-heading">{card.label}</p>
-                    <p className="text-xs text-text-muted">{card.hint}</p>
+                    <p className="text-[11px] text-text-muted">{card.hint}</p>
                   </div>
                 </div>
                 <ArrowRight
@@ -154,18 +197,22 @@ export default function DashboardKpiStrip({
                   aria-hidden
                 />
               </div>
-              <div className="flex items-end justify-between gap-2">
+              <div className="flex items-end justify-between gap-2 pl-2">
                 <div>
-                  <p className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-text-heading">
+                  <p className="font-mono text-[1.625rem] font-semibold tabular-nums tracking-tight text-text-heading">
                     {loading ? (
-                      <span className="inline-block h-8 w-14 animate-pulse rounded-lg bg-slate-200/80" />
+                      <span className="inline-block h-8 w-14 animate-pulse rounded-lg bg-slate-200/70" />
                     ) : (
                       (card.value ?? '—')
                     )}
                   </p>
                   <p className="mt-0.5 text-[11px] font-medium text-emerald-600">Tablo güncel</p>
                 </div>
-                <DecorativeSparkline seed={card.sparkSeed + String(card.value ?? '')} base={card.sparkBase} />
+                <DecorativeSparkline
+                  seed={card.sparkSeed + String(card.value ?? '')}
+                  base={card.sparkBase}
+                  color={card.sparkColor}
+                />
               </div>
             </Link>
           );

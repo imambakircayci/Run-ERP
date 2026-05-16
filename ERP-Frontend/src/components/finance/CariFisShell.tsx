@@ -737,7 +737,7 @@ export function CariFisShell(p: CariFisShellProps) {
           Pano
         </Link>
         <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden />
-        <Link href="/dashboard/cari/liste" className="hover:text-text-heading">
+        <Link href="/dashboard/cari" className="hover:text-text-heading">
           Cari
         </Link>
         <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden />

@@ -1066,6 +1066,7 @@ export default function FisGirisForm({
     if (ctx === 'cari') {
       setVoucherType('PARTNER_DEBIT');
       setSeriesCode('CB');
+      setHeaderText('Cari Borç Fişi');
       setFiscalYear(new Date().getFullYear());
       setCurrencyCode('TRY');
       setCariCurrencyPreset('TRY');
@@ -1345,7 +1346,10 @@ export default function FisGirisForm({
     if (lastCariVoucherType.current === voucherType) return;
     lastCariVoucherType.current = voucherType;
     if (voucherType === 'PARTNER_VIRMAN') setSeriesCode('CV');
-    else if (voucherType === 'PARTNER_DEBIT') setSeriesCode('CB');
+    else if (voucherType === 'PARTNER_DEBIT') {
+      setSeriesCode('CB');
+      setHeaderText((curr) => (curr === '' ? 'Cari Borç Fişi' : curr));
+    }
     else if (voucherType === 'PARTNER_CREDIT') setSeriesCode('CA');
     else if (voucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE') setSeriesCode('PRI');
   }, [voucherType, entryCtx, loaded]);
@@ -2541,7 +2545,7 @@ export default function FisGirisForm({
     setPartnerQuery('');
     setCounterpartyPartnerId('');
     setCounterpartyPartnerQuery('');
-    setHeaderText('');
+    setHeaderText('Cari Borç Fişi');
     setCariCustomCode('');
     setCariGroup('');
     setResponsiblePersonnelId('');

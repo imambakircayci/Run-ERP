@@ -12,6 +12,7 @@
   --card: #ffffff;
   --card-strong: #ffffff;
   --border: rgba(15, 45, 98, 0.14);
+  --border-soft: rgba(15, 45, 98, 0.08);
 
   /* Yüksek kontrast: açık zeminde net okunurluk */
   --text-heading: #0a1628;
@@ -35,6 +36,7 @@
   --color-card: var(--card);
   --color-card-strong: var(--card-strong);
   --color-border: var(--border);
+  --color-border-soft: var(--border-soft);
 
   --color-text-heading: var(--text-heading);
   --color-text-body: var(--text-body);
@@ -190,6 +192,22 @@ input {
   inset: 0 auto 0 0;
   width: 4px;
   background: linear-gradient(180deg, #00a8e8, #0066cc);
+}
+
+.row-hover:hover {
+  background: rgba(232, 244, 255, 0.55);
+}
+
+.gradient-cta {
+  background: linear-gradient(90deg, var(--primary), var(--primary-hover));
+  color: #fff;
+  box-shadow: 0 16px 35px rgba(0, 102, 204, 0.26);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.gradient-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 20px 45px rgba(0, 102, 204, 0.34);
 }
 
 /* fixed konumlandırma: transform kullanma (satınalma alt şeridi viewport hizası). */

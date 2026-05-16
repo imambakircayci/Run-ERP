@@ -140,7 +140,7 @@ export default function DashboardTaskTracker({
   };
 
   return (
-    <div className="flex w-full min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-white shadow-sm">
+    <div className="surface-panel flex w-full min-w-0 flex-col overflow-hidden rounded-[var(--radius-xl)]">
       <div className="flex flex-col gap-4 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 lg:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary-soft text-primary ring-1 ring-indigo-100">

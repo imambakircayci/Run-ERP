@@ -1,0 +1,298 @@
+'use client';
+
+/**
+ * RUN ERP sidebar — Geist dizayn (shell.jsx) birebir uyarlama.
+ *
+ * Tasarım: claude.ai/design "RUN ERP — Cari & Finans" handoff bundle.
+ *
+ * Yapı:
+ *   - Brand (R logo + RUN ERP + alt başlık)
+ *   - Scrollable nav: her sidebar item bir grup başlığı; altında o item'ın
+ *     section_root'ı altındaki rotalar (match_prefix olmayanlar) listelenir.
+ *   - Aktif item: sol vertical stripe + primary-soft bg
+ *   - Footer: user kartı (avatar + ad + rol + logout)
+ */
+
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ChevronDown, LogOut, X } from 'lucide-react';
+import {
+  mapCatalogRoute,
+  type AppRouteDefinition,
+} from '@/features/authorization/navigationCatalog';
+import type { CatalogRouteItem } from '@/types';
+import { classifyHref } from './navGroups';
+
+export type RunErpSidebarUser = {
+  full_name: string;
+  email?: string;
+  is_superuser?: boolean;
+  is_primary_admin?: boolean;
+};
+
+type Props = {
+  /** show_in_sidebar=true olan top-level rotalar (her biri bir sidebar grubu olur) */
+  items: AppRouteDefinition[];
+  /** Tüm katalog rotaları — children'ı çıkarmak için */
+  allRoutes: CatalogRouteItem[];
+  isActive: (href: string) => boolean;
+  pathname: string;
+  user: RunErpSidebarUser;
+  onLogout: () => void;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
+  tenantName?: string | null;
+};
+
+function userInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'K';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function userRoleLabel(user: RunErpSidebarUser): string {
+  if (user.is_superuser) return 'Yönetici';
+  if (user.is_primary_admin) return 'Birincil yönetici';
+  return 'Kullanıcı';
+}
+
+/** Bir top-level item için section_root altındaki çocuk rotaları çıkar. */
+function getChildrenForItem(
+  item: AppRouteDefinition,
+  allRoutes: CatalogRouteItem[],
+): AppRouteDefinition[] {
+  const children = allRoutes
+    .filter(
+      (r) =>
+        r.section_root === item.href &&
+        r.href !== item.href &&
+        !r.match_prefix, // dinamik [id] rotaları sidebar'da gösterme
+    )
+    .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'))
+    .map(mapCatalogRoute);
+  return children;
+}
+
+type SidebarGroup = {
+  /** Group başlığı (uppercase) — top-level item'ın label'ı */
+  label: string;
+  /** Grup için stable key */
+  key: string;
+  /** Section root href (active highlight için) */
+  rootHref: string;
+  /** Group altındaki tüm rotalar (section root + children) */
+  routes: AppRouteDefinition[];
+};
+
+export default function RunErpSidebar({
+  items,
+  allRoutes,
+  isActive,
+  pathname,
+  user,
+  onLogout,
+  mobileOpen,
+  onMobileClose,
+  tenantName,
+}: Props) {
+  /** Her top-level item için bir grup oluştur. */
+  const groups = useMemo<SidebarGroup[]>(() => {
+    return items.map((item) => {
+      const children = getChildrenForItem(item, allRoutes);
+      const routes = children.length > 0 ? [item, ...children] : [item];
+      return {
+        label: item.label,
+        key: item.href,
+        rootHref: item.href,
+        routes,
+      };
+    });
+  }, [items, allRoutes]);
+
+  const activeGroupKey = useMemo(() => {
+    for (const g of groups) {
+      if (g.routes.some((r) => isActive(r.href))) return g.key;
+    }
+    // Fallback: pathname'in href prefix'ine göre en yakın grubu seç
+    for (const g of groups) {
+      if (pathname === g.rootHref || pathname.startsWith(`${g.rootHref}/`)) return g.key;
+    }
+    void classifyHref; // navGroups helper'ı şu an kullanılmıyor ama dış API olarak duruyor
+    return groups[0]?.key ?? '';
+  }, [groups, isActive, pathname]);
+
+  /** Kullanıcının manuel toggle ettiği gruplar (true = açık, false = kapalı). */
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+
+  function isGroupOpen(key: string): boolean {
+    if (key in overrides) return overrides[key];
+    return key === activeGroupKey;
+  }
+
+  function toggleGroup(key: string) {
+    setOverrides((prev) => ({ ...prev, [key]: !isGroupOpen(key) }));
+  }
+
+  return (
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[2px] lg:hidden"
+          onClick={onMobileClose}
+          aria-hidden
+        />
+      )}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-[248px] shrink-0 flex-col border-r border-border-soft px-3.5 py-4 transition-transform lg:static lg:translate-x-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+        style={{
+          background: 'linear-gradient(180deg, #ffffff, rgba(248,251,255,0.86))',
+        }}
+        aria-label="Ana menü"
+      >
+        {/* Brand */}
+        <div className="flex items-center gap-2.5 px-1.5 pb-2 pt-1">
+          <div
+            className="grid h-[38px] w-[38px] place-items-center rounded-[10px] text-[13px] font-bold text-white"
+            style={{
+              background: 'linear-gradient(135deg,#002d62,#0066cc 70%,#00a8e8)',
+              letterSpacing: '0.5px',
+              boxShadow: '0 8px 22px rgba(0,102,204,0.30)',
+            }}
+          >
+            R
+          </div>
+          <div className="min-w-0 flex-1 leading-[1.1]">
+            <div className="text-[13.5px] font-bold tracking-[0.24em] text-[color:var(--ink)]">RUN ERP</div>
+            <div className="text-[11px] text-[color:var(--ink-3)]">Kurumsal operasyon</div>
+          </div>
+          <button
+            type="button"
+            onClick={onMobileClose}
+            className="-mr-1 p-1 text-[color:var(--ink-3)] lg:hidden"
+            aria-label="Menüyü kapat"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Scrollable nav */}
+        <nav className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          <div className="flex flex-col gap-1">
+            {groups.map((group) => {
+              const isOpen = isGroupOpen(group.key);
+              const groupHasActive = group.routes.some((r) => isActive(r.href));
+              return (
+                <div key={group.key}>
+                  {/* Grup başlığı */}
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.07em] transition hover:bg-[rgba(15,45,98,0.04)]"
+                    style={{
+                      color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+                    }}
+                  >
+                    <span className="flex-1">{group.label}</span>
+                    <span
+                      className="rounded-full px-1.5 py-px font-mono text-[9.5px]"
+                      style={{
+                        background: groupHasActive ? 'var(--primary-soft)' : 'var(--neutral-soft, #f1f5f9)',
+                        color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+                      }}
+                    >
+                      {group.routes.length}
+                    </span>
+                    <ChevronDown
+                      className="h-3 w-3 transition-transform"
+                      style={{
+                        transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                        color: 'var(--ink-4)',
+                      }}
+                    />
+                  </button>
+
+                  {/* Grup item'ları */}
+                  {isOpen && (
+                    <div className="mb-1.5 mt-0.5 flex flex-col gap-px">
+                      {group.routes.map((r) => {
+                        const Icon = r.icon;
+                        const active = isActive(r.href);
+                        return (
+                          <Link
+                            key={r.href}
+                            href={r.href}
+                            onClick={onMobileClose}
+                            className="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
+                            style={{
+                              background: active ? 'var(--primary-soft)' : 'transparent',
+                              color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
+                              fontWeight: active ? 600 : 500,
+                            }}
+                            onMouseEnter={(e) => {
+                              if (!active) e.currentTarget.style.background = 'rgba(15,45,98,0.05)';
+                            }}
+                            onMouseLeave={(e) => {
+                              if (!active) e.currentTarget.style.background = 'transparent';
+                            }}
+                          >
+                            {active && (
+                              <span
+                                aria-hidden
+                                className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
+                                style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
+                              />
+                            )}
+                            <Icon
+                              className="h-[15px] w-[15px] shrink-0"
+                              strokeWidth={1.75}
+                              style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Footer user card */}
+        <div className="mt-1 border-t border-border-soft pt-2.5">
+          <div className="flex items-center gap-2.5 px-1.5 py-1.5">
+            <div
+              className="grid h-[30px] w-[30px] place-items-center rounded-full text-[12px] font-bold"
+              style={{
+                background: 'linear-gradient(135deg,#dbeafe,#bfdbfe)',
+                color: 'var(--primary-strong)',
+              }}
+            >
+              {userInitials(user.full_name)}
+            </div>
+            <div className="min-w-0 flex-1 leading-[1.15]">
+              <div className="truncate text-[12.5px] font-semibold text-[color:var(--ink)]">{user.full_name}</div>
+              <div className="truncate text-[11px] text-[color:var(--ink-3)]">
+                {tenantName ? `${tenantName} · ${userRoleLabel(user)}` : userRoleLabel(user)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="grid h-7 w-7 place-items-center rounded-lg text-[color:var(--ink-3)] transition hover:bg-red-50 hover:text-[color:var(--error)]"
+              aria-label="Çıkış yap"
+              title="Çıkış yap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}

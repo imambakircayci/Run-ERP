@@ -126,61 +126,73 @@ export default function BranchManagementPage() {
 
   return (
     <div className="space-y-6">
-      <div className="page-banner rounded-[1.4rem] p-4 text-white sm:p-5">
+      <div className="page-banner rounded-[var(--radius-xl)] px-5 py-5 text-white sm:px-7 sm:py-6">
         <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-white/75">Şube yönetimi</p>
-            <p className="max-w-2xl text-sm leading-relaxed text-white/88">
+          <div className="min-w-0 space-y-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/65">Organizasyon</p>
+            <h1 className="font-display text-[1.6rem] font-semibold leading-tight tracking-tight text-white sm:text-[1.75rem]">
+              Şube yönetimi
+            </h1>
+            <p className="max-w-2xl text-sm leading-relaxed text-white/78">
               Organizasyon şubelerinizi tanımlayın; cari ve stok kayıtları seçilen şube kapsamına göre çalışır. Kasa ve
               banka tanımları için muhasebe tanımları sayfasını kullanın.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               <Link
                 href="/dashboard/accounting"
-                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/95 transition hover:bg-white/15"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/95 backdrop-blur transition hover:bg-white/16"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
                 Muhasebe
               </Link>
               <Link
                 href="/dashboard/accounting/tanimlar"
-                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/95 transition hover:bg-white/15"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/95 backdrop-blur transition hover:bg-white/16"
               >
                 <Settings2 className="h-3.5 w-3.5" aria-hidden />
                 Tanımlar (kasa, banka)
               </Link>
             </div>
           </div>
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-white/10 text-white/90">
-            <Building2 className="h-5 w-5" aria-hidden />
+          <div
+            aria-hidden
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/22 bg-white/12 text-white/95 shadow-inner backdrop-blur"
+          >
+            <Building2 className="h-5 w-5" />
           </div>
         </div>
       </div>
 
-      <section className="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50/90 via-white to-slate-50 p-6 sm:p-8">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch lg:justify-between">
-          <div className="space-y-2 lg:max-w-md">
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Özet</h2>
-            <p className="text-sm leading-relaxed text-slate-600">
-              Aktif şube sayısı ve varsayılan (merkez) şube bilgisi. Liste aşağıda düzenlenebilir.
-            </p>
-          </div>
-          <div className="grid flex-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-sky-200/60 bg-white px-4 py-3 shadow-sm">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Toplam</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-sky-900">{loading ? '…' : stats.total}</p>
-            </div>
-            <div className="rounded-2xl border border-emerald-200/60 bg-white px-4 py-3 shadow-sm">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Aktif</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">{loading ? '…' : stats.active}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm sm:col-span-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Merkez (varsayılan)</p>
-              <p className="mt-1 text-sm font-semibold leading-snug text-slate-800">
-                {loading ? '…' : stats.defaultLabel}
-              </p>
-            </div>
-          </div>
+      <section className="grid gap-3 sm:grid-cols-3">
+        <div className="surface-panel metric-card rounded-[var(--radius-xl)] p-4 pl-5 sm:p-5 sm:pl-6">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted">Toplam şube</p>
+          <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-text-heading">
+            {loading ? '…' : stats.total}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">Kayıtlı toplam</p>
+        </div>
+        <div className="surface-panel rounded-[var(--radius-xl)] p-4 sm:p-5 relative overflow-hidden">
+          <span
+            aria-hidden
+            className="absolute inset-y-0 left-0 w-1"
+            style={{ background: 'linear-gradient(180deg,#34d399,#16a34a)' }}
+          />
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted pl-1.5">Aktif şube</p>
+          <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-text-heading pl-1.5">
+            {loading ? '…' : stats.active}
+          </p>
+          <p className="mt-1 text-xs text-text-muted pl-1.5">İşleme açık</p>
+        </div>
+        <div className="surface-panel rounded-[var(--radius-xl)] p-4 sm:p-5 relative overflow-hidden">
+          <span
+            aria-hidden
+            className="absolute inset-y-0 left-0 w-1"
+            style={{ background: 'linear-gradient(180deg,#fbbf24,#d97706)' }}
+          />
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted pl-1.5">Merkez (varsayılan)</p>
+          <p className="mt-2 text-sm font-semibold leading-snug text-text-heading pl-1.5">
+            {loading ? '…' : stats.defaultLabel}
+          </p>
         </div>
       </section>
 
@@ -195,7 +207,7 @@ export default function BranchManagementPage() {
         <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{err}</p>
       ) : null}
 
-      <Card className="rounded-2xl border-slate-200/90 p-6 shadow-sm">
+      <Card className="surface-panel rounded-[var(--radius-xl)] border-0 p-6 shadow-none">
         <h2 className="text-sm font-semibold text-text-heading">Yeni şube</h2>
         <p className="mt-1 text-xs text-text-body">
           İlk kurulumda <strong>Merkez</strong> (MAIN) şubesi otomatik oluşur. Ek şubeleri buradan tanımlayın; varsayılan
@@ -203,15 +215,15 @@ export default function BranchManagementPage() {
         </p>
         <form onSubmit={handleCreate} className="mt-4 grid gap-3 sm:grid-cols-3">
           <div>
-            <label className="text-xs text-text-muted">Kod</label>
-            <Input className="mt-1" value={newCode} onChange={(e) => setNewCode(e.target.value)} required maxLength={32} />
+            <label className="text-xs font-medium text-text-muted">Kod</label>
+            <Input className="mt-1 font-mono" value={newCode} onChange={(e) => setNewCode(e.target.value)} required maxLength={32} />
           </div>
           <div className="sm:col-span-2">
-            <label className="text-xs text-text-muted">Ad</label>
+            <label className="text-xs font-medium text-text-muted">Ad</label>
             <Input className="mt-1" value={newName} onChange={(e) => setNewName(e.target.value)} required />
           </div>
           <div className="sm:col-span-3">
-            <label className="text-xs text-text-muted">Açıklama (opsiyonel)</label>
+            <label className="text-xs font-medium text-text-muted">Açıklama (opsiyonel)</label>
             <Input className="mt-1" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
           </div>
           <div>
@@ -220,14 +232,14 @@ export default function BranchManagementPage() {
         </form>
       </Card>
 
-      <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0 shadow-sm">
-        <div className="border-b border-border/80 bg-slate-50/90 px-4 py-3">
+      <Card className="surface-panel overflow-hidden rounded-[var(--radius-xl)] border-0 p-0 shadow-none">
+        <div className="border-b border-border-soft bg-white/60 px-5 py-3.5 backdrop-blur">
           <h2 className="text-sm font-semibold text-text-heading">Şube listesi</h2>
           <p className="mt-0.5 text-xs text-text-muted">Kod benzersizdir; pasif şubeler işlemde kullanılmaz.</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="border-b border-border bg-white text-text-muted">
+            <thead className="border-b border-border-soft bg-white/40 text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted">
               <tr>
                 <th className="px-4 py-3 font-semibold">Kod</th>
                 <th className="px-4 py-3 font-semibold">Ad</th>
@@ -251,23 +263,23 @@ export default function BranchManagementPage() {
                 </tr>
               ) : (
                 rows.map((b) => (
-                  <tr key={b.id} className="border-b border-border/80 transition-colors hover:bg-slate-50/60">
-                    <td className="px-4 py-2 font-mono text-xs">
+                  <tr key={b.id} className="row-hover border-b border-border-soft transition-colors">
+                    <td className="px-4 py-2.5 font-mono text-xs tabular-nums">
                       {b.code}
                       {b.is_default ? (
-                        <span className="ml-2 rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary">
+                        <span className="ml-2 rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/15">
                           Merkez
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5">
                       {editingId === b.id ? (
                         <Input value={editName} onChange={(e) => setEditName(e.target.value)} className="text-sm" />
                       ) : (
-                        b.name
+                        <span className="font-medium text-text-heading">{b.name}</span>
                       )}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-text-body">
                       {editingId === b.id ? (
                         <Input
                           type="number"
@@ -279,18 +291,22 @@ export default function BranchManagementPage() {
                         b.sort_order
                       )}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5">
                       <span
                         className={
                           b.is_active
-                            ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800'
-                            : 'rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600'
+                            ? 'inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200/60'
+                            : 'inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200'
                         }
                       >
+                        <span
+                          className={b.is_active ? 'h-1.5 w-1.5 rounded-full bg-emerald-500' : 'h-1.5 w-1.5 rounded-full bg-slate-400'}
+                          aria-hidden
+                        />
                         {b.is_active ? 'Aktif' : 'Pasif'}
                       </span>
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-4 py-2.5">
                       <div className="flex flex-wrap gap-2">
                         {editingId === b.id ? (
                           <>

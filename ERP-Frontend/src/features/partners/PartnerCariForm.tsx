@@ -972,7 +972,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
         }
         await replacePartner(partnerId, payload);
       }
-      router.push('/dashboard/cari/liste');
+      router.push('/dashboard/cari');
     } catch (error) {
       const axiosError = error as AxiosError<APIResponse>;
       const msg =
@@ -1963,7 +1963,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
                 Kaydet
               </Button>
               <Link
-                href="/dashboard/cari/liste"
+                href="/dashboard/cari"
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-white px-4 text-sm font-medium text-text-heading shadow-sm transition hover:border-primary/30 hover:bg-primary-soft hover:text-primary"
               >
                 Listeye dön
@@ -2012,7 +2012,7 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       {!isReadOnly && (
         <p className="text-center text-sm text-text-muted">
           Kayıt sonrası{' '}
-          <Link href="/dashboard/cari/liste" className="font-semibold text-primary hover:underline">
+          <Link href="/dashboard/cari" className="font-semibold text-primary hover:underline">
             listeye
           </Link>{' '}
           yönlendirilirsiniz.

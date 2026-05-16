@@ -55,7 +55,7 @@ export default function CariDuzenlePage() {
     return (
       <div className="space-y-4">
         <p className="text-error">{loadError || 'Kayıt bulunamadı.'}</p>
-        <Link href="/dashboard/cari/liste" className="font-semibold text-emerald-800 hover:underline">
+        <Link href="/dashboard/cari" className="font-semibold text-emerald-800 hover:underline">
           Listeye dön
         </Link>
       </div>
