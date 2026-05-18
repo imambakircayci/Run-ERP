@@ -397,7 +397,19 @@ class PurchaseRequisitionLineCreate(BaseModel):
     material_id: uuid.UUID
     unit_of_measure_id: uuid.UUID
     quantity: Annotated[Decimal, Field(gt=0)]
-    unit_price: Annotated[Decimal, Field(ge=0)]
+    unit_price: Annotated[Decimal | None, Field(default=None, ge=0)] = None
+    sales_order_header_id: uuid.UUID | None = Field(
+        None,
+        description="Kaynak müşteri satış siparişi başlığı (sipariş bazlı SAT üretimi).",
+    )
+    sales_order_line_id: uuid.UUID | None = Field(
+        None,
+        description="Kaynak müşteri satış siparişi satırı (varsa malzeme hizası).",
+    )
+    supplier_partner_id: uuid.UUID | None = Field(
+        None,
+        description="Tedarikçi cari kartı önerisi; SAT personel başlığından bağımsızdır.",
+    )
 
 
 class PurchaseRequisitionCreate(BaseModel):
@@ -421,6 +433,9 @@ class PurchaseRequisitionLineResponse(BaseModel):
     unit_of_measure_id: uuid.UUID
     quantity: Decimal
     unit_price: Decimal | None
+    sales_order_header_id: uuid.UUID | None = None
+    sales_order_line_id: uuid.UUID | None = None
+    supplier_partner_id: uuid.UUID | None = None
 
     model_config = {"from_attributes": True}
 

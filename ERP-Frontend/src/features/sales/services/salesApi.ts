@@ -81,6 +81,7 @@ export type SalesOrderLineResponse = {
   delivered_quantity: string;
   invoiced_quantity: string;
   description_snapshot: string | null;
+  material_procurement_type?: string | null;
   created_at: string;
   updated_at: string;
   return_source_invoice_quantity?: string | null;
@@ -273,6 +274,9 @@ export type ListSalesOrdersParams = {
   partner_id?: string;
   order_date_from?: string;
   order_date_to?: string;
+  /** Sipariş kaydının oluşturulma zamanı (UTC gün aralığı, backend) */
+  created_at_from?: string;
+  created_at_to?: string;
   document_no?: string;
   currency_code?: string;
 };
@@ -489,6 +493,71 @@ export async function confirmSalesOrder(id: string): Promise<SalesOrderHeaderRes
   return data.data!;
 }
 
+/** Sipariş bazlı ihtiyaç planlaması ara tablosu. */
+export type SalesRequirementPlanLine = {
+  id: string;
+  bucket: 'PURCHASE' | 'PRODUCTION';
+  sales_order_line_id: string;
+  material_id: string;
+  material_number?: string | null;
+  material_name?: string | null;
+  order_qty_snapshot: string;
+  on_hand_qty: string;
+  requirement_qty: string;
+  min_order_qty?: string | null;
+  suggested_qty?: string | null;
+  purchase_qty?: string | null;
+  supplier_partner_id?: string | null;
+  sales_order_line_no?: number | null;
+};
+
+export type SalesRequirementPlanDetail = {
+  header_id: string;
+  sales_order_id: string;
+  status: string;
+  warehouse_id?: string | null;
+  procurement_requisition_ids: string[];
+  lines_purchase: SalesRequirementPlanLine[];
+  lines_production: SalesRequirementPlanLine[];
+};
+
+export type SalesRequirementPlanApproveResult = {
+  header_id: string;
+  status: string;
+  procurement_requisition_ids: string[];
+  production_plan_created_ids: string[];
+};
+
+export async function getSalesRequirementPlan(
+  orderId: string,
+  params?: { refresh?: boolean },
+): Promise<SalesRequirementPlanDetail> {
+  const { data } = await api.get<APIResponse<SalesRequirementPlanDetail>>(
+    `/api/v1/sales/orders/${encodeURIComponent(orderId)}/requirement-plan`,
+    { params: params?.refresh ? { refresh: true } : undefined },
+  );
+  return data.data!;
+}
+
+export async function patchSalesRequirementPlanLines(
+  orderId: string,
+  lines: { line_id: string; purchase_qty: string }[],
+): Promise<SalesRequirementPlanDetail> {
+  const { data } = await api.put<APIResponse<SalesRequirementPlanDetail>>(
+    `/api/v1/sales/orders/${encodeURIComponent(orderId)}/requirement-plan/lines`,
+    { lines },
+  );
+  return data.data!;
+}
+
+export async function approveSalesRequirementPlan(orderId: string): Promise<SalesRequirementPlanApproveResult> {
+  const { data } = await api.post<APIResponse<SalesRequirementPlanApproveResult>>(
+    `/api/v1/sales/orders/${encodeURIComponent(orderId)}/requirement-plan/approve`,
+  );
+  return data.data!;
+}
+
+/** Onay iptali: sipariş taslak döner; SAT (SAS bağlantısı olmayanlar) ve planlı üretim iptal edilir. */
 export async function cancelSalesOrder(id: string): Promise<SalesOrderHeaderResponse> {
   const { data } = await api.post<APIResponse<SalesOrderHeaderResponse>>(`/api/v1/sales/orders/${id}/cancel`);
   return data.data!;

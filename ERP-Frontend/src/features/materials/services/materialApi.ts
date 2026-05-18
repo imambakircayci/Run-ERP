@@ -27,6 +27,8 @@ export async function listMaterials(params?: {
   limit?: number;
   bundle_type?: string;
   bundles_only?: boolean;
+  /** Virgülle tedarik tipleri: production,both */
+  procurement_type?: string | null;
 }): Promise<MaterialResponse[]> {
   const { data } = await api.get<APIResponse<MaterialResponse[]>>('/api/v1/materials', { params });
   return data.data ?? [];

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import MissingGreenlet
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.warehouse import Warehouse
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
 from app.models.sales.sales_invoice_header import SalesInvoiceHeader
@@ -18,9 +21,12 @@ from app.models.sales.sales_invoice_line import SalesInvoiceLine
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
+from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
+from app.models.sales.sales_requirement_plan_header import SalesRequirementPlanHeader
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.partner_repository import PartnerRepository
 from app.repositories.production_order_repository import ProductionOrderRepository
+from app.repositories.purchase_order_repository import PurchaseOrderRepository
 from app.repositories.sales_order_repository import SalesOrderRepository
 from app.repositories.sales_stock_reservation_repository import SalesStockReservationRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
@@ -39,11 +45,13 @@ from app.schemas.sales import (
     SalesReturnOrderDraftCreate,
 )
 from app.services.bom_service import BomService
-from app.services.production_service import ProductionService
+from app.services.sales_requirement_plan_service import SalesRequirementPlanService
 from app.services.sales_invoice_service import SalesInvoiceService
 from app.services.sales_order_money import header_grand_total_inc_vat
 from app.services.sales_settings_service import SalesSettingsService
 from app.services.stock_service import StockService
+from app.services.production_service import ProductionService
+from app.services.purchase_requisition_service import PurchaseRequisitionService
 
 
 def _money_decimal(val: object) -> Decimal:
@@ -237,9 +245,23 @@ class SalesOrderService:
                 exclude_return_order_id=h.id,
             )
 
+        proc_map: dict[uuid.UUID, str | None] = {}
+        if lines_sorted:
+            mids = {ln.material_id for ln in lines_sorted}
+            stmt_m = (
+                select(MaterialMaster.id, MaterialMaster.procurement_type).where(MaterialMaster.id.in_(mids))
+            )
+            res_m = await self._session.execute(stmt_m)
+            proc_map = {}
+            for mid, pt in res_m.all():
+                raw = (pt or "").strip().lower()
+                proc_map[mid] = raw if raw else None
+
         line_models: list[SalesOrderLineResponse] = []
         for x in lines_sorted:
             row = SalesOrderLineResponse.model_validate(x)
+            pt = proc_map.get(x.material_id)
+            row = row.model_copy(update={"material_procurement_type": pt})
             sid = x.source_invoice_line_id
             if sid and cap_by_src:
                 tup = cap_by_src.get(sid)
@@ -1100,37 +1122,124 @@ class SalesOrderService:
         header.status = "CONFIRMED"
         await self._session.flush()
 
-        prod = ProductionService(self._session, tenant_id=self._tenant_id)
-        await prod.plan_from_sales_order(order_id, user_id=user_id)
+        # Sipariş onayında ihtiyaç planı otomatik onaylanır:
+        # - satınalma satırlarından SAT(lar) oluşur
+        # - üretim satırlarından PLANNED üretim emirleri oluşur
+        if (header.order_kind or "NORMAL").strip().upper() != "RETURN":
+            req_plan = SalesRequirementPlanService(self._session, tenant_id=self._tenant_id)
+            await req_plan.approve(order_id, user_id=user_id)
 
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
 
-    async def cancel_confirmed(self, order_id: uuid.UUID) -> SalesOrderHeader:
-        header = await self._order_repo.get_with_lines(order_id)
-        if not header:
-            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
-        if header.status != "CONFIRMED":
-            raise ERPException(status_code=400, detail="Yalnızca onaylı ve henüz sevk edilmemiş sipariş iptal için uygundur.")
+    async def _purchase_requisition_header_ids_for_sales_order(self, sales_order_id: uuid.UUID) -> list[uuid.UUID]:
+        stmt_ln = (
+            select(PurchaseRequisitionLine.header_id)
+            .distinct()
+            .where(PurchaseRequisitionLine.sales_order_header_id == sales_order_id)
+        )
+        from_ln = list((await self._session.execute(stmt_ln)).scalars().all())
 
-        for line in header.lines:
-            if line.delivered_quantity > 0 or line.invoiced_quantity > 0:
-                raise ERPException(status_code=400, detail="Teslimat veya fatura oluşmuş sipariş iptal edilemez.")
+        extras: list[uuid.UUID] = []
+        stmt_plan = select(SalesRequirementPlanHeader.procurement_requisition_ids).where(
+            SalesRequirementPlanHeader.sales_order_id == sales_order_id,
+        )
+        raw = (await self._session.execute(stmt_plan)).scalar_one_or_none()
+        if isinstance(raw, list):
+            for x in raw:
+                s = str(x).strip()
+                if not s:
+                    continue
+                try:
+                    extras.append(uuid.UUID(s))
+                except ValueError:
+                    continue
 
-        wh_id = await self._resolve_warehouse_id(header)
+        seen: dict[uuid.UUID, None] = {}
+        for h in [*from_ln, *extras]:
+            if h is None:
+                continue
+            seen[h] = None
+        return list(seen.keys())
+
+    async def _require_sales_order_requisitions_have_no_linked_sas(self, sales_order_id: uuid.UUID) -> None:
+        ids = await self._purchase_requisition_header_ids_for_sales_order(sales_order_id)
+        if not ids:
+            return
+        po_repo = PurchaseOrderRepository(self._session)
+        linked = await po_repo.requisition_ids_with_linked_po(ids)
+        blocked = sorted(h for h in linked if h in ids)
+        if not blocked:
+            return
+        show = ", ".join(str(u) for u in blocked[:8])
+        suf = " …" if len(blocked) > 8 else ""
+        raise ERPException(
+            status_code=409,
+            detail=(
+                "Bu siparişe bağlı satın alma talebi/satır satın alma siparişine (SAS) dönüşmüş veya bağlıdır; "
+                f"işlem yapılamaz. Talep başlığı kimlikleri: {show}{suf}"
+            ),
+        )
+
+    async def _delete_sale_linked_requisitions_without_sas(self, sales_order_id: uuid.UUID) -> None:
+        ids = await self._purchase_requisition_header_ids_for_sales_order(sales_order_id)
+        if not ids:
+            return
+        pr_svc = PurchaseRequisitionService(self._session)
+        for hid in ids:
+            await pr_svc.delete_requisition(hid)
+
+    async def _cancel_planned_production_for_sales_order(self, sales_order_id: uuid.UUID) -> None:
+        prod_svc = ProductionService(self._session, tenant_id=self._tenant_id)
+        repo = ProductionOrderRepository(self._session)
+        rows = await repo.list_by_sales_order(sales_order_id)
+        for o in rows:
+            st = (o.status or "").strip().upper()
+            if st != "PLANNED":
+                continue
+            if getattr(o, "confirmed_quantity", None) is not None and o.confirmed_quantity > Decimal("0"):
+                continue
+            await prod_svc.cancel_order(o.id)
+
+    async def _release_sales_order_open_reservations(self, header: SalesOrderHeader, *, warehouse_id: uuid.UUID) -> None:
         reservations = await self._res_repo.list_by_order(header.id)
         for res in reservations:
             open_q = res.quantity_open
             if open_q > 0:
                 await self._stock.apply_reservation_delta(
                     material_id=res.material_id,
-                    warehouse_id=wh_id,
+                    warehouse_id=warehouse_id,
                     delta=-open_q,
                 )
             res.quantity_open = Decimal("0")
             res.status = "closed"
 
-        header.status = "CANCELLED"
+    async def revoke_confirmation(self, order_id: uuid.UUID, *, user_id: uuid.UUID | None = None) -> SalesOrderHeader:
+        del user_id
+        header = await self._order_repo.get_with_lines(order_id)
+        if not header:
+            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
+        if header.status != "CONFIRMED":
+            raise ERPException(status_code=400, detail="Yalnızca onaylı siparişte onay iptali yapılabilir.")
+
+        await self._validate_return_order_lines_against_source(header)
+
+        for line in header.lines:
+            if line.delivered_quantity > 0 or line.invoiced_quantity > 0:
+                raise ERPException(status_code=400, detail="Teslimat veya fatura oluşmuş siparişte onay iptali yapılamaz.")
+
+        wh_id = await self._resolve_warehouse_id(header)
+
+        if (header.order_kind or "NORMAL").strip().upper() != "RETURN":
+            await self._require_sales_order_requisitions_have_no_linked_sas(order_id)
+            await self._cancel_planned_production_for_sales_order(order_id)
+            await self._delete_sale_linked_requisitions_without_sas(order_id)
+            req_plan = SalesRequirementPlanService(self._session, tenant_id=self._tenant_id)
+            await req_plan.rebuild_draft_plan(order_id, force_reload_approved=True)
+
+        await self._release_sales_order_open_reservations(header, warehouse_id=wh_id)
+
+        header.status = "DRAFT"
         await self._session.flush()
         out = await self._order_repo.get_with_lines(header.id)
         return out or header
@@ -1167,6 +1276,10 @@ class SalesOrderService:
         for d in list(header.deliveries):
             await self._session.delete(d)
         await self._session.flush()
+
+        await self._require_sales_order_requisitions_have_no_linked_sas(order_id)
+        await self._cancel_planned_production_for_sales_order(order_id)
+        await self._delete_sale_linked_requisitions_without_sas(order_id)
 
         wh_id = await self._resolve_warehouse_id(header)
         for res in list(header.reservations):
@@ -1345,6 +1458,8 @@ class SalesOrderService:
         partner_id: uuid.UUID | None = None,
         order_date_from: date | None = None,
         order_date_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
         document_no: str | None = None,
         currency_code: str | None = None,
     ) -> list[SalesOrderHeader]:
@@ -1355,6 +1470,8 @@ class SalesOrderService:
             partner_id=partner_id,
             order_date_from=order_date_from,
             order_date_to=order_date_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
             document_no=document_no,
             currency_code=currency_code,
         )
@@ -1410,12 +1527,18 @@ class SalesOrderService:
     def _decimal_ratio(numerator: Decimal, denominator: Decimal) -> float:
         if denominator <= 0:
             return 0.0
-        q = numerator / denominator
-        if q < 0:
+        try:
+            q = numerator / denominator
+            f = float(q)
+        except (ArithmeticError, ValueError, OverflowError):
             return 0.0
-        if q > 1:
+        if not math.isfinite(f):
+            return 0.0
+        if f < 0:
+            return 0.0
+        if f > 1:
             return 1.0
-        return float(q)
+        return f
 
     @staticmethod
     def _invoice_delivery_document_nos(
@@ -1423,28 +1546,31 @@ class SalesOrderService:
         order_deliveries: list[SalesDeliveryHeader],
     ) -> list[str]:
         """Faturaya bağlı irsaliye belge no'ları (çoklu link sırası; legacy tek teslimat sipariş teslimatlarından)."""
-        delivery_by_id = {d.id: d for d in order_deliveries}
-        ordered: list[str] = []
-        seen: set[str] = set()
-        links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
-        linked_ids: set[uuid.UUID] = set()
-        for ln in links:
-            linked_ids.add(ln.sales_delivery_id)
-            d = ln.delivery
-            if d is None:
-                continue
-            raw = (d.document_no or "").strip()
-            if raw and raw not in seen:
-                seen.add(raw)
-                ordered.append(raw)
-        if inv.sales_delivery_id is not None and inv.sales_delivery_id not in linked_ids:
-            d = delivery_by_id.get(inv.sales_delivery_id)
-            if d is not None:
+        try:
+            delivery_by_id = {d.id: d for d in order_deliveries}
+            ordered: list[str] = []
+            seen: set[str] = set()
+            links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
+            linked_ids: set[uuid.UUID] = set()
+            for ln in links:
+                linked_ids.add(ln.sales_delivery_id)
+                d = ln.delivery
+                if d is None:
+                    continue
                 raw = (d.document_no or "").strip()
                 if raw and raw not in seen:
                     seen.add(raw)
                     ordered.append(raw)
-        return ordered
+            if inv.sales_delivery_id is not None and inv.sales_delivery_id not in linked_ids:
+                d = delivery_by_id.get(inv.sales_delivery_id)
+                if d is not None:
+                    raw = (d.document_no or "").strip()
+                    if raw and raw not in seen:
+                        seen.add(raw)
+                        ordered.append(raw)
+            return ordered
+        except MissingGreenlet:
+            return []
 
     def _order_to_flow_summary(
         self,

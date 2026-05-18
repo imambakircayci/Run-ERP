@@ -17,7 +17,11 @@ import { withSalesHubPriority } from '@/features/sales/components/hub/salesHubCo
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
 import type { SalesOrderFlowSummaryItem } from '@/features/sales/services/salesApi';
 import { salesOrderFlowRowDeletable } from '@/features/sales/utils/salesOrderFlowDeletable';
-import { ORDER_ACTIVE_STATUSES, ORDER_STATUS_FILTER_OPTIONS } from '@/features/sales/utils/salesHubOrderConstants';
+import {
+  ORDER_ACTIVE_STATUSES,
+  ORDER_STATUS_FILTER_OPTIONS,
+  ORDER_STATUS_LOGISTICS_ALLOWED,
+} from '@/features/sales/utils/salesHubOrderConstants';
 import { hubOrderRowEditable } from '@/features/sales/utils/salesHubOrderRow';
 import { formatMoneyTr } from '@/features/sales/utils/salesTotals';
 import type { PartnerResponse } from '@/types';
@@ -71,6 +75,8 @@ const hubOrderActionGreen =
   'inline-flex h-8 items-center rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3 text-xs font-semibold text-[var(--green)] shadow-sm hover:brightness-[0.97]';
 const hubOrderActionDanger =
   'inline-flex h-8 items-center rounded-lg border border-error/25 bg-error/5 px-3 text-xs font-semibold text-error shadow-sm hover:bg-error/10';
+const hubOrderActionPassive =
+  'inline-flex cursor-not-allowed h-8 items-center rounded-lg border border-border bg-[#f3f4f6] px-3 text-xs font-semibold text-text-muted opacity-65';
 
 export type SalesOrderHubOrderTabProps = {
   filteredOrders: SalesOrderFlowSummaryItem[];
@@ -193,6 +199,7 @@ export function SalesOrderHubOrderTab({
         !orderFullyDelivered;
       const showFaturayaAktar =
         !isReturnListRow && !hasPostedInvoice && isDirectInvoicePolicy && r.status !== 'CANCELLED';
+      const logisticsNavOk = ORDER_STATUS_LOGISTICS_ALLOWED.has(r.status);
       const editable = hubOrderRowEditable(r);
       const deletable = salesOrderFlowRowDeletable(r);
 
@@ -213,14 +220,26 @@ export function SalesOrderHubOrderTab({
             {editable ? 'Düzenle' : 'Görüntüle'}
           </Link>
           {showTeslimatAktarLink ? (
-            <Link href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`} className={hubOrderActionTeal}>
-              Teslimata aktar
-            </Link>
+            logisticsNavOk ? (
+              <Link href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`} className={hubOrderActionTeal}>
+                Teslimata aktar
+              </Link>
+            ) : (
+              <span className={hubOrderActionPassive} title="Teslimat için siparişin onaylanmış olması gerekir.">
+                Teslimata aktar
+              </span>
+            )
           ) : null}
           {showFaturayaAktar ? (
-            <Link href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`} className={hubOrderActionGreen}>
-              Faturaya aktar
-            </Link>
+            logisticsNavOk ? (
+              <Link href={`/dashboard/sales/fatura?orderId=${encodeURIComponent(r.id)}&returnTo=${encodeURIComponent(orderReturnHref)}`} className={hubOrderActionGreen}>
+                Faturaya aktar
+              </Link>
+            ) : (
+              <span className={hubOrderActionPassive} title="Faturalama için siparişin onaylanmış olması gerekir.">
+                Faturaya aktar
+              </span>
+            )
           ) : null}
           {deletable ? (
             <button type="button" className={hubOrderActionDanger} onClick={() => setOrderDeleteId(r.id)}>

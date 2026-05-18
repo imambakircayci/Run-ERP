@@ -11,6 +11,16 @@ import { getPartners } from '@/features/partners/services/partnerApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 
+/** URL ?id / ?copyFrom yalnızca geçerli UUID ise yüklemeyi tetikle (aksi halde taslak açılışında gereksiz 404/hata). */
+const SALES_ROUTE_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function uuidSearchParam(raw: string | null | undefined): string | null {
+  const t = raw?.trim() ?? '';
+  if (!t || !SALES_ROUTE_UUID_RE.test(t)) return null;
+  return t;
+}
+
 function SiparisEditorShell({
   loadingRefs,
   partners,
@@ -25,7 +35,8 @@ function SiparisEditorShell({
   warehouses: WarehouseResponse[];
 }) {
   const sp = useSearchParams();
-  const id = sp.get('id');
+  const copyFrom = uuidSearchParam(sp.get('copyFrom'));
+  const id = copyFrom ? null : uuidSearchParam(sp.get('id'));
   const quoteId = sp.get('quoteId');
   const mode = sp.get('mode') === 'view' ? 'view' : 'edit';
   const initialEditing = sp.get('editing') === '1';
@@ -39,6 +50,7 @@ function SiparisEditorShell({
       units={units}
       warehouses={warehouses}
       initialOrderId={id}
+      initialCopyFromOrderId={copyFrom}
       initialQuoteId={quoteId}
       mode={mode}
       initialEditing={initialEditing}

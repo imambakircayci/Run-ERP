@@ -1,19 +1,29 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Loader2, Search } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import { createProductionOrderManual } from '@/features/production/services/productionApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
+import { MaterialSearchHelpDialog } from '@/features/sales/components/MaterialSearchHelpDialog';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import { getApiErrorMessage } from '@/utils/apiError';
 import type { MaterialResponse, WarehouseResponse } from '@/types';
 
+/** BOM / üretim emri için tedarik tipi süzümü (`plan_from_sales_order` ile uyumlu). */
+const PROCUREMENT_PRODUCTION_LIST = 'production,both';
+
 export default function NewProductionOrderPage() {
-  const [materials, setMaterials] = useState<MaterialResponse[]>([]);
+  const [producibleMaterials, setProducibleMaterials] = useState<MaterialResponse[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
-  const [materialId, setMaterialId] = useState('');
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
+
+  const [branchId, setBranchId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
+  const [selectedMaterial, setSelectedMaterial] = useState<MaterialResponse | null>(null);
+  const [materialHelpOpen, setMaterialHelpOpen] = useState(false);
   const [qty, setQty] = useState('1');
   const [targetDate, setTargetDate] = useState('');
   const [notes, setNotes] = useState('');
@@ -23,18 +33,31 @@ export default function NewProductionOrderPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  const filteredWarehouses = useMemo(() => {
+    if (!branchId) return warehouses.filter((w) => w.is_active);
+    return warehouses.filter((w) => w.branch_id === branchId && w.is_active);
+  }, [warehouses, branchId]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [m, w] = await Promise.all([listMaterials({ limit: 2000 }), listWarehouses(false)]);
+        const [cats, w, br] = await Promise.all([
+          listMaterials({
+            limit: 10000,
+            procurement_type: PROCUREMENT_PRODUCTION_LIST,
+          }).catch(() => [] as MaterialResponse[]),
+          listWarehouses(false),
+          listBranches(),
+        ]);
         if (cancelled) return;
-        setMaterials(m);
+        setProducibleMaterials(Array.isArray(cats) ? cats : []);
         setWarehouses(w);
-        const def = w.find((x) => x.is_default);
-        if (def) setWarehouseId(def.id);
+        const activeBr = (br ?? []).filter((b) => b.is_active);
+        setBranches(activeBr);
+        setBranchId((prev) => (prev !== '' ? prev : activeBr.find((x) => x.is_default)?.id ?? ''));
       } catch {
-        if (!cancelled) setErr('Malzeme veya depo listesi yüklenemedi');
+        if (!cancelled) setErr('Malzeme, depo veya şube listesi yüklenemedi.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -44,17 +67,26 @@ export default function NewProductionOrderPage() {
     };
   }, []);
 
+  useEffect(() => {
+    const list = filteredWarehouses;
+    setWarehouseId((prev) => {
+      if (list.some((wh) => wh.id === prev)) return prev;
+      const def = list.find((x) => x.is_default);
+      return def?.id ?? list[0]?.id ?? '';
+    });
+  }, [filteredWarehouses]);
+
   const submit = useCallback(async () => {
     setErr(null);
     setMsg(null);
-    if (!materialId) {
-      setErr('Mamul seçin');
+    if (!selectedMaterial?.id) {
+      setErr('Üretilecek mamul seçin (search help).');
       return;
     }
     setSubmitting(true);
     try {
       const res = await createProductionOrderManual({
-        material_id: materialId,
+        material_id: selectedMaterial.id,
         planned_quantity: qty.replace(',', '.'),
         warehouse_id: warehouseId || null,
         target_date: targetDate || null,
@@ -64,11 +96,11 @@ export default function NewProductionOrderPage() {
       setQty('1');
       setNotes('');
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : 'Kayıt başarısız');
+      setErr(getApiErrorMessage(e, 'Kayıt başarısız'));
     } finally {
       setSubmitting(false);
     }
-  }, [materialId, warehouseId, qty, targetDate, notes]);
+  }, [selectedMaterial, warehouseId, qty, targetDate, notes]);
 
   if (loading) {
     return (
@@ -78,8 +110,25 @@ export default function NewProductionOrderPage() {
     );
   }
 
+  const mamulLabel =
+    selectedMaterial != null ? `${selectedMaterial.material_number} — ${selectedMaterial.name}` : '';
+
   return (
     <div className="min-h-screen bg-[#F5F7FA] p-4 md:p-8">
+      <MaterialSearchHelpDialog
+        open={materialHelpOpen}
+        materials={producibleMaterials}
+        title="Üretim mamulü — search help"
+        description={
+          'Listede yalnızca tedarik tipi «üretim» veya «her ikisi» olan malzemeler vardır. Kod, ad veya GTIN ile arayın; satıra tıklayınca seçilir.'
+        }
+        onClose={() => setMaterialHelpOpen(false)}
+        onSelect={(m) => {
+          setSelectedMaterial(m);
+          setMaterialHelpOpen(false);
+        }}
+      />
+
       <div className="mx-auto max-w-lg space-y-6">
         <div className="flex items-center gap-3">
           <Link
@@ -92,27 +141,48 @@ export default function NewProductionOrderPage() {
         </div>
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm">
           <h1 className="text-xl font-bold text-[#1E293B]">Yeni üretim emri</h1>
-          <p className="mt-1 text-sm text-[#64748B]">Mamul, miktar ve hedef — reçete arka planda snapshot alınır.</p>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Mamulü search help ile seçin (yalnızca üretim tedarikli mamuller). Miktar ve hedef tarih girildiğinde arka planda
+            BOM snapshot alınır.
+          </p>
 
           {err && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{err}</div>}
-          {msg && <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{msg}</div>}
+          {msg && (
+            <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{msg}</div>
+          )}
 
           <div className="mt-6 space-y-4">
             <div>
               <label className="mb-1 block text-xs font-medium text-[#64748B]">Üretilecek mamul</label>
-              <select
-                value={materialId}
-                onChange={(e) => setMaterialId(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-sm text-[#1E293B] outline-none focus:border-[#1B6CF2]"
-              >
-                <option value="">Seçin…</option>
-                {materials.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.material_number} — {m.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMaterialHelpOpen(true)}
+                  className="relative flex min-h-[42px] flex-1 cursor-pointer rounded-lg border border-[#E2E8F0] bg-[#FAFBFC] py-2 pl-3 pr-10 text-left text-sm text-[#1E293B] outline-none hover:border-[#1B6CF2]/60 focus-visible:ring-2 focus-visible:ring-[#1B6CF2]/30"
+                >
+                  <span className={mamulLabel ? '' : 'text-[#94A3B8]'}>
+                    {mamulLabel || 'Search help ile mamul seçin…'}
+                  </span>
+                  <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                </button>
+                {selectedMaterial != null ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="shrink-0 px-3"
+                    onClick={() => setSelectedMaterial(null)}
+                  >
+                    Temizle
+                  </Button>
+                ) : null}
+              </div>
+              {producibleMaterials.length === 0 ? (
+                <p className="mt-1 text-xs text-amber-800">
+                  Üretim tedarikli malzeme kaydı gelmedi — malzeme kartlarında ted.tipi üretim/ikisi seçili olan kayıtlar olmalı.
+                </p>
+              ) : null}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-medium text-[#64748B]">Miktar</label>
               <input
@@ -121,6 +191,7 @@ export default function NewProductionOrderPage() {
                 className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-lg outline-none focus:border-[#1B6CF2]"
               />
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-medium text-[#64748B]">Hedef tarih</label>
               <input
@@ -130,6 +201,24 @@ export default function NewProductionOrderPage() {
                 className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-sm outline-none focus:border-[#1B6CF2]"
               />
             </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#64748B]">Şube</label>
+              <select
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-sm outline-none focus:border-[#1B6CF2]"
+              >
+                <option value="">Tüm şubeler (depolar filtrelenmez)</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} — {b.name}
+                    {b.is_default ? ' (varsayılan)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label className="mb-1 block text-xs font-medium text-[#64748B]">Depo</label>
               <select
@@ -138,13 +227,17 @@ export default function NewProductionOrderPage() {
                 className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2.5 text-sm outline-none focus:border-[#1B6CF2]"
               >
                 <option value="">Varsayılan</option>
-                {warehouses.map((w) => (
+                {filteredWarehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.code} — {w.name}
                   </option>
                 ))}
               </select>
+              {branchId && filteredWarehouses.length === 0 ? (
+                <p className="mt-1 text-xs text-amber-700">Seçilen şubede aktif depo tanımlı değil.</p>
+              ) : null}
             </div>
+
             <button
               type="button"
               onClick={() => setShowBomHint((s) => !s)}
@@ -158,6 +251,7 @@ export default function NewProductionOrderPage() {
                 otomatik değiştirmez.
               </p>
             )}
+
             <div>
               <label className="mb-1 block text-xs font-medium text-[#64748B]">Not</label>
               <textarea
@@ -167,6 +261,7 @@ export default function NewProductionOrderPage() {
                 className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm outline-none focus:border-[#1B6CF2]"
               />
             </div>
+
             <Button type="button" className="w-full" disabled={submitting} onClick={() => void submit()}>
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Emri oluştur'}
             </Button>

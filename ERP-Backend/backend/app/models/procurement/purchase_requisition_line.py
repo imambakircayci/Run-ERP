@@ -44,6 +44,25 @@ class PurchaseRequisitionLine(TenantBase):
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
 
+    sales_order_header_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_order_headers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    sales_order_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_order_lines.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    supplier_partner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("partners.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

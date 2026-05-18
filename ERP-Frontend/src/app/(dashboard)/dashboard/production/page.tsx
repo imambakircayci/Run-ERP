@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Factory, PackagePlus, RefreshCw, X } from 'lucide-react';
+import { Factory, PackagePlus, RefreshCw, Search, X } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import {
   cancelProductionOrder,
@@ -12,6 +12,8 @@ import {
   releaseProductionOrder,
   type ProductionOrderDTO,
 } from '@/features/production/services/productionApi';
+import { SalesOrderPlanSearchHelpDialog } from '@/features/production/components/SalesOrderPlanSearchHelpDialog';
+import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 
 function fmtQty(v: string | number): string {
@@ -59,6 +61,7 @@ export default function ProductionCockpitPage() {
   const [selected, setSelected] = useState<ProductionOrderDTO | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [salesOrderId, setSalesOrderId] = useState('');
+  const [salesOrderSearchOpen, setSalesOrderSearchOpen] = useState(false);
   const [planMsg, setPlanMsg] = useState<string | null>(null);
   const [confirmQty, setConfirmQty] = useState('');
   const [filterQ, setFilterQ] = useState('');
@@ -71,7 +74,7 @@ export default function ProductionCockpitPage() {
       setRows(data);
     } catch (e: unknown) {
       setRows([]);
-      setError(e instanceof Error ? e.message : 'Liste yüklenemedi');
+      setError(getApiErrorMessage(e, 'Liste yüklenemedi'));
     } finally {
       setLoading(false);
     }
@@ -89,7 +92,8 @@ export default function ProductionCockpitPage() {
         (o.order_no || '').toLowerCase().includes(q) ||
         (o.material_name || '').toLowerCase().includes(q) ||
         (o.material_number || '').toLowerCase().includes(q) ||
-        (o.source_sales_order_id || '').toLowerCase().includes(q),
+        (o.source_sales_order_id || '').toLowerCase().includes(q) ||
+        (o.sales_order_document_no_snapshot || '').toLowerCase().includes(q),
     );
   }, [rows, filterQ]);
 
@@ -123,7 +127,7 @@ export default function ProductionCockpitPage() {
       );
       await load();
     } catch (e: unknown) {
-      setPlanMsg(e instanceof Error ? e.message : 'Plan hatası');
+      setPlanMsg(getApiErrorMessage(e, 'Plan hatası'));
     }
   };
 
@@ -135,7 +139,7 @@ export default function ProductionCockpitPage() {
       setSelected(null);
       await load();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Teyit hatası');
+      setError(getApiErrorMessage(e, 'Teyit hatası'));
     }
   };
 
@@ -150,7 +154,7 @@ export default function ProductionCockpitPage() {
         setSelected(u);
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Serbest bırakılamadı');
+      setError(getApiErrorMessage(e, 'Serbest bırakılamadı'));
     }
   };
 
@@ -162,7 +166,7 @@ export default function ProductionCockpitPage() {
       setSelected(null);
       await load();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'İptal edilemedi');
+      setError(getApiErrorMessage(e, 'İptal edilemedi'));
     }
   };
 
@@ -191,14 +195,21 @@ export default function ProductionCockpitPage() {
         </div>
         <div className="flex flex-1 flex-col gap-2 overflow-y-auto">
           {items.map((o) => (
-            <button
+            <div
               key={o.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => openDetail(o)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openDetail(o);
+                }
+              }}
               className="rounded-xl border border-[#E2E8F0] bg-white p-3 text-left shadow-sm transition hover:border-[#1B6CF2]/35 hover:shadow-md"
             >
               <div className="flex items-start justify-between gap-2">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="font-semibold text-[#1E293B]">{o.material_name || o.material_number || 'Mamul'}</div>
                   <div className="text-xs text-[#64748B]">
                     {o.order_no} · Barkod {o.barcode_token.slice(0, 8)}…
@@ -207,7 +218,25 @@ export default function ProductionCockpitPage() {
                     ) : null}
                   </div>
                   {o.source_sales_order_id ? (
-                    <div className="text-[10px] text-[#94A3B8]">Sipariş bağlantılı</div>
+                    <div
+                      className="truncate text-[10px] text-[#94A3B8]"
+                      title={
+                        (o.sales_order_document_no_snapshot || '').trim()
+                          ? `${(o.sales_order_document_no_snapshot || '').trim()}${o.sales_order_line_no_snapshot != null ? ` · SH ${String(o.sales_order_line_no_snapshot)}` : ''}`
+                          : o.source_sales_order_id
+                      }
+                    >
+                      {(o.sales_order_document_no_snapshot || '').trim() ? (
+                        <>
+                          Sipariş <span className="font-medium text-[#64748B]">{(o.sales_order_document_no_snapshot || '').trim()}</span>
+                          {o.sales_order_line_no_snapshot != null && o.sales_order_line_no_snapshot !== undefined ? (
+                            <span> · Satır {o.sales_order_line_no_snapshot}</span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>Sipariş bağlı · belge no yok</>
+                      )}
+                    </div>
                   ) : null}
                 </div>
                 <span className={cn('shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-bold', statusStyle(o.status))}>
@@ -220,7 +249,14 @@ export default function ProductionCockpitPage() {
                 </span>
                 {o.target_date && <span>Vade {o.target_date}</span>}
               </div>
-            </button>
+              <Link
+                href={`/dashboard/production/emir/${encodeURIComponent(o.order_no)}`}
+                className="mt-2 inline-flex text-xs font-semibold text-[#1B6CF2] hover:underline"
+                onClick={(e) => e.stopPropagation()}
+              >
+                Tam ekran detay →
+              </Link>
+            </div>
           ))}
           {items.length === 0 && (
             <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] p-6 text-sm text-[#94A3B8]">
@@ -257,6 +293,11 @@ export default function ProductionCockpitPage() {
                   Yeni emir
                 </Button>
               </Link>
+              <Link href="/dashboard/production/emir">
+                <Button type="button" variant="secondary">
+                  Emir detayı
+                </Button>
+              </Link>
               <Link href="/dashboard/production/planlama">
                 <Button type="button" variant="secondary">
                   Plan ekranı
@@ -272,25 +313,48 @@ export default function ProductionCockpitPage() {
                   Toplu teyit
                 </Button>
               </Link>
+              <Link href="/dashboard/production/satis-talepleri">
+                <Button type="button" variant="secondary">
+                  Satış talepleri
+                </Button>
+              </Link>
+              <Link href="/dashboard/production/uretim-planlama">
+                <Button type="button" variant="secondary">
+                  Üretim planlama
+                </Button>
+              </Link>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap items-end gap-2 rounded-xl border border-white/60 bg-white/70 p-3">
             <div className="flex min-w-[240px] flex-1 flex-col gap-1">
               <label className="text-xs font-medium text-[#64748B]" htmlFor="sales-plan-id">
-                Siparişten plan (satış siparişi UUID)
+                Siparişten plan (satış siparişi)
               </label>
-              <input
-                id="sales-plan-id"
-                value={salesOrderId}
-                onChange={(ev) => setSalesOrderId(ev.target.value)}
-                className="rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#1E293B] outline-none focus:border-[#1B6CF2]"
-                placeholder="00000000-0000-0000-0000-000000000000"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="sales-plan-id"
+                  value={salesOrderId}
+                  onChange={(ev) => setSalesOrderId(ev.target.value)}
+                  className="min-w-[200px] flex-1 rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono text-sm text-[#1E293B] outline-none focus:border-[#1B6CF2]"
+                  placeholder="Sipariş UUID — «Sipariş bul» veya yapıştırın"
+                  autoComplete="off"
+                />
+                <Button type="button" variant="secondary" onClick={() => setSalesOrderSearchOpen(true)}>
+                  <Search className="mr-2 h-4 w-4" />
+                  Sipariş bul
+                </Button>
+              </div>
+              <p className="text-[11px] text-[#94A3B8]">Belge no, tarih ve müşteri ile arama penceresi; isterseniz UUID’yi doğrudan yapıştırabilirsiniz.</p>
             </div>
             <Button type="button" variant="secondary" onClick={() => void runPlanFromSales()}>
               Planı çalıştır
             </Button>
           </div>
+          <SalesOrderPlanSearchHelpDialog
+            open={salesOrderSearchOpen}
+            onClose={() => setSalesOrderSearchOpen(false)}
+            onSelect={(id) => setSalesOrderId(id)}
+          />
           {planMsg && <p className="mt-2 text-sm text-[#64748B]">{planMsg}</p>}
         </div>
 

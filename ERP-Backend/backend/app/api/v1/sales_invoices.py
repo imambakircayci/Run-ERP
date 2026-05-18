@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
+from sqlalchemy.exc import MissingGreenlet
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,25 +37,28 @@ def _collect_invoice_delivery_document_nos(
     extra_document_no_by_delivery_id: dict[uuid.UUID, str | None],
 ) -> list[str]:
     """Fatura satırı için irsaliye belge numaraları (çoklu link + legacy tek teslimat)."""
-    ordered: list[str] = []
-    seen: set[str] = set()
-    links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
-    linked_ids: set[uuid.UUID] = set()
-    for ln in links:
-        linked_ids.add(ln.sales_delivery_id)
-        d = ln.delivery
-        if d is None:
-            continue
-        raw = (d.document_no or "").strip()
-        if raw and raw not in seen:
-            seen.add(raw)
-            ordered.append(raw)
-    if inv.sales_delivery_id is not None and inv.sales_delivery_id not in linked_ids:
-        raw = (extra_document_no_by_delivery_id.get(inv.sales_delivery_id) or "").strip()
-        if raw and raw not in seen:
-            seen.add(raw)
-            ordered.append(raw)
-    return ordered
+    try:
+        ordered: list[str] = []
+        seen: set[str] = set()
+        links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
+        linked_ids: set[uuid.UUID] = set()
+        for ln in links:
+            linked_ids.add(ln.sales_delivery_id)
+            d = ln.delivery
+            if d is None:
+                continue
+            raw = (d.document_no or "").strip()
+            if raw and raw not in seen:
+                seen.add(raw)
+                ordered.append(raw)
+        if inv.sales_delivery_id is not None and inv.sales_delivery_id not in linked_ids:
+            raw = (extra_document_no_by_delivery_id.get(inv.sales_delivery_id) or "").strip()
+            if raw and raw not in seen:
+                seen.add(raw)
+                ordered.append(raw)
+        return ordered
+    except MissingGreenlet:
+        return []
 
 
 def get_sales_invoice_service(
@@ -77,7 +81,10 @@ def _invoice_to_response(h: SalesInvoiceHeader, *, return_coverage: str = "NONE"
     delivery_ids: list[uuid.UUID] = [x.sales_delivery_id for x in link_rows]
     linked_deliveries: list[SalesInvoiceLinkedDeliveryItem] = []
     for link in link_rows:
-        d = link.delivery
+        try:
+            d = link.delivery
+        except MissingGreenlet:
+            d = None
         if d is not None:
             linked_deliveries.append(
                 SalesInvoiceLinkedDeliveryItem(

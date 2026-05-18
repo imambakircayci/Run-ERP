@@ -142,6 +142,9 @@ class PurchaseRequisitionService:
                 unit_of_measure_id=line_in.unit_of_measure_id,
                 quantity=qty,
                 unit_price=up,
+                sales_order_header_id=line_in.sales_order_header_id,
+                sales_order_line_id=line_in.sales_order_line_id,
+                supplier_partner_id=line_in.supplier_partner_id,
             )
             self._session.add(line)
 
@@ -245,6 +248,9 @@ class PurchaseRequisitionService:
                 unit_of_measure_id=line_in.unit_of_measure_id,
                 quantity=qty,
                 unit_price=up,
+                sales_order_header_id=line_in.sales_order_header_id,
+                sales_order_line_id=line_in.sales_order_line_id,
+                supplier_partner_id=line_in.supplier_partner_id,
             )
             self._session.add(line)
 

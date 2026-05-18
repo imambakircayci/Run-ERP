@@ -57,6 +57,8 @@ from app.models.sales import (
     SalesInvoiceLine,
     SalesOrderHeader,
     SalesOrderLine,
+    SalesRequirementPlanHeader,
+    SalesRequirementPlanLine,
     SalesSettings,
     SalesStockReservation,
 )
@@ -112,6 +114,8 @@ __all__ = [
     "SalesInvoiceLine",
     "SalesOrderHeader",
     "SalesOrderLine",
+    "SalesRequirementPlanHeader",
+    "SalesRequirementPlanLine",
     "SalesSettings",
     "SalesStockReservation",
     "StockBalance",

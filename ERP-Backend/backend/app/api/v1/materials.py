@@ -52,12 +52,28 @@ async def list_materials(
     limit: int = 200,
     bundle_type: str | None = None,
     bundles_only: bool = False,
+    procurement_type: str | None = Query(
+        None,
+        description="Virgülle tedarik tipleri — örn: production,both (DB değeri küçük harf).",
+    ),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
+    procurement_types: list[str] | None = None
+    if procurement_type and procurement_type.strip():
+        procurement_types = [
+            pt.strip().lower() for pt in procurement_type.split(",") if pt.strip()
+        ]
+        if not procurement_types:
+            procurement_types = None
+
     service = MaterialService(session)
     rows = await service.list_materials(
-        skip=skip, limit=limit, bundle_type=bundle_type, bundles_only=bundles_only
+        skip=skip,
+        limit=limit,
+        bundle_type=bundle_type,
+        bundles_only=bundles_only,
+        procurement_types=procurement_types,
     )
     bmap = await service.material_branch_ids_map([r.id for r in rows])
     out: list[dict] = []
