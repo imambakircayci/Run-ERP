@@ -1,11 +1,14 @@
 import type { FocusEvent, KeyboardEvent } from 'react';
 import type { BomTreeNode, MaterialResponse } from '@/types';
-import type { PurchaseRequisitionHeaderResponse } from '@/features/procurement/services/procurementApi';
+import type {
+  PurchaseRequisitionHeaderResponse,
+  PurchaseRequisitionPriority,
+} from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 
 export const fieldBase =
-  'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
+  'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-500 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
 export const selectClass = cn('block', fieldBase);
 export const inputClass = fieldBase;
 
@@ -16,6 +19,8 @@ export type RequestLine = {
   quantity: string;
   unit_price: string;
   price_source: 'master' | 'revised';
+  /** Talep kalemi teslimat deposu (şubeye bağlı) */
+  warehouse_id: string;
 };
 
 export type BundleComponentPricing = {
@@ -226,6 +231,7 @@ export function emptyLine(): RequestLine {
     quantity: '1',
     unit_price: '',
     price_source: 'master',
+    warehouse_id: '',
   };
 }
 
@@ -244,6 +250,7 @@ export function linesFromServerHeader(h: PurchaseRequisitionHeaderResponse): Req
     quantity: formatDecimal(String(l.quantity), 3),
     unit_price: l.unit_price != null && l.unit_price !== '' ? formatCurrencyLikeInputTr(String(l.unit_price)) : '',
     price_source: 'master',
+    warehouse_id: l.warehouse_id?.trim() ?? '',
   }));
 }
 
@@ -253,29 +260,35 @@ export function buildPayload(
   notes: string,
   context?: {
     branchId: string;
-    warehouseId: string;
     partnerId: string;
+    priority?: PurchaseRequisitionPriority;
   },
 ): {
   request_date: string;
+  priority: PurchaseRequisitionPriority;
   notes: string | null;
   branch_id: string;
-  warehouse_id: string;
   partner_id: string | null;
   contact_person: string | null;
-  lines: { material_id: string; unit_of_measure_id: string; quantity: number; unit_price: number }[];
+  lines: {
+    material_id: string;
+    unit_of_measure_id: string;
+    quantity: number;
+    unit_price: number;
+    warehouse_id: string;
+  }[];
 } | null {
   const br = context?.branchId?.trim() || '';
-  const wh = context?.warehouseId?.trim() || '';
-  if (!br || !wh) return null;
+  if (!br) return null;
   const payloadLines = lines
-    .filter((l) => l.material_id && l.unit_of_measure_id)
+    .filter((l) => l.material_id && l.unit_of_measure_id && l.warehouse_id?.trim())
     .map((l) => {
       const q = parseNum(l.quantity);
       const up = parseNum(l.unit_price);
       return {
         material_id: l.material_id,
         unit_of_measure_id: l.unit_of_measure_id,
+        warehouse_id: l.warehouse_id.trim(),
         quantity: q ?? 0,
         unit_price: up,
       };
@@ -290,6 +303,7 @@ export function buildPayload(
     .map((l) => ({
       material_id: l.material_id,
       unit_of_measure_id: l.unit_of_measure_id,
+      warehouse_id: l.warehouse_id,
       quantity: l.quantity,
       unit_price: l.unit_price!,
     }));
@@ -297,9 +311,9 @@ export function buildPayload(
   const pr = context?.partnerId?.trim() || null;
   return {
     request_date: requestDate,
+    priority: context?.priority ?? 'normal',
     notes: notes.trim() || null,
     branch_id: br,
-    warehouse_id: wh,
     partner_id: pr,
     contact_person: null,
     lines: payloadLines,

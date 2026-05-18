@@ -223,10 +223,6 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
             <p className="font-medium text-[var(--pr-ink)]">{receipt.currency_code}</p>
           </div>
           <div>
-            <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--pr-ink-3)]">Depo</span>
-            <p className="pr-mono text-[var(--pr-ink-2)]">{receipt.warehouse_id ? `${receipt.warehouse_id.slice(0, 8)}…` : '—'}</p>
-          </div>
-          <div>
             <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--pr-ink-3)]">Referans</span>
             <p className="pr-mono text-[var(--pr-ink-2)]">{receipt.reference_no ?? '—'}</p>
           </div>
@@ -257,6 +253,7 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
                   <tr>
                     <th>Satır</th>
                     <th>Malzeme</th>
+                    <th>Giriş deposu</th>
                     <th className="text-right">Miktar</th>
                     <th className="text-right">Birim fiyat</th>
                     <th className="text-right">Satır tutarı</th>
@@ -273,6 +270,9 @@ export function MalKabulReceiptDetailView({ receiptId }: { receiptId: string }) 
                       <tr key={l.id}>
                         <td className="tabular-nums font-medium">{l.line_no}</td>
                         <td className="pr-mono text-[12px] text-[var(--pr-ink-2)]">{l.material_id.slice(0, 8)}…</td>
+                        <td className="pr-mono text-[12px] text-[var(--pr-ink-2)]">
+                          {l.warehouse_id ? `${l.warehouse_id.slice(0, 8)}…` : '—'}
+                        </td>
                         <td className="pr-mono text-right tabular-nums">{qty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}</td>
                         <td className="pr-mono text-right tabular-nums">{fmtMoney(price)}</td>
                         <td className="pr-mono text-right tabular-nums font-medium">{fmtMoney(lineAmt)}</td>

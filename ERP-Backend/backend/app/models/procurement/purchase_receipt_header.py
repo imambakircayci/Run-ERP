@@ -52,12 +52,6 @@ class PurchaseReceiptHeader(TenantBase):
     )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="TRY")
-    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("warehouses.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
     # Belge ayırıcısı: STANDARD = mal kabul (MAK / SAF), RETURN = eski iade MIA+SAFI, RETURN_INV = fatura iadesi (SAFI only).
     # Yeni alan; mevcut tüm kayıtlar varsayılan olarak STANDARD.
     kind: Mapped[str] = mapped_column(

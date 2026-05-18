@@ -7,6 +7,7 @@ from app.api.v1 import (
     auth,
     authorization,
     bom,
+    checks,
     exchange_rates,
     fi_documents,
     gl_accounts,
@@ -60,6 +61,7 @@ api_v1_router.include_router(
 api_v1_router.include_router(material_suppliers.router, prefix="/materials", tags=["Material suppliers"])
 api_v1_router.include_router(materials.router, prefix="/materials", tags=["Materials"])
 api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
+api_v1_router.include_router(checks.router, prefix="/checks", tags=["Checks"])
 api_v1_router.include_router(
     production_orders.router,
     prefix="/production",

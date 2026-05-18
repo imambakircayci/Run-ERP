@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -138,6 +139,45 @@ class PurchaseReceiptService:
         await self._reconcile_saf_with_supplier_invoice(header)
         await self.ensure_saf_document_number(header)
 
+    async def _warehouse_branch_or_raise(
+        self,
+        warehouse_id: uuid.UUID | None,
+        *,
+        line_index: int | None = None,
+    ) -> tuple[uuid.UUID, uuid.UUID | None]:
+        prefix = f"Satır {line_index}: " if line_index is not None else ""
+        if warehouse_id is None:
+            raise ERPException(status_code=400, detail=f"{prefix}giriş deposu zorunludur.")
+        wh_ent = await self._wh_repo.get_by_id(warehouse_id)
+        if not wh_ent:
+            raise ERPException(status_code=400, detail=f"{prefix}geçersiz depo.")
+        if not wh_ent.is_active:
+            raise ERPException(status_code=400, detail=f"{prefix}pasif depoya mal kabul yapılamaz.")
+        return wh_ent.id, wh_ent.branch_id
+
+    async def _ensure_single_branch_across_receipt_headers(self, headers: list[PurchaseReceiptHeader]) -> None:
+        branches: set[uuid.UUID] = set()
+        for hdr in headers:
+            full = await self._header_repo.get_with_lines(hdr.id)
+            if full is None:
+                raise ERPException(status_code=404, detail="Mal kabul belgesi bulunamadı.")
+            for ln in sorted(full.lines, key=lambda x: x.line_no):
+                if ln.warehouse_id is None:
+                    raise ERPException(
+                        status_code=400,
+                        detail="Mal kabul satırında giriş deposu tanımlı değil.",
+                    )
+                wh_ent = await self._wh_repo.get_by_id(ln.warehouse_id)
+                if wh_ent is None or not wh_ent.is_active:
+                    raise ERPException(status_code=400, detail="Mal kabul satırında geçersiz veya pasif depo.")
+                if wh_ent.branch_id is not None:
+                    branches.add(wh_ent.branch_id)
+        if len(branches) > 1:
+            raise ERPException(
+                status_code=400,
+                detail="Tek işlemde yalnız aynı şubeye ait mal kabul satırları birleştirilebilir.",
+            )
+
     async def create_draft(
         self,
         data: PurchaseReceiptCreate,
@@ -156,58 +196,7 @@ class PurchaseReceiptService:
                 detail="Mal kabul için yalnızca cari kartında tedarikçi rolü tanımlı iş ortakları seçilebilir.",
             )
 
-        wh = await self._wh_repo.get_by_id(data.warehouse_id)
-        if not wh:
-            raise ERPException(status_code=400, detail="Geçersiz depo.")
-        if not wh.is_active:
-            raise ERPException(status_code=400, detail="Pasif depoya mal kabul yapılamaz.")
-        wh_id = wh.id
-        hdr_branch_id = wh.branch_id
         req_cur = (data.currency_code or "TRY").strip().upper()[:3] or "TRY"
-
-        po_line_ids_for_hdr = {
-            ln.purchase_order_line_id for ln in data.lines if ln.purchase_order_line_id is not None
-        }
-        for pol_id in po_line_ids_for_hdr:
-            po_hdr = await self._po_repo.get_header_by_line_id(pol_id)
-            if not po_hdr:
-                raise ERPException(
-                    status_code=400,
-                    detail="Bağlı satın alma sipariş satırı için sipariş başlığı bulunamadı.",
-                )
-            if po_hdr.partner_id != data.partner_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Seçilen siparişler aynı tedarikçi ve mal kabul başlığı ile birleştirilebilir; "
-                        f"sipariş belgesi (id: {po_hdr.id}) farklı cari kartına ait."
-                    ),
-                )
-            po_cur = (po_hdr.currency_code or "TRY").strip().upper()[:3] or "TRY"
-            if po_cur != req_cur:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Seçilen siparişler aynı para biriminde olmalıdır; "
-                        f"sipariş belgesi (id: {po_hdr.id}) farklı para birimi kullanıyor."
-                    ),
-                )
-            if po_hdr.warehouse_id != wh_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Mal kabul giriş deposu, seçilen siparişlerdeki teslimat deposu ile aynı olmalıdır; "
-                        f"sipariş belgesi (id: {po_hdr.id})."
-                    ),
-                )
-            if hdr_branch_id is not None and po_hdr.branch_id is not None and po_hdr.branch_id != hdr_branch_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Mal kabul deposunun şubesi ile sipariş şubesi uyumlu olmalıdır; "
-                        f"sipariş belgesi (id: {po_hdr.id})."
-                    ),
-                )
 
         header = PurchaseReceiptHeader(
             partner_id=data.partner_id,
@@ -216,7 +205,6 @@ class PurchaseReceiptService:
             reference_no=data.reference_no.strip() if data.reference_no else None,
             status="draft",
             currency_code=data.currency_code.strip().upper(),
-            warehouse_id=wh_id,
             created_by=user_id,
         )
         self._session.add(header)
@@ -224,6 +212,11 @@ class PurchaseReceiptService:
         await self._assign_mak_document_number(header)
 
         for i, line_in in enumerate(data.lines, start=1):
+            line_wh_id, line_branch_id = await self._warehouse_branch_or_raise(
+                line_in.warehouse_id,
+                line_index=i,
+            )
+
             mat_line = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat_line:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
@@ -235,12 +228,12 @@ class PurchaseReceiptService:
 
             qty = line_in.quantity
             if qty <= 0:
-                raise ERPException(status_code=400, detail="Satır miktarı pozitif olmalıdır.")
+                raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
             unit_price = line_in.unit_price
             if unit_price < 0:
-                raise ERPException(status_code=400, detail="Birim fiyat negatif olamaz.")
+                raise ERPException(status_code=400, detail=f"Satır {i}: birim fiyat negatif olamaz.")
             line_amount = qty * unit_price if line_in.line_amount is None else line_in.line_amount
-            po_line: PurchaseOrderLine | None = None
+
             if line_in.purchase_order_line_id is not None:
                 po_line = await self._po_line_repo.get_by_id(line_in.purchase_order_line_id)
                 if po_line is None:
@@ -250,7 +243,48 @@ class PurchaseReceiptService:
                 if po_line.unit_of_measure_id != line_in.unit_of_measure_id:
                     raise ERPException(status_code=400, detail=f"Satır {i}: SAS satırı birimi uyuşmuyor.")
 
-            line_branch_id = hdr_branch_id
+                po_hdr = await self._po_repo.get_header_by_line_id(line_in.purchase_order_line_id)
+                if not po_hdr:
+                    raise ERPException(
+                        status_code=400,
+                        detail=f"Satır {i}: bağlı sipariş başlığı bulunamadı.",
+                    )
+                if po_hdr.partner_id != data.partner_id:
+                    raise ERPException(
+                        status_code=400,
+                        detail=(
+                            "Bağlı siparişler aynı tedarikçi ile birleştirilebilir; "
+                            f"sipariş belgesi (id: {po_hdr.id}) farklı cari kartına ait."
+                        ),
+                    )
+                po_cur = (po_hdr.currency_code or "TRY").strip().upper()[:3] or "TRY"
+                if po_cur != req_cur:
+                    raise ERPException(
+                        status_code=400,
+                        detail=(
+                            "Bağlı siparişler aynı para biriminde olmalıdır; "
+                            f"sipariş belgesi (id: {po_hdr.id}) farklı para birimi kullanıyor."
+                        ),
+                    )
+                po_wh = po_line.warehouse_id
+                if po_wh is None:
+                    raise ERPException(
+                        status_code=400,
+                        detail=(
+                            f"Sipariş satırında teslimat deposu tanımlı değil (sipariş id: {po_hdr.id})."
+                        ),
+                    )
+                # Mal kabul giriş deposu satırda seçilir; SAS teslimat deposundan farklı olabilir (aynı şube politikası
+                # `post` içinde depo–şube doğrulaması ve stok malzeme–şube kuralları ile korunur).
+
+                if po_hdr.branch_id is not None and line_branch_id is not None and po_hdr.branch_id != line_branch_id:
+                    raise ERPException(
+                        status_code=400,
+                        detail=(
+                            "Mal kabul deposunun şubesi ile sipariş şubesi uyumlu olmalıdır; "
+                            f"sipariş belgesi (id: {po_hdr.id})."
+                        ),
+                    )
 
             line = PurchaseReceiptLine(
                 header_id=header.id,
@@ -264,7 +298,7 @@ class PurchaseReceiptService:
                 additional_tax_rate_percent=line_in.additional_tax_rate_percent,
                 purchase_order_line_id=line_in.purchase_order_line_id,
                 branch_id=line_branch_id,
-                warehouse_id=wh_id,
+                warehouse_id=line_wh_id,
             )
             self._session.add(line)
 
@@ -325,19 +359,17 @@ class PurchaseReceiptService:
 
         await self.ensure_mak_document_number(header)
 
-        hdr_wh_entity = await self._wh_repo.get_by_id(header.warehouse_id)
-        if hdr_wh_entity is None or not hdr_wh_entity.is_active:
-            raise ERPException(status_code=400, detail="Mal kabul başlığında geçerli ve aktif depo tanımlı değil.")
-
         lines = sorted(header.lines, key=lambda x: x.line_no)
         if not lines:
             raise ERPException(status_code=400, detail="Post edilecek satır yok.")
 
-        hdr_wh_id = hdr_wh_entity.id
-        hdr_branch_norm = hdr_wh_entity.branch_id
         for line in lines:
-            line.warehouse_id = hdr_wh_id
-            line.branch_id = hdr_branch_norm
+            if line.warehouse_id is None:
+                raise ERPException(status_code=400, detail="Post için satırda giriş deposu tanımlı olmalıdır.")
+            wh_line = await self._wh_repo.get_by_id(line.warehouse_id)
+            if wh_line is None or not wh_line.is_active:
+                raise ERPException(status_code=400, detail="Satırda geçersiz veya pasif depo.")
+            line.branch_id = wh_line.branch_id
         await self._session.flush()
 
         posted_at = datetime.now(timezone.utc)
@@ -364,9 +396,13 @@ class PurchaseReceiptService:
             if not u:
                 raise ERPException(status_code=400, detail="Geçersiz ölçü birimi.")
 
+            line_wh_id = line.warehouse_id
+            if line_wh_id is None:
+                raise ERPException(status_code=400, detail="Satırda giriş deposu tanımlı değil.")
+
             balance = await self._stock.get_or_create_balance_for_material(
                 mat,
-                warehouse_id=hdr_wh_id,
+                warehouse_id=line_wh_id,
             )
             if balance.unit_of_measure_id != line.unit_of_measure_id:
                 raise ERPException(
@@ -402,13 +438,7 @@ class PurchaseReceiptService:
                 # Teslim fazlasına izin verilir; `received_quantity` sipariş miktarını aşabilir. Başlık durumu
                 # `compute_status_from_lines` içinde rec >= ord ile kapanır.
 
-            po_delivery_wh: uuid.UUID | None = None
-            if po_line is not None:
-                po_delivery_wh = po_line.warehouse_id
-                if po_delivery_wh is None:
-                    po_hdr = await self._session.get(PurchaseOrderHeader, po_line.header_id)
-                    if po_hdr is not None:
-                        po_delivery_wh = po_hdr.warehouse_id
+            po_delivery_wh: uuid.UUID | None = po_line.warehouse_id if po_line is not None else None
 
             movement = await self._stock.post_goods_receipt_movement(
                 material_id=line.material_id,
@@ -418,7 +448,7 @@ class PurchaseReceiptService:
                 reference_type=PURCHASE_RECEIPT_LINE_REF,
                 user_id=user_id,
                 movement_type="101",
-                warehouse_id=hdr_wh_id,
+                warehouse_id=line_wh_id,
                 po_delivery_warehouse_id=po_delivery_wh,
             )
             line.stock_movement_id = movement.id
@@ -565,7 +595,6 @@ class PurchaseReceiptService:
 
         partner_id = header.partner_id
         currency_code = (header.currency_code or "TRY").strip().upper()
-        wh_id_ref = header.warehouse_id
         for target in target_headers:
             if (target.status or "").lower() != "posted":
                 raise ERPException(
@@ -588,13 +617,8 @@ class PurchaseReceiptService:
                     status_code=400,
                     detail="Tek tedarikçi faturasında yalnız aynı para birimindeki mal kabul belgeleri birleştirilebilir.",
                 )
-            if wh_id_ref is None:
-                wh_id_ref = target.warehouse_id
-            elif target.warehouse_id != wh_id_ref:
-                raise ERPException(
-                    status_code=400,
-                    detail="Tek tedarikçi faturasında yalnız aynı giriş deposundaki mal kabul belgeleri birleştirilebilir.",
-                )
+
+        await self._ensure_single_branch_across_receipt_headers(target_headers)
 
         if partner_id is None:
             raise ERPException(status_code=400, detail="Mal kabulde tedarikçi (cari) tanımlı değil.")
@@ -768,25 +792,32 @@ class PurchaseReceiptService:
 
         inv_doc_kind = body.supplier_invoice_doc_kind or "E_INVOICE"
 
-        wh_for_voucher = await self._wh_repo.get_by_id(wh_id_ref or header.warehouse_id)
-        inv_branch_id = wh_for_voucher.branch_id if wh_for_voucher and wh_for_voucher.branch_id else default_branch.id
+        line_branch_by_ln_id: dict[uuid.UUID, uuid.UUID] = {}
+        for ln in lines:
+            if ln.warehouse_id is None:
+                raise ERPException(status_code=400, detail="Mal kabul satırında giriş deposu tanımlı değil.")
+            wh_ent = await self._wh_repo.get_by_id(ln.warehouse_id)
+            if wh_ent is None:
+                raise ERPException(status_code=400, detail="Mal kabul satırında geçersiz depo.")
+            line_branch_by_ln_id[ln.id] = wh_ent.branch_id if wh_ent.branch_id else default_branch.id
 
+        voucher_line_groups: dict[uuid.UUID, list[RegisterSupplierPurchaseInvoiceLine]] = defaultdict(list)
         if body.lines is not None:
-            voucher_line_groups = {inv_branch_id: list(body.lines)}
+            for item in body.lines:
+                bid = default_branch.id
+                if item.receipt_line_id is not None:
+                    bid = line_branch_by_ln_id.get(item.receipt_line_id, default_branch.id)
+                voucher_line_groups[bid].append(item)
         else:
-            voucher_line_groups = {}
-            synthetic_all: list[RegisterSupplierPurchaseInvoiceLine] = []
             for line in lines:
-                synthetic_all.append(
-                    RegisterSupplierPurchaseInvoiceLine(
-                        receipt_line_id=line.id,
-                        line_amount=line.line_amount,
-                        vat_rate_percent=line.vat_rate_percent,
-                        additional_tax_rate_percent=line.additional_tax_rate_percent,
-                        unit_price=line.unit_price,
-                    ),
+                item = RegisterSupplierPurchaseInvoiceLine(
+                    receipt_line_id=line.id,
+                    line_amount=line.line_amount,
+                    vat_rate_percent=line.vat_rate_percent,
+                    additional_tax_rate_percent=line.additional_tax_rate_percent,
+                    unit_price=line.unit_price,
                 )
-            voucher_line_groups[inv_branch_id] = synthetic_all
+                voucher_line_groups[line_branch_by_ln_id[line.id]].append(item)
 
         vsvc = VoucherEntryService(self._session)
         for branch_id, group_items in voucher_line_groups.items():
@@ -1212,7 +1243,7 @@ class PurchaseReceiptService:
                             ),
                         ),
                         branch_id=ln.branch_id,
-                        warehouse_id=ln.warehouse_id or source_header.warehouse_id,
+                        warehouse_id=ln.warehouse_id,
                     ),
                 )
                 line_no += 1
@@ -1223,7 +1254,6 @@ class PurchaseReceiptService:
             source_supplier_invoice_no=primary_src.supplier_purchase_invoice_no,
             source_invoice_date=primary_src.supplier_invoice_date or primary_src.receipt_date,
             partner_id=primary_src.partner_id,
-            warehouse_id=primary_src.warehouse_id,
             currency_code=primary_src.currency_code or "TRY",
             lines=lines_payload,
         )
@@ -1287,11 +1317,12 @@ class PurchaseReceiptService:
                     status_code=400,
                     detail="Kaynak SAF'ta tedarikçi (cari) tanımlı değil.",
                 )
-            if h.warehouse_id is None:
-                raise ERPException(
-                    status_code=400,
-                    detail="Kaynak SAF'ta depo tanımlı değil; iade üretilemez.",
-                )
+            for ln in h.lines:
+                if ln.warehouse_id is None:
+                    raise ERPException(
+                        status_code=400,
+                        detail="Kaynak mal kabul satırında giriş deposu tanımlı değil.",
+                    )
             if h.partner_id != src.partner_id:
                 raise ERPException(
                     status_code=400,
@@ -1302,6 +1333,8 @@ class PurchaseReceiptService:
                     status_code=400,
                     detail="Tek iade faturasında yalnız aynı para birimindeki SAF belgeleri birleştirilebilir.",
                 )
+
+        await self._ensure_single_branch_across_receipt_headers(source_headers)
 
         partner = await self._partner_repo.get_by_id(src.partner_id)
         if not partner or not partner.is_supplier:
@@ -1388,7 +1421,6 @@ class PurchaseReceiptService:
             receipt_date=body.receipt_date,
             status="draft",
             currency_code=(src.currency_code or "TRY").strip().upper()[:3] or "TRY",
-            warehouse_id=src.warehouse_id,
             kind=RECEIPT_KIND_RETURN_INVOICE_ONLY,
             source_purchase_receipt_id=src.id,
             created_by=user_id,
@@ -1431,6 +1463,9 @@ class PurchaseReceiptService:
             except Exception:
                 otv_pct = Decimal("0")
 
+            if src_line.warehouse_id is None:
+                raise ERPException(status_code=400, detail="Kaynak mal kabul satırında giriş deposu tanımlı değil.")
+
             line = PurchaseReceiptLine(
                 header_id=header.id,
                 line_no=i,
@@ -1444,7 +1479,7 @@ class PurchaseReceiptService:
                 purchase_order_line_id=None,
                 source_purchase_receipt_line_id=src_line.id,
                 branch_id=src_line.branch_id,
-                warehouse_id=src_line.warehouse_id or src.warehouse_id,
+                warehouse_id=src_line.warehouse_id,
             )
             self._session.add(line)
         await self._session.flush()
@@ -1498,11 +1533,13 @@ class PurchaseReceiptService:
                 )
 
             # 122 stok çıkışı (kaynak deposu kullanılır).
+            if line.warehouse_id is None:
+                raise ERPException(status_code=400, detail="İade satırında giriş deposu tanımlı değil.")
             movement = await self._stock.post_purchase_return_122(
                 material_id=line.material_id,
                 quantity=Decimal(str(line.quantity)),
                 unit_of_measure_id=line.unit_of_measure_id,
-                warehouse_id=line.warehouse_id or header.warehouse_id,
+                warehouse_id=line.warehouse_id,
                 reference_id=line.id,
                 reference_type=PURCHASE_RETURN_LINE_REF,
                 user_id=user_id,
@@ -1617,9 +1654,14 @@ class PurchaseReceiptService:
         header.supplier_invoice_date = body.invoice_date
         await self._session.flush()
 
-        wh_ret = await self._wh_repo.get_by_id(header.warehouse_id)
-        ret_branch_id = wh_ret.branch_id if wh_ret and wh_ret.branch_id else default_branch.id
-        line_groups: dict[uuid.UUID, list[PurchaseReceiptLine]] = {ret_branch_id: lines}
+        line_groups: defaultdict[uuid.UUID, list[PurchaseReceiptLine]] = defaultdict(list)
+        for ln in lines:
+            bid = default_branch.id
+            if ln.warehouse_id:
+                wh_ent = await self._wh_repo.get_by_id(ln.warehouse_id)
+                if wh_ent and wh_ent.branch_id:
+                    bid = wh_ent.branch_id
+            line_groups[bid].append(ln)
 
         vsvc = VoucherEntryService(self._session)
         for branch_id, group_lines in line_groups.items():

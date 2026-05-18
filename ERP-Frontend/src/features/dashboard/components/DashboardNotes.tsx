@@ -103,7 +103,7 @@ export default function DashboardNotes() {
   return (
     <div
       id="notlar-paneli"
-      className="grid w-full min-w-0 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-white shadow-sm lg:grid-cols-[360px_1fr]"
+      className="surface-panel grid w-full min-w-0 overflow-hidden rounded-[var(--radius-xl)] lg:grid-cols-[360px_1fr]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3 lg:col-span-2">
         <div className="flex min-w-0 items-center gap-2.5">

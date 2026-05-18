@@ -199,3 +199,14 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
 class PurchaseReceiptLineRepository(BaseRepository[PurchaseReceiptLine]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(PurchaseReceiptLine, session)
+
+    async def map_po_linked_by_line_ids(self, line_ids: list[uuid.UUID]) -> dict[uuid.UUID, bool]:
+        """MAK satırı bir SAS satırına bağlı mı (101 stok etiketi için)."""
+        if not line_ids:
+            return {}
+        uniq = list(dict.fromkeys(line_ids))
+        stmt = select(PurchaseReceiptLine.id, PurchaseReceiptLine.purchase_order_line_id).where(
+            PurchaseReceiptLine.id.in_(uniq),
+        )
+        result = await self._session.execute(stmt)
+        return {row[0]: row[1] is not None for row in result.all()}

@@ -1,9 +1,22 @@
-import { Instrument_Sans, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
+import { Geist, Geist_Mono, Instrument_Sans, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
 import '@/features/procurement/purchaseRequisitionScreens.css';
 
 const prSans = Instrument_Sans({
   subsets: ['latin'],
   variable: '--pr-font-sans',
+  display: 'swap',
+});
+
+/** Belge listesi · Talep ALV — HTML mockup ile birebir tipografi (Geist / Geist Mono). */
+const prGeist = Geist({
+  subsets: ['latin'],
+  variable: '--pr-font-geist',
+  display: 'swap',
+});
+
+const prGeistMono = Geist_Mono({
+  subsets: ['latin'],
+  variable: '--pr-font-geist-mono',
   display: 'swap',
 });
 
@@ -23,6 +36,10 @@ const prMono = JetBrains_Mono({
 
 export function PrVisualFontRoot({ children }: { children: React.ReactNode }) {
   return (
-    <div className={`${prSans.variable} ${prSerif.variable} ${prMono.variable} pr-visual-root`}>{children}</div>
+    <div
+      className={`${prSans.variable} ${prSerif.variable} ${prMono.variable} ${prGeist.variable} ${prGeistMono.variable} pr-visual-root`}
+    >
+      {children}
+    </div>
   );
 }

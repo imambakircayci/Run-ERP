@@ -19,6 +19,7 @@ import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
   PROCUREMENT_MAK_LISTE_HREF,
+  procurementCreatorDisplayCell,
   procurementFaturaIadeHref,
   procurementMakGoruntuleHref,
 } from '@/features/procurement/procurementUi';
@@ -31,6 +32,7 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseReceiptLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import type { PartnerResponse } from '@/types';
 import {
   procurementDefaultDateRange,
@@ -150,6 +152,20 @@ function partnerOptionSubtitle(s: PartnerResponse): string | undefined {
   return undefined;
 }
 
+function receiptBranchCodesText(
+  r: PurchaseReceiptHeaderResponse,
+  branchById: Map<string, AccountingBranch>,
+): string {
+  const ids = new Set<string>();
+  for (const ln of r.lines ?? []) {
+    const bid = ln.branch_id?.trim();
+    if (bid) ids.add(bid);
+  }
+  if (ids.size === 0) return '—';
+  const codes = [...ids].map((id) => branchById.get(id)?.code?.trim() || id.slice(0, 8));
+  return codes.join(', ');
+}
+
 type ProcurementFaturaBelgeListViewProps = {
   embedded?: boolean;
   filterShell?: boolean;
@@ -172,6 +188,7 @@ export default function ProcurementFaturaBelgeListView({
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [receipts, setReceipts] = useState<PurchaseReceiptHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
   const [dateTo, setDateTo] = useState(defDr.dateTo);
@@ -201,6 +218,8 @@ export default function ProcurementFaturaBelgeListView({
     [suppliers],
   );
 
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+
   const groupMembersByKey = useMemo(() => {
     const m = new Map<string, PurchaseReceiptHeaderResponse[]>();
     for (const r of receipts) {
@@ -222,7 +241,7 @@ export default function ProcurementFaturaBelgeListView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [rows, sup, returns] = await Promise.all([
+      const [rows, sup, returns, brList] = await Promise.all([
         listPurchaseReceipts({
           limit: 500,
           status: 'posted',
@@ -232,9 +251,11 @@ export default function ProcurementFaturaBelgeListView({
         getSuppliers().catch(() => [] as PartnerResponse[]),
         // Taslak iade kayıtları da backend'de SAF silinmesini kilitleyecek; durum filtresi yok.
         listPurchaseReceipts({ limit: 500, kind: 'RETURN' }).catch(() => [] as PurchaseReceiptHeaderResponse[]),
+        listBranches().catch(() => [] as AccountingBranch[]),
       ]);
       setReceipts(rows);
       setSuppliers(sup);
+      setBranches(brList);
       // Kaynak MAK (saf) başına iade miktarı: satır `source_purchase_receipt_header_id` (RETURN_INV / çoklu MAK).
       const acc: Record<string, number> = {};
       for (const ret of returns) {
@@ -262,6 +283,7 @@ export default function ProcurementFaturaBelgeListView({
     } catch {
       setReceipts([]);
       setSuppliers([]);
+      setBranches([]);
       setReturnedTotalsBySource({});
     } finally {
       setLoading(false);
@@ -380,6 +402,7 @@ export default function ProcurementFaturaBelgeListView({
         inv,
         r.partner_id ?? '',
         partnerLabel(r.partner_id, suppliers),
+        receiptBranchCodesText(r, branchById),
         r.purchase_order_document_no ?? '',
         ...(groupMembersByKey.get(r.supplier_purchase_invoice_group_id?.trim() || r.id) ?? []).map(
           (x) => x.document_no ?? '',
@@ -389,7 +412,7 @@ export default function ProcurementFaturaBelgeListView({
         .toLowerCase();
       return blob.includes(q);
     });
-  }, [groupedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, groupMembersByKey]);
+  }, [groupedReceipts, rangeFrom, rangeTo, effPartnerFilter, effDebouncedQ, suppliers, groupMembersByKey, branchById]);
 
   const fromListelerFat = filterShell && listelerSiraFromPage;
   const effFatSira: ListelerSira = fromListelerFat ? listelerSiraFromPage.sira : 'date-desc';
@@ -443,10 +466,12 @@ export default function ProcurementFaturaBelgeListView({
     try {
       const header = [
         'Belge',
-        'Belge tarihi',
+        'Fatura tarihi',
+        'Kaydı oluşturan',
         'Fatura numarasi',
         'Bagli mal kabul',
         'Tedarikci',
+        'Sube',
         'Net',
         'KDV',
         'Toplam',
@@ -464,9 +489,11 @@ export default function ProcurementFaturaBelgeListView({
         return [
           safNo,
           dateLabel,
+          procurementCreatorDisplayCell(r),
           invNo,
           makNo,
           partnerLabel(r.partner_id, suppliers),
+          receiptBranchCodesText(r, branchById),
           fmtMoney(t.net),
           fmtMoney(t.vat),
           fmtMoney(t.gross),
@@ -482,7 +509,7 @@ export default function ProcurementFaturaBelgeListView({
     } finally {
       setExporting(false);
     }
-  }, [displayRows, groupMembersByKey, suppliers, rangeFrom, rangeTo]);
+  }, [displayRows, groupMembersByKey, suppliers, rangeFrom, rangeTo, branchById]);
 
   return (
     <div className="pr-page max-w-full min-w-0">
@@ -539,7 +566,7 @@ export default function ProcurementFaturaBelgeListView({
           <div className="pr-talep-filter-field pr-talep-filter-field--dates">
             <div className="pr-talep-filter-label-row">
               <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Belge tarihi</span>
+              <span>Fatura tarihi</span>
             </div>
             <div className="pr-talep-date-range-wrap">
               <label htmlFor="fatura-belge-date-from" className="sr-only">
@@ -674,8 +701,14 @@ export default function ProcurementFaturaBelgeListView({
                 <th className="pr-c-updated pr-th-wrap" title="Kaydın oluşturulduğu tarih (otomatik)">
                   Kayıt tarihi
                 </th>
-                <th className="pr-c-date pr-th-wrap" title="Belgenin efektif tarihi (mal kabul tarihi)">
-                  Belge tarihi
+                <th className="pr-c-date pr-th-wrap" title="Faturanın belge tarihi">
+                  Fatura tarihi
+                </th>
+                <th className="pr-c-date pr-th-wrap" title="Faturanın vade (ödeme) tarihi">
+                  Vade tarihi
+                </th>
+                <th className="pr-c-title pr-th-wrap min-w-[7rem]" title="Kaydı oluşturan kullanıcı">
+                  Kaydı oluşturan
                 </th>
                 <th
                   className="pr-c-no pr-fat-col-inv pr-th-wrap"
@@ -687,6 +720,7 @@ export default function ProcurementFaturaBelgeListView({
                   Bağlı mal kabul
                 </th>
                 <th className="pr-c-title pr-fat-col-supplier pr-th-wrap">Tedarikçi</th>
+                <th className="pr-c-branch">Şube</th>
                 <th className="pr-c-amt pr-amt-col-net" title="Matrah toplamı (KDV ve ÖTV hariç)">
                   Net
                 </th>
@@ -694,7 +728,7 @@ export default function ProcurementFaturaBelgeListView({
                 <th className="pr-c-amt pr-amt-col-total" title="KDV ve ÖTV dahil">
                   Toplam
                 </th>
-                <th className="pr-c-branch">PB</th>
+                <th className="pr-c-ccy">PB</th>
                 <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                   İşlem
                 </th>
@@ -703,7 +737,7 @@ export default function ProcurementFaturaBelgeListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={14}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -712,7 +746,7 @@ export default function ProcurementFaturaBelgeListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={14}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {receipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -742,12 +776,15 @@ export default function ProcurementFaturaBelgeListView({
                   // eski kayıtlarda receipt_date'e fallback (mal kabul tarihi).
                   const belgeIso = r.supplier_invoice_date || r.receipt_date;
                   const dKey = formatTrDate(receiptDateKey(belgeIso) || belgeIso);
+                  const vadeIso = r.supplier_invoice_due_date;
+                  const vadeKey = vadeIso ? formatTrDate(receiptDateKey(vadeIso) || vadeIso) : '—';
                   // Kayıt tarihi = SAF kaydedildiği gün → header `updated_at` (SAF
                   // kaydı sırasında header güncellenir). MAK `created_at`'i mal
                   // kabul tarihidir, "kayıt tarihi" olarak yanlış olur.
                   const recKey = formatRecordDate(r.updated_at || r.created_at);
                   const invNo = (r.supplier_purchase_invoice_no ?? '').trim() || '—';
                   const supplierTxt = partnerLabel(r.partner_id, suppliers);
+                  const branchTxt = receiptBranchCodesText(r, branchById);
                   return (
                     <tr key={r.id}>
                       <td className="pr-c-no pr-mak-col-belge">
@@ -757,6 +794,10 @@ export default function ProcurementFaturaBelgeListView({
                       </td>
                       <td className="pr-c-updated whitespace-nowrap text-[var(--pr-ink-2)] pr-c-updated-cell">{recKey}</td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
+                      <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{vadeKey}</td>
+                      <td className="pr-c-title max-w-[10rem] truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(r)}>
+                        {procurementCreatorDisplayCell(r)}
+                      </td>
                       <td className="pr-c-no pr-fat-col-inv pr-mono pr-belge-no text-[var(--pr-ink-2)]">
                         <span className="block truncate" title={invNo}>
                           {invNo}
@@ -788,10 +829,13 @@ export default function ProcurementFaturaBelgeListView({
                           {supplierTxt}
                         </span>
                       </td>
+                      <td className="pr-c-branch text-[var(--pr-ink-2)]" title={branchTxt}>
+                        {branchTxt}
+                      </td>
                       <td className="pr-c-amt pr-amt-col-net">{fmtMoney(t.net)}</td>
                       <td className="pr-c-amt pr-amt-col-vat">{fmtMoney(t.vat)}</td>
                       <td className="pr-c-amt pr-amt-col-total">{fmtMoney(t.gross)}</td>
-                      <td className="pr-c-branch tabular-nums text-[var(--pr-ink-2)]">
+                      <td className="pr-c-ccy tabular-nums text-[var(--pr-ink-2)]">
                         {r.currency_code ?? '—'}
                       </td>
                       <td className="pr-c-act">

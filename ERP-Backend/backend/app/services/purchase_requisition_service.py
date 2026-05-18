@@ -41,17 +41,11 @@ class PurchaseRequisitionService:
             raise ERPException(status_code=400, detail="Seçilen şube aktif değil.")
         return branch_id
 
-    async def _resolve_header_refs(
+    async def _resolve_branch_partner(
         self,
         data: PurchaseRequisitionCreate,
-    ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID | None, str | None]:
+    ) -> tuple[uuid.UUID, uuid.UUID | None, str | None]:
         br_id = await self._resolve_branch_id(data.branch_id)
-        wh = await self._wh_repo.get_by_id(data.warehouse_id)
-        if not wh:
-            raise ERPException(status_code=400, detail="Seçilen depo bulunamadı.")
-        if not wh.is_active:
-            raise ERPException(status_code=400, detail="Seçilen depo aktif değil.")
-        wh_id = data.warehouse_id
         pr_id: uuid.UUID | None = None
         if data.partner_id is not None:
             pr = await self._partner_repo.get_by_id(data.partner_id)
@@ -66,7 +60,25 @@ class PurchaseRequisitionService:
         contact = data.contact_person.strip() if data.contact_person else None
         if contact == "":
             contact = None
-        return br_id, wh_id, pr_id, contact
+        return br_id, pr_id, contact
+
+    async def _validate_line_warehouse(
+        self,
+        *,
+        branch_id: uuid.UUID,
+        warehouse_id: uuid.UUID,
+        line_index: int,
+    ) -> None:
+        wh = await self._wh_repo.get_by_id(warehouse_id)
+        if not wh:
+            raise ERPException(status_code=400, detail=f"Satır {line_index}: seçilen depo bulunamadı.")
+        if not wh.is_active:
+            raise ERPException(status_code=400, detail=f"Satır {line_index}: seçilen depo aktif değil.")
+        if wh.branch_id != branch_id:
+            raise ERPException(
+                status_code=400,
+                detail=f"Satır {line_index}: depo, seçilen şubeye ait olmalıdır.",
+            )
 
     async def _assign_new_document_number(self, header: PurchaseRequisitionHeader) -> None:
         """İlk taslak: aynı yıl ``SAT-YYYY-NNNNNN`` serisinde sonraki sıra."""
@@ -108,14 +120,14 @@ class PurchaseRequisitionService:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir talep satırı girilmelidir.")
 
-        br_id, wh_id, pr_id, contact = await self._resolve_header_refs(data)
+        br_id, pr_id, contact = await self._resolve_branch_partner(data)
 
         header = PurchaseRequisitionHeader(
             request_date=data.request_date,
+            priority=data.priority,
             status=PR_STATUS_DRAFT,
             notes=data.notes.strip() if data.notes else None,
             branch_id=br_id,
-            warehouse_id=wh_id,
             partner_id=pr_id,
             contact_person=contact,
             created_by=user_id,
@@ -135,6 +147,11 @@ class PurchaseRequisitionService:
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
             up = line_in.unit_price
+            await self._validate_line_warehouse(
+                branch_id=br_id,
+                warehouse_id=line_in.warehouse_id,
+                line_index=i,
+            )
             line = PurchaseRequisitionLine(
                 header_id=header.id,
                 line_no=i,
@@ -142,6 +159,7 @@ class PurchaseRequisitionService:
                 unit_of_measure_id=line_in.unit_of_measure_id,
                 quantity=qty,
                 unit_price=up,
+                warehouse_id=line_in.warehouse_id,
                 sales_order_header_id=line_in.sales_order_header_id,
                 sales_order_line_id=line_in.sales_order_line_id,
                 supplier_partner_id=line_in.supplier_partner_id,
@@ -172,6 +190,7 @@ class PurchaseRequisitionService:
         request_date_to: date | None = None,
         eligible_for_po: bool = False,
         partner_id: uuid.UUID | None = None,
+        has_linked_purchase_order: bool | None = None,
     ) -> tuple[list[PurchaseRequisitionHeader], int]:
         eff_status = status
         if eligible_for_po:
@@ -183,6 +202,7 @@ class PurchaseRequisitionService:
             request_date_to=request_date_to,
             eligible_for_po=eligible_for_po,
             partner_id=partner_id,
+            has_linked_purchase_order=has_linked_purchase_order,
         )
         rows = await self._repo.list_recent(
             skip=skip,
@@ -193,6 +213,7 @@ class PurchaseRequisitionService:
             request_date_to=request_date_to,
             eligible_for_po=eligible_for_po,
             partner_id=partner_id,
+            has_linked_purchase_order=has_linked_purchase_order,
         )
         for h in rows:
             if not (h.document_no or "").strip():
@@ -221,12 +242,12 @@ class PurchaseRequisitionService:
         )
         await self._session.flush()
 
-        br_id, wh_id, pr_id, contact = await self._resolve_header_refs(data)
+        br_id, pr_id, contact = await self._resolve_branch_partner(data)
 
         row.request_date = data.request_date
+        row.priority = data.priority
         row.notes = data.notes.strip() if data.notes else None
         row.branch_id = br_id
-        row.warehouse_id = wh_id
         row.partner_id = pr_id
         row.contact_person = contact
 
@@ -241,6 +262,11 @@ class PurchaseRequisitionService:
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
             up = line_in.unit_price
+            await self._validate_line_warehouse(
+                branch_id=br_id,
+                warehouse_id=line_in.warehouse_id,
+                line_index=i,
+            )
             line = PurchaseRequisitionLine(
                 header_id=row.id,
                 line_no=i,
@@ -248,6 +274,7 @@ class PurchaseRequisitionService:
                 unit_of_measure_id=line_in.unit_of_measure_id,
                 quantity=qty,
                 unit_price=up,
+                warehouse_id=line_in.warehouse_id,
                 sales_order_header_id=line_in.sales_order_header_id,
                 sales_order_line_id=line_in.sales_order_line_id,
                 supplier_partner_id=line_in.supplier_partner_id,

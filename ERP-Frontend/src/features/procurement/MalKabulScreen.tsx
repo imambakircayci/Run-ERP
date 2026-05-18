@@ -1,6 +1,14 @@
 'use client';
 
-import { Fragment, useState, useEffect, useMemo, useCallback, useId, useRef } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -8,20 +16,19 @@ import {
   ArrowLeft,
   Building2,
   Check,
-  CircleAlert,
+  ClipboardList,
   FileText,
-  List,
   ListChecks,
   Loader2,
   PenLine,
   Plus,
   Link2,
-  RefreshCw,
+  Send,
   Trash2,
+  Truck,
+  X,
 } from 'lucide-react';
 
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
@@ -44,7 +51,6 @@ import { materialTypeLabel } from '@/features/materials/materialLabels';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
-import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
 import {
   ProcurementMultiBelgePickModalShell,
   ProcurementMultiBelgePickTrigger,
@@ -79,24 +85,249 @@ import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 import type { AxiosError } from 'axios';
 
-const CONTENT_MAX = 'max-w-[1100px]';
-
-const cardMockClass =
-  'overflow-hidden rounded border border-[#dde1e7] bg-white shadow-[0_1px_4px_rgba(0,0,0,0.07)]';
-
-const legacySelectClass =
-  'block w-full h-9 rounded-md border border-border bg-slate-50/90 px-2.5 text-sm text-text-heading outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/15 disabled:opacity-60';
-
 const tdInputClass =
   'h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-right text-sm text-text-heading tabular-nums outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
 
-const tdSelectClass =
-  'h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-left text-sm text-text-heading outline-none transition-colors focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/10';
+/* ============================================================
+   prm- görsel dili — sipariş ekranıyla birebir aynı yardımcı stiller
+   ve bileşenler (paylaşımlı dosyaya çıkarılmadı; sipariş ekranı
+   dokunulmadan kalsın diye burada çoğaltıldı).
+============================================================ */
 
-const fieldLabelClass = 'mb-1 block text-[11px] font-bold uppercase tracking-wide text-text-muted';
+const prmInput: CSSProperties = {
+  height: 38,
+  padding: '0 12px',
+  border: '1px solid var(--pm-border)',
+  borderRadius: 10,
+  fontSize: 13,
+  color: 'var(--pm-ink)',
+  background: '#f8fafc',
+  outline: 'none',
+  width: '100%',
+  fontFamily: 'inherit',
+  boxShadow: 'inset 0 1px 1px rgba(15,23,42,0.03)',
+};
 
-const cardIconBox = 'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md';
-const cardHeaderRow = 'flex items-center gap-2 border-b border-border px-4 py-3.5';
+const prmCellInput: CSSProperties = {
+  ...prmInput,
+  height: 32,
+  fontSize: 12.5,
+  padding: '0 8px',
+};
+
+function PrmField({
+  label,
+  hint,
+  required,
+  gridColumn,
+  children,
+}: {
+  label: ReactNode;
+  hint?: string;
+  required?: boolean;
+  gridColumn?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn, minWidth: 0 }}>
+      <span style={{ fontSize: 11.5, color: 'var(--pm-ink-2)', fontWeight: 600, letterSpacing: '.02em' }}>
+        {label} {required ? <span style={{ color: 'var(--pm-error)' }}>*</span> : null}
+      </span>
+      {children}
+      {hint ? <span style={{ fontSize: 11, color: 'var(--pm-ink-3)' }}>{hint}</span> : null}
+    </label>
+  );
+}
+
+function PrmFormCard({
+  title,
+  subtitle,
+  icon,
+  right,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  icon: ReactNode;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="prm-surface" style={{ borderRadius: 'var(--pm-radius-lg)', padding: 0, overflow: 'hidden' }}>
+      <div
+        style={{
+          padding: '14px 18px',
+          borderBottom: '1px solid var(--pm-border-soft)',
+          background: 'rgba(248,251,255,0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <div
+          style={{
+            width: 30,
+            height: 30,
+            borderRadius: 8,
+            background: 'var(--pm-primary-soft)',
+            color: 'var(--pm-primary)',
+            display: 'grid',
+            placeItems: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {icon}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--pm-ink)' }}>{title}</div>
+          {subtitle ? (
+            <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 2 }}>{subtitle}</div>
+          ) : null}
+        </div>
+        {right}
+      </div>
+      <div style={{ padding: 18 }}>{children}</div>
+    </div>
+  );
+}
+
+function PrmSidePanelCard({
+  title,
+  icon,
+  children,
+  style,
+}: {
+  title: string;
+  icon: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className="prm-surface"
+      style={{ borderRadius: 'var(--pm-radius-lg)', padding: '14px 16px', ...style }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <span
+          style={{
+            width: 22,
+            height: 22,
+            borderRadius: 6,
+            background: 'var(--pm-primary-soft)',
+            color: 'var(--pm-primary)',
+            display: 'grid',
+            placeItems: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {icon}
+        </span>
+        <span
+          style={{
+            fontSize: 11,
+            color: 'var(--pm-ink-3)',
+            textTransform: 'uppercase',
+            letterSpacing: '.08em',
+            fontWeight: 600,
+          }}
+        >
+          {title}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function PrmRowKV({ label, value, mono }: { label: string; value: ReactNode; mono?: boolean }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+      <span style={{ color: 'var(--pm-ink-3)', fontSize: 12, flexShrink: 0 }}>{label}</span>
+      <span
+        style={{
+          fontWeight: 600,
+          fontSize: 12.5,
+          color: 'var(--pm-ink)',
+          textAlign: 'right',
+          minWidth: 0,
+          fontVariantNumeric: mono ? 'tabular-nums' : undefined,
+          wordBreak: 'break-word',
+        }}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function PrmCheckItem({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+      <span
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 999,
+          background: ok ? 'var(--pm-success-soft)' : 'var(--pm-neutral-soft)',
+          color: ok ? 'var(--pm-success)' : 'var(--pm-ink-4)',
+          display: 'grid',
+          placeItems: 'center',
+          flexShrink: 0,
+        }}
+      >
+        {ok ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : <X className="h-2.5 w-2.5" strokeWidth={3} />}
+      </span>
+      <span style={{ color: ok ? 'var(--pm-ink)' : 'var(--pm-ink-3)' }}>{label}</span>
+    </div>
+  );
+}
+
+type PrmBtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'bannerPrimary' | 'bannerSecondary';
+
+function prmBtnStyle(variant: PrmBtnVariant, size: 'sm' | 'md' | 'lg'): CSSProperties {
+  const sz =
+    size === 'sm'
+      ? { height: 30, padding: '0 10px', fontSize: 12, borderRadius: 8 }
+      : size === 'lg'
+        ? { height: 44, padding: '0 18px', fontSize: 14, borderRadius: 12 }
+        : { height: 38, padding: '0 14px', fontSize: 13, borderRadius: 10 };
+  const variantStyle: CSSProperties =
+    variant === 'primary'
+      ? {
+          background: 'linear-gradient(90deg, var(--pm-primary), var(--pm-primary-hover))',
+          color: '#fff',
+          border: '1px solid transparent',
+          boxShadow: '0 16px 35px rgba(0,102,204,0.26)',
+        }
+      : variant === 'secondary'
+        ? { background: '#fff', color: 'var(--pm-ink)', border: '1px solid var(--pm-border)' }
+        : variant === 'ghost'
+          ? { background: 'transparent', color: 'var(--pm-ink-2)', border: '1px solid transparent' }
+          : variant === 'danger'
+            ? { background: 'var(--pm-error)', color: '#fff', border: '1px solid var(--pm-error)' }
+            : variant === 'bannerPrimary'
+              ? { background: '#fff', color: 'var(--pm-primary-strong)', border: '1px solid #fff' }
+              : {
+                  background: 'rgba(255,255,255,0.14)',
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.20)',
+                };
+  return {
+    ...sz,
+    ...variantStyle,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    fontWeight: 600,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    fontFamily: 'inherit',
+    transition: 'opacity .15s ease',
+  };
+}
+
+/* ============================================================ */
 
 const FALLBACK_TURKEY_VAT_OPTIONS: TurkeyVatRateOption[] = [
   { rate_percent: '0', label: '%0 — İstisna / sıfır oran' },
@@ -134,20 +365,25 @@ function LineUnitPriceField({
   disabled,
   currency,
   procurementVisual,
+  dense,
 }: {
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
   currency: string;
   procurementVisual?: boolean;
+  dense?: boolean;
 }) {
   const n = parseNum(value);
   const isPositive = n != null && n > 0;
+  const h = dense ? 'h-8' : 'h-9';
+  const txt = dense ? 'text-[11px]' : procurementVisual ? 'text-xs' : 'text-[13px]';
   return (
     <div
       className={cn(
-        'flex w-full min-w-0 max-w-full items-stretch gap-1.5',
-        procurementVisual ? 'min-w-[7.5rem] sm:min-w-[8.5rem]' : 'min-w-[8.5rem]',
+        'flex w-full min-w-0 max-w-full items-stretch gap-1',
+        procurementVisual && !dense && 'min-w-[7.5rem] sm:min-w-[8rem]',
+        !procurementVisual && 'min-w-[8.5rem]',
       )}
     >
       <input
@@ -167,19 +403,25 @@ function LineUnitPriceField({
           procurementVisual
             ? cn(
               inputClass,
-              'pr-inp h-9 min-w-0 flex-1 !px-2.5 text-right text-xs font-semibold tabular-nums',
+              'pr-inp min-w-0 flex-1 !px-2 text-right font-semibold tabular-nums',
+              h,
+              txt,
               isPositive && 'border-[var(--pr-blue)]/35 bg-[var(--pr-blue-bg)]/50',
             )
             : cn(
               tdInputClass,
-              'h-9 min-w-0 flex-1 !px-2 text-right text-[13px] font-semibold tabular-nums',
+              'min-w-0 flex-1 !px-2 text-right font-semibold tabular-nums',
+              h,
+              dense ? 'text-xs' : 'text-[13px]',
               isPositive && 'border-primary/40 bg-primary-soft/30',
             ),
         )}
       />
       <span
         className={cn(
-          'inline-flex h-9 shrink-0 select-none items-center justify-center self-center rounded-md px-1.5 text-[10px] font-extrabold uppercase leading-none tracking-wide',
+          'inline-flex shrink-0 select-none items-center justify-center self-center rounded-md px-1 font-extrabold uppercase leading-none tracking-wide',
+          h,
+          dense ? 'text-[8px]' : 'text-[9px]',
           procurementVisual
             ? 'border border-[var(--pr-line)]/80 bg-[var(--pr-paper)] text-[var(--pr-ink-2)]'
             : 'border border-border/80 bg-muted/60 text-text-muted',
@@ -194,11 +436,6 @@ function LineUnitPriceField({
 
 export type MalKabulEntryContext = 'materials' | 'procurement';
 
-function contentMaxClass(ctx: MalKabulEntryContext) {
-  /** Üst layout zaten `max-w-6xl`; satınalma yolunda ek sütun sınırı yok. */
-  return ctx === 'procurement' ? 'max-w-full' : CONTENT_MAX;
-}
-
 type LineDraft = {
   key: string;
   material_id: string;
@@ -209,6 +446,8 @@ type LineDraft = {
   additional_tax_rate_percent: string;
   /** Sipariş satırına bağlı mod: API’ye satır bazında gider */
   purchase_order_line_id?: string | null;
+  /** Stok giriş deposu (101); SAS teslimat deposundan doldurulur. */
+  warehouse_id: string;
 };
 
 function lineMoney(line: LineDraft): { net: number; vat: number; extra: number; gross: number } {
@@ -272,6 +511,7 @@ function emptyLine(): LineDraft {
     vat_rate_percent: '0',
     additional_tax_rate_percent: '0',
     purchase_order_line_id: null,
+    warehouse_id: '',
   };
 }
 
@@ -286,6 +526,15 @@ function purchaseOrderContainingLine(
     if ((h.lines ?? []).some((l) => l.id === id)) return h;
   }
   return null;
+}
+
+function uniquePoLineWarehouseIds(header: PurchaseOrderHeaderResponse): string[] {
+  const s = new Set<string>();
+  for (const l of header.lines ?? []) {
+    const w = l.warehouse_id?.trim();
+    if (w) s.add(w);
+  }
+  return [...s];
 }
 
 /** Aynı SAS başlığındaki teslimatta açık tüm kalemleri taslak satıra çevirir (satır sırasına göre). */
@@ -317,6 +566,7 @@ function sasDraftLinesForHeaderPick(
     const unitPriceStr =
       upRaw !== '' && Number.isFinite(upNum) ? String(upNum) : '0';
 
+    const poWh = l.warehouse_id?.trim() ?? '';
     rows.push({
       key: randomUUID(),
       material_id: l.material_id,
@@ -325,6 +575,7 @@ function sasDraftLinesForHeaderPick(
       unit_price: formatCurrencyLikeInputTr(unitPriceStr),
       ...tax,
       purchase_order_line_id: l.id,
+      warehouse_id: poWh,
     });
   }
   return rows;
@@ -341,6 +592,118 @@ function lookupPurchaseOrderLine(
     if (ln) return ln;
   }
   return null;
+}
+
+type MakLineDeriveCtx = {
+  receiptMode: ReceiptMode;
+  poForSas: PurchaseOrderHeaderResponse[];
+  postedViewReadOnly: boolean;
+  vatRateOptions: TurkeyVatRateOption[];
+};
+
+type MakLineRowDerived = {
+  mat: ReturnType<typeof lineMoney> | null;
+  invalid: boolean;
+  vatOpts: TurkeyVatRateOption[];
+  vatKeySel: string;
+  vatRowTitle: string;
+  polSas: PurchaseOrderLineResponse | null;
+  remKiyasSas: number;
+  poUnitSas: number | null;
+  qtyDiffSas: boolean;
+  priceDiffSas: boolean;
+  matDiffSas: boolean;
+  siparisDisiSas: boolean;
+  polMissingSas: boolean;
+  rowSapmaSas: boolean;
+  sasHintPill: string;
+};
+
+function deriveMakLineRowState(line: LineDraft, ctx: MakLineDeriveCtx): MakLineRowDerived {
+  const { receiptMode, poForSas, postedViewReadOnly, vatRateOptions } = ctx;
+  const mat = line.material_id && line.unit_of_measure_id ? lineMoney(line) : null;
+  const invalid =
+    Boolean(line.material_id) &&
+    Boolean(line.unit_of_measure_id) &&
+    ((parseNum(line.quantity) ?? 0) <= 0 || (parseNum(line.unit_price) ?? 0) < 0);
+  const vatOpts = buildVatSelectOptions(vatRateOptions, line.vat_rate_percent);
+  const vatKeySel = canonicalVatRateKey(line.vat_rate_percent);
+  const vatRowTitle =
+    vatOpts.find((o) => canonicalVatRateKey(o.rate_percent) === vatKeySel)?.label ?? '';
+  const polSas =
+    receiptMode === 'sas' && line.purchase_order_line_id?.trim()
+      ? lookupPurchaseOrderLine(poForSas, line.purchase_order_line_id.trim())
+      : null;
+  const epsSas = 1e-6;
+  const ordSas = polSas ? Number(polSas.ordered_quantity) : NaN;
+  const recSas = polSas ? Number(polSas.received_quantity) : NaN;
+  const remSas = Number.isFinite(ordSas) && Number.isFinite(recSas) ? ordSas - recSas : NaN;
+  const usrQSas = parseNum(line.quantity);
+  const remKiyasSas =
+    postedViewReadOnly &&
+    polSas &&
+    usrQSas != null &&
+    Number.isFinite(usrQSas) &&
+    Number.isFinite(remSas)
+      ? remSas + usrQSas
+      : remSas;
+  const poUnitRawSas = polSas?.unit_price;
+  const poUnitSas =
+    poUnitRawSas != null && String(poUnitRawSas).trim() !== '' ? Number(poUnitRawSas) : null;
+  const usrUpSas = parseNum(line.unit_price);
+  const qtyDiffSas =
+    receiptMode === 'sas' &&
+    Boolean(polSas) &&
+    usrQSas != null &&
+    Number.isFinite(usrQSas) &&
+    Number.isFinite(remKiyasSas) &&
+    usrQSas > 0 &&
+    Math.abs(usrQSas - remKiyasSas) > epsSas;
+  const priceDiffSas =
+    receiptMode === 'sas' &&
+    Boolean(polSas) &&
+    poUnitSas != null &&
+    Number.isFinite(poUnitSas) &&
+    usrUpSas != null &&
+    Number.isFinite(usrUpSas) &&
+    Math.abs(usrUpSas - poUnitSas) > epsSas;
+  const matDiffSas =
+    receiptMode === 'sas' &&
+    polSas != null &&
+    (line.material_id !== polSas.material_id ||
+      line.unit_of_measure_id !== polSas.unit_of_measure_id);
+  const siparisDisiSas =
+    receiptMode === 'sas' &&
+    Boolean(line.material_id && line.unit_of_measure_id) &&
+    !line.purchase_order_line_id?.trim();
+  const polMissingSas =
+    receiptMode === 'sas' &&
+    Boolean(line.material_id && line.unit_of_measure_id) &&
+    Boolean(line.purchase_order_line_id?.trim()) &&
+    !polSas;
+  const rowSapmaSas =
+    receiptMode === 'sas' &&
+    (qtyDiffSas || priceDiffSas || matDiffSas || siparisDisiSas || polMissingSas);
+  const sasHintPill =
+    'rounded bg-amber-500/18 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950 ring-1 ring-amber-400/25';
+
+  return {
+    mat,
+    invalid,
+    vatOpts,
+    vatKeySel,
+    vatRowTitle,
+    polSas,
+    remKiyasSas,
+    poUnitSas,
+    qtyDiffSas,
+    priceDiffSas,
+    matDiffSas,
+    siparisDisiSas,
+    polMissingSas,
+    rowSapmaSas,
+    sasHintPill,
+  };
 }
 
 /** Sipariş satırına bağlı modda mal kabul satırlarının siparişle örtüşmeme özeti. */
@@ -486,7 +849,6 @@ export default function MalKabulScreen({
 
   const urlPolAppliedRef = useRef(false);
   const receiptHydrateIdRef = useRef<string | null>(null);
-  const hydrateWarehouseIdRef = useRef('');
   const [postedViewReadOnly, setPostedViewReadOnly] = useState(false);
 
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
@@ -497,8 +859,6 @@ export default function MalKabulScreen({
 
   const [partnerId, setPartnerId] = useState('');
   const [receiptDate, setReceiptDate] = useState(todayIsoDate);
-  /** Kayıt tarihi — `created_at`'tan türer; yeni belgede bugün. Daima readonly. */
-  const [recordCreatedAt, setRecordCreatedAt] = useState<string>(todayIsoDate);
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -524,7 +884,6 @@ export default function MalKabulScreen({
 
   const [multiWh, setMultiWh] = useState(false);
   const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
-  const [receiptWarehouseId, setReceiptWarehouseId] = useState('');
   const [branchCatalog, setBranchCatalog] = useState<AccountingBranch[]>([]);
   const [receiptBranchId, setReceiptBranchId] = useState('');
   const materialsForReceipt = useMemo(
@@ -544,13 +903,16 @@ export default function MalKabulScreen({
   }, [warehouses, receiptBranchId]);
 
   useEffect(() => {
-    if (warehousesForBranch.length === 0) return;
-    setReceiptWarehouseId((prev) => {
-      if (prev && warehousesForBranch.some((w) => w.id === prev)) return prev;
-      const def = warehousesForBranch.find((w) => w.is_default) ?? warehousesForBranch[0];
-      return def?.id ?? '';
+    if (postedViewReadOnly) return;
+    if (multiWh || warehousesForBranch.length !== 1) return;
+    const only = warehousesForBranch[0]!.id;
+    setLines((prev) => {
+      if (!prev.some((l) => l.material_id && l.unit_of_measure_id && !l.warehouse_id?.trim())) return prev;
+      return prev.map((l) =>
+        l.material_id && l.unit_of_measure_id && !l.warehouse_id?.trim() ? { ...l, warehouse_id: only } : l,
+      );
     });
-  }, [receiptBranchId, warehousesForBranch]);
+  }, [multiWh, warehousesForBranch, postedViewReadOnly]);
 
   const draftTotals = useMemo(() => {
     let net = 0;
@@ -566,6 +928,21 @@ export default function MalKabulScreen({
     return { net, vat, extra, gross: net + vat + extra };
   }, [lines]);
 
+  const draftQtySum = useMemo(() => {
+    let s = 0;
+    for (const line of lines) {
+      if (!line.material_id || !line.unit_of_measure_id) continue;
+      const q = parseNum(line.quantity);
+      if (q != null && Number.isFinite(q)) s += q;
+    }
+    return s;
+  }, [lines]);
+
+  const makLineDeriveCtx = useMemo<MakLineDeriveCtx>(
+    () => ({ receiptMode, poForSas, postedViewReadOnly, vatRateOptions }),
+    [receiptMode, poForSas, postedViewReadOnly, vatRateOptions],
+  );
+
   const validLineCount = useMemo(
     () => lines.filter((l) => l.material_id && l.unit_of_measure_id).length,
     [lines],
@@ -575,10 +952,13 @@ export default function MalKabulScreen({
     () => (receiptBranchId ? branchCatalog.find((b) => b.id === receiptBranchId)?.code ?? '—' : '—'),
     [receiptBranchId, branchCatalog],
   );
-  const receiptWarehouseCode = useMemo(
-    () => (receiptWarehouseId ? warehouses.find((w) => w.id === receiptWarehouseId)?.code ?? '—' : '—'),
-    [receiptWarehouseId, warehouses],
-  );
+  const lineWarehouseCodesSummary = useMemo(() => {
+    const ids = [...new Set(lines.map((l) => l.warehouse_id?.trim()).filter(Boolean))] as string[];
+    if (!ids.length) return '—';
+    return ids
+      .map((id) => warehouses.find((w) => w.id === id)?.code ?? id.replace(/-/g, '').slice(0, 8).toUpperCase())
+      .join(', ');
+  }, [lines, warehouses]);
   const receiptPartnerCode = useMemo(
     () => (partnerId ? suppliers.find((p) => p.id === partnerId)?.code ?? '—' : '—'),
     [partnerId, suppliers],
@@ -614,14 +994,6 @@ export default function MalKabulScreen({
       const defBranch = activeBranches.find((b) => b.is_default) ?? activeBranches[0];
       setReceiptBranchId((prev) =>
         prev && activeBranches.some((b) => b.id === prev) ? prev : defBranch?.id ?? '',
-      );
-      const branchIdForWh = defBranch?.id ?? '';
-      const inBranch = branchIdForWh
-        ? sortedWh.filter((w) => w.branch_id === branchIdForWh)
-        : sortedWh;
-      const def = inBranch.find((w) => w.is_default) ?? inBranch[0] ?? sortedWh.find((w) => w.is_default);
-      setReceiptWarehouseId((prev) =>
-        prev && sortedWh.some((w) => w.id === prev) ? prev : def?.id ?? sortedWh[0]?.id ?? '',
       );
     } catch {
       setMultiWh(false);
@@ -721,6 +1093,34 @@ export default function MalKabulScreen({
     });
   }, [sasIdsForBanner, sasHeaderOptions, poForSas, suppliers]);
 
+  const makHeaderOk = useMemo(() => {
+    if (!partnerId.trim()) return false;
+    if (!receiptDate.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(receiptDate.trim())) return false;
+    const cur = currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(cur)) return false;
+    if (branchCatalog.length > 0 && !receiptBranchId.trim()) return false;
+    if (receiptMode === 'sas') {
+      const hid = headerPurchaseOrderId.trim();
+      const hasLinkedSasLines = lines.some((l) => l.purchase_order_line_id?.trim());
+      if (!hid && !hasLinkedSasLines) return false;
+      if (!postedViewReadOnly && hid && !sasHeaderOptions.some((o) => o.headerId === hid)) {
+        return false;
+      }
+    }
+    return true;
+  }, [
+    partnerId,
+    receiptDate,
+    currency,
+    branchCatalog.length,
+    receiptBranchId,
+    receiptMode,
+    headerPurchaseOrderId,
+    lines,
+    postedViewReadOnly,
+    sasHeaderOptions,
+  ]);
+
   const sasPickerAnchorPo = useMemo(
     () => poForSas.find((h) => h.id === sasDraftIds[0]) ?? null,
     [poForSas, sasDraftIds],
@@ -741,7 +1141,6 @@ export default function MalKabulScreen({
           return false;
         }
         if ((h.branch_id ?? '') !== (anchor.branch_id ?? '')) return false;
-        if ((h.warehouse_id ?? '') !== (anchor.warehouse_id ?? '')) return false;
       }
       if (!q) return true;
       const pcode = suppliers.find((p) => p.id === h.partner_id)?.code ?? '';
@@ -752,21 +1151,40 @@ export default function MalKabulScreen({
 
   const sasPickerScopeHint = useMemo(() => {
     if (!sasPickerAnchorPo) {
-      return <span>Önce bir sipariş seçin; sonraki seçenekler otomatik uyumlu belgelerle sınırlandırılır.</span>;
+      return <span>Bir SAS seçtikten sonra liste uyumlu belgelerle süzülür.</span>;
     }
     const pcode = suppliers.find((p) => p.id === sasPickerAnchorPo.partner_id)?.code ?? '—';
-    const whCode = warehouses.find((w) => w.id === sasPickerAnchorPo.warehouse_id)?.code ?? '—';
+    const uwh = uniquePoLineWarehouseIds(sasPickerAnchorPo);
     const brCode = sasPickerAnchorPo.branch_id
       ? branchCatalog.find((b) => b.id === sasPickerAnchorPo.branch_id)?.code ?? '—'
       : '—';
     const cur = String(sasPickerAnchorPo.currency_code ?? 'TRY').trim().toUpperCase();
     const normCur = /^[A-Z]{3}$/.test(cur) ? cur : 'TRY';
+    const depotHint =
+      uwh.length === 0 ? (
+        <span className="font-bold text-[var(--pr-ink-2)]">satır deposu tanımsız</span>
+      ) : uwh.length === 1 ? (
+        <>
+          · satır deposu:{' '}
+          <span className="font-bold text-[var(--pr-ink-2)]">
+            {warehouses.find((w) => w.id === uwh[0])?.code ?? '—'}
+          </span>
+        </>
+      ) : (
+        <>
+          ·{' '}
+          <span className="font-bold text-[var(--pr-ink-2)]">
+            {uwh.length} teslimat deposu (satır bazlı)
+          </span>
+        </>
+      );
     return (
       <span>
-        İlk seçime göre liste aynı tedarikçi, para birimi, şube ve depo ile sınırlandı:{' '}
+        Süzüm · tedarikçi · para birimi · şube:{' '}
         <span className="font-bold text-[var(--pr-ink-2)]">
-          {pcode} · {normCur} · {brCode} · {whCode}
-        </span>
+          {pcode} · {normCur} · {brCode}
+        </span>{' '}
+        {depotHint}
       </span>
     );
   }, [sasPickerAnchorPo, suppliers, warehouses, branchCatalog]);
@@ -789,19 +1207,12 @@ export default function MalKabulScreen({
         return false;
       }
       const refBranch = first.branch_id ?? null;
-      const refWh = first.warehouse_id ?? null;
-      if (
-        selected.some(
-          (h) => (h.branch_id ?? null) !== refBranch || (h.warehouse_id ?? null) !== refWh,
-        )
-      ) {
-        setFormError(
-          'Birleştirilecek siparişler aynı şube ve aynı teslimat deposunu paylaşmalıdır; farklı şube veya depolu SAS seçilemez.',
-        );
+      if (!refBranch) {
+        setFormError('Seçilen siparişlerde şube tanımlı olmalıdır.');
         return false;
       }
-      if (!refBranch || !refWh) {
-        setFormError('Seçilen siparişlerde şube ve teslimat deposu tanımlı olmalıdır.');
+      if (selected.some((h) => (h.branch_id ?? null) !== refBranch)) {
+        setFormError('Birleştirilecek siparişler aynı şubeye ait olmalıdır.');
         return false;
       }
       const drafts = selected.flatMap((h) => sasDraftLinesForHeaderPick(h, '', materials));
@@ -810,7 +1221,6 @@ export default function MalKabulScreen({
       setPartnerId(String(first.partner_id ?? ''));
       setCurrency(/^[A-Z]{3}$/.test(firstCurrency) ? firstCurrency : 'TRY');
       setReceiptBranchId(String(refBranch));
-      setReceiptWarehouseId(String(refWh));
       setLines(drafts.length > 0 ? drafts : [emptyLine()]);
       return true;
     },
@@ -828,30 +1238,47 @@ export default function MalKabulScreen({
     [branchCatalog],
   );
 
-  const warehouseProcurementOptions = useMemo(
-    () =>
-      warehousesForBranch.map((w) => ({
-        value: w.id,
-        prefix: w.code,
-        title: w.name,
-        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
-      })),
-    [warehousesForBranch],
-  );
+  /* Satır giriş deposu — malzeme kartında varsayılan depo tanımlıysa yalnız o depo;
+     aksi halde şubenin tüm depoları. */
+  const lineWarehouseOptsByKey = useMemo(() => {
+    const m = new Map<
+      string,
+      { value: string; prefix: string; title: string; subtitle: string | undefined }[]
+    >();
+    for (const line of lines) {
+      const mat = line.material_id ? materials.find((x) => x.id === line.material_id) : undefined;
+      const defWh = mat?.default_warehouse_id?.trim() || '';
+      let scoped = warehousesForBranch;
+      if (defWh) {
+        const only = warehousesForBranch.filter((w) => w.id === defWh);
+        if (only.length) scoped = only;
+      }
+      m.set(
+        line.key,
+        scoped.map((w) => ({
+          value: w.id,
+          prefix: w.code,
+          title: w.name,
+          subtitle: w.is_default ? 'Varsayılan depo' : undefined,
+        })),
+      );
+    }
+    return m;
+  }, [lines, warehousesForBranch, materials]);
 
   const makBranchMaterialFilterActive = Boolean(receiptBranchId.trim());
-  const makLocationMaterialFilterActive = Boolean(receiptBranchId.trim() && receiptWarehouseId.trim());
+  const makLocationMaterialFilterActive = Boolean(
+    receiptBranchId.trim() && lines.some((l) => Boolean(l.warehouse_id?.trim())),
+  );
 
   const makMaterialModalSubtitle = useMemo(() => {
-    const base =
-      'Mal kabul satırına eklenecek malzemeyi numara, ad veya tür ile arayın. Satın alma siparişi ile aynı şube/depo süzümü uygulanır.';
     if (!makBranchMaterialFilterActive) {
-      return `${base} Şube seçildiğinde liste önce şubeye göre daralır; giriş deposu seçilince karttaki varsayılan depo tanımına göre de süzülür.`;
+      return 'Malzeme kodu, tanım veya sınıf ile arama. Liste şube ve satır deposu seçimine göre daralır.';
     }
     if (!makLocationMaterialFilterActive) {
-      return `${base} Liste şu an seçili şubedeki tanıma göre süzülüyor; depo seçildiğinde varsayılan depo kuralı da devreye girer (malzeme kartı).`;
+      return 'Satır deposu seçildiğinde liste buna göre süzülür; kod veya tanımla arayın.';
     }
-    return `${base} Liste: seçili stok şubesi ve giriş deposuyla uyumlu kalemler; kartta varsayılan depo varsa satın alma talebinde olduğu gibi eşlenir.`;
+    return 'Kod veya tanım; liste şube ve bu satır giriş deposuna göre süzülür.';
   }, [makBranchMaterialFilterActive, makLocationMaterialFilterActive]);
 
   /**
@@ -860,23 +1287,24 @@ export default function MalKabulScreen({
   const materialMakOptionsByLineKey = useMemo(() => {
     const selectable = materialsForReceipt;
     const br = receiptBranchId.trim();
-    const wh = receiptWarehouseId.trim();
-    const scoped =
-      br && wh
-        ? selectable.filter((m) => materialMatchesProcurementLocation(m, br, wh))
-        : br
-          ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, br))
-          : selectable;
-    const baseOpts: ProcurementSelectOption[] = scoped.map((m) => ({
-      value: m.id,
-      prefix: m.material_number,
-      title: m.name,
-      subtitle:
-        m.bundle_type === 'STATIC'
-          ? `${materialTypeLabel(m.material_type ?? '')} · paket`
-          : materialTypeLabel(m.material_type ?? ''),
-    }));
-
+    const baseOptsForLine = (line: LineDraft): ProcurementSelectOption[] => {
+      const whLine = line.warehouse_id?.trim() ?? '';
+      const scoped =
+        br && whLine
+          ? selectable.filter((m) => materialMatchesProcurementLocation(m, br, whLine))
+          : br
+            ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, br))
+            : selectable;
+      return scoped.map((m) => ({
+        value: m.id,
+        prefix: m.material_number,
+        title: m.name,
+        subtitle:
+          m.bundle_type === 'STATIC'
+            ? `${materialTypeLabel(m.material_type ?? '')} · paket`
+            : materialTypeLabel(m.material_type ?? ''),
+      }));
+    };
     const pushLineMaterialInto = (opts: ProcurementSelectOption[], seen: Set<string>, line: LineDraft) => {
       const mid = line.material_id?.trim();
       if (!mid || seen.has(mid)) return;
@@ -906,13 +1334,13 @@ export default function MalKabulScreen({
 
     const byKey = new Map<string, ProcurementSelectOption[]>();
     for (const line of lines) {
-      const opts = [...baseOpts];
+      const opts = [...baseOptsForLine(line)];
       const seen = new Set(opts.map((o) => o.value));
       pushLineMaterialInto(opts, seen, line);
       byKey.set(line.key, opts);
     }
     return byKey;
-  }, [materialsForReceipt, materials, lines, receiptBranchId, receiptWarehouseId]);
+  }, [materialsForReceipt, materials, lines, receiptBranchId]);
 
   const applySasHeaderPick = useCallback(
     (orderId: string) => {
@@ -940,21 +1368,9 @@ export default function MalKabulScreen({
       setPartnerId(partnerFrom);
       setCurrency(currencyFrom);
       setReceiptBranchId(header.branch_id ? String(header.branch_id) : '');
-      setReceiptWarehouseId(header.warehouse_id ? String(header.warehouse_id) : '');
       setLines(drafts.length > 0 ? drafts : [emptyLine()]);
-
-      for (const d of drafts) {
-        const mat = materials.find((m) => m.id === d.material_id);
-        if (mat?.default_warehouse_id) {
-          const list = receiptBranchId ? warehouses.filter((w) => w.branch_id === receiptBranchId) : warehouses;
-          if (list.some((w) => w.id === mat.default_warehouse_id)) {
-            setReceiptWarehouseId(mat.default_warehouse_id);
-            break;
-          }
-        }
-      }
     },
-    [poForSas, materials, warehouses, receiptBranchId],
+    [poForSas, materials],
   );
 
   const openSasPicker = useCallback(() => {
@@ -1086,7 +1502,6 @@ export default function MalKabulScreen({
     const raw = initialPurchaseReceiptId?.trim();
     if (!raw) {
       receiptHydrateIdRef.current = null;
-      hydrateWarehouseIdRef.current = '';
       setPostedViewReadOnly(false);
       return;
     }
@@ -1144,11 +1559,6 @@ export default function MalKabulScreen({
         setPartnerId(receipt.partner_id ? String(receipt.partner_id) : '');
         const rd = receipt.receipt_date?.slice(0, 10);
         setReceiptDate(rd && /^\d{4}-\d{2}-\d{2}$/.test(rd) ? rd : todayIsoDate());
-        setRecordCreatedAt(
-          typeof receipt.created_at === 'string' && receipt.created_at.length >= 10
-            ? receipt.created_at.slice(0, 10)
-            : todayIsoDate(),
-        );
         const cur = String(receipt.currency_code || 'TRY')
           .trim()
           .toUpperCase()
@@ -1156,8 +1566,12 @@ export default function MalKabulScreen({
         setCurrency(/^[A-Z]{3}$/.test(cur) ? cur : 'TRY');
         setDocumentNo(receipt.document_no?.trim() ?? '');
         setReferenceNo(receipt.reference_no?.trim() ?? '');
-        hydrateWarehouseIdRef.current = receipt.warehouse_id ? String(receipt.warehouse_id) : '';
-        const newLines = (receipt.lines ?? []).map((ln) => ({
+        const linesSrc = receipt.lines ?? [];
+        const branchFromLine = linesSrc.map((ln) => ln.branch_id?.trim()).find(Boolean);
+        if (branchFromLine) {
+          setReceiptBranchId(String(branchFromLine));
+        }
+        const newLines = linesSrc.map((ln) => ({
           key: randomUUID(),
           material_id: String(ln.material_id),
           unit_of_measure_id: String(ln.unit_of_measure_id),
@@ -1166,6 +1580,7 @@ export default function MalKabulScreen({
           vat_rate_percent: String(Number(ln.vat_rate_percent)),
           additional_tax_rate_percent: formatDecimal(String(ln.additional_tax_rate_percent), 2),
           purchase_order_line_id: ln.purchase_order_line_id?.trim() || null,
+          warehouse_id: ln.warehouse_id?.trim() ?? '',
         }));
         setLines(newLines.length > 0 ? newLines : [emptyLine()]);
         const st = String(receipt.status ?? '').toLowerCase();
@@ -1177,7 +1592,6 @@ export default function MalKabulScreen({
         if (!cancelled) {
           setFormError(getAxiosErrorMessage(err as AxiosError));
           receiptHydrateIdRef.current = raw;
-          hydrateWarehouseIdRef.current = '';
         }
       }
     })();
@@ -1188,14 +1602,14 @@ export default function MalKabulScreen({
   }, [initialPurchaseReceiptId, loadingRefs]);
 
   useEffect(() => {
-    if (!initialPurchaseReceiptId?.trim() || !hydrateWarehouseIdRef.current) return;
-    const wid = hydrateWarehouseIdRef.current;
-    const wh = warehouses.find((w) => w.id === wid);
-    if (wh?.branch_id) {
-      setReceiptBranchId(String(wh.branch_id));
-    }
-    setReceiptWarehouseId(wid);
-  }, [warehouses, initialPurchaseReceiptId]);
+    const raw = initialPurchaseReceiptId?.trim();
+    if (!raw || !warehouses.length) return;
+    if (receiptBranchId.trim()) return;
+    const wid = lines.map((l) => l.warehouse_id?.trim()).find(Boolean);
+    if (!wid) return;
+    const br = warehouses.find((w) => w.id === wid)?.branch_id;
+    if (br) setReceiptBranchId(String(br));
+  }, [initialPurchaseReceiptId, warehouses, lines, receiptBranchId]);
 
   const addLine = () => {
     if (postedViewReadOnly) return;
@@ -1209,7 +1623,6 @@ export default function MalKabulScreen({
 
   const updateLine = (key: string, patch: Partial<LineDraft>) => {
     if (postedViewReadOnly) return;
-    let suggestedWarehouseId: string | undefined;
     setLines((prev) =>
       prev.map((l) => {
         if (l.key !== key) return l;
@@ -1217,13 +1630,28 @@ export default function MalKabulScreen({
         if (patch.material_id != null && patch.material_id !== l.material_id) {
           if (!patch.material_id) {
             next.unit_of_measure_id = '';
+            next.unit_price = '0';
           } else {
             const mat = materials.find((m) => m.id === patch.material_id);
             if (mat) {
-              next.unit_of_measure_id = mat.base_unit_of_measure_id;
+              const inheritPurchaseFromCard =
+                receiptMode === 'free' ||
+                (receiptMode === 'sas' && !l.purchase_order_line_id?.trim());
+              if (inheritPurchaseFromCard) {
+                const pu = mat.purchase_unit_of_measure_id?.trim();
+                next.unit_of_measure_id = pu || mat.base_unit_of_measure_id;
+                const n = parseNum(mat.purchase_price);
+                next.unit_price =
+                  n != null && Number.isFinite(n) && n >= 0
+                    ? formatCurrencyLikeInputTr(String(n))
+                    : formatCurrencyLikeInputTr('0');
+              } else {
+                next.unit_of_measure_id = mat.base_unit_of_measure_id;
+              }
               Object.assign(next, taxRatesFromMaterial(mat));
-              if (mat.default_warehouse_id) {
-                suggestedWarehouseId = mat.default_warehouse_id;
+              const defW = mat.default_warehouse_id?.trim();
+              if (defW && warehouses.some((w) => w.id === defW && (!receiptBranchId.trim() || w.branch_id === receiptBranchId))) {
+                next.warehouse_id = defW;
               }
             }
           }
@@ -1231,13 +1659,14 @@ export default function MalKabulScreen({
         return next;
       }),
     );
-    if (suggestedWarehouseId) {
-      const list = receiptBranchId ? warehouses.filter((w) => w.branch_id === receiptBranchId) : warehouses;
-      if (list.some((w) => w.id === suggestedWarehouseId)) {
-        setReceiptWarehouseId(suggestedWarehouseId);
-      }
-    }
   };
+
+  function effectiveLineWarehouseId(line: LineDraft): string {
+    const w = line.warehouse_id?.trim();
+    if (w) return w;
+    if (!multiWh && warehousesForBranch.length === 1) return warehousesForBranch[0]!.id;
+    return '';
+  }
 
   function buildPayloadLines() {
     return lines
@@ -1251,6 +1680,7 @@ export default function MalKabulScreen({
         additional_tax_rate_percent: parseNum(l.additional_tax_rate_percent) ?? NaN,
         purchase_order_line_id:
           receiptMode === 'sas' ? (l.purchase_order_line_id?.trim() || null) : null,
+        warehouse_id: effectiveLineWarehouseId(l),
       }));
   }
 
@@ -1261,10 +1691,10 @@ export default function MalKabulScreen({
       return 'Tedarikçi cari seçimi zorunludur.';
     }
     if (!receiptDate.trim()) {
-      return 'Belge tarihi zorunludur.';
+      return 'Mal kabul tarihi zorunludur.';
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(receiptDate.trim())) {
-      return 'Belge tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).';
+      return 'Mal kabul tarihi geçerli bir tarih olmalıdır (Yıl-Ay-Gün).';
     }
     const cur = currency.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(cur)) {
@@ -1273,8 +1703,13 @@ export default function MalKabulScreen({
     if (branchCatalog.length > 0 && !receiptBranchId.trim()) {
       return 'Şube seçimi zorunludur.';
     }
-    if (warehouses.length > 0 && !receiptWarehouseId.trim()) {
-      return 'Stok giriş deposu seçimi zorunludur.';
+    const materialLines = lines.filter((l) => l.material_id && l.unit_of_measure_id);
+    if (warehouses.length > 0) {
+      for (const l of materialLines) {
+        if (!effectiveLineWarehouseId(l).trim()) {
+          return 'Her kalem için stok giriş deposu seçilmelidir.';
+        }
+      }
     }
     if (!payloadLines.length) {
       return 'En az bir geçerli kalem (malzeme ve ölçü birimi) girilmelidir.';
@@ -1356,7 +1791,6 @@ export default function MalKabulScreen({
         currency_code: cur,
         document_no: null,
         reference_no: referenceNo.trim() || null,
-        warehouse_id: receiptWarehouseId.trim(),
         lines: payloadLines,
       });
       const mak = (created.document_no && created.document_no.trim()) || '—';
@@ -1372,7 +1806,6 @@ export default function MalKabulScreen({
       setHeaderPurchaseOrderId('');
       setNotesLocal('');
       setReceiptDate(todayIsoDate());
-      setRecordCreatedAt(todayIsoDate());
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -1381,40 +1814,44 @@ export default function MalKabulScreen({
     }
   };
 
-  const modeToggleBtn = (mode: ReceiptMode, label: string) => (
-    <button
-      key={mode}
-      type="button"
-      disabled={postedViewReadOnly}
-      onClick={() => {
-        if (postedViewReadOnly) return;
-        setReceiptMode(mode);
-        if (mode === 'free') {
-          setHeaderPurchaseOrderId('');
-        } else if (mode === 'sas') {
-          setHeaderPurchaseOrderId('');
-          setPartnerId('');
-          setCurrency('TRY');
-        }
-      }}
-      className={cn(
-        'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
-        procShell
-          ? receiptMode === mode
-            ? 'bg-[var(--pr-white)] text-[var(--pr-ink)] shadow-sm ring-1 ring-[var(--pr-line)]'
-            : 'text-[var(--pr-ink-3)] hover:bg-[var(--pr-white)]/60 hover:text-[var(--pr-ink)]'
-          : receiptMode === mode
-            ? 'bg-card text-primary shadow-sm'
-            : 'text-text-body hover:text-text-heading',
-      )}
-    >
-      {label}
-    </button>
-  );
-
-  const modeToggleWrapClass = procShell
-    ? 'flex rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] p-0.5 gap-0.5'
-    : 'flex rounded-lg bg-slate-100 p-[3px] gap-0.5';
+  const modeToggleBtn = (mode: ReceiptMode, label: string) => {
+    const active = receiptMode === mode;
+    return (
+      <button
+        key={mode}
+        type="button"
+        disabled={postedViewReadOnly}
+        onClick={() => {
+          if (postedViewReadOnly) return;
+          setReceiptMode(mode);
+          if (mode === 'free') {
+            setHeaderPurchaseOrderId('');
+          } else if (mode === 'sas') {
+            setHeaderPurchaseOrderId('');
+            setPartnerId('');
+            setCurrency('TRY');
+          }
+        }}
+        style={{
+          height: 30,
+          padding: '0 12px',
+          fontSize: 12,
+          fontWeight: 600,
+          borderRadius: 8,
+          border: '1px solid transparent',
+          cursor: postedViewReadOnly ? 'not-allowed' : 'pointer',
+          fontFamily: 'inherit',
+          background: active ? '#fff' : 'transparent',
+          color: active ? 'var(--pm-primary)' : 'var(--pm-ink-3)',
+          boxShadow: active ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+          opacity: postedViewReadOnly ? 0.6 : 1,
+          transition: 'background .15s ease',
+        }}
+      >
+        {label}
+      </button>
+    );
+  };
 
   const makSasVsSiparisSummary = useMemo(() => {
     if (receiptMode !== 'sas') return null;
@@ -1429,1660 +1866,1170 @@ export default function MalKabulScreen({
     );
   }
 
-  const fldLbl = procShell ? 'pr-field-label' : fieldLabelClass;
-  const inpCls = procShell ? cn(inputClass, 'pr-inp pr-inp-elevate w-full') : legacySelectClass;
-  const tblHeadRow = procShell
-    ? 'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]'
-    : 'border-b border-border bg-slate-50/60 text-left align-middle text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted';
-  const tblRow = procShell
-    ? 'border-b border-[var(--pr-line)] transition-colors hover:bg-[#fafbff]'
-    : 'border-b border-slate-100 transition-colors hover:bg-slate-50/80';
-  const hintMuted = procShell ? 'mt-1 text-[11px] text-[var(--pr-ink-3)]' : 'mt-1 text-[11px] text-text-muted';
-  const tdQtyCls = procShell
-    ? cn(inputClass, 'pr-inp h-8 text-right tabular-nums text-xs')
-    : tdInputClass;
-  const tdVatSelCls = procShell
-    ? 'w-full min-w-0'
-    : 'w-full min-w-0';
-  const cellMuted = procShell ? 'text-[var(--pr-ink-3)]' : 'text-text-muted';
-  const cellStrong = procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading';
-  const cellGross = procShell ? 'text-[var(--pr-blue)]' : 'text-text-heading';
+  const displayCurrency = (currency.trim().toUpperCase() || 'TRY').slice(0, 3);
+  const lineWarehousesOk =
+    warehouses.length === 0 ||
+    lines
+      .filter((l) => l.material_id && l.unit_of_measure_id)
+      .every((l) => Boolean(effectiveLineWarehouseId(l).trim()));
+  const allQtyPositive = lines
+    .filter((l) => l.material_id && l.unit_of_measure_id)
+    .every((l) => {
+      const q = parseNum(l.quantity);
+      return q != null && Number.isFinite(q) && q > 0;
+    });
+  const allPriceOk = lines
+    .filter((l) => l.material_id && l.unit_of_measure_id)
+    .every((l) => {
+      const p = parseNum(l.unit_price);
+      return p != null && Number.isFinite(p) && p >= 0;
+    });
+  const validationChecks = {
+    hasSupplier: Boolean(partnerId.trim()),
+    hasBranch: branchCatalog.length === 0 || Boolean(receiptBranchId.trim()),
+    hasReceiptDate:
+      Boolean(receiptDate.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(receiptDate.trim()),
+    currencyOk: /^[A-Z]{3}$/.test(currency.trim().toUpperCase()),
+    hasSasSelected:
+      receiptMode !== 'sas' ||
+      Boolean(headerPurchaseOrderId.trim()) ||
+      lines.some((l) => l.purchase_order_line_id?.trim()),
+    lineWarehousesOk,
+    hasLines: validLineCount > 0,
+    qtyOk: validLineCount > 0 && allQtyPositive,
+    priceOk: validLineCount > 0 && allPriceOk,
+  };
+
+  const bannerTitle = postedViewReadOnly
+    ? 'Mal kabul belgesi — görüntüleme'
+    : 'Yeni mal kabul belgesi';
+  const bannerDesc = postedViewReadOnly
+    ? 'Bu mal kabul belgesi salt okunur olarak görüntülenmektedir. Kesinleşmiş stok giriş kaydının alanları değiştirilemez.'
+    : 'Tedarikçiden gelen malzemeleri stok girişi olarak kaydedin. Siparişe bağlı modda belge satırları açık satınalma siparişi kalemleriyle otomatik eşlenir.';
+
+  const primaryDisabled = submitting || loadingRefs || !canDirectPost;
+
+  const renderActions = (placement: 'banner' | 'panel'): ReactNode[] => {
+    const onBanner = placement === 'banner';
+    const nodes: ReactNode[] = [];
+    if (postedViewReadOnly) {
+      nodes.push(
+        <Link
+          key="yeni"
+          href={PROCUREMENT_MAK_YENI_HREF}
+          prefetch={false}
+          style={prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md')}
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          Yeni mal kabul belgesi
+        </Link>,
+      );
+    } else {
+      nodes.push(
+        <button
+          key="kaydet"
+          type="button"
+          style={{
+            ...prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md'),
+            opacity: primaryDisabled ? 0.55 : 1,
+          }}
+          onClick={requestDirectPost}
+          disabled={primaryDisabled}
+        >
+          {submitting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Send className="h-3.5 w-3.5" strokeWidth={2} />
+          )}
+          Stok girişini kaydet
+        </button>,
+      );
+    }
+    return nodes;
+  };
+
+
   return (
-    <div
-      className={cn(
-        'flex flex-col',
-        procShell ? 'pr-page min-h-0 max-w-full flex-1 pb-28' : 'min-h-screen bg-background',
-      )}
-    >
-      {procShell ? (
-        <div className="w-full space-y-4">
-          <div className="pr-page-hd pr-entry-header !mb-0">
-            <div className="min-w-0 flex-1">
-              <div className="pr-page-eyebrow">Satın alma</div>
-              <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-                {postedViewReadOnly
-                  ? 'Mal kabul belgesi — görüntüleme'
-                  : 'Yeni mal kabul belgesi'}
-              </h1>
-              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-                Tedarikçi stok girişi bu ekranda kayıt altına alınır; siparişe bağlı modda stok girişi ilgili satın alma
-                siparişindeki açık kalemlerle eşlenir. Yeni form boş; listeden açtığınız kesinleşmiş belgelerde alanlar salt
-                okunur.{' '}
-                <Link
-                  href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                  className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                >
-                  Sipariş listesi
-                </Link>
-                {' · '}
-                <Link
-                  href={PROCUREMENT_MAK_LISTE_HREF}
-                  className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                >
-                  Mal kabul belgeleri
-                </Link>
-                .
-              </p>
+    <div className="prm-root" style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 12 }}>
+      {/* Üst gezinme */}
+      <div>
+        <Link href={backHref} style={prmBtnStyle('ghost', 'sm')}>
+          <ArrowLeft className="h-3.5 w-3.5" />
+          {entryContext === 'materials' ? 'Malzeme yönetimine dön' : 'Satınalmaya dön'}
+        </Link>
+      </div>
+
+      {/* Banner */}
+      <div className="prm-banner" style={{ borderRadius: 'var(--pm-radius-xl)', padding: '22px 28px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 24,
+            position: 'relative',
+            zIndex: 1,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <div
+              style={{
+                fontSize: 11,
+                color: 'rgba(255,255,255,0.72)',
+                textTransform: 'uppercase',
+                letterSpacing: '.15em',
+                marginBottom: 8,
+                fontWeight: 600,
+              }}
+            >
+              Satınalma · Mal Kabul
             </div>
-            <div className="rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-1.5 text-xs font-semibold tracking-wide text-[var(--pr-ink-2)]">
-              Mal kabul
-            </div>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 24,
+                fontWeight: 600,
+                letterSpacing: '-.3px',
+                color: '#fff',
+                lineHeight: 1.15,
+              }}
+            >
+              {bannerTitle}
+            </h1>
+            <p
+              style={{
+                marginTop: 8,
+                marginBottom: 0,
+                color: 'rgba(255,255,255,0.84)',
+                fontSize: 13.5,
+                maxWidth: 680,
+                lineHeight: 1.55,
+              }}
+            >
+              {bannerDesc}
+            </p>
           </div>
-          {postedViewReadOnly ? (
-            <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-paper)]/80 px-3 py-2.5 text-sm text-[var(--pr-ink-2)]">
-              Bu belge <strong className="font-semibold text-[var(--pr-ink)]">kesinleştirilmiş</strong> olduğu için
-              alanlar salt okunurdur. Yeni stok girişi için{' '}
-              <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline">
-                yeni mal kabul
-              </Link>{' '}
-              ekranına geçebilir veya{' '}
-              <Link href={PROCUREMENT_MAK_LISTE_HREF} className="font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline">
-                belge listesine
-              </Link>{' '}
-              dönebilirsiniz.
-            </div>
-          ) : null}
-          <div className="rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className={modeToggleWrapClass}>
-                  {modeToggleBtn('free', 'Siparişsiz giriş')}
-                  {modeToggleBtn('sas', 'Siparişe bağlı')}
-                </div>
-                <div className="hidden h-7 w-px shrink-0 bg-[var(--pr-line)] sm:block" aria-hidden />
-                <span
-                  className={cn(
-                    'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold',
-                    submitting
-                      ? 'bg-[var(--pr-blue-bg)] text-[var(--pr-blue)] ring-1 ring-[var(--pr-blue)]/25'
-                      : 'bg-[var(--pr-paper)] text-[var(--pr-ink-2)] ring-1 ring-[var(--pr-line)]',
-                  )}
-                >
-                  {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                  {submitting ? 'İşlemde' : 'Hazır'}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-                <button
-                  type="button"
-                  className="pr-btn pr-btn-outline pr-btn-sm gap-1.5"
-                  onClick={() => {
-                    void loadRefs();
-                    if (receiptMode === 'sas') void loadPurchaseOrdersForSas();
-                  }}
-                  disabled={loadingRefs || loadingPoForSas}
-                >
-                  <RefreshCw
-                    className={cn(
-                      'h-3.5 w-3.5',
-                      (loadingRefs || loadingPoForSas) && 'animate-spin',
-                    )}
-                  />
-                  Verileri yenile
-                </button>
-              </div>
-            </div>
-          </div>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>{renderActions('banner')}</div>
+        </div>
+      </div>
+
+      {postedViewReadOnly ? (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            border: '1px solid var(--pm-border-soft)',
+            background: 'rgba(248,251,255,0.7)',
+            fontSize: 12.5,
+            color: 'var(--pm-ink-2)',
+          }}
+        >
+          <strong style={{ color: 'var(--pm-ink)' }}>Kesinleştirilmiş</strong> kayıt; alanlar salt okunur.{' '}
+          <Link
+            href={PROCUREMENT_MAK_YENI_HREF}
+            style={{ fontWeight: 600, color: 'var(--pm-primary)' }}
+          >
+            Yeni mal kabul
+          </Link>
+        </div>
+      ) : null}
+
+      {loadingRefs ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '48px 0',
+            fontSize: 13,
+            color: 'var(--pm-ink-3)',
+          }}
+        >
+          <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--pm-primary)' }} />
+          Tanım verileri yüklenmektedir…
         </div>
       ) : (
-        <header className="sticky top-0 z-40 flex h-12 flex-wrap items-center gap-2 border-b border-border bg-card px-3 shadow-[0_1px_3px_rgba(0,0,0,0.06)] sm:h-12 sm:flex-nowrap">
-          <Link
-            href={backHref}
-            className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-border text-text-body transition-colors hover:bg-primary-soft hover:text-primary"
-            aria-label="Geri"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <div className="min-w-0 shrink">
-            <h1 className="truncate text-sm font-bold text-text-heading">Mal Kabul</h1>
-            <p className="truncate text-[10px] text-text-muted">Stok 101 · MAP güncelleme</p>
-          </div>
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold',
-              submitting ? 'bg-primary-soft text-primary' : 'bg-slate-100 text-slate-600',
-            )}
-          >
-            {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-            {submitting ? 'İşleniyor' : 'Hazır'}
-          </span>
-          <div className="hidden flex-1 sm:block" />
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <div className={modeToggleWrapClass}>
-              {modeToggleBtn('free', 'Siparişsiz giriş')}
-              {modeToggleBtn('sas', 'Siparişe bağlı')}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="gap-1 text-text-body"
-              onClick={() => {
-                void loadRefs();
-                if (receiptMode === 'sas') void loadPurchaseOrdersForSas();
+        <div className="prm-layout">
+          {/* SOL */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Mod seçimi */}
+            <div
+              className="prm-surface"
+              style={{
+                borderRadius: 'var(--pm-radius-lg)',
+                padding: '12px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
               }}
-              disabled={loadingRefs || loadingPoForSas}
             >
-              <RefreshCw className={cn('h-4 w-4', (loadingRefs || loadingPoForSas) && 'animate-spin')} />
-              Yenile
-            </Button>
-          </div>
-        </header>
-      )}
+              <span style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', fontWeight: 600 }}>Giriş türü</span>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 4,
+                  padding: 3,
+                  borderRadius: 10,
+                  background: 'var(--pm-neutral-soft, #f1f5f9)',
+                }}
+              >
+                {modeToggleBtn('free', 'Siparişsiz giriş')}
+                {modeToggleBtn('sas', 'Siparişe bağlı')}
+              </div>
+              <span
+                style={{
+                  marginLeft: 'auto',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: 'var(--pm-ink-3)',
+                }}
+              >
+                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                {submitting ? 'İşlemde' : 'Hazır'}
+              </span>
+            </div>
 
-      <div
-        className={cn(
-          'mx-auto flex w-full flex-1 flex-col',
-          procShell ? 'max-w-full px-0 pb-6 pt-1' : cn('px-5 pb-6 pt-4', contentMaxClass(entryContext)),
-        )}
-      >
-        <div className={cn(procShell ? 'pr-form-layout' : 'flex flex-col gap-3.5')}>
-          <div className={cn(procShell ? 'flex min-w-0 flex-col gap-5' : 'contents')}>
-            {canCreate && (
-              <>
-                {procShell ? (
-                  <>
-                    <div className="pr-card">
-                      <div className="pr-card-hd">
-                        <div className="pr-card-title">
-                          <span className="pr-card-num">1</span>
-                          Belge bilgileri
-                        </div>
-                        <span className="pr-card-hint">
-                          {receiptMode === 'sas'
-                            ? 'Sipariş belgesi; tedarikçi ve para birimi siparişten gelir'
-                            : 'Tedarikçi cari · belge tarihi · referans'}
-                        </span>
-                      </div>
-                      <div className="pr-card-body">
-                        <div
-                          className={cn(
-                            'grid grid-cols-1 gap-x-4 gap-y-3',
-                            receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
-                          )}
-                        >
-                          {receiptMode === 'sas' ? (
-                            <div className="space-y-2 lg:col-span-3">
-                              <ProcurementMultiBelgePickTrigger
-                                density="compact"
-                                label={
-                                  <span className="flex items-center gap-1">
-                                    <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                                    Satın alma siparişleri (çoklu seçim)
-                                  </span>
-                                }
-                                pickerDisabled={
-                                  loadingRefs || loadingPoForSas || postedViewReadOnly || sasHeaderOptions.length === 0
-                                }
-                                disabledHint={
-                                  sasHeaderOptions.length === 0 && !loadingPoForSas
-                                    ? 'Teslime açık sipariş bulunmuyor. Sipariş listesini kontrol edin.'
-                                    : undefined
-                                }
-                                onOpenPicker={openSasPicker}
-                                badgeLabelShort="Seç"
-                                buttonTitle={
-                                  sasBannerChips.length > 0
-                                    ? `${sasBannerChips.length} sipariş seçildi`
-                                    : 'Çoklu SAS seç'
-                                }
-                                buttonSubtitle="Tek sipariş için listede yalnızca bir SAS işaretleyin. İlk seçim sonrası liste aynı tedarikçi, para birimi, şube ve depo ile süzülür."
-                                chips={sasBannerChips}
-                                onRemoveChip={
-                                  postedViewReadOnly ? undefined : removeSasBannerChip
-                                }
-                                removeDisabled={loadingPoForSas}
-                                footerHelp="Modalda arayıp işaretleyin; uyumlu siparişler tek mal kabul taslağında birleştirilir."
-                              />
-                              {sasHeaderOptions.length === 0 && !loadingPoForSas ? (
-                                <p className="text-xs text-[var(--pr-amber)]">
-                                  Uygun açık sipariş bulunmamaktadır. Durumu{' '}
-                                  <Link
-                                    href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                                    className="font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                                  >
-                                    sipariş belgeleri
-                                  </Link>{' '}
-                                  üzerinden kontrol ediniz.
-                                </p>
-                              ) : null}
-                              <p className={hintMuted}>
-                                Tedarikçi ve para birimi seçilen siparişten aktarılır; tablo kalemleri ilgili sipariş
-                                satırlarıyla eşlenir.
-                              </p>
-                            </div>
-                          ) : null}
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
-                            <label className={fldLbl}>Tedarikçi cari</label>
-                            <ProcurementSearchableSelect
-                              value={partnerId}
-                              onChange={setPartnerId}
-                              options={supplierProcurementOptions}
-                              placeholder={
-                                receiptMode === 'sas'
-                                  ? 'Önce sipariş seçiniz'
-                                  : 'Tedarikçi seçiniz (zorunlu)'
-                              }
-                              searchPlaceholder="Cari kodu, unvan veya ticari ad…"
-                              disabled={loadingRefs || receiptMode === 'sas' || postedViewReadOnly}
-                              loading={loadingRefs && suppliers.length === 0}
-                              debounceMs={120}
-                              searchHelp="Cari kod veya unvan; net kelime kullanın."
-                              presentation="modal"
-                              modalTitle="Tedarikçi cari seçimi"
-                              modalSubtitle="Mal kabul belgesinin tedarikçi cari kartını arayın."
-                              aria-label="Tedarikçi cari seçimi"
-                              className="w-full"
-                            />
-                            <SupplierVoucherBalancePanel partnerId={partnerId} procShell={procShell} />
-                            {receiptMode === 'sas' ? (
-                              <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş üzerinden otomatik doldurulur.</p>
-                            ) : null}
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Belge tarihi</label>
-                            <input
-                              type="date"
-                              className={inpCls}
-                              value={receiptDate}
-                              onChange={(e) => setReceiptDate(e.target.value)}
-                              readOnly={postedViewReadOnly}
-                              disabled={postedViewReadOnly}
-                            />
-                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                              Belgenin efektif tarihi.
-                            </p>
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Kayıt tarihi</label>
-                            <input
-                              type="date"
-                              className={inpCls}
-                              value={recordCreatedAt}
-                              readOnly
-                              disabled
-                              aria-readonly
-                            />
-                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                              Otomatik (değiştirilemez).
-                            </p>
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Para birimi</label>
-                            <input
-                              className={inpCls}
-                              value={currency}
-                              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                              maxLength={3}
-                              placeholder="TRY"
-                              disabled={receiptMode === 'sas' || postedViewReadOnly}
-                              title={receiptMode === 'sas' ? 'Siparişteki para birimi kullanılır' : undefined}
-                            />
-                            {receiptMode === 'sas' ? (
-                              <p className={hintMuted}>Para birimi sipariş ile aynıdır.</p>
-                            ) : null}
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Dış referans (sevk / irsaliye no.)</label>
-                            <input
-                              className={inpCls}
-                              value={referenceNo}
-                              onChange={(e) => setReferenceNo(e.target.value)}
-                              maxLength={128}
-                              placeholder="İrsaliye veya tedarikçi fatura no."
-                              readOnly={postedViewReadOnly}
-                              disabled={postedViewReadOnly}
-                            />
-                            <p className={hintMuted}>
-                              Sistem mal kabul numarası yukarıdadır; bu alan dış belge (isteğe bağlı)
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <ProcurementBelgeFiscalBlock
-                      belgeValue={documentNo}
-                      isUnassigned={!documentNo.trim()}
-                      layout="page"
-                      className="max-w-md"
-                    />
-                    <Card className={cn(cardMockClass, 'p-0')}>
-                      <div className={cardHeaderRow}>
-                        <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
-                          <FileText className="h-[15px] w-[15px]" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] font-bold text-text-heading">Belge bilgileri</p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2 text-right">
-                          <span className="text-[11px] text-text-muted">Belge no</span>
-                          <span
-                            className="max-w-[8rem] truncate rounded-md bg-primary-soft px-2 py-0.5 font-mono text-xs font-bold text-primary"
-                            title={documentNo || undefined}
-                          >
-                            {documentNo.trim() ? documentNo : '—'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="p-4">
-                        <div
-                          className={cn(
-                            'grid grid-cols-1 gap-x-4 gap-y-3',
-                            receiptMode === 'sas' ? 'lg:grid-cols-6' : 'sm:grid-cols-2 lg:grid-cols-4',
-                          )}
-                        >
-                          {receiptMode === 'sas' ? (
-                            <div className="space-y-2 lg:col-span-3">
-                              <ProcurementMultiBelgePickTrigger
-                                density="compact"
-                                label={
-                                  <span className="flex items-center gap-1">
-                                    <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
-                                    Satın alma siparişleri (çoklu seçim)
-                                  </span>
-                                }
-                                pickerDisabled={
-                                  loadingRefs || loadingPoForSas || postedViewReadOnly || sasHeaderOptions.length === 0
-                                }
-                                disabledHint={
-                                  sasHeaderOptions.length === 0 && !loadingPoForSas
-                                    ? 'Teslime açık sipariş bulunmuyor. Sipariş listesini kontrol edin.'
-                                    : undefined
-                                }
-                                onOpenPicker={openSasPicker}
-                                badgeLabelShort="Seç"
-                                buttonTitle={
-                                  sasBannerChips.length > 0
-                                    ? `${sasBannerChips.length} sipariş seçildi`
-                                    : 'Çoklu SAS seç'
-                                }
-                                buttonSubtitle="Tek sipariş için listede yalnızca bir SAS işaretleyin. İlk seçim sonrası liste aynı tedarikçi, para birimi, şube ve depo ile süzülür."
-                                chips={sasBannerChips}
-                                onRemoveChip={
-                                  postedViewReadOnly ? undefined : removeSasBannerChip
-                                }
-                                removeDisabled={loadingPoForSas}
-                                footerHelp="Modalda arayıp işaretleyin; uyumlu siparişler tek mal kabul taslağında birleştirilir."
-                              />
-                              {sasHeaderOptions.length === 0 && !loadingPoForSas ? (
-                                <p className="text-xs text-amber-800">
-                                  Uygun açık sipariş bulunmamaktadır. Durumu{' '}
-                                  <Link
-                                    href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                                    className="font-semibold text-primary underline-offset-2 hover:underline"
-                                  >
-                                    sipariş belgeleri
-                                  </Link>{' '}
-                                  üzerinden kontrol ediniz.
-                                </p>
-                              ) : null}
-                              <p className={hintMuted}>
-                                Tedarikçi ve para birimi seçilen siparişten aktarılır; tablo kalemleri ilgili sipariş
-                                satırlarıyla eşlenir.
-                              </p>
-                            </div>
-                          ) : null}
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-3' : undefined}>
-                            <label className={fldLbl}>Tedarikçi cari</label>
-                            <ProcurementSearchableSelect
-                              value={partnerId}
-                              onChange={setPartnerId}
-                              options={supplierProcurementOptions}
-                              placeholder={
-                                receiptMode === 'sas'
-                                  ? 'Önce sipariş seçiniz'
-                                  : 'Tedarikçi seçiniz (zorunlu)'
-                              }
-                              searchPlaceholder="Cari kodu, unvan veya ticari ad…"
-                              disabled={loadingRefs || receiptMode === 'sas'}
-                              loading={loadingRefs && suppliers.length === 0}
-                              debounceMs={120}
-                              searchHelp="Cari kod veya unvan; net kelime kullanın."
-                              presentation="modal"
-                              modalTitle="Tedarikçi cari seçimi"
-                              modalSubtitle="Mal kabul belgesinin tedarikçi cari kartını arayın."
-                              aria-label="Tedarikçi cari seçimi"
-                              className="w-full"
-                            />
-                            <SupplierVoucherBalancePanel partnerId={partnerId} procShell={procShell} />
-                            {receiptMode === 'sas' ? (
-                              <p className={hintMuted}>Bu modda tedarikçi, seçilen sipariş üzerinden otomatik doldurulur.</p>
-                            ) : null}
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Belge tarihi</label>
-                            <input
-                              type="date"
-                              className={inpCls}
-                              value={receiptDate}
-                              onChange={(e) => setReceiptDate(e.target.value)}
-                            />
-                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                              Belgenin efektif tarihi.
-                            </p>
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Kayıt tarihi</label>
-                            <input
-                              type="date"
-                              className={inpCls}
-                              value={recordCreatedAt}
-                              readOnly
-                              disabled
-                              aria-readonly
-                            />
-                            <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                              Otomatik (değiştirilemez).
-                            </p>
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Para birimi</label>
-                            <input
-                              className={inpCls}
-                              value={currency}
-                              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                              maxLength={3}
-                              placeholder="TRY"
-                              disabled={receiptMode === 'sas'}
-                            />
-                            {receiptMode === 'sas' ? (
-                              <p className={hintMuted}>Para birimi sipariş ile aynıdır.</p>
-                            ) : null}
-                          </div>
-                          <div className={receiptMode === 'sas' ? 'lg:col-span-2' : undefined}>
-                            <label className={fldLbl}>Dış referans (sevk / irsaliye no.)</label>
-                            <input
-                              className={inpCls}
-                              value={referenceNo}
-                              onChange={(e) => setReferenceNo(e.target.value)}
-                              maxLength={128}
-                              placeholder="İrsaliye veya tedarikçi fatura no."
-                            />
-                            <p className={hintMuted}>
-                              Sistem mal kabul numarası yukarıdadır; bu alan dış belge (isteğe bağlı)
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </Card>
-                  </>
-                )}
-
-                {procShell ? (
-                  <div className="pr-card">
-                    <div className="pr-card-hd">
-                      <div className="pr-card-title">
-                        <span className="pr-card-num">2</span>
-                        Şube ve giriş deposu
-                      </div>
-                      <Link
-                        href="/dashboard/materials/depolar"
-                        className="pr-card-hint font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                      >
-                        Depo tanımları
-                      </Link>
-                    </div>
-                    <div className="pr-card-body space-y-4">
-                      <div className="flex gap-2 rounded-xl border border-[var(--pr-blue)]/22 bg-[var(--pr-blue-bg)]/50 px-3 py-2.5 text-xs text-[var(--pr-ink-2)]">
-                        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pr-blue)]" />
-                        <p>
-                          Önce şube seçilmelidir; depo listesi seçime göre süzülür. Şube kapsamı dışındaki malzemeler
-                          kalem olarak eklenemez.
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-x-6">
-                        {loadingRefs ? (
-                          <p className="text-xs text-[var(--pr-ink-3)]">Şube ve depo tanımları yüklenmektedir…</p>
-                        ) : warehouses.length === 0 ? (
-                          <p className="text-xs text-[var(--pr-amber)]">Depo tanımları getirilememiştir.</p>
-                        ) : (
-                          <>
-                            <div>
-                              <label className={fldLbl}>Şube</label>
-                              <ProcurementSearchableSelect
-                                value={receiptBranchId}
-                                onChange={setReceiptBranchId}
-                                options={branchProcurementOptions}
-                                placeholder={
-                                  branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
-                                }
-                                searchPlaceholder="Şube kodu veya adı…"
-                                disabled={loadingRefs || branchCatalog.length === 0 || postedViewReadOnly}
-                                debounceMs={120}
-                                searchHelp="Şube kodu veya adı."
-                                presentation="modal"
-                                modalTitle="Şube seçimi"
-                                modalSubtitle="Mal kabul belgesinin muhasebe şubesini arayın."
-                                aria-label="Şube seçimi"
-                                className="w-full"
-                              />
-                            </div>
-                            {warehousesForBranch.length === 0 ? (
-                              <p className="text-xs text-[var(--pr-amber)] sm:col-span-2">
-                                Seçilen şubeye bağlı depo tanımı bulunmamaktadır.
-                              </p>
-                            ) : (
-                              <div>
-                                <label className={fldLbl}>Stok giriş deposu</label>
-                                <ProcurementSearchableSelect
-                                  value={receiptWarehouseId}
-                                  onChange={setReceiptWarehouseId}
-                                  options={warehouseProcurementOptions}
-                                  placeholder={
-                                    warehousesForBranch.length === 0
-                                      ? 'Depo tanımı yok'
-                                      : multiWh
-                                        ? 'Giriş deposu seçiniz (zorunlu)'
-                                        : 'Varsayılan depo uygulanır'
-                                  }
-                                  searchPlaceholder="Depo kodu veya adı…"
-                                  disabled={loadingRefs || !multiWh || postedViewReadOnly}
-                                  debounceMs={120}
-                                  searchHelp="Depo kodu veya adı."
-                                  presentation="modal"
-                                  modalTitle="Stok giriş deposu"
-                                  modalSubtitle="Mal kabul stok girişinin yapılacağı depoyu arayın."
-                                  aria-label="Stok giriş deposu"
-                                  className="w-full"
-                                />
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <Card className={cn(cardMockClass, 'p-0')}>
-                    <div className={cardHeaderRow}>
-                      <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
-                        <Building2 className="h-[15px] w-[15px]" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-bold text-text-heading">Şube ve giriş deposu</p>
-                      </div>
-                      <Link
-                        href="/dashboard/materials/depolar"
-                        className="shrink-0 text-[11px] font-bold text-primary underline-offset-2 hover:underline"
-                      >
-                        Depo ayarları →
-                      </Link>
-                    </div>
-                    <div className="p-4">
-                      <div className="mb-3 flex gap-2 rounded-lg border border-primary/25 bg-primary-soft/40 px-3 py-2.5 text-xs text-primary">
-                        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                        <p>
-                          Önce şubeyi seçin; depo listesi otomatik filtrelenir. Malzeme şube kapsamı dışındaysa satır
-                          eklenmez.
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-x-6">
-                        {loadingRefs ? (
-                          <p className="text-xs text-text-muted">Şube ve depolar yükleniyor…</p>
-                        ) : warehouses.length === 0 ? (
-                          <p className="text-xs text-amber-800">Depo listesi alınamadı.</p>
-                        ) : (
-                          <>
-                            <div>
-                              <label className={fldLbl}>Şube</label>
-                              <ProcurementSearchableSelect
-                                value={receiptBranchId}
-                                onChange={setReceiptBranchId}
-                                options={branchProcurementOptions}
-                                placeholder={
-                                  branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz (zorunlu)'
-                                }
-                                searchPlaceholder="Şube kodu veya adı…"
-                                disabled={loadingRefs || branchCatalog.length === 0}
-                                debounceMs={120}
-                                searchHelp="Şube kodu veya adı."
-                                presentation="modal"
-                                modalTitle="Şube seçimi"
-                                modalSubtitle="Mal kabul belgesinin muhasebe şubesini arayın."
-                                aria-label="Şube seçimi"
-                                className="w-full"
-                              />
-                            </div>
-                            {warehousesForBranch.length === 0 ? (
-                              <p className="text-xs text-amber-800 sm:col-span-2">Bu şubede tanımlı depo yok.</p>
-                            ) : (
-                              <div>
-                                <label className={fldLbl}>Stok giriş deposu</label>
-                                <ProcurementSearchableSelect
-                                  value={receiptWarehouseId}
-                                  onChange={setReceiptWarehouseId}
-                                  options={warehouseProcurementOptions}
-                                  placeholder={
-                                    warehousesForBranch.length === 0
-                                      ? 'Depo tanımı yok'
-                                      : multiWh
-                                        ? 'Giriş deposu seçiniz (zorunlu)'
-                                        : 'Varsayılan depo uygulanır'
-                                  }
-                                  searchPlaceholder="Depo kodu veya adı…"
-                                  disabled={loadingRefs || !multiWh}
-                                  debounceMs={120}
-                                  searchHelp="Depo kodu veya adı."
-                                  presentation="modal"
-                                  modalTitle="Stok giriş deposu"
-                                  modalSubtitle="Mal kabul stok girişinin yapılacağı depoyu arayın."
-                                  aria-label="Stok giriş deposu"
-                                  className="w-full"
-                                />
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </Card>
-                )}
-
-                <Card
-                  className={cn(
-                    procShell
-                      ? 'min-w-0 max-w-full rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] shadow-[var(--pr-shadow-sm)]'
-                      : cardMockClass,
-                    'p-0',
-                  )}
-                >
-                  {procShell ? (
-                    <div className="pr-card-hd flex flex-wrap items-start gap-3 !border-b-0">
-                      <div className="min-w-0 flex-1">
-                        <div className="pr-card-title flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                          <span className="inline-flex shrink-0 items-center gap-1.5">
-                            <span className="pr-card-num">3</span>
-                            Mal kabul kalemleri
-                          </span>
-                          {lines.length >= 2 ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-sky-950 shadow-sm">
-                              <ListChecks className="h-3 w-3 shrink-0" aria-hidden strokeWidth={2.5} />
-                              {lines.length} kalem
+            <PrmFormCard
+              title="Belge Bilgileri"
+              subtitle={
+                receiptMode === 'sas'
+                  ? 'Tedarikçi ve para birimi bağlı satınalma siparişinden gelir; şube ve satır bazlı depolar ayrıca belirlenir.'
+                  : 'Tedarikçi, şube, belge tarihi ve döviz parametrelerini tanımlayın.'
+              }
+              icon={<FileText className="h-[15px] w-[15px]" strokeWidth={2} />}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="prm-bilgi-grid">
+                  {receiptMode === 'sas' ? (
+                    <div style={{ minWidth: 0, gridColumn: '1 / -1' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <ProcurementMultiBelgePickTrigger
+                          chipPlacement="beside"
+                          density="compact"
+                          label={
+                            <span className="flex items-center gap-1 font-semibold leading-tight">
+                              <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                              Satın alma siparişleri (çoklu seçim)
                             </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-[var(--pr-ink-3)]">
-                          Birim fiyat KDV/ÖTV hariçtir; satır özeti net, vergi ve brüt tutarı ayrı gösterir
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          className="pr-btn pr-btn-outline pr-btn-sm gap-1"
-                          onClick={addLine}
-                          disabled={postedViewReadOnly}
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Kalem ekle
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className={cn(cardHeaderRow, 'flex-wrap gap-3')}>
-                      <div className={cn(cardIconBox, 'bg-primary-soft text-primary')}>
-                        <List className="h-[15px] w-[15px]" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-bold text-text-heading">Satırlar</p>
-                        <p className="text-[11px] text-text-muted">
-                          Birim fiyat net (vergisiz) · KDV / ÖTV otomatik dolar
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button type="button" variant="secondary" size="sm" className="gap-1" onClick={addLine}>
-                          <Plus className="h-4 w-4" />
-                          Satır ekle
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                  {receiptMode === 'sas' && (
-                    <div
-                      className={cn(
-                        'border-b px-4 py-2.5 text-xs font-semibold',
-                        procShell
-                          ? 'border-[var(--pr-purple)]/20 bg-[var(--pr-purple-bg)]/55 text-[var(--pr-purple)]'
-                          : 'border-violet-200 bg-violet-50 text-violet-800',
-                      )}
-                    >
-                      <p>
-                        Siparişe bağlı mod: Üstten bir sipariş belgesi seçildiğinde, o siparişte teslimatta açık kalan{' '}
-                        <strong className="font-bold">tüm kalemler</strong> otomatik doldurulur; tabloda her satırın kendi
-                        sipariş satırına karşılığı vardır. Tedarikçi ve para birimi siparişe göre sabitlenir.
-                      </p>
-                      {headerPurchaseOrderId.trim() ? (
-                        <p className="mt-1.5 text-[0.8rem] font-medium leading-snug sm:text-xs">
-                          Sipariş değerleri sadece ön doldurur. Miktar (açık kalan içinde) ve vergisiz net birim fiyatı
-                          farklı girilebilir; stok hareketi ve MAP bu satırda girilen net fiyatı kullanır.
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                  {receiptMode === 'sas' &&
-                  headerPurchaseOrderId.trim() &&
-                  makSasVsSiparisSummary?.uyumsuz ? (
-                    <div
-                      className={cn(
-                        'border-b px-4 py-3',
-                        procShell
-                          ? 'border-amber-200/90 bg-amber-50/90'
-                          : 'border-amber-200/90 bg-amber-50/90',
-                      )}
-                      role="status"
-                    >
-                      <div className="flex gap-2 text-[12px] leading-snug text-amber-950">
-                        <AlertTriangle
-                          className={cn(
-                            'mt-0.5 h-4 w-4 shrink-0',
-                            procShell ? 'text-[var(--pr-amber)]' : 'text-amber-600',
-                          )}
-                          aria-hidden
+                          }
+                          pickerDisabled={
+                            loadingRefs || loadingPoForSas || postedViewReadOnly || sasHeaderOptions.length === 0
+                          }
+                          disabledHint={
+                            sasHeaderOptions.length === 0 && !loadingPoForSas
+                              ? 'Açık teslimat kalemi olan SAS yok; sipariş listesini kontrol edin.'
+                              : undefined
+                          }
+                          onOpenPicker={openSasPicker}
+                          badgeLabelShort="Seç"
+                          buttonTitle={
+                            sasBannerChips.length > 0
+                              ? `${sasBannerChips.length} sipariş seçildi`
+                              : 'Çoklu SAS seç'
+                          }
+                          buttonSubtitle="İlk seçimden sonra uyumlu siparişler listelenir (tedarikçi · para birimi · şube)."
+                          chips={sasBannerChips}
+                          onRemoveChip={postedViewReadOnly ? undefined : removeSasBannerChip}
+                          removeDisabled={loadingPoForSas}
+                          footerHelp="Uyumlu SAS seçimleri tek MAK taslağında birleştirilebilir."
                         />
-                        <div>
-                          <p className={cn('font-semibold', procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading')}>
-                            Siparişe göre farklar
+                        {sasHeaderOptions.length === 0 && !loadingPoForSas ? (
+                          <p style={{ fontSize: 11.5, color: 'var(--pm-warning, #b45309)' }}>
+                            Uygun SAS bulunamadı.{' '}
+                            <Link
+                              href={PROCUREMENT_SIPARIS_LISTE_HREF}
+                              style={{ fontWeight: 600, color: 'var(--pm-primary)' }}
+                            >
+                              Sipariş listesi
+                            </Link>
                           </p>
-                          <p className={cn('mt-1', procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-body')}>
-                            Mal kabul satırları, seçilen siparişteki teslime açık miktar, vergi hariç birim fiyat veya
-                            malzeme–ölçü birimi eşlemesi bakımından tam örtüşmüyor:
-                            {makSasVsSiparisSummary.siparisSatirisiz ? (
-                              <span className="ml-1">
-                                {makSasVsSiparisSummary.siparisSatirisiz} satır sipariş satırına bağlı değil
-                                {makSasVsSiparisSummary.miktarFarki ||
-                                makSasVsSiparisSummary.fiyatFarki ||
-                                makSasVsSiparisSummary.malzemeBirimFarki ||
-                                makSasVsSiparisSummary.polBulunamadi
-                                  ? ';'
-                                  : '.'}
-                              </span>
-                            ) : null}
-                            {makSasVsSiparisSummary.polBulunamadi ? (
-                              <span className="ml-1">
-                                {makSasVsSiparisSummary.polBulunamadi} satırda sipariş satırı eşlemesi bulunamadı;
-                              </span>
-                            ) : null}
-                            {makSasVsSiparisSummary.miktarFarki ? (
-                              <span className="ml-1">
-                                {makSasVsSiparisSummary.miktarFarki} satırda teslime açık miktardan farklı miktar;
-                              </span>
-                            ) : null}
-                            {makSasVsSiparisSummary.fiyatFarki ? (
-                              <span className="ml-1">
-                                {makSasVsSiparisSummary.fiyatFarki} satırda sipariş birim fiyatından farklı vergi hariç fiyat;
-                              </span>
-                            ) : null}
-                            {makSasVsSiparisSummary.malzemeBirimFarki ? (
-                              <span className="ml-1">
-                                {makSasVsSiparisSummary.malzemeBirimFarki} satırda malzeme veya ölçü birimi uyuşmazlığı.
-                              </span>
-                            ) : null}
-                          </p>
-                        </div>
+                        ) : null}
                       </div>
                     </div>
-                  ) : receiptMode === 'sas' &&
-                    headerPurchaseOrderId.trim() &&
-                    makSasVsSiparisSummary &&
-                    !makSasVsSiparisSummary.uyumsuz &&
-                    lines.some((l) => l.material_id && l.unit_of_measure_id) ? (
-                    <div
-                      className={cn(
-                        'border-b px-4 py-2.5 text-[12px]',
-                        procShell
-                          ? 'border-[var(--pr-line)] bg-[var(--pr-paper)] text-[var(--pr-ink-2)]'
-                          : 'border-border bg-slate-50/80 text-text-body',
-                      )}
-                    >
-                      Mal kabul satırları, yüklenen sipariş ile teslime açık miktar ve vergi hariç birim fiyat açısından
-                      uyumlu görünüyor.
-                    </div>
                   ) : null}
-                  {lines.length >= 2 ? (
-                    <div
-                      className={cn(
-                        'border-b px-4 py-2.5 text-[12px] leading-snug',
-                        procShell
-                          ? 'border-sky-200 bg-gradient-to-r from-sky-50 to-white text-sky-950'
-                          : 'border-sky-200 bg-sky-50 text-sky-950',
-                      )}
-                      role="status"
-                    >
-                      <p className={cn('font-semibold', procShell ? 'text-[var(--pr-ink)]' : 'text-text-heading')}>
-                        Bu belgede {lines.length} kalem bulunuyor.
-                      </p>
-                      <p className="mt-0.5 text-[11px] font-medium opacity-90">
-                        Tümünü görmek için aşağıdaki tabloyu dikey olarak kaydırın.
-                      </p>
-                    </div>
-                  ) : null}
-                  <div
-                    className={cn(
-                      'flex min-h-0 flex-col overflow-hidden',
-                      procShell
-                        ? 'max-h-[min(70vh,36rem)] sm:max-h-[min(75vh,40rem)]'
-                        : 'max-h-[min(65vh,32rem)] sm:max-h-[min(70vh,34rem)]',
-                    )}
+
+                  <PrmField
+                    label={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Truck className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Tedarikçi cari
+                      </span>
+                    }
+                    gridColumn="1 / -1"
+                    hint={receiptMode === 'sas' ? 'Siparişe bağlı modda tedarikçi otomatik eşlenir.' : undefined}
                   >
-                    <div
-                      className={cn(
-                        'sticky top-0 z-[1] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 shadow-[0_1px_0_0_rgba(15,23,42,0.04)]',
-                        procShell
-                          ? 'border-[var(--pr-line)] bg-[var(--pr-paper)]'
-                          : 'border-border bg-slate-50/90',
-                      )}
-                    >
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <p
-                          className={cn(
-                            'text-[11px] font-semibold tabular-nums',
-                            lines.length >= 2 ? 'text-sky-950' : procShell ? 'text-[var(--pr-ink-3)]' : 'text-text-muted',
-                          )}
-                        >
-                          Kalemler: <span>{lines.length}</span>
-                        </p>
-                        {lines.length >= 2 ? (
-                          <span className="text-[11px] font-semibold text-sky-800">↓ Tablo kaydırmalıdır</span>
-                        ) : (
-                          <span
-                            className={cn(
-                              'hidden text-[10px] sm:inline',
-                              procShell ? 'text-[var(--pr-ink-3)]' : 'text-text-muted',
-                            )}
-                          >
-                            Çok satırda liste kaydırılır — sayfa uzamaz.
+                    <ProcurementSearchableSelect
+                      value={partnerId}
+                      onChange={setPartnerId}
+                      options={supplierProcurementOptions}
+                      placeholder={receiptMode === 'sas' ? 'Önce SAS seçiniz' : 'Tedarikçi seçiniz'}
+                      searchPlaceholder="Cari kodu, unvan veya ticari ad…"
+                      disabled={loadingRefs || receiptMode === 'sas' || postedViewReadOnly}
+                      loading={loadingRefs && suppliers.length === 0}
+                      debounceMs={120}
+                      searchHelp="Cari kod veya unvan; net kelime kullanın."
+                      presentation="modal"
+                      modalTitle="Tedarikçi cari seçimi"
+                      modalSubtitle="Mal kabul belgesinin tedarikçi cari kartını arayın."
+                      aria-label="Tedarikçi cari seçimi"
+                      className="w-full min-w-0"
+                    />
+                    <SupplierVoucherBalancePanel partnerId={partnerId} procShell />
+                  </PrmField>
+
+                  <PrmField
+                    label="Mal kabul tarihi"
+                    required
+                    gridColumn="1 / -1"
+                    hint="Malların teslim alındığı tarih."
+                  >
+                    <input
+                      type="date"
+                      value={receiptDate}
+                      onChange={(e) => setReceiptDate(e.target.value)}
+                      required
+                      readOnly={postedViewReadOnly}
+                      disabled={postedViewReadOnly}
+                      style={{ ...prmInput, opacity: postedViewReadOnly ? 0.6 : 1 }}
+                    />
+                  </PrmField>
+
+
+                  <PrmField
+                    label="Para birimi"
+                    hint={
+                      receiptMode === 'sas'
+                        ? 'Sipariş para birimi uygulanır.'
+                        : 'ISO para birimi kodu (örn. TRY).'
+                    }
+                  >
+                    <input
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                      maxLength={3}
+                      placeholder="TRY"
+                      disabled={receiptMode === 'sas' || postedViewReadOnly}
+                      title={receiptMode === 'sas' ? 'Siparişteki para birimi kullanılır' : undefined}
+                      aria-label="Para birimi kodu"
+                      style={{
+                        ...prmInput,
+                        textTransform: 'uppercase',
+                        letterSpacing: '.05em',
+                        fontVariantNumeric: 'tabular-nums',
+                        opacity: receiptMode === 'sas' || postedViewReadOnly ? 0.6 : 1,
+                      }}
+                    />
+                  </PrmField>
+
+                  <PrmField
+                    label={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Şube
+                      </span>
+                    }
+                    hint={
+                      warehouses.length > 0 && warehousesForBranch.length > 0
+                        ? 'Giriş deposu satır bazındadır; SAS bağlı satırlarda teslimat deposu varsayılan gelir.'
+                        : undefined
+                    }
+                  >
+                    {loadingRefs ? (
+                      <p style={{ fontSize: 12, color: 'var(--pm-ink-3)' }}>
+                        Şube ve depo tanımları yükleniyor…
+                      </p>
+                    ) : warehouses.length === 0 ? (
+                      <p style={{ fontSize: 12, color: 'var(--pm-warning, #b45309)' }}>
+                        Depo tanımları getirilememiştir.
+                      </p>
+                    ) : (
+                      <>
+                        <ProcurementSearchableSelect
+                          value={receiptBranchId}
+                          onChange={setReceiptBranchId}
+                          options={branchProcurementOptions}
+                          placeholder={branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz'}
+                          searchPlaceholder="Şube kodu veya adı…"
+                          disabled={loadingRefs || branchCatalog.length === 0 || postedViewReadOnly}
+                          debounceMs={120}
+                          searchHelp="Şube kodu veya adı."
+                          presentation="modal"
+                          modalTitle="Şube seçimi"
+                          modalSubtitle="Mal kabul belgesinin muhasebe şubesini arayın."
+                          aria-label="Şube seçimi"
+                          className="w-full min-w-0"
+                        />
+                        {warehousesForBranch.length === 0 ? (
+                          <span style={{ fontSize: 11, color: 'var(--pm-warning, #b45309)' }}>
+                            Seçilen şubeye bağlı depo tanımı bulunmamaktadır.
                           </span>
+                        ) : null}
+                      </>
+                    )}
+                  </PrmField>
+                </div>
+
+                {receiptMode === 'sas' && headerPurchaseOrderId.trim() ? (
+                  <p style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--pm-ink-2)' }}>SAS:</span> Seçilen siparişte teslimatta
+                    açık tüm kalemler satıra yazılır; miktar (açık kalan dahilinde) ve vergi hariç birim fiyat
+                    düzenlenebilir.
+                  </p>
+                ) : null}
+
+                {postedViewReadOnly && referenceNo.trim() ? (
+                  <p style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--pm-ink-2)' }}>Kayıtlı referans:</span>{' '}
+                    <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--pm-ink)' }}>
+                      {referenceNo.trim()}
+                    </span>
+                  </p>
+                ) : null}
+              </div>
+            </PrmFormCard>
+
+            <PrmFormCard
+              title="Mal Kabul Kalemleri"
+              subtitle="Vergi hariç net birim fiyat; KDV ve ÖTV ile satır toplamları ayrı sütunlarda."
+              icon={<ListChecks className="h-[15px] w-[15px]" strokeWidth={2} />}
+              right={
+                !postedViewReadOnly ? (
+                  <button type="button" style={prmBtnStyle('secondary', 'sm')} onClick={addLine}>
+                    <Plus className="h-3.5 w-3.5" />
+                    Kalem Ekle
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>{lines.length} kalem</span>
+                )
+              }
+            >
+              {receiptMode === 'sas' ? (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    borderRadius: 8,
+                    border: '1px solid rgba(124,58,237,0.22)',
+                    background: 'rgba(245,243,255,0.7)',
+                    padding: '10px 12px',
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                    color: '#5b21b6',
+                  }}
+                >
+                  SAS modunda seçilen siparişte teslimatta açık tüm kalemler satıra yazılır. Tedarikçi ve para birimi
+                  SAS’tan gelir.
+                </div>
+              ) : null}
+
+              {receiptMode === 'sas' &&
+              headerPurchaseOrderId.trim() &&
+              makSasVsSiparisSummary?.uyumsuz ? (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    display: 'flex',
+                    gap: 8,
+                    borderRadius: 8,
+                    border: '1px solid rgba(245,158,11,0.4)',
+                    background: 'rgba(254,243,199,0.6)',
+                    padding: '10px 12px',
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                    color: '#78350f',
+                  }}
+                  role="status"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: '#d97706', marginTop: 1 }} aria-hidden />
+                  <div>
+                    <p style={{ fontWeight: 600, color: 'var(--pm-ink)' }}>SAS referansından sapma</p>
+                    <p style={{ marginTop: 4, color: 'var(--pm-ink-2)' }}>
+                      Satırlar teslime açık miktar, vergi hariç fiyat veya malzeme/birim eşlemesi bakımından siparişle
+                      tam örtüşmüyor:
+                      {makSasVsSiparisSummary.siparisSatirisiz ? (
+                        <span style={{ marginLeft: 4 }}>
+                          {makSasVsSiparisSummary.siparisSatirisiz} satır sipariş satırına bağlı değil
+                          {makSasVsSiparisSummary.miktarFarki ||
+                          makSasVsSiparisSummary.fiyatFarki ||
+                          makSasVsSiparisSummary.malzemeBirimFarki ||
+                          makSasVsSiparisSummary.polBulunamadi
+                            ? ';'
+                            : '.'}
+                        </span>
+                      ) : null}
+                      {makSasVsSiparisSummary.polBulunamadi ? (
+                        <span style={{ marginLeft: 4 }}>
+                          {makSasVsSiparisSummary.polBulunamadi} satırda sipariş satırı eşlemesi bulunamadı;
+                        </span>
+                      ) : null}
+                      {makSasVsSiparisSummary.miktarFarki ? (
+                        <span style={{ marginLeft: 4 }}>
+                          {makSasVsSiparisSummary.miktarFarki} satırda teslime açık miktardan farklı miktar;
+                        </span>
+                      ) : null}
+                      {makSasVsSiparisSummary.fiyatFarki ? (
+                        <span style={{ marginLeft: 4 }}>
+                          {makSasVsSiparisSummary.fiyatFarki} satırda sipariş birim fiyatından farklı vergi hariç fiyat;
+                        </span>
+                      ) : null}
+                      {makSasVsSiparisSummary.malzemeBirimFarki ? (
+                        <span style={{ marginLeft: 4 }}>
+                          {makSasVsSiparisSummary.malzemeBirimFarki} satırda malzeme veya ölçü birimi uyuşmazlığı.
+                        </span>
+                      ) : null}
+                    </p>
+                  </div>
+                </div>
+              ) : receiptMode === 'sas' &&
+                headerPurchaseOrderId.trim() &&
+                makSasVsSiparisSummary &&
+                !makSasVsSiparisSummary.uyumsuz &&
+                lines.some((l) => l.material_id && l.unit_of_measure_id) ? (
+                <p style={{ marginBottom: 12, fontSize: 12, color: 'var(--pm-ink-2)' }}>
+                  Siparişteki teslim ve fiyat parametreleriyle uyum görünümü doğrulandı.
+                </p>
+              ) : null}
+
+              <div style={{ border: '1px solid var(--pm-border-soft)', borderRadius: 10, overflow: 'hidden' }}>
+                <div style={{ overflowX: 'auto' }}>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'separate',
+                      borderSpacing: 0,
+                      fontSize: 12.5,
+                      minWidth: 920,
+                    }}
+                  >
+                    <thead>
+                      <tr>
+                        {['#', 'Malzeme', 'Giriş Deposu', 'Birim', 'Miktar', 'B. Fiyat', 'Net', 'KDV %', 'ÖTV %', 'Satır Toplam', ''].map(
+                          (h, i) => (
+                            <th
+                              key={i}
+                              style={{
+                                textAlign:
+                                  i >= 4 && i <= 9 ? 'right' : i === 0 || i === 3 ? 'center' : 'left',
+                                padding: '9px 10px',
+                                fontSize: 10.5,
+                                fontWeight: 600,
+                                color: 'var(--pm-ink-3)',
+                                textTransform: 'uppercase',
+                                letterSpacing: '.07em',
+                                background: 'rgba(248,251,255,0.7)',
+                                borderBottom: '1px solid var(--pm-border-soft)',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {h}
+                            </th>
+                          ),
                         )}
-                      </div>
-                    </div>
-                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                      <div className="w-full min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-gutter:stable]">
-                        <table
-                      className={cn(
-                        'w-full border-collapse text-[13px]',
-                        procShell
-                          ? 'min-w-[860px] table-fixed sm:min-w-[920px]'
-                          : 'min-w-[1120px] table-auto',
-                        procShell && 'text-[var(--pr-ink)]',
-                      )}
-                    >
-                      <thead>
-                        <tr className={tblHeadRow}>
-                          <th className="w-7 px-1 py-2.5 pl-1.5 align-middle sm:w-8 sm:pl-2">#</th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 text-left align-middle sm:px-2',
-                              procShell ? 'w-[30%] min-w-[10rem]' : 'min-w-[12rem]',
-                            )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lines.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={11}
+                            style={{
+                              padding: '32px 10px',
+                              textAlign: 'center',
+                              fontSize: 12,
+                              color: 'var(--pm-ink-3)',
+                            }}
                           >
-                            Malzeme
-                          </th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 align-middle sm:px-2',
-                              procShell ? 'w-10 sm:w-12' : 'w-20 min-w-[5rem]',
-                            )}
-                            title="Ölçü birimi"
-                          >
-                            <span className="max-sm:hidden">Ölçü birimi</span>
-                            <span className="sm:hidden" title="Ölçü birimi" aria-label="Ölçü birimi">
-                              ÖB
-                            </span>
-                          </th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
-                              procShell ? 'w-16' : 'w-24 min-w-[5.5rem]',
-                            )}
-                          >
-                            Miktar
-                          </th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
-                              procShell ? 'w-[19%]' : 'min-w-[12rem]',
-                            )}
-                            title={procShell ? 'Birim fiyat (vergisi hariç)' : undefined}
-                          >
-                            {procShell ? 'B. fiyat (net)' : 'Birim fiyat (net)'}
-                          </th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 text-left align-middle sm:px-2',
-                              procShell ? 'w-20' : 'min-w-[12rem]',
-                            )}
-                          >
-                            {procShell ? 'KDV %' : 'KDV oranı'}
-                          </th>
-                          <th
-                            className={cn(
-                              'px-1.5 py-2.5 text-right align-middle sm:px-2',
-                              procShell ? 'w-16' : 'w-20 min-w-[4.5rem]',
-                            )}
-                          >
-                            ÖTV %
-                          </th>
-                          <th
-                            className={cn(
-                              'w-7 px-0.5 py-2.5 text-center align-middle sm:w-9',
-                              !procShell && 'w-10 min-w-[2.25rem] px-1',
-                            )}
-                            aria-label="Satır kaldır"
-                          />
+                            Henüz kalem satırı eklenmemiştir.
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {lines.length === 0 ? (
-                          <tr>
-                            <td colSpan={8} className={cn('px-4 py-8 text-center', cellMuted)}>
-                              Henüz kalem satırı eklenmemiştir.
-                            </td>
-                          </tr>
-                        ) : (
-                          lines.map((line, idx) => {
-                            const mat = line.material_id && line.unit_of_measure_id ? lineMoney(line) : null;
-                            const invalid =
-                              line.material_id &&
-                              line.unit_of_measure_id &&
-                              ((parseNum(line.quantity) ?? 0) <= 0 || (parseNum(line.unit_price) ?? 0) < 0);
-                            const vatOpts = buildVatSelectOptions(vatRateOptions, line.vat_rate_percent);
-                            const vatKeySel = canonicalVatRateKey(line.vat_rate_percent);
-                            const vatRowTitle =
-                              vatOpts.find((o) => canonicalVatRateKey(o.rate_percent) === vatKeySel)?.label ?? '';
-                            const polSas =
-                              receiptMode === 'sas' && line.purchase_order_line_id?.trim()
-                                ? lookupPurchaseOrderLine(poForSas, line.purchase_order_line_id.trim())
-                                : null;
-                            const epsSas = 1e-6;
-                            const ordSas = polSas ? Number(polSas.ordered_quantity) : NaN;
-                            const recSas = polSas ? Number(polSas.received_quantity) : NaN;
-                            const remSas =
-                              Number.isFinite(ordSas) && Number.isFinite(recSas) ? ordSas - recSas : NaN;
-                            const usrQSas = parseNum(line.quantity);
-                            /** Kesinleşmiş belgede kıyas: kayıt öncesi açık ≈ güncel kalan + bu satır miktarı. */
-                            const remKiyasSas =
-                              postedViewReadOnly &&
-                              polSas &&
-                              usrQSas != null &&
-                              Number.isFinite(usrQSas) &&
-                              Number.isFinite(remSas)
-                                ? remSas + usrQSas
-                                : remSas;
-                            const poUnitRawSas = polSas?.unit_price;
-                            const poUnitSas =
-                              poUnitRawSas != null && String(poUnitRawSas).trim() !== ''
-                                ? Number(poUnitRawSas)
-                                : null;
-                            const usrUpSas = parseNum(line.unit_price);
-                            const qtyDiffSas =
-                              receiptMode === 'sas' &&
-                              polSas &&
-                              usrQSas != null &&
-                              Number.isFinite(usrQSas) &&
-                              Number.isFinite(remKiyasSas) &&
-                              usrQSas > 0 &&
-                              Math.abs(usrQSas - remKiyasSas) > epsSas;
-                            const priceDiffSas =
-                              receiptMode === 'sas' &&
-                              polSas &&
-                              poUnitSas != null &&
-                              Number.isFinite(poUnitSas) &&
-                              usrUpSas != null &&
-                              Number.isFinite(usrUpSas) &&
-                              Math.abs(usrUpSas - poUnitSas) > epsSas;
-                            const matDiffSas =
-                              receiptMode === 'sas' &&
-                              polSas &&
-                              (line.material_id !== polSas.material_id ||
-                                line.unit_of_measure_id !== polSas.unit_of_measure_id);
-                            const siparisDisiSas =
-                              receiptMode === 'sas' &&
-                              Boolean(line.material_id && line.unit_of_measure_id) &&
-                              !line.purchase_order_line_id?.trim();
-                            const polMissingSas =
-                              receiptMode === 'sas' &&
-                              Boolean(line.material_id && line.unit_of_measure_id) &&
-                              Boolean(line.purchase_order_line_id?.trim()) &&
-                              !polSas;
-                            const rowSapmaSas =
-                              receiptMode === 'sas' &&
-                              (qtyDiffSas ||
-                                priceDiffSas ||
-                                matDiffSas ||
-                                siparisDisiSas ||
-                                polMissingSas);
-                            const sasHintPill =
-                              'rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900';
-                            return (
-                              <Fragment key={line.key}>
-                              <tr
-                                className={cn(
-                                  tblRow,
-                                  invalid && (procShell ? 'bg-rose-50/65' : 'bg-red-50/60'),
-                                  rowSapmaSas &&
-                                    (procShell
-                                      ? 'bg-amber-50/65 ring-1 ring-amber-300/60'
-                                      : 'bg-amber-50/75'),
-                                )}
-                              >
-                                <td className="w-7 px-1 py-1.5 pl-1.5 align-middle sm:w-8 sm:pl-2">
-                                  <span
-                                    className={cn(
-                                      'inline-flex h-[22px] w-[22px] items-center justify-center rounded-md text-[11px] font-bold',
-                                      procShell
-                                        ? 'bg-[var(--pr-paper)] text-[var(--pr-ink-3)] ring-1 ring-[var(--pr-line)]'
-                                        : 'bg-muted text-text-muted',
-                                    )}
-                                  >
-                                    {idx + 1}
-                                  </span>
-                                </td>
-                                <td
-                                  className={cn(
-                                    'px-1.5 py-1.5 align-middle sm:px-2',
-                                    procShell && 'min-w-0',
-                                  )}
+                      ) : (
+                        lines.flatMap((line, idx) => {
+                          const {
+                            mat,
+                            invalid,
+                            vatOpts,
+                            vatKeySel,
+                            vatRowTitle,
+                            polSas,
+                            remKiyasSas,
+                            poUnitSas,
+                            qtyDiffSas,
+                            priceDiffSas,
+                            matDiffSas,
+                            siparisDisiSas,
+                            polMissingSas,
+                            rowSapmaSas,
+                            sasHintPill,
+                          } = deriveMakLineRowState(line, makLineDeriveCtx);
+
+                          const rowHighlight = rowSapmaSas && !invalid;
+                          const cellTd: CSSProperties = {
+                            padding: '6px 8px',
+                            borderBottom: '1px solid var(--pm-border-soft)',
+                            background: invalid
+                              ? 'rgba(254,226,226,0.45)'
+                              : rowHighlight
+                                ? 'rgba(254,243,199,0.4)'
+                                : undefined,
+                            verticalAlign: 'middle',
+                          };
+
+                          const mainRow = (
+                            <tr key={line.key}>
+                              <td style={{ ...cellTd, textAlign: 'center', width: 40 }}>
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    color: 'var(--pm-ink-3)',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
                                 >
+                                  {idx + 1}
+                                </span>
+                              </td>
+                              <td style={{ ...cellTd, minWidth: 200 }}>
+                                <ProcurementSearchableSelect
+                                  key={`mak-mat-${receiptBranchId}-${line.warehouse_id}-${line.key}`}
+                                  value={line.material_id}
+                                  onChange={(v) => updateLine(line.key, { material_id: v })}
+                                  options={materialMakOptionsByLineKey.get(line.key) ?? []}
+                                  placeholder="Malzeme seçiniz"
+                                  searchPlaceholder="Malzeme numarası, adı veya türü…"
+                                  disabled={
+                                    loadingRefs ||
+                                    postedViewReadOnly ||
+                                    (receiptMode === 'sas' && Boolean(line.purchase_order_line_id?.trim()))
+                                  }
+                                  allowEmpty
+                                  emptyLabel="Malzeme atanmadı"
+                                  debounceMs={120}
+                                  presentation="modal"
+                                  modalTitle="Mal kabul satırı malzeme"
+                                  modalSubtitle={makMaterialModalSubtitle}
+                                  triggerAppearance="picker"
+                                  aria-label={`Satır ${idx + 1} malzeme`}
+                                  className="w-full min-w-0 max-w-full"
+                                  compact
+                                />
+                              </td>
+                              <td style={{ ...cellTd, minWidth: 160 }}>
+                                {warehousesForBranch.length === 0 ? (
+                                  <span style={{ fontSize: 12, color: 'var(--pm-ink-4)' }}>—</span>
+                                ) : (
                                   <ProcurementSearchableSelect
-                                    key={`mak-mat-${receiptBranchId}-${receiptWarehouseId}-${line.key}`}
-                                    value={line.material_id}
-                                    onChange={(v) => updateLine(line.key, { material_id: v })}
-                                    options={materialMakOptionsByLineKey.get(line.key) ?? []}
-                                    placeholder="Malzeme seçiniz"
-                                    searchPlaceholder="Malzeme numarası, adı veya türü…"
+                                    value={line.warehouse_id}
+                                    onChange={(v) => updateLine(line.key, { warehouse_id: v })}
+                                    options={lineWarehouseOptsByKey.get(line.key) ?? []}
+                                    placeholder={multiWh ? 'Depo seçin' : 'Varsayılan'}
+                                    searchPlaceholder="Depo kodu veya adı…"
                                     disabled={
                                       loadingRefs ||
                                       postedViewReadOnly ||
+                                      (!multiWh && warehousesForBranch.length === 1) ||
                                       (receiptMode === 'sas' && Boolean(line.purchase_order_line_id?.trim()))
                                     }
-                                    allowEmpty
-                                    emptyLabel="Malzeme atanmadı"
                                     debounceMs={120}
-                                    searchHelp="No, ad veya tür; kısa arama metni önerilir."
                                     presentation="modal"
-                                    modalTitle="Mal kabul satırı malzeme"
-                                    modalSubtitle={makMaterialModalSubtitle}
-                                    aria-label={`Satır ${idx + 1} malzeme`}
-                                    className={cn('w-full min-w-0', !procShell && 'min-w-[12rem]')}
-                                  />
-                                </td>
-                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
-                                  <span
-                                    className={cn(
-                                      tdSelectClass,
-                                      'inline-flex h-9 items-center border-transparent text-xs font-semibold',
-                                      procShell
-                                        ? 'bg-[var(--pr-paper)]/80 text-[var(--pr-ink)]'
-                                        : 'bg-muted/40 text-text-heading',
-                                      !line.material_id && cellMuted,
-                                    )}
-                                    title="Malzeme kartındaki temel ölçü birimi"
-                                  >
-                                    {line.material_id && line.unit_of_measure_id
-                                      ? unitById.get(line.unit_of_measure_id)?.code ?? '—'
-                                      : '—'}
-                                  </span>
-                                </td>
-                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    className={tdQtyCls}
-                                    value={line.quantity}
-                                    onChange={(e) =>
-                                      updateLine(line.key, { quantity: sanitizeTrDecimalInput(e.target.value) })
-                                    }
-                                    onFocus={(e) => selectAllIfNumericZero(e, line.quantity)}
-                                    onKeyDown={(e) =>
-                                      onLoneZeroDigitKeyDown(
-                                        e,
-                                        line.quantity,
-                                        sanitizeTrDecimalInput,
-                                        (next) => updateLine(line.key, { quantity: next }),
-                                      )
-                                    }
-                                    onBlur={() =>
-                                      updateLine(line.key, { quantity: formatDecimal(line.quantity, 4) })
-                                    }
-                                    readOnly={postedViewReadOnly}
-                                    disabled={postedViewReadOnly}
-                                    placeholder="0"
-                                    aria-label={`Satır ${idx + 1} miktar`}
-                                  />
-                                </td>
-                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
-                                  <LineUnitPriceField
-                                    value={line.unit_price}
-                                    onChange={(v) => updateLine(line.key, { unit_price: v })}
-                                    disabled={loadingRefs || postedViewReadOnly}
-                                    currency={currency}
-                                    procurementVisual={procShell}
-                                  />
-                                </td>
-                                <td className="px-1 py-1.5 align-middle sm:px-1.5">
-                                  <ProcurementSearchableSelect
-                                    value={vatKeySel}
-                                    onChange={(v) => updateLine(line.key, { vat_rate_percent: v })}
-                                    options={vatOpts.map((o) => {
-                                      const k = canonicalVatRateKey(o.rate_percent);
-                                      return {
-                                        value: k,
-                                        title: procShell ? vatOptionListDisplayText(o) : o.label,
-                                        subtitle: procShell ? o.label : undefined,
-                                      };
-                                    })}
-                                    placeholder="KDV %"
-                                    searchPlaceholder="Oran veya açıklama ara…"
-                                    disabled={loadingRefs || postedViewReadOnly}
-                                    debounceMs={0}
-                                    triggerTitle={vatRowTitle || undefined}
-                                    searchHelp="Standart veya özel KDV oranını arayıp seçin."
-                                    presentation="modal"
-                                    modalTitle="KDV oranı"
-                                    modalSubtitle="Satır için geçerli KDV yüzdesi"
-                                    aria-label={`Satır ${idx + 1} KDV oranı`}
-                                    className={cn(
-                                      tdVatSelCls,
-                                      procShell && 'w-full min-w-0 max-w-full',
-                                    )}
+                                    modalTitle="Satır giriş deposu"
+                                    modalSubtitle="Bu kalem için stok giriş deposunu seçin."
+                                    triggerAppearance="picker"
+                                    aria-label={`Satır ${idx + 1} giriş deposu`}
+                                    className="w-full min-w-0"
                                     compact
-                                    listMaxHeight="min(20rem, 52vh)"
                                   />
-                                </td>
-                                <td className="px-1.5 py-1.5 align-middle sm:px-2">
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    className={tdQtyCls}
-                                    value={line.additional_tax_rate_percent}
-                                    onChange={(e) =>
-                                      updateLine(line.key, {
-                                        additional_tax_rate_percent: sanitizeTrDecimalInput(e.target.value),
-                                      })
-                                    }
-                                    onFocus={(e) =>
-                                      selectAllIfNumericZero(e, line.additional_tax_rate_percent)
-                                    }
-                                    onKeyDown={(e) =>
-                                      onLoneZeroDigitKeyDown(
-                                        e,
+                                )}
+                              </td>
+                              <td
+                                style={{
+                                  ...cellTd,
+                                  width: 70,
+                                  textAlign: 'center',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: 'var(--pm-ink-2)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                {line.material_id && line.unit_of_measure_id
+                                  ? unitById.get(line.unit_of_measure_id)?.code ?? '—'
+                                  : '—'}
+                              </td>
+                              <td style={{ ...cellTd, width: 96 }}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={line.quantity}
+                                  onChange={(e) =>
+                                    updateLine(line.key, { quantity: sanitizeTrDecimalInput(e.target.value) })
+                                  }
+                                  onFocus={(e) => selectAllIfNumericZero(e, line.quantity)}
+                                  onKeyDown={(e) =>
+                                    onLoneZeroDigitKeyDown(
+                                      e,
+                                      line.quantity,
+                                      sanitizeTrDecimalInput,
+                                      (next) => updateLine(line.key, { quantity: next }),
+                                    )
+                                  }
+                                  onBlur={() =>
+                                    updateLine(line.key, { quantity: formatDecimal(line.quantity, 4) })
+                                  }
+                                  readOnly={postedViewReadOnly}
+                                  disabled={postedViewReadOnly}
+                                  placeholder="0"
+                                  aria-label={`Satır ${idx + 1} miktar`}
+                                  style={{
+                                    ...prmCellInput,
+                                    textAlign: 'right',
+                                    fontVariantNumeric: 'tabular-nums',
+                                    fontWeight: 600,
+                                    opacity: postedViewReadOnly ? 0.6 : 1,
+                                  }}
+                                />
+                              </td>
+                              <td style={{ ...cellTd, width: 150 }}>
+                                <LineUnitPriceField
+                                  value={line.unit_price}
+                                  onChange={(v) => updateLine(line.key, { unit_price: v })}
+                                  disabled={loadingRefs || postedViewReadOnly}
+                                  currency={currency}
+                                  dense
+                                />
+                              </td>
+                              <td
+                                style={{
+                                  ...cellTd,
+                                  width: 110,
+                                  textAlign: 'right',
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  color: 'var(--pm-ink)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {mat ? fmtMoney(mat.net) : '—'}
+                              </td>
+                              <td style={{ ...cellTd, width: 110 }}>
+                                <ProcurementSearchableSelect
+                                  value={vatKeySel}
+                                  onChange={(v) => updateLine(line.key, { vat_rate_percent: v })}
+                                  options={vatOpts.map((o) => {
+                                    const k = canonicalVatRateKey(o.rate_percent);
+                                    return {
+                                      value: k,
+                                      title: vatOptionListDisplayText(o),
+                                      subtitle: o.label,
+                                    };
+                                  })}
+                                  placeholder="KDV %"
+                                  searchPlaceholder="Oran veya açıklama ara…"
+                                  disabled={loadingRefs || postedViewReadOnly}
+                                  debounceMs={0}
+                                  triggerTitle={vatRowTitle || undefined}
+                                  presentation="modal"
+                                  modalTitle="KDV oranı"
+                                  modalSubtitle="Satır için geçerli KDV yüzdesi"
+                                  triggerAppearance="picker"
+                                  aria-label={`Satır ${idx + 1} KDV oranı`}
+                                  className="w-full min-w-0 max-w-full"
+                                  compact
+                                  listMaxHeight="min(20rem, 52vh)"
+                                />
+                              </td>
+                              <td style={{ ...cellTd, width: 84 }}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={line.additional_tax_rate_percent}
+                                  onChange={(e) =>
+                                    updateLine(line.key, {
+                                      additional_tax_rate_percent: sanitizeTrDecimalInput(e.target.value),
+                                    })
+                                  }
+                                  onFocus={(e) => selectAllIfNumericZero(e, line.additional_tax_rate_percent)}
+                                  onKeyDown={(e) =>
+                                    onLoneZeroDigitKeyDown(
+                                      e,
+                                      line.additional_tax_rate_percent,
+                                      sanitizeTrDecimalInput,
+                                      (next) => updateLine(line.key, { additional_tax_rate_percent: next }),
+                                    )
+                                  }
+                                  onBlur={() =>
+                                    updateLine(line.key, {
+                                      additional_tax_rate_percent: formatDecimal(
                                         line.additional_tax_rate_percent,
-                                        sanitizeTrDecimalInput,
-                                        (next) =>
-                                          updateLine(line.key, { additional_tax_rate_percent: next }),
-                                      )
-                                    }
-                                    onBlur={() =>
-                                      updateLine(line.key, {
-                                        additional_tax_rate_percent: formatDecimal(
-                                          line.additional_tax_rate_percent,
-                                          2,
-                                        ),
-                                      })
-                                    }
-                                    readOnly={postedViewReadOnly}
-                                    disabled={postedViewReadOnly}
-                                    placeholder="0"
-                                    aria-label={`Satır ${idx + 1} özel tüketim oranı (%)`}
-                                  />
-                                </td>
-                                <td className="px-0.5 py-1.5 text-center align-middle sm:px-1">
+                                        2,
+                                      ),
+                                    })
+                                  }
+                                  readOnly={postedViewReadOnly}
+                                  disabled={postedViewReadOnly}
+                                  placeholder="0"
+                                  aria-label={`Satır ${idx + 1} özel tüketim oranı (%)`}
+                                  style={{
+                                    ...prmCellInput,
+                                    textAlign: 'right',
+                                    fontVariantNumeric: 'tabular-nums',
+                                    fontWeight: 600,
+                                    opacity: postedViewReadOnly ? 0.6 : 1,
+                                  }}
+                                />
+                              </td>
+                              <td
+                                style={{
+                                  ...cellTd,
+                                  width: 120,
+                                  textAlign: 'right',
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  color: mat ? 'var(--pm-ink)' : 'var(--pm-ink-4)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {mat ? `${fmtMoney(mat.gross)}` : '—'}
+                              </td>
+                              <td style={{ ...cellTd, width: 44, textAlign: 'center' }}>
+                                {!postedViewReadOnly ? (
                                   <button
                                     type="button"
                                     title="Kalemi kaldır"
-                                    className={cn(
-                                      'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:opacity-40',
-                                      procShell
-                                        ? 'text-[var(--pr-ink-3)] hover:bg-rose-50 hover:text-[var(--pr-red)]'
-                                        : 'text-text-muted hover:bg-error/10 hover:text-error',
-                                    )}
                                     onClick={() => removeLine(line.key)}
-                                    disabled={lines.length <= 1 || postedViewReadOnly}
+                                    disabled={lines.length <= 1}
+                                    aria-label="Mal kabul satırını sil"
+                                    style={{
+                                      height: 32,
+                                      width: 32,
+                                      border: '1px solid var(--pm-border-soft)',
+                                      background: '#fff',
+                                      borderRadius: 7,
+                                      cursor: lines.length <= 1 ? 'not-allowed' : 'pointer',
+                                      opacity: lines.length <= 1 ? 0.4 : 1,
+                                      display: 'inline-grid',
+                                      placeItems: 'center',
+                                    }}
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-3 w-3" style={{ color: 'var(--pm-ink-3)' }} />
                                   </button>
-                                </td>
-                              </tr>
-                              <tr
-                                className={cn(
-                                  tblRow,
-                                  procShell ? 'bg-[var(--pr-paper)]/55' : 'bg-muted/20',
-                                )}
+                                ) : null}
+                              </td>
+                            </tr>
+                          );
+
+                          if (!rowSapmaSas) return [mainRow];
+
+                          const sasRow = (
+                            <tr key={`${line.key}-sas`}>
+                              <td
+                                colSpan={11}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderBottom: '1px solid var(--pm-border-soft)',
+                                  background: 'rgba(254,243,199,0.55)',
+                                }}
                               >
-                                <td colSpan={8} className="px-3 pb-2 pt-0">
-                                  <div
-                                    className={cn(
-                                      'flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 shadow-sm ring-1 ring-black/[0.015]',
-                                      procShell
-                                        ? 'border-[var(--pr-line)] bg-gradient-to-r from-white via-[var(--pr-paper)] to-white'
-                                        : 'border-border bg-gradient-to-r from-card via-muted/20 to-card',
-                                    )}
-                                  >
-                                    {[
-                                      {
-                                        label: 'KDV/ÖTV hariç',
-                                        hint: 'Miktar x net birim fiyat',
-                                        value: mat ? `${fmtMoney(mat.net)} ${currency}` : '—',
-                                        tone: cellStrong,
-                                        strong: false,
-                                      },
-                                      {
-                                        label: `KDV ${lineTaxPercentLabel(line.vat_rate_percent)}`,
-                                        hint: 'Satır KDV tutarı',
-                                        value: mat ? `${fmtMoney(mat.vat)} ${currency}` : '—',
-                                        tone: cellStrong,
-                                        strong: false,
-                                      },
-                                      {
-                                        label: `ÖTV ${lineTaxPercentLabel(line.additional_tax_rate_percent)}`,
-                                        hint: 'Satır ÖTV tutarı',
-                                        value: mat ? `${fmtMoney(mat.extra)} ${currency}` : '—',
-                                        tone: cellStrong,
-                                        strong: false,
-                                      },
-                                      {
-                                        label: 'Brüt toplam',
-                                        hint: 'Net + KDV + ÖTV',
-                                        value: mat ? `${fmtMoney(mat.gross)} ${currency}` : '—',
-                                        tone: cellGross,
-                                        strong: true,
-                                      },
-                                    ].map((item) => (
-                                      <div
-                                        key={item.label}
-                                        title={`${item.label}: ${item.value} (${item.hint})`}
-                                        className={cn(
-                                          'inline-flex min-w-0 items-baseline gap-1.5 rounded-md border px-2 py-1 transition-colors',
-                                          procShell
-                                            ? 'border-[var(--pr-line)] bg-[var(--pr-paper)]'
-                                            : 'border-border bg-background',
-                                          item.strong &&
-                                            (procShell
-                                              ? 'border-[var(--pr-blue)]/25 bg-[var(--pr-blue-bg)]/70 shadow-sm'
-                                              : 'border-primary/25 bg-primary-soft/40 shadow-sm'),
-                                        )}
-                                      >
-                                        <div
-                                          className={cn(
-                                            'shrink-0 text-[10px] font-extrabold uppercase tracking-wide',
-                                            cellMuted,
-                                          )}
-                                        >
-                                          {item.label}
-                                        </div>
-                                        <div className={cn('truncate text-[12px] font-extrabold tabular-nums', item.tone)}>
-                                          {item.value}
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </td>
-                              </tr>
-                              {rowSapmaSas ? (
-                                <tr
-                                  className={cn(
-                                    tblRow,
-                                    procShell ? 'bg-amber-50/35' : 'bg-amber-50/45',
-                                  )}
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    flexWrap: 'wrap',
+                                    alignItems: 'center',
+                                    gap: '4px 8px',
+                                    fontSize: 10.5,
+                                    lineHeight: 1.4,
+                                    color: 'var(--pm-ink-2)',
+                                  }}
                                 >
-                                  <td colSpan={8} className={cn('px-3 py-2', cellMuted)}>
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-snug">
-                                      {polMissingSas ? (
-                                        <span className={sasHintPill}>Sipariş satırı eşlemesi bulunamadı</span>
-                                      ) : null}
-                                      {siparisDisiSas ? (
-                                        <span className={sasHintPill}>Sipariş satırına bağlı değil</span>
-                                      ) : null}
-                                      {polSas && !polMissingSas ? (
-                                        <span
-                                          className={cn(
-                                            'tabular-nums',
-                                            procShell ? 'text-[var(--pr-ink-2)]' : 'text-text-body',
-                                          )}
-                                          title={
-                                            postedViewReadOnly
-                                              ? 'Kesinleşmiş belgede siparişteki güncel kalan, bu satırın miktarını zaten içerir. Sapma metni, kayıt öncesi teslime açık (güncel kalan + bu satır) ile karşılaştırır.'
-                                              : 'Teslime açık = sipariş miktarı − teslim alınan toplam (bu kayıt öncesi).'
-                                          }
-                                        >
-                                          SAS {polSas.line_no}: teslime açık{' '}
-                                          {Number.isFinite(remKiyasSas)
-                                            ? remKiyasSas.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
-                                            : '—'}{' '}
-                                          · VH birim fiyat{' '}
-                                          {poUnitSas != null && Number.isFinite(poUnitSas)
-                                            ? `${poUnitSas.toLocaleString('tr-TR', {
-                                                minimumFractionDigits: 2,
-                                                maximumFractionDigits: 4,
-                                              })} ${currency}`
-                                            : '—'}
-                                        </span>
-                                      ) : null}
-                                      {qtyDiffSas ? (
-                                        <span className={sasHintPill}>
-                                          Teslim miktarı siparişteki açık miktardan farklı
-                                        </span>
-                                      ) : null}
-                                      {priceDiffSas ? (
-                                        <span className={sasHintPill}>Birim fiyat sipariş satırından farklı</span>
-                                      ) : null}
-                                      {matDiffSas ? (
-                                        <span className={sasHintPill}>
-                                          Malzeme veya ölçü birimi sipariş satırından farklı
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  </td>
-                                </tr>
-                              ) : null}
-                              </Fragment>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                      </div>
-                    </div>
-                  </div>
-                  <div
-                    className={cn(
-                      'flex items-center gap-2 border-t px-4 py-2 text-xs',
-                      procShell
-                        ? 'border-[var(--pr-line)] bg-[var(--pr-paper)] text-[var(--pr-ink-3)]'
-                        : 'border-border bg-[#f8fafd] text-text-muted',
-                    )}
-                  >
-                    <span>Özet</span>
-                    <span
-                      className={cn(
-                        'rounded-full px-2.5 py-0.5 text-xs font-bold',
-                        procShell
-                          ? 'bg-[var(--pr-white)] text-[var(--pr-ink)] ring-1 ring-[var(--pr-line)]'
-                          : 'bg-slate-200/90 text-text-heading',
+                                  {polMissingSas ? (
+                                    <span className={sasHintPill}>Sipariş satırı eşlemesi bulunamadı</span>
+                                  ) : null}
+                                  {siparisDisiSas ? (
+                                    <span className={sasHintPill}>Sipariş satırına bağlı değil</span>
+                                  ) : null}
+                                  {polSas && !polMissingSas ? (
+                                    <span
+                                      style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--pm-ink-2)' }}
+                                      title={
+                                        postedViewReadOnly
+                                          ? 'Kesinleşmiş belgede siparişteki güncel kalan, bu satırın miktarını zaten içerir. Sapma metni, kayıt öncesi teslime açık (güncel kalan + bu satır) ile karşılaştırır.'
+                                          : 'Teslime açık = sipariş miktarı − teslim alınan toplam (bu kayıt öncesi).'
+                                      }
+                                    >
+                                      SAS {polSas.line_no}: teslime açık{' '}
+                                      {Number.isFinite(remKiyasSas)
+                                        ? remKiyasSas.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
+                                        : '—'}{' '}
+                                      · VH birim fiyat{' '}
+                                      {poUnitSas != null && Number.isFinite(poUnitSas)
+                                        ? `${poUnitSas.toLocaleString('tr-TR', {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 4,
+                                          })} ${currency}`
+                                        : '—'}
+                                    </span>
+                                  ) : null}
+                                  {qtyDiffSas ? (
+                                    <span className={sasHintPill}>
+                                      Teslim miktarı siparişteki açık miktardan farklı
+                                    </span>
+                                  ) : null}
+                                  {priceDiffSas ? (
+                                    <span className={sasHintPill}>Birim fiyat sipariş satırından farklı</span>
+                                  ) : null}
+                                  {matDiffSas ? (
+                                    <span className={sasHintPill}>
+                                      Malzeme veya ölçü birimi sipariş satırından farklı
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+
+                          return [mainRow, sasRow];
+                        })
                       )}
-                    >
-                      {lines.length} kalem satırı
-                    </span>
-                  </div>
-                </Card>
-
-                {procShell ? (
-                  <div className="pr-card">
-                    <div className="pr-card-hd">
-                      <div className="pr-card-title">
-                        <span className="pr-card-num">4</span>
-                        Açıklama ve notlar
-                      </div>
-                    </div>
-                    <div className="pr-card-body">
-                      <textarea
-                        rows={3}
-                        className={cn(inputClass, 'pr-tarea pr-tarea-elevate min-h-[5.5rem] w-full resize-y')}
-                        placeholder="İrsaliye / sevk notu, özel şartlar, teslimat bilgisi (isteğe bağlı)"
-                        value={notesLocal}
-                        onChange={(e) => setNotesLocal(e.target.value)}
-                      />
-                      <p className={hintMuted}>
-                        Bu alan geçici not içindir; kayıt anında belgeye aktarılmamaktadır.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <Card className={cn(cardMockClass, 'p-0')}>
-                    <div className={cardHeaderRow}>
-                      <div className={cn(cardIconBox, 'bg-amber-100 text-amber-700')}>
-                        <PenLine className="h-[15px] w-[15px]" />
-                      </div>
-                      <p className="text-[13px] font-bold text-text-heading">Notlar ve açıklama</p>
-                    </div>
-                    <div className="p-4">
-                      <textarea
-                        rows={3}
-                        className="w-full resize-y rounded-lg border border-border bg-slate-50/90 px-3 py-2.5 text-sm text-text-heading outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/10"
-                        placeholder="İrsaliye notu, özel koşullar, teslim bilgileri…"
-                        value={notesLocal}
-                        onChange={(e) => setNotesLocal(e.target.value)}
-                      />
-                      <p className="mt-1 text-[11px] text-text-muted">
-                        Notlar yalnızca bu ekranda tutulur; belgeye kaydedilmez.
-                      </p>
-                    </div>
-                  </Card>
-                )}
-
-              </>
-            )}
-
-            {procShell ? (
-              <div className="pr-card">
-                <div className="pr-card-hd">
-                  <div className="pr-card-title">İşlem bilgisi</div>
-                </div>
-                <div className="pr-card-body space-y-2 text-xs text-[var(--pr-ink-2)]">
-                  <p className="flex gap-2">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--pr-blue)]" />
-                    <span>
-                      <strong className="text-[var(--pr-ink)]">Stok işlemi:</strong> Onayınızla belge kesinleşir; stok
-                      giriş hareketi oluşturulur ve ortalama maliyet (MAP) güncellenir. İşlem geri alınmaz.
-                    </span>
-                  </p>
-                  <p className="flex gap-2">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--pr-amber)]" />
-                    <span>
-                      Kesinleşmiş ve tamamlanmış mal kabul belgelerine satın alma menüsündeki belge listesinden
-                      ulaşılır.
-                    </span>
-                  </p>
-                  <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                    Varsayılan mod siparişe bağlıdır; sipariş dışı giriş için üstte siparişsiz giriş seçiniz.
-                  </p>
+                      {lines.length ? (
+                        <tr style={{ background: 'rgba(232,244,255,0.5)', borderTop: '2px solid var(--pm-border)' }}>
+                          <td
+                            colSpan={4}
+                            style={{
+                              padding: '9px 10px',
+                              textAlign: 'right',
+                              fontSize: 10.5,
+                              color: 'var(--pm-ink-3)',
+                              textTransform: 'uppercase',
+                              letterSpacing: '.06em',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Toplam (mal kabul)
+                          </td>
+                          <td
+                            style={{
+                              padding: '9px 10px',
+                              textAlign: 'right',
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: 'var(--pm-ink)',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {draftQtySum.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}
+                          </td>
+                          <td />
+                          <td
+                            style={{
+                              padding: '9px 10px',
+                              textAlign: 'right',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: 'var(--pm-ink)',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {fmtMoney(draftTotals.net)}
+                          </td>
+                          <td
+                            colSpan={2}
+                            style={{
+                              padding: '9px 10px',
+                              textAlign: 'right',
+                              fontSize: 10.5,
+                              color: 'var(--pm-ink-3)',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            <div>KDV {fmtMoney(draftTotals.vat)}</div>
+                            <div>ÖTV {fmtMoney(draftTotals.extra)}</div>
+                          </td>
+                          <td
+                            style={{
+                              padding: '9px 10px',
+                              textAlign: 'right',
+                              fontSize: 14,
+                              fontWeight: 700,
+                              color: 'var(--pm-primary-strong)',
+                              fontVariantNumeric: 'tabular-nums',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {fmtMoney(draftTotals.gross)}
+                          </td>
+                          <td />
+                        </tr>
+                      ) : null}
+                    </tbody>
+                  </table>
                 </div>
               </div>
-            ) : (
-              <Card className={cn(cardMockClass, 'p-0')}>
-                <div className={cardHeaderRow}>
-                  <div className={cn(cardIconBox, 'bg-amber-100 text-amber-700')}>
-                    <CircleAlert className="h-[15px] w-[15px]" />
-                  </div>
-                  <p className="text-[13px] font-bold text-text-heading">Bilgi</p>
-                </div>
-                <div className="space-y-2 px-4 py-3 text-xs text-text-body">
-                  <p className="flex gap-2">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary" />
-                    <span>
-                      <strong className="text-text-heading">Stoka işle:</strong> Belge oluşturulur ve geri alınamaz
-                      şekilde stok 101 hareketi yazılır; MAP güncellenir.
-                    </span>
-                  </p>
-                  <p className="flex gap-2">
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-warning" />
-                    <span>
-                      Belgeleri satın alma menüsündeki belge listesinde görüntüleyebilirsiniz.
-                    </span>
-                  </p>
-                  <p className="mt-1 text-[11px] text-text-muted">
-                    Malzeme menüsünden: varsayılan serbest giriş; siparişe bağlı mal kabul için üstteki modu seçiniz.
-                  </p>
-                </div>
-              </Card>
-            )}
+            </PrmFormCard>
 
+            <PrmFormCard
+              title="Açıklama ve Notlar"
+              subtitle="Notlar belgeye işlenmez; yalnızca bu çalışma ekranında görüntülenir."
+              icon={<PenLine className="h-[15px] w-[15px]" strokeWidth={2} />}
+            >
+              <textarea
+                rows={3}
+                placeholder="İrsaliye veya teslim notu"
+                value={notesLocal}
+                onChange={(e) => setNotesLocal(e.target.value)}
+                style={{
+                  ...prmInput,
+                  height: 'auto',
+                  minHeight: 88,
+                  padding: '10px 12px',
+                  resize: 'vertical',
+                  lineHeight: 1.5,
+                }}
+              />
+            </PrmFormCard>
           </div>
 
-          {procShell ? (
-            <aside className="pr-side-panel" aria-label="Mal kabul özeti">
-              <ProcurementBelgeFiscalBlock belgeValue={documentNo} isUnassigned={!documentNo.trim()} />
-              <div className="pr-mini-card">
-                <div className="pr-mini-card-title">
-                  <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
-                  Mal kabul özeti
-                </div>
-                <div className="pr-summary-total-val pr-mono">
-                  {(currency.trim().toUpperCase() || 'TRY') === 'TRY'
-                    ? `₺${fmtMoney(draftTotals.net)}`
-                    : `${fmtMoney(draftTotals.net)} ${currency.trim().toUpperCase().slice(0, 3) || 'TRY'}`}
-                </div>
-                <div className="pr-summary-label">
-                  Net tutar (KDV hariç; miktar ve birim fiyat üzerinden)
-                </div>
-                <div className="mt-3 space-y-1.5 border-t border-[var(--pr-line)] pt-3 text-[12px]">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Şube</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {receiptBranchCode}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Depo</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {receiptWarehouseCode}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Tedarikçi</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {receiptPartnerCode}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Giriş türü</span>
-                    <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                      {receiptMode === 'sas' ? 'Siparişe bağlı' : 'Siparişsiz giriş'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">Geçerli kalem sayısı</span>
-                    <span className="font-semibold">{validLineCount}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
-                    <span className="font-semibold text-[var(--pr-ink-3)]">
-                      {postedViewReadOnly ? 'Kesinleşmiş' : submitting ? 'İşlemde' : 'Yeni'}
-                    </span>
-                  </div>
-                </div>
+          {/* SAĞ */}
+          <div
+            style={{
+              position: 'sticky',
+              top: 16,
+              alignSelf: 'start',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            {/* Mal Kabul Özeti */}
+            <div
+              className="prm-surface"
+              style={{
+                borderRadius: 'var(--pm-radius-lg)',
+                padding: '16px 18px',
+                background: 'linear-gradient(180deg, var(--pm-primary-soft), #fff)',
+                border: '1px solid rgba(0,102,204,0.20)',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--pm-ink-3)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '.08em',
+                  fontWeight: 600,
+                  marginBottom: 10,
+                }}
+              >
+                Mal Kabul Özeti
               </div>
-            </aside>
-          ) : null}
-        </div>
-
-        {canCreate && procShell ? (
-          <div className="pr-sticky-footer">
-            <div className="min-w-0">
-              <div className="text-[12.5px] text-[var(--pr-ink-3)]">Genel brüt tutar</div>
-              <div className="pr-footer-total-amt pr-mono">
-                {fmtMoney(draftTotals.gross)} {currency}
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--pm-ink-3)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '.08em',
+                  fontWeight: 600,
+                }}
+              >
+                Genel Brüt Tutar
               </div>
-              <p className="mt-0.5 text-[11px] text-[var(--pr-ink-3)]">
-                {validLineCount} geçerli kalem · Net {fmtMoney(draftTotals.net)} · KDV {fmtMoney(draftTotals.vat)} · ÖTV{' '}
-                {fmtMoney(draftTotals.extra)}
-              </p>
+              <div
+                style={{
+                  fontSize: 24,
+                  fontWeight: 700,
+                  color: 'var(--pm-primary)',
+                  letterSpacing: '-.4px',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {displayCurrency === 'TRY'
+                  ? `₺${fmtMoney(draftTotals.gross)}`
+                  : `${fmtMoney(draftTotals.gross)} ${displayCurrency}`}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 3 }}>
+                {validLineCount} geçerli kalem · Net {fmtMoney(draftTotals.net)} · KDV {fmtMoney(draftTotals.vat)} ·
+                ÖTV {fmtMoney(draftTotals.extra)}
+              </div>
             </div>
-            <div className="pr-footer-actions">
-              {!canDirectPost && !postedViewReadOnly ? (
-                <p className="hidden max-w-[12rem] text-[10px] leading-snug text-[var(--pr-ink-3)] lg:block">
-                  Stok kaydı için mal kabul ve stok işlemi tamamlanamadı.
-                </p>
-              ) : null}
-              <Link href={backHref} className="pr-btn pr-btn-ghost pr-btn-sm">
-                Geri
-              </Link>
-              {postedViewReadOnly ? (
-                <Link href={PROCUREMENT_MAK_YENI_HREF} className="pr-btn pr-btn-primary pr-btn-sm gap-2 shadow-md shadow-[var(--pr-blue)]/20">
-                  <Plus className="h-4 w-4" strokeWidth={2} />
-                  Yeni mal kabul belgesi
-                </Link>
-              ) : (
-                <button
-                  type="button"
-                  className="pr-btn pr-btn-send pr-btn-sm gap-2 shadow-md shadow-[var(--pr-purple)]/25"
-                  onClick={requestDirectPost}
-                  disabled={submitting || loadingRefs || !canDirectPost}
+
+            {/* Özet */}
+            <PrmSidePanelCard title="Özet" icon={<ListChecks className="h-3.5 w-3.5" strokeWidth={2} />}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <PrmRowKV label="Şube" value={receiptBranchCode} />
+                <PrmRowKV label="Depolar (satır)" value={lineWarehouseCodesSummary} />
+                <PrmRowKV label="Tedarikçi" value={receiptPartnerCode} />
+                <PrmRowKV
+                  label="Giriş türü"
+                  value={receiptMode === 'sas' ? 'Siparişe bağlı' : 'Siparişsiz giriş'}
+                />
+                <PrmRowKV label="Kalem sayısı" value={String(validLineCount)} mono />
+                <PrmRowKV
+                  label="İşlem durumu"
+                  value={postedViewReadOnly ? 'Kesinleşmiş' : submitting ? 'İşlemde' : 'Yeni'}
+                />
+              </div>
+            </PrmSidePanelCard>
+
+            {/* Kontrol Listesi */}
+            <PrmSidePanelCard
+              title="Kontrol Listesi"
+              icon={<ClipboardList className="h-3.5 w-3.5" strokeWidth={2} />}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {[
+                  ...(receiptMode === 'sas'
+                    ? [{ ok: validationChecks.hasSasSelected, label: 'Satın alma siparişi seçili' }]
+                    : []),
+                  { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
+                  { ok: validationChecks.hasBranch, label: 'Şube seçili' },
+                  { ok: validationChecks.lineWarehousesOk, label: 'Tüm satırlarda giriş deposu' },
+                  { ok: validationChecks.hasReceiptDate, label: 'Belge tarihi geçerli' },
+                  { ok: validationChecks.currencyOk, label: 'Para birimi geçerli' },
+                  { ok: validationChecks.hasLines, label: 'En az bir kalem' },
+                  { ok: validationChecks.qtyOk, label: 'Pozitif miktar' },
+                  { ok: validationChecks.priceOk, label: 'Birim fiyat tanımlı' },
+                ].map((row) => (
+                  <PrmCheckItem key={row.label} ok={row.ok} label={row.label} />
+                ))}
+              </div>
+            </PrmSidePanelCard>
+
+            {/* Aksiyonlar */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{renderActions('panel')}</div>
+              {!postedViewReadOnly ? (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: 'var(--pm-info-soft)',
+                    color: '#1e40af',
+                    borderRadius: 8,
+                    fontSize: 11.5,
+                    lineHeight: 1.5,
+                    border: '1px solid rgba(59,130,246,.2)',
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'flex-start',
+                  }}
                 >
-                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                  Stok girişini kaydet
-                </button>
-              )}
-            </div>
-          </div>
-        ) : null}
-
-        {canCreate && !procShell ? (
-          <div className="sticky bottom-0 z-30 mt-4 rounded-xl border border-border bg-card/95 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-6px_24px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.03] backdrop-blur-md">
-            <div className="flex min-w-0 flex-wrap items-stretch gap-2 sm:flex-nowrap">
-              <div className="flex min-w-0 flex-1 items-stretch divide-x divide-slate-200/70 overflow-x-auto rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-200/70">
-                <div className="flex min-w-[4.5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">Satır</span>
-                  <span className="text-sm font-bold tabular-nums text-text-heading">{validLineCount}</span>
-                </div>
-                <div className="flex min-w-[5.5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">Net tutar</span>
-                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.net)}</span>
-                </div>
-                <div className="flex min-w-[5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">KDV</span>
-                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.vat)}</span>
-                </div>
-                <div className="flex min-w-[5rem] flex-1 flex-col justify-center gap-px px-3 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-text-muted">ÖTV</span>
-                  <span className="text-sm font-bold tabular-nums text-text-heading">{fmtMoney(draftTotals.extra)}</span>
-                </div>
-                <div className="flex min-w-[7.5rem] flex-[1.15] flex-col justify-center gap-px bg-gradient-to-br from-primary-soft/70 via-primary-soft/55 to-primary-soft/30 px-3 py-2 ring-1 ring-inset ring-primary/15">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.05em] text-primary">Genel toplam</span>
-                  <span className="text-base font-extrabold tabular-nums text-primary">
-                    {fmtMoney(draftTotals.gross)} {currency}
+                  <Check
+                    className="h-3.5 w-3.5"
+                    strokeWidth={3}
+                    style={{ marginTop: 1, flexShrink: 0, color: 'var(--pm-primary)' }}
+                  />
+                  <span>
+                    Kesinleştirmede stok girişi ve MAP güncellenir; işlem geri alınamaz. Kayıtlı belgelere mal kabul
+                    listesinden erişilir.
                   </span>
                 </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {!canDirectPost ? (
-                  <p className="hidden max-w-[10rem] text-[10px] leading-snug text-text-muted lg:block">
-                    Stoka işlemek için gerekli adımlar tamamlanamadı.
-                  </p>
-                ) : null}
-                <Link
-                  href={backHref}
-                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-3 text-sm font-semibold text-text-muted transition-colors hover:bg-slate-100 hover:text-text-heading"
-                >
-                  Geri
-                </Link>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-9 shrink-0 gap-2 px-5 font-semibold shadow-sm"
-                  onClick={requestDirectPost}
-                  disabled={submitting || loadingRefs || !canDirectPost}
-                >
-                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                  Stok girişini kaydet
-                </Button>
-              </div>
+              ) : null}
             </div>
           </div>
-        ) : null}
-      </div>
+        </div>
+      )}
 
       <ProcurementErrorDialog
         open={Boolean(formError)}
@@ -3113,7 +3060,7 @@ export default function MalKabulScreen({
         onConfirm={() => void runCreateAndPost()}
         confirmLoading={submitting}
         closeOnBackdrop={!submitting}
-        tone="danger"
+        tone="warning"
         badge="Mal kabul"
         title="Stok girişini onaylama"
         message={
@@ -3128,8 +3075,8 @@ export default function MalKabulScreen({
         open={sasPickerOpen}
         onClose={() => setSasPickerOpen(false)}
         eyebrow="Çoklu seçim"
-        title="Mal kabul için SAS belgelerini seç"
-        description="Satırları işaretleyin. Aynı tedarikçi, para birimi, şube ve teslimat deposundaki siparişler tek mal kabul taslağında birleştirilir."
+        title="SAS seçimi (mal kabul)"
+        description="Aynı tedarikçi, para birimi, şube ve depo uyumlu SAS’lar tek MAK taslağında birleştirilir."
         searchPlaceholder="SAS no, referans veya cari kodu ara…"
         searchValue={sasPickerQuery}
         onSearchChange={setSasPickerQuery}
@@ -3138,8 +3085,8 @@ export default function MalKabulScreen({
         scopeHint={sasPickerScopeHint}
         footerHint={
           sasDraftIds.length > 0
-            ? `${sasDraftIds.length} sipariş tek MAK için birleştirilecek.`
-            : 'En az bir SAS seçerek devam edin.'
+            ? `${sasDraftIds.length} SAS MAK’ta birleştirilecek.`
+            : 'Devam etmek için en az bir SAS seçin.'
         }
         applyLabel="Seçimi uygula"
         onApply={applySasPicker}
@@ -3169,10 +3116,10 @@ export default function MalKabulScreen({
                   primaryLeft={<span className="pr-mono font-bold text-[var(--pr-ink)]">{o.doc}</span>}
                   badges={
                     <>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                         {o.openLineCount} açık
                       </span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                         {cur}
                       </span>
                     </>
@@ -3195,7 +3142,7 @@ export default function MalKabulScreen({
         }}
         title="Belge oluşturuldu"
         badge="Mal kabul"
-        message="Mal kabul belgesi kaydedildi; stok girişi (101) ve ortalama maliyet güncellemesi tamamlandı. Aşağıdaki numaraları listelerde ve tedarikçi faturası eşleştirmesinde kullanabilirsiniz."
+        message="Mal kabul kaydedildi; stok girişi ve MAP güncellemesi tamamlandı."
         documentNo={makDocSuccess?.documentNo ?? '—'}
         documentNoLabel="Mal kabul (MAK)"
         extraLines={makDocSuccess?.extraLines}

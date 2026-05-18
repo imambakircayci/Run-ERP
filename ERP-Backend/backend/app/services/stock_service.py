@@ -7,12 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
 from app.core.movement_types import MOVEMENT_TYPE_CATALOG, get_movement_def
+from app.core.procurement_constants import MAK_ORDERLESS_RECEIPT_MOVEMENT_LABEL_TR, PURCHASE_RECEIPT_LINE_REF
 from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.stock_balance import StockBalance
 from app.models.inventory.stock_movement import StockMovement
 from app.models.tenant import Tenant
 from app.repositories.material_repository import MaterialRepository
+from app.repositories.purchase_receipt_repository import PurchaseReceiptLineRepository
 from app.repositories.stock_balance_repository import StockBalanceRepository
 from app.repositories.stock_movement_repository import StockMovementRepository
 from app.repositories.unit_of_measure_repository import UnitOfMeasureRepository
@@ -40,6 +42,7 @@ class StockService:
         self._uom_repo = UnitOfMeasureRepository(session)
         self._user_repo = UserRepository(session)
         self._wh_repo = WarehouseRepository(session)
+        self._pr_line_repo = PurchaseReceiptLineRepository(session)
         self._multi_wh: bool | None = None
         self._default_wh_id: uuid.UUID | None = None
 
@@ -227,8 +230,12 @@ class StockService:
         m: StockMovement,
         *,
         created_by_display: str | None = None,
+        movement_type_label_tr_override: str | None = None,
     ) -> StockMovementResponse:
         md = get_movement_def(m.movement_type)
+        label_tr = movement_type_label_tr_override if movement_type_label_tr_override is not None else (
+            md.label_tr if md else None
+        )
         # DB alanı daima pozitif; yanıtta stok yönü: giriş +, çıkış -
         signed_qty = m.quantity * Decimal(md.stock_effect) if md else m.quantity
         return StockMovementResponse(
@@ -236,7 +243,7 @@ class StockService:
             material_id=m.material_id,
             warehouse_id=m.warehouse_id,
             movement_type=m.movement_type,
-            movement_type_label_tr=md.label_tr if md else None,
+            movement_type_label_tr=label_tr,
             quantity=signed_qty,
             unit_of_measure_id=m.unit_of_measure_id,
             reference_type=m.reference_type,
@@ -583,6 +590,34 @@ class StockService:
         await self._session.refresh(movement)
         return movement
 
+    async def _purchase_receipt_101_label_overrides(self, rows: list[StockMovement]) -> dict[uuid.UUID, str]:
+        """MAK siparişsiz kalemi → 101 listesinde «Satınalma ile mal girişi» yerine ayrı etiket."""
+        ref_ids: list[uuid.UUID] = []
+        for r in rows:
+            if (
+                r.movement_type == "101"
+                and r.reference_type == PURCHASE_RECEIPT_LINE_REF
+                and r.reference_id is not None
+            ):
+                ref_ids.append(r.reference_id)
+        if not ref_ids:
+            return {}
+        linked = await self._pr_line_repo.map_po_linked_by_line_ids(ref_ids)
+        out: dict[uuid.UUID, str] = {}
+        for r in rows:
+            if (
+                r.movement_type != "101"
+                or r.reference_type != PURCHASE_RECEIPT_LINE_REF
+                or r.reference_id is None
+            ):
+                continue
+            lid = r.reference_id
+            if lid not in linked:
+                continue
+            if not linked[lid]:
+                out[r.id] = MAK_ORDERLESS_RECEIPT_MOVEMENT_LABEL_TR
+        return out
+
     async def list_movements(
         self,
         *,
@@ -605,10 +640,12 @@ class StockService:
         )
         uid_list = list({r.created_by for r in rows if r.created_by is not None})
         user_map = await self._user_repo.map_display_by_ids(uid_list)
+        label_ov = await self._purchase_receipt_101_label_overrides(rows)
         return [
             self.movement_to_response(
                 r,
                 created_by_display=user_map.get(r.created_by) if r.created_by else None,
+                movement_type_label_tr_override=label_ov.get(r.id),
             )
             for r in rows
         ]

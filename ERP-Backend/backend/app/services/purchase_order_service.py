@@ -61,12 +61,6 @@ class PurchaseOrderService:
         if not branch.is_active:
             raise ERPException(status_code=400, detail="Şube aktif değil.")
 
-        wh = await self._wh_repo.get_by_id(data.warehouse_id)
-        if not wh:
-            raise ERPException(status_code=400, detail="Depo bulunamadı.")
-        if not wh.is_active:
-            raise ERPException(status_code=400, detail="Depo aktif değil.")
-
         partner = await self._partner_repo.get_by_id(data.partner_id)
         if not partner:
             raise ERPException(status_code=400, detail="Cari kayıt bulunamadı.")
@@ -114,32 +108,9 @@ class PurchaseOrderService:
                     pr_line_by_id[plid] = pr_line
                     pr_header_by_line_id[plid] = pr_h
 
-        for pr_h in {h.id: h for h in pr_header_by_line_id.values()}.values():
-            if pr_h.branch_id != data.branch_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Tüm talep başlıklarının teslim şubesi seçilen sipariş şubesi ile aynı olmalıdır; "
-                        f"uyumsuz talep kimliği: {pr_h.id}."
-                    ),
-                )
-            if pr_h.warehouse_id != data.warehouse_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Tüm talep başlıklarının teslim deposu seçilen sipariş deposu ile aynı olmalıdır; "
-                        f"uyumsuz talep kimliği: {pr_h.id}."
-                    ),
-                )
-            pr_pid = pr_h.partner_id
-            if pr_pid is not None and pr_pid != data.partner_id:
-                raise ERPException(
-                    status_code=400,
-                    detail=(
-                        "Tüm talep başlıklarının cari seçimi seçilen sipariş tedarikçisi ile uyumlu olmalıdır; "
-                        f"uyumsuz talep kimliği: {pr_h.id}."
-                    ),
-                )
+        # Sipariş şubesi talep (SAT) teslim şubesinden farklı olabilir; fiziksel teslim şubesi satır
+        # teslimat deposu ve `wh_ln.branch_id == data.branch_id` ile sipariş şubesine bağlanır.
+        # SAT başlığındaki partner_id = talep personeli; sipariş partner_id = tedarikçi (birbirine eşlenmez).
 
         doc_no = data.document_no.strip() if data.document_no else None
         ref_no = data.reference_no.strip() if data.reference_no else None
@@ -157,11 +128,11 @@ class PurchaseOrderService:
         header = PurchaseOrderHeader(
             partner_id=data.partner_id,
             order_date=data.order_date,
+            delivery_date=data.delivery_date,
             document_no=doc_no,
             reference_no=ref_no,
             purchase_requisition_id=data.purchase_requisition_id,
             branch_id=data.branch_id,
-            warehouse_id=data.warehouse_id,
             status="open",
             currency_code=cur,
             created_by=user_id,
@@ -180,13 +151,26 @@ class PurchaseOrderService:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
 
             pr_line_id = line_in.purchase_requisition_line_id
-            line_pr_header = pr_header_by_line_id.get(pr_line_id) if pr_line_id is not None else None
             if pr_line_id is not None:
                 pr_line = pr_line_by_id[pr_line_id]
                 if pr_line.material_id != line_in.material_id:
                     raise ERPException(status_code=400, detail="Sipariş satırı malzemesi talep satırı ile uyuşmuyor.")
                 if pr_line.unit_of_measure_id != line_in.unit_of_measure_id:
                     raise ERPException(status_code=400, detail="Sipariş satırı birimi talep satırı ile uyuşmuyor.")
+                if pr_line.warehouse_id is None:
+                    raise ERPException(status_code=400, detail="Talep satırında teslimat deposu tanımlı değil.")
+                # Sipariş satırı teslimat deposu talepten farklı olabilir; şube uyumu aşağıda doğrulanır.
+
+            wh_ln = await self._wh_repo.get_by_id(line_in.warehouse_id)
+            if not wh_ln:
+                raise ERPException(status_code=400, detail=f"Satır {i}: teslimat deposu bulunamadı.")
+            if not wh_ln.is_active:
+                raise ERPException(status_code=400, detail=f"Satır {i}: teslimat deposu aktif değil.")
+            if wh_ln.branch_id != data.branch_id:
+                raise ERPException(
+                    status_code=400,
+                    detail=f"Satır {i}: teslimat deposu seçilen sipariş şubesine ait olmalıdır.",
+                )
 
             up = line_in.unit_price
             line = PurchaseOrderLine(
@@ -199,7 +183,7 @@ class PurchaseOrderService:
                 received_quantity=Decimal("0"),
                 purchase_requisition_line_id=pr_line_id,
                 branch_id=data.branch_id,
-                warehouse_id=data.warehouse_id,
+                warehouse_id=line_in.warehouse_id,
             )
             self._session.add(line)
 

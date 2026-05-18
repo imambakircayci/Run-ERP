@@ -10,6 +10,7 @@ import {
   procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_YENI_HREF,
   purchaseRequisitionStatusLabel,
+  procurementCreatorDisplayCell,
 } from '@/features/procurement/procurementUi';
 import { headerTotalFromApi } from '@/features/procurement/purchaseRequisitionFormUtils';
 import {
@@ -23,8 +24,7 @@ import { listBranches, type AccountingBranch } from '@/features/finance/services
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
-import { listWarehouses } from '@/features/stock/services/warehouseApi';
-import type { PartnerResponse, WarehouseResponse } from '@/types';
+import type { PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
 import { cn } from '@/utils/cn';
@@ -37,7 +37,7 @@ import { PROCUREMENT_BELGE_LISTE_PAGE_SIZE } from '@/features/procurement/procur
 import { ProcurementListelerPagination } from '@/features/procurement/ProcurementListelerPagination';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 
-type StatusFilter = 'all' | 'draft' | 'approved';
+type StatusFilter = 'all' | 'converted' | 'approved';
 
 type SortKey = ListelerSira;
 
@@ -51,13 +51,6 @@ function formatDtTable(iso: string) {
   } catch {
     return iso;
   }
-}
-
-function creatorDisplayLine(r: PurchaseRequisitionHeaderResponse): string | null {
-  const name = r.created_by_name?.trim();
-  if (name) return `Kaydı oluşturan: ${name}`;
-  if (r.created_by) return `Kaydı oluşturan: ${r.created_by.slice(0, 8)}…`;
-  return null;
 }
 
 /**
@@ -134,6 +127,23 @@ function statusPillClass(status: string) {
   return 'pr-p-neu';
 }
 
+/** Öncelik rozeti — HTML mockup'taki renkli etiketler (Yüksek/Normal/Düşük). */
+function priorityMeta(priority: string | null | undefined): {
+  label: string;
+  bg: string;
+  color: string;
+  border: string;
+} {
+  const p = (priority || 'normal').toLowerCase();
+  if (p === 'yuksek') {
+    return { label: 'Yüksek', bg: '#fee2e2', color: '#b91c1c', border: 'rgba(220,38,38,0.30)' };
+  }
+  if (p === 'dusuk') {
+    return { label: 'Düşük', bg: '#f1f5f9', color: '#475569', border: 'rgba(100,116,139,0.28)' };
+  }
+  return { label: 'Normal', bg: '#dbeafe', color: '#1d4ed8', border: 'rgba(37,99,235,0.28)' };
+}
+
 /** Liste API’si küçük harf döner; yanlışlıkla karışırsa yine yakalarız. */
 function purchaseRequisitionIsApproved(status: string | undefined | null): boolean {
   return (status ?? '').trim().toLowerCase() === 'approved';
@@ -183,7 +193,6 @@ export default function PurchaseRequisitionListView({
   const pathname = usePathname();
   const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
-  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [items, setItems] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [listTotal, setListTotal] = useState(0);
@@ -209,7 +218,6 @@ export default function PurchaseRequisitionListView({
 
   const listTotalPages = Math.max(1, Math.ceil(listTotal / pageSize));
 
-  const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
   const effDateFrom = filterShell ? (shellDateFrom ?? defDr.dateFrom) : dateFrom;
@@ -221,6 +229,21 @@ export default function PurchaseRequisitionListView({
     () => procurementNormalizeDateRange(effDateFrom, effDateTo),
     [effDateFrom, effDateTo],
   );
+
+  /**
+   * Durum filtresinden API sorgu parçaları:
+   * — 'all': filtre yok
+   * — 'approved': status=approved
+   * — 'converted': siparişe dönüşmüş (bağlı SAS) onaylı talepler
+   */
+  const statusFilterParams = useMemo<{
+    status?: 'draft' | 'submitted' | 'approved';
+    has_linked_purchase_order?: boolean;
+  }>(() => {
+    if (statusFilter === 'converted') return { status: 'approved', has_linked_purchase_order: true };
+    if (statusFilter === 'approved') return { status: 'approved' };
+    return {};
+  }, [statusFilter]);
 
   const personnelSelectOptions = useMemo(
     () =>
@@ -247,11 +270,9 @@ export default function PurchaseRequisitionListView({
 
   useEffect(() => {
     void Promise.all([
-      listWarehouses(true).catch(() => [] as WarehouseResponse[]),
       listBranches().catch(() => [] as AccountingBranch[]),
       getPartners().catch(() => [] as PartnerResponse[]),
-    ]).then(([wh, br, pr]) => {
-      setWarehouses(wh);
+    ]).then(([br, pr]) => {
       setBranches(br.filter((b) => b.is_active));
       setPartners(pr);
     });
@@ -267,7 +288,7 @@ export default function PurchaseRequisitionListView({
         limit: pageSize,
         request_date_from: requestDateFrom,
         request_date_to: requestDateTo,
-        ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+        ...statusFilterParams,
         ...(effDebouncedQ ? { q: effDebouncedQ } : {}),
         ...(effPartnerFilter ? { partner_id: effPartnerFilter } : {}),
       });
@@ -279,7 +300,7 @@ export default function PurchaseRequisitionListView({
     } finally {
       setLoading(false);
     }
-  }, [listPage, pageSize, statusFilter, effDebouncedQ, requestDateFrom, requestDateTo, effPartnerFilter]);
+  }, [listPage, pageSize, statusFilterParams, effDebouncedQ, requestDateFrom, requestDateTo, effPartnerFilter]);
 
   useEffect(() => {
     void getProcurementWorkspaceSummary()
@@ -324,6 +345,8 @@ export default function PurchaseRequisitionListView({
     approved: workspace?.purchase_requisitions_approved ?? null,
   };
 
+  const wsNum = (n: number | null | undefined) => (workspaceLoading ? '…' : n != null ? String(n) : '—');
+
   const executeDeleteReq = async () => {
     const id = deleteTargetId;
     if (!id) return;
@@ -356,7 +379,7 @@ export default function PurchaseRequisitionListView({
           limit: batch,
           request_date_from: requestDateFrom,
           request_date_to: requestDateTo,
-          ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+          ...statusFilterParams,
           ...(effDebouncedQ ? { q: effDebouncedQ } : {}),
           ...(effPartnerFilter ? { partner_id: effPartnerFilter } : {}),
         });
@@ -370,7 +393,6 @@ export default function PurchaseRequisitionListView({
         'Açıklama',
         'Durum',
         'Şube kodu',
-        'Depo kodu',
         'Kalem sayısı',
         'Tutar (KDV hariç TRY)',
         'Talep tarihi',
@@ -379,19 +401,17 @@ export default function PurchaseRequisitionListView({
       ];
       const lines = rows.map((r) => {
         const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
-        const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
         const amt = headerTotalFromApi(r);
         return [
           belgeNoDisplay(r),
           r.notes?.trim() || '',
           purchaseRequisitionStatusLabel(r.status),
           br?.code ?? '',
-          wh?.code ?? '',
           String(r.lines?.length ?? 0),
           amt.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
           r.request_date,
           r.updated_at,
-          r.created_by_name?.trim() || r.created_by || '',
+          procurementCreatorDisplayCell(r),
         ]
           .map((c) => csvEscapeCell(String(c)))
           .join(';');
@@ -436,25 +456,67 @@ export default function PurchaseRequisitionListView({
     [fromListeler, talepShellFromListelerPage],
   );
 
+  const kpiRow = (
+    <div className="pr-run-kpi-grid" aria-label="Talep özet sayıları">
+      <div className="pr-run-kpi-card pr-run-kpi-card--warn">
+        <div className="pr-run-kpi-tag pr-run-kpi-tag--neutral">Hazırlanıyor</div>
+        <div className="pr-run-kpi-value pr-mono">{wsNum(tabCounts.draft)}</div>
+        <div className="pr-run-kpi-sub">Taslak kayıtlar</div>
+      </div>
+      <div className="pr-run-kpi-card">
+        <div className="pr-run-kpi-tag pr-run-kpi-tag--info">Onay bekliyor</div>
+        <div className="pr-run-kpi-value pr-mono">{wsNum(workspace?.purchase_requisitions_submitted)}</div>
+        <div className="pr-run-kpi-sub">İnceleme / akışta</div>
+      </div>
+      <div className="pr-run-kpi-card pr-run-kpi-card--ok">
+        <div className="pr-run-kpi-tag pr-run-kpi-tag--ok">Siparişe hazır</div>
+        <div className="pr-run-kpi-value pr-mono">{wsNum(tabCounts.approved)}</div>
+        <div className="pr-run-kpi-sub">Sipariş oluşturulabilir</div>
+      </div>
+      <div className="pr-run-kpi-card pr-run-kpi-card--accent">
+        <div className="pr-run-kpi-tag pr-run-kpi-tag--accent">Toplam talep</div>
+        <div className="pr-run-kpi-value pr-mono">{wsNum(tabCounts.all)}</div>
+        <div className="pr-run-kpi-sub">Workspace özeti</div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="pr-page max-w-full">
+    <div className="pr-page pr-page--run-erp-talep max-w-full">
       {!embedded ? (
-        <div className="pr-page-hd">
-          <div>
-            <div className="pr-page-eyebrow">Satın alma</div>
-            <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-              Satın alma talepleri
-            </h1>
-            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-              Taleplerinizi talep tarihi aralığı, durum, talep eden personel ve metin araması ile süzebilirsiniz.
-              Taslak ve siparişe hazır kayıtlar bu listeden yönetilir.
-            </p>
-          </div>
-          <div className="pr-hd-actions">
-            <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-primary">
-              <Plus strokeWidth={2.2} />
-              Yeni satın alma talebi
-            </Link>
+        <div className="pr-run-page-banner">
+          <div className="pr-run-page-banner__glow" aria-hidden />
+          <div className="pr-run-page-banner__inner">
+            <div className="min-w-0 flex-1">
+              <div className="pr-run-page-banner__eyebrow">Satınalma · Talep</div>
+              <h1 className="pr-run-page-banner__title">Satınalma talepleri</h1>
+              <p className="pr-run-page-banner__desc">
+                Departmanlardan gelen ihtiyaç taleplerini talep tarihi aralığı, durum, talep eden personel ve metin
+                araması ile süzün. Taslak ve siparişe hazır kayıtlar bu listeden yönetilir.
+              </p>
+              <div className="pr-run-page-banner__stats">
+                <div>
+                  <div className="pr-run-page-banner__stat-label">Toplam talep</div>
+                  <div className="pr-run-page-banner__stat-value pr-mono">{wsNum(tabCounts.all)}</div>
+                </div>
+                <div>
+                  <div className="pr-run-page-banner__stat-label">Onay bekliyor</div>
+                  <div className="pr-run-page-banner__stat-value pr-mono">
+                    {wsNum(workspace?.purchase_requisitions_submitted)}
+                  </div>
+                </div>
+                <div>
+                  <div className="pr-run-page-banner__stat-label">Siparişe hazır</div>
+                  <div className="pr-run-page-banner__stat-value pr-mono">{wsNum(tabCounts.approved)}</div>
+                </div>
+              </div>
+            </div>
+            <div className="pr-run-page-banner__actions">
+              <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-banner-btn pr-banner-btn-primary">
+                <Plus strokeWidth={2.2} className="h-3.5 w-3.5" />
+                Yeni satın alma talebi
+              </Link>
+            </div>
           </div>
         </div>
       ) : null}
@@ -469,6 +531,8 @@ export default function PurchaseRequisitionListView({
         message={notice && !notice.ok ? notice.text : ''}
         onClose={() => setNotice(null)}
       />
+
+      {!embedded ? kpiRow : null}
 
       {filterShell && fromListeler ? (
         <div className="mb-1.5 flex flex-wrap items-center justify-end gap-2 sm:mb-2">
@@ -495,7 +559,7 @@ export default function PurchaseRequisitionListView({
           </span>
         </div>
       ) : filterShell ? (
-        <div className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200/85 bg-white/95 p-3 shadow-sm ring-1 ring-slate-200/50">
+        <div className="pr-talep-toolbar-compact mb-3 flex flex-wrap items-end gap-3 p-3">
           <div className="pr-talep-filter-field pr-talep-filter-field--sort min-w-[10rem]">
             <div className="pr-talep-filter-label-row">
               <span className="inline-block h-1 w-1 rounded-full bg-indigo-500/80" aria-hidden />
@@ -511,9 +575,7 @@ export default function PurchaseRequisitionListView({
               <option value="all">
                 Tüm kayıtlar ({workspaceLoading ? '…' : tabCounts.all != null ? tabCounts.all : '—'})
               </option>
-              <option value="draft">
-                Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
-              </option>
+              <option value="converted">Siparişe dönüşen</option>
               <option value="approved">
                 Siparişe hazır ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
               </option>
@@ -615,9 +677,7 @@ export default function PurchaseRequisitionListView({
               <option value="all">
                 Tüm kayıtlar ({workspaceLoading ? '…' : tabCounts.all != null ? tabCounts.all : '—'})
               </option>
-              <option value="draft">
-                Hazırlanıyor ({workspaceLoading ? '…' : tabCounts.draft != null ? tabCounts.draft : '—'})
-              </option>
+              <option value="converted">Siparişe dönüşen</option>
               <option value="approved">
                 Siparişe hazır ({workspaceLoading ? '…' : tabCounts.approved != null ? tabCounts.approved : '—'})
               </option>
@@ -721,7 +781,7 @@ export default function PurchaseRequisitionListView({
       </div>
       )}
 
-      <div className="pr-tbl-wrap">
+      <div className="pr-tbl-wrap pr-tbl-wrap--run-erp">
         <div className="pr-tbl-scroll">
         <table className="pr-tbl pr-tbl-talep-belgeler">
           <thead>
@@ -729,11 +789,16 @@ export default function PurchaseRequisitionListView({
               <th className="pr-c-no">Belge no</th>
               <th className="pr-c-title pr-th-wrap">Açıklama / bağlam</th>
               <th className="pr-c-branch">Şube</th>
-              <th className="pr-c-depot">Depo</th>
+              <th className="pr-c-creator pr-th-wrap" title="Kaydı oluşturan kullanıcı">
+                Kaydı oluşturan
+              </th>
               <th className="pr-c-lines">#</th>
               <th className="pr-c-amt pr-amt-col-total">Tutar</th>
               <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
-              <th className="pr-c-date" title="Belgenin efektif tarihi (eskiden 'Talep tarihi')">Belge tarihi</th>
+              <th className="pr-c-date" title="Talebin oluşturulduğu tarih">
+                Talep tarihi
+              </th>
+              <th className="pr-c-stat">Öncelik</th>
               <th className="pr-c-stat">Durum</th>
               <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                 İşlem
@@ -743,7 +808,7 @@ export default function PurchaseRequisitionListView({
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={11}>
                   <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                     <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                     Veriler yüklenmektedir…
@@ -752,7 +817,7 @@ export default function PurchaseRequisitionListView({
               </tr>
             ) : sortedItems.length === 0 ? (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={11}>
                   <div className="pr-empty">
                     <p className="mb-1 font-semibold text-[var(--pr-ink)]">Kayıt bulunmuyor</p>
                     <p className="text-sm">
@@ -772,11 +837,10 @@ export default function PurchaseRequisitionListView({
                   !linkedPo &&
                   (r.status === 'draft' || r.status === 'submitted' || r.status === 'approved');
                 const note = r.notes?.trim() || '';
-                const title = note ? (note.length > 80 ? `${note.slice(0, 80)}…` : note) : 'Açıklama tanımlanmamış';
-                const sub =
-                  [r.contact_person?.trim(), creatorDisplayLine(r)].filter(Boolean).join(' · ') || '—';
-                const wh = r.warehouse_id ? warehouseById.get(r.warehouse_id) : undefined;
+                const title = note ? (note.length > 120 ? `${note.slice(0, 120)}…` : note) : 'Açıklama tanımlanmamış';
+                const sub = r.contact_person?.trim() || '—';
                 const br = r.branch_id ? branchById.get(r.branch_id) : undefined;
+                const pm = priorityMeta(r.priority);
                 return (
                   <tr key={r.id}>
                     <td className="pr-c-no">
@@ -789,16 +853,36 @@ export default function PurchaseRequisitionListView({
                     <td className="pr-c-branch text-[var(--pr-ink-2)]">
                       {br ? br.code : '—'}
                     </td>
-                    <td className="pr-c-depot text-[var(--pr-ink-2)]">
-                      {wh ? `${wh.code}` : '—'}
+                    <td className="pr-c-creator truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(r)}>
+                      {procurementCreatorDisplayCell(r)}
                     </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt pr-amt-col-total">
-                      ₺{headerTotalFromApi(r).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}
+                      ₺
+                      {headerTotalFromApi(r).toLocaleString('tr-TR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(r.created_at)}</td>
                     <td className="pr-c-date text-[var(--pr-ink-3)]">
                       {formatDateShort(r.request_date)}
+                    </td>
+                    <td className="pr-c-stat">
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          background: pm.bg,
+                          color: pm.color,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {pm.label}
+                      </span>
                     </td>
                     <td className="pr-c-stat">
                       <span className={cn('pr-pill', statusPillClass(r.status))}>

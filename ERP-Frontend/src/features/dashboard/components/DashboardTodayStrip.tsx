@@ -18,8 +18,10 @@ type StripCard = {
   hint: string;
   value: number | null;
   href?: string;
-  className: string;
-  iconClass: string;
+  /** sol şerit (metric stripe) gradient'i ve ikon rengi */
+  stripe: string;
+  iconBg: string;
+  iconColor: string;
   Icon: typeof ShoppingCart;
 };
 
@@ -37,8 +39,9 @@ export default function DashboardTodayStrip({
       hint: 'Kayıt bekliyor olabilir',
       value: draftReceipts,
       href: '/dashboard/procurement/mal-kabul/liste',
-      className: 'border-red-100 bg-gradient-to-br from-red-50 to-white',
-      iconClass: 'bg-rose-100 text-rose-600',
+      stripe: 'linear-gradient(180deg,#fca5a5,#dc2626)',
+      iconBg: '#fee2e2',
+      iconColor: '#dc2626',
       Icon: FileWarning,
     },
     {
@@ -46,8 +49,9 @@ export default function DashboardTodayStrip({
       label: 'Açık görevler',
       hint: 'Atanan + devam eden',
       value: openTasks,
-      className: 'border-amber-100 bg-gradient-to-br from-amber-50 to-white',
-      iconClass: 'bg-amber-100 text-amber-700',
+      stripe: 'linear-gradient(180deg,#fbbf24,#d97706)',
+      iconBg: '#fef3c7',
+      iconColor: '#b45309',
       Icon: ClipboardList,
     },
     {
@@ -55,8 +59,9 @@ export default function DashboardTodayStrip({
       label: 'Gecikmiş işler',
       hint: 'Tarihi geçen görevler',
       value: delayedTasks,
-      className: 'border-indigo-100 bg-gradient-to-br from-indigo-50 to-white',
-      iconClass: 'bg-primary-soft text-primary',
+      stripe: 'linear-gradient(180deg,#00a8e8,#0066cc)',
+      iconBg: 'var(--primary-soft)',
+      iconColor: 'var(--primary)',
       Icon: Truck,
     },
     {
@@ -65,23 +70,25 @@ export default function DashboardTodayStrip({
       hint: 'Açık siparişler',
       value: openPurchaseOrders,
       href: '/dashboard/procurement/siparis',
-      className: 'border-emerald-100/90 bg-gradient-to-br from-emerald-50 to-white',
-      iconClass: 'bg-emerald-100 text-emerald-700',
+      stripe: 'linear-gradient(180deg,#34d399,#16a34a)',
+      iconBg: '#dcfce7',
+      iconColor: '#15803d',
       Icon: ShoppingCart,
     },
   ];
 
   return (
-    <section className="rounded-[var(--radius-lg)] border border-border bg-white p-5 shadow-sm">
+    <section className="surface-panel rounded-[var(--radius-xl)] p-5 sm:p-6">
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="font-display text-lg font-semibold tracking-tight text-text-heading">Bugün seni bekleyenler</h2>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">Bugün</p>
+          <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-text-heading">Bugün seni bekleyenler</h2>
           <p className="mt-0.5 text-sm text-text-muted">Dört özet; tıklayınca ilgili listeye gidersiniz.</p>
         </div>
         <Link
           href="/dashboard/procurement/siparis"
           className={cn(
-            'inline-flex shrink-0 items-center gap-1.5 self-start rounded-[var(--radius-md)] border border-border bg-white px-4 py-2.5 text-sm font-medium text-text-body shadow-sm transition hover:border-primary/30 hover:bg-primary-soft hover:text-primary',
+            'inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-border-soft bg-white/80 px-3.5 py-2 text-sm font-medium text-text-body backdrop-blur transition hover:border-primary/30 hover:bg-primary-soft hover:text-primary',
           )}
         >
           Tüm bildirimler
@@ -89,35 +96,42 @@ export default function DashboardTodayStrip({
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => {
           const Icon = card.Icon;
           const inner = (
             <div
               className={cn(
-                'flex h-full flex-col gap-3 rounded-[var(--radius-lg)] border p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] transition hover:shadow-md',
-                card.className,
+                'relative h-full overflow-hidden rounded-[var(--radius-lg)] border border-border-soft bg-white/80 p-4 backdrop-blur transition',
+                'hover:-translate-y-0.5 hover:shadow-[0_18px_45px_rgba(8,31,72,0.10)]',
               )}
             >
-              <div className="flex items-center justify-between gap-3">
+              <span
+                aria-hidden
+                className="absolute inset-y-0 left-0 w-1"
+                style={{ background: card.stripe }}
+              />
+              <div className="flex items-start justify-between gap-3 pl-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                    {card.label}
+                  </p>
+                  <p className="mt-2 font-mono text-3xl font-semibold tabular-nums tracking-tight text-text-heading">
+                    {loading ? (
+                      <span className="inline-block h-9 w-14 animate-pulse rounded-lg bg-slate-200/70" />
+                    ) : (
+                      (card.value ?? '—')
+                    )}
+                  </p>
+                  <p className="mt-1 text-[11px] text-text-muted">{card.hint}</p>
+                </div>
                 <span
-                  className={cn(
-                    'flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-sm',
-                    card.iconClass,
-                  )}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-inner"
+                  style={{ background: card.iconBg, color: card.iconColor }}
                 >
-                  <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden />
+                  <Icon className="h-5 w-5" strokeWidth={1.85} aria-hidden />
                 </span>
               </div>
-              <p className="text-xs font-medium uppercase tracking-wide text-text-muted">{card.label}</p>
-              <p className="font-mono text-3xl font-semibold tabular-nums tracking-tight text-text-heading">
-                {loading ? (
-                  <span className="inline-block h-10 w-14 animate-pulse rounded-xl bg-white/70" />
-                ) : (
-                  (card.value ?? '—')
-                )}
-              </p>
-              <p className="text-xs text-text-muted">{card.hint}</p>
             </div>
           );
 
@@ -130,9 +144,7 @@ export default function DashboardTodayStrip({
               {inner}
             </Link>
           ) : (
-            <div key={card.key} className="rounded-2xl">
-              {inner}
-            </div>
+            <div key={card.key}>{inner}</div>
           );
         })}
       </div>

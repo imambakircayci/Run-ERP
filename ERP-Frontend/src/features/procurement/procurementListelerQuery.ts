@@ -57,7 +57,7 @@ export type ProcurementListelerTur = 'sat' | 'siparis' | 'mak' | 'fatura' | 'iad
 export function buildListelerHref(opts: {
   tur: ProcurementListelerTur;
   /** Talep: durum (URL `durum`) */
-  satDurum?: 'all' | 'draft' | 'approved';
+  satDurum?: 'all' | 'converted' | 'approved';
   sira: ListelerSira;
   /** Sipariş: SAS (URL `sas`) */
   sas?: ListelerSas;

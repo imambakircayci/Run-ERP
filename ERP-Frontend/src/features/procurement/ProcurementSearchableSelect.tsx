@@ -64,6 +64,14 @@ type ProcurementSearchableSelectProps = {
   /** Dar tablo hücreleri için daha küçük tetikleyici. */
   compact?: boolean;
   /**
+   * `presentation="modal"` iken tetikleyici sağ ikon: `search` (varsayılan) veya dar alanlar için `chevron`.
+   */
+  modalTriggerIcon?: 'search' | 'chevron';
+  /**
+   * Tetikleyici görünümü: `field` (form alanı / varsayılan), `picker` (liste seçimi; yazı kutusu hissi yok, arama yalnızca panelde).
+   */
+  triggerAppearance?: 'field' | 'picker';
+  /**
    * Popover’da isteğe bağlı özet: yalnızca pozitif sayı verilirse ilk N satır + “Tüm listeyi göster”.
    * Varsayılan: kapalı — tüm satırlar sabit yükseklikte kaydırılabilir listede.
    */
@@ -93,7 +101,9 @@ export function ProcurementSearchableSelect({
   searchHelp,
   triggerTitle,
   compact = false,
+  modalTriggerIcon = 'search',
   peekOptionCount,
+  triggerAppearance = 'field',
 }: ProcurementSearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -301,6 +311,9 @@ export function ProcurementSearchableSelect({
 
   const dialogLabel = modalTitle ?? ariaLabel ?? placeholder ?? 'Seçim';
   const isModalUi = presentation === 'modal';
+  const isPickerTrigger = triggerAppearance === 'picker';
+  /** Yazı kutusu olmayan seçicide tetikleyicide arama rozeti göstermeyiz; yalnızca liste modalında arama. */
+  const triggerModalIcon = isPickerTrigger ? 'chevron' : modalTriggerIcon;
   const peek =
     isModalUi || peekOptionCount === false || peekOptionCount === undefined
       ? 0
@@ -527,6 +540,7 @@ export function ProcurementSearchableSelect({
       <button
         type="button"
         id={id}
+        data-appearance={triggerAppearance}
         disabled={disabled || loading}
         aria-expanded={open}
         aria-haspopup={isModalUi ? 'dialog' : 'listbox'}
@@ -542,17 +556,34 @@ export function ProcurementSearchableSelect({
         }}
         className={cn(
           'pr-select-trigger',
-          'flex w-full items-center justify-between border border-[var(--pr-line-2)]/80 bg-gradient-to-b from-white to-[var(--pr-paper)]/20 text-left text-[var(--pr-ink)]',
-          compact
-            ? 'min-h-8 gap-1 rounded-lg px-2 py-1 text-[12px]'
-            : 'min-h-9 gap-2 rounded-xl px-3 py-1.5 text-[13px]',
-          'shadow-[var(--pr-shadow-sm)] transition',
-          'hover:border-[var(--pr-blue)]/20 hover:shadow-sm',
-          'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pr-blue)]/28',
-          isModalUi &&
-            'border-[var(--pr-blue)]/20 bg-gradient-to-b from-white to-sky-50/35 pr-2 shadow-[0_8px_24px_-18px_rgba(2,132,199,0.45)]',
-          (disabled || loading) && 'cursor-not-allowed opacity-60',
-          open && 'border-[var(--pr-blue)]/50 bg-white shadow-md ring-2 ring-[var(--pr-blue)]/12',
+          isPickerTrigger
+            ? cn(
+                'flex w-full items-center justify-between gap-2 text-left shadow-none transition-colors',
+                'border border-dashed border-border bg-muted/45 text-text-heading',
+                'hover:border-primary/40 hover:bg-muted/70',
+                'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/25',
+                compact
+                  ? 'min-h-8 rounded-md px-2 py-1 text-[11px]'
+                  : 'min-h-9 rounded-lg px-2.5 py-1.5 text-[12px]',
+                open &&
+                  'border-solid border-primary/45 bg-primary-soft/30 ring-1 ring-primary/18 shadow-none',
+                (disabled || loading) && 'cursor-not-allowed opacity-60',
+              )
+            : cn(
+                'flex w-full items-center justify-between border border-[var(--pr-line-2)]/80 bg-gradient-to-b from-white to-[var(--pr-paper)]/20 text-left text-[var(--pr-ink)]',
+                compact
+                  ? 'min-h-8 gap-1 rounded-lg px-2 py-1 text-[12px]'
+                  : 'min-h-9 gap-2 rounded-xl px-3 py-1.5 text-[13px]',
+                'shadow-[var(--pr-shadow-sm)] transition',
+                'hover:border-[var(--pr-blue)]/20 hover:shadow-sm',
+                'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pr-blue)]/28',
+                isModalUi &&
+                  (modalTriggerIcon === 'chevron' && compact
+                    ? 'border-[var(--pr-line)]/90 bg-gradient-to-b from-white to-[var(--pr-paper)]/35 pr-1 shadow-[var(--pr-shadow-sm)]'
+                    : 'border-[var(--pr-blue)]/20 bg-gradient-to-b from-white to-sky-50/35 pr-2 shadow-[0_8px_24px_-18px_rgba(2,132,199,0.45)]'),
+                (disabled || loading) && 'cursor-not-allowed opacity-60',
+                open && 'border-[var(--pr-blue)]/50 bg-white shadow-md ring-2 ring-[var(--pr-blue)]/12',
+              ),
         )}
       >
         <span
@@ -572,14 +603,25 @@ export function ProcurementSearchableSelect({
           )}
         </span>
         {isModalUi ? (
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--pr-blue)]/10 text-[var(--pr-blue)] ring-1 ring-[var(--pr-blue)]/15',
-              compact ? 'h-6 w-6' : 'h-7 w-7',
-            )}
-          >
-            <Search className={cn(compact ? 'h-3 w-3' : 'h-3.5 w-3.5')} strokeWidth={2.2} aria-hidden />
-          </span>
+          triggerModalIcon === 'chevron' ? (
+            <ChevronDown
+              className={cn(
+                'shrink-0 text-[var(--pr-ink-3)] transition-transform',
+                compact ? 'h-3.5 w-3.5' : 'h-4 w-4',
+                open && 'rotate-180',
+              )}
+              aria-hidden
+            />
+          ) : (
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--pr-blue)]/10 text-[var(--pr-blue)] ring-1 ring-[var(--pr-blue)]/15',
+                compact ? 'h-6 w-6' : 'h-7 w-7',
+              )}
+            >
+              <Search className={cn(compact ? 'h-3 w-3' : 'h-3.5 w-3.5')} strokeWidth={2.2} aria-hidden />
+            </span>
+          )
         ) : (
           <ChevronDown
             className={cn('h-4 w-4 shrink-0 text-[var(--pr-ink-3)] transition-transform', open && 'rotate-180')}

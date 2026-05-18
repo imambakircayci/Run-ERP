@@ -16,6 +16,7 @@ import {
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_LISTE_HREF,
+  procurementCreatorDisplayCell,
   procurementMakGoruntuleHref,
   procurementReturnInvoiceGoruntuleHref,
   procurementSupplierInvoiceFormHref,
@@ -159,7 +160,6 @@ function procurementKaynakSafStubHeader(ref: PurchaseReceiptSourceRef): Purchase
     supplier_purchase_invoice_primary_receipt_id: null,
     status: 'posted',
     currency_code: 'TRY',
-    warehouse_id: null,
     created_by: null,
     posted_at: null,
     created_at: '',
@@ -565,7 +565,8 @@ export default function ProcurementReturnInvoiceListView({
     try {
       const header = [
         'SAFI no',
-        'Belge tarihi',
+        'İade tarihi',
+        'Kaydı oluşturan',
         'Tedarikçi iade fatura no',
         'Bağlı MIA no (yalnız eski iade)',
         'Bağlı fatura / fatura belgeleri',
@@ -603,6 +604,7 @@ export default function ProcurementReturnInvoiceListView({
         return [
           safiNo,
           dateLabel,
+          procurementCreatorDisplayCell(r),
           invNo,
           miaNo,
           sourceCol,
@@ -686,7 +688,7 @@ export default function ProcurementReturnInvoiceListView({
             <div className="pr-talep-filter-field pr-talep-filter-field--dates">
               <div className="pr-talep-filter-label-row">
                 <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>Belge tarihi</span>
+                <span>İade tarihi</span>
               </div>
               <div className="pr-talep-date-range-wrap">
                 <label htmlFor="iade-belge-date-from" className="sr-only">
@@ -852,8 +854,11 @@ export default function ProcurementReturnInvoiceListView({
                 <th className="pr-c-updated pr-th-wrap" title="Kaydın oluşturulduğu tarih (otomatik)">
                   Kayıt tarihi
                 </th>
-                <th className="pr-c-date pr-th-wrap" title="İade belge tarihi">
-                  Belge tarihi
+                <th className="pr-c-date pr-th-wrap" title="İadenin yapıldığı tarih">
+                  İade tarihi
+                </th>
+                <th className="pr-c-title pr-th-wrap min-w-[7rem]" title="Kaydı oluşturan kullanıcı">
+                  Kaydı oluşturan
                 </th>
                 <th
                   className="pr-c-no pr-fat-col-inv pr-th-wrap"
@@ -890,7 +895,7 @@ export default function ProcurementReturnInvoiceListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={13}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -899,7 +904,7 @@ export default function ProcurementReturnInvoiceListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={13}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {returns.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen iade belgesi yok'}
@@ -953,6 +958,9 @@ export default function ProcurementReturnInvoiceListView({
                         {recKey}
                       </td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
+                      <td className="pr-c-title max-w-[10rem] truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(r)}>
+                        {procurementCreatorDisplayCell(r)}
+                      </td>
                       <td className="pr-c-no pr-fat-col-inv pr-mono pr-belge-no text-[var(--pr-ink-2)]">
                         <span className="block truncate" title={invNo}>
                           {invNo}

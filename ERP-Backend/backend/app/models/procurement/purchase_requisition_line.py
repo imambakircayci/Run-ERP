@@ -43,6 +43,12 @@ class PurchaseRequisitionLine(TenantBase):
     )
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("warehouses.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     sales_order_header_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

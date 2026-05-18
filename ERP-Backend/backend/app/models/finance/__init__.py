@@ -3,6 +3,7 @@ from app.models.finance.branch import Branch
 from app.models.finance.cash_journal import CashJournal
 from app.models.finance.cash_journal_currency_line import CashJournalCurrencyLine
 from app.models.finance.cash_transaction_type import CashTransactionTypeRow
+from app.models.finance.check import Check
 from app.models.finance.document_number_sequence import DocumentNumberSequence
 from app.models.finance.fi_document import FiDocument
 from app.models.finance.fi_universal_journal_line import FiUniversalJournalLine
@@ -18,6 +19,7 @@ __all__ = [
     "CashJournal",
     "CashJournalCurrencyLine",
     "CashTransactionTypeRow",
+    "Check",
     "DocumentNumberSequence",
     "FiDocument",
     "FiUniversalJournalLine",

@@ -1,12 +1,11 @@
 import uuid
-from collections.abc import Iterable
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session
+from app.api.v1.procurement_creator_display import creator_display_map
 from app.core.exceptions import ERPException
 from app.core.procurement_constants import PR_STATUS_APPROVED, PR_STATUS_SUBMITTED
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
@@ -24,21 +23,6 @@ from app.services.purchase_requisition_service import PurchaseRequisitionService
 router = APIRouter()
 
 
-async def _creator_display_map(session: AsyncSession, user_ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, str]:
-    ids = {u for u in user_ids if u is not None}
-    if not ids:
-        return {}
-    stmt = select(User.id, User.full_name, User.email).where(User.id.in_(ids))
-    result = await session.execute(stmt)
-    out: dict[uuid.UUID, str] = {}
-    for uid, full_name, email in result.all():
-        name = (full_name or "").strip()
-        if not name and email:
-            name = (email.split("@")[0] or "").strip() or email
-        out[uid] = name or str(uid)
-    return out
-
-
 def _header_to_response(
     h: PurchaseRequisitionHeader,
     *,
@@ -54,10 +38,10 @@ def _header_to_response(
         id=h.id,
         document_no=h.document_no,
         request_date=h.request_date,
+        priority=getattr(h, "priority", None) or "normal",
         status=h.status,
         notes=h.notes,
         branch_id=h.branch_id,
-        warehouse_id=h.warehouse_id,
         partner_id=h.partner_id,
         contact_person=h.contact_person,
         created_by=h.created_by,
@@ -104,6 +88,10 @@ async def list_purchase_requisitions(
         None,
         description="Talep başlığındaki iş ortağı (formda talep personeli); boşsa tümü.",
     ),
+    has_linked_purchase_order: bool | None = Query(
+        None,
+        description="true: yalnızca siparişe dönüşen talepler; false: dönüşmemiş",
+    ),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -129,8 +117,9 @@ async def list_purchase_requisitions(
         request_date_to=request_date_to,
         eligible_for_po=eligible_for_po,
         partner_id=partner_id,
+        has_linked_purchase_order=has_linked_purchase_order,
     )
-    creator_names = await _creator_display_map(session, (r.created_by for r in rows))
+    creator_names = await creator_display_map(session, (r.created_by for r in rows))
     po_repo = PurchaseOrderRepository(session)
     pr_ids = [r.id for r in rows]
     linked_po = await po_repo.requisition_ids_with_linked_po(pr_ids)
@@ -160,7 +149,7 @@ async def get_purchase_requisition(
     row = await _service(session).get(req_id)
     if not row:
         raise ERPException(status_code=404, detail="Satınalma talebi bulunamadı.")
-    creator_names = await _creator_display_map(session, [row.created_by])
+    creator_names = await creator_display_map(session, [row.created_by])
     po_repo = PurchaseOrderRepository(session)
     n_po = await po_repo.count_by_purchase_requisition_id(row.id)
     po_cap: bool | None = None
@@ -184,7 +173,7 @@ async def create_purchase_requisition(
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await _service(session).create_draft(body, user_id=current_user.id)
-    creator_names = await _creator_display_map(session, [row.created_by])
+    creator_names = await creator_display_map(session, [row.created_by])
     return APIResponse(
         message="Satınalma talebi kaydedildi.",
         data=_header_to_response(row, creator_names=creator_names),
@@ -199,7 +188,7 @@ async def update_purchase_requisition(
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await _service(session).update_draft(req_id, body)
-    creator_names = await _creator_display_map(session, [row.created_by])
+    creator_names = await creator_display_map(session, [row.created_by])
     msg = "Talep güncellendi."
     return APIResponse(
         message=msg,
@@ -224,7 +213,7 @@ async def submit_purchase_requisition(
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await _service(session).submit(req_id)
-    creator_names = await _creator_display_map(session, [row.created_by])
+    creator_names = await creator_display_map(session, [row.created_by])
     n_po = await PurchaseOrderRepository(session).count_by_purchase_requisition_id(row.id)
     return APIResponse(
         message="Talep siparişe hazır hale getirildi.",
@@ -243,7 +232,7 @@ async def approve_purchase_requisition(
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await _service(session).approve(req_id)
-    creator_names = await _creator_display_map(session, [row.created_by])
+    creator_names = await creator_display_map(session, [row.created_by])
     n_po = await PurchaseOrderRepository(session).count_by_purchase_requisition_id(row.id)
     return APIResponse(
         message="Satınalma talebi onaylanmıştır.",

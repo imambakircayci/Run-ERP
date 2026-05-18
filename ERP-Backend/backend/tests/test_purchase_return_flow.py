@@ -71,12 +71,12 @@ def _make_source_saf(
                 purchase_order_line_id=None,
                 stock_movement_id=uuid.uuid4(),
                 source_purchase_receipt_line_id=None,
+                warehouse_id=warehouse_id,
             )
         )
     return SimpleNamespace(
         id=src_id,
         partner_id=partner_id,
-        warehouse_id=warehouse_id,
         status=status,
         kind=kind,
         currency_code="TRY",
@@ -212,9 +212,9 @@ async def test_returnable_source_calculates_remaining_caps() -> None:
 
     assert out.source_purchase_receipt_id == src_id
     assert out.partner_id == partner_id
-    assert out.warehouse_id == wh_id
     assert out.currency_code == "TRY"
     assert len(out.lines) == 2
+    assert all(ln.warehouse_id == wh_id for ln in out.lines)
     by_id = {ln.source_purchase_receipt_line_id: ln for ln in out.lines}
     assert by_id[l1_id].invoiced_quantity == Decimal("10")
     assert by_id[l1_id].already_returned_quantity == Decimal("3")
@@ -342,9 +342,11 @@ async def test_create_and_post_return_full_flow_calls_stock_voucher_and_numberin
         obj for obj in added_objs if getattr(obj, "kind", None) == RECEIPT_KIND_RETURN_INVOICE_ONLY
     )
     assert header.source_purchase_receipt_id == src_id
-    assert header.warehouse_id == wh_id
     assert header.partner_id == partner_id
     assert header.created_by == user_id
+
+    return_lines = [obj for obj in added_objs if getattr(obj, "source_purchase_receipt_line_id", None) == l1_id]
+    assert return_lines and all(getattr(x, "warehouse_id", None) == wh_id for x in return_lines)
 
     svc._assign_mak_document_number.assert_not_awaited()  # type: ignore[union-attr]
     svc._post_purchase_return_lines.assert_awaited_once()  # type: ignore[union-attr]

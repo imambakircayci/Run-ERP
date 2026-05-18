@@ -1,37 +1,44 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
   Building2,
+  Check,
+  ClipboardList,
+  FileText,
   Link2,
   ListChecks,
   Loader2,
-  MapPin,
   Plus,
   Send,
-  ShoppingCart,
   Trash2,
   Truck,
-  Wallet,
+  X,
 } from 'lucide-react';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
-import { formatTrAmount } from '@/features/partners/cariMoney';
-import { getPartnerVoucherBalanceSummary, getSuppliers } from '@/features/partners/services/partnerApi';
+import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { materialTypeLabel } from '@/features/materials/materialLabels';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import {
-  PROCUREMENT_MAK_YENI_HREF,
   PROCUREMENT_SIPARIS_LISTE_HREF,
   PROCUREMENT_SIPARIS_YENI_HREF,
   procurementSiparisYeniHrefWithFreshQuery,
   PROCUREMENT_TALEP_LISTE_HREF,
-  PROCUREMENT_TALEP_YENI_HREF,
 } from '@/features/procurement/procurementUi';
 import {
   createPurchaseOrder,
@@ -40,13 +47,14 @@ import {
   listPurchaseOrders,
   listPurchaseRequisitions,
   type PurchaseOrderHeaderResponse,
+  type PurchaseOrderLinkedRequisitionRef,
   type PurchaseRequisitionHeaderResponse,
   type PurchaseRequisitionLineResponse,
 } from '@/features/procurement/services/procurementApi';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
-import { ProcurementBelgeFiscalBlock } from '@/features/procurement/ProcurementBelgeFiscalBlock';
+import { SupplierVoucherBalancePanel } from '@/features/procurement/SupplierVoucherBalancePanel';
 import {
   ProcurementMultiBelgePickModalShell,
   ProcurementMultiBelgePickTrigger,
@@ -57,7 +65,6 @@ import {
   formatCurrencyLikeInputTr,
   formatDecimal,
   formatMoneyDisplayTr,
-  inputClass,
   isProcurementMaterialSelectable,
   lineTotal,
   materialMatchesProcurementBranchOnly,
@@ -66,13 +73,11 @@ import {
   parseNum,
   sanitizeTrDecimalInput,
   selectAllIfNumericZero,
-  selectClass,
   todayIsoDate,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
 import type { MaterialResponse, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import type { AxiosError } from 'axios';
-import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 
 type OrderLineDraft = {
@@ -82,15 +87,269 @@ type OrderLineDraft = {
   ordered_quantity: string;
   unit_price: string;
   purchase_requisition_line_id: string | null;
+  warehouse_id: string;
   /** Talep satırı talep miktarı (gösterim) */
   requisition_qty: number | null;
   /** Bu talep satırı için diğer siparişlerin toplamı */
   already_ordered: number | null;
   /** Talep satırındaki birim fiyat (referans tutar tavanı için) */
   requisition_unit_price: number | null;
+  /** Talep satırı teslimat deposu (sipariş deposu ile karşılaştırma) */
+  requisition_warehouse_id: string;
   /** Bu talep satırı için önceki siparişlerde toplam (miktar × birim fiyat) */
   already_ordered_amount: number | null;
 };
+
+/** SAS kalemleri satır şeridi — mal kabul SAS uyarılarıyla aynı görsel dil */
+const PO_TALEP_HINT_PILL =
+  'rounded bg-amber-500/18 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950 ring-1 ring-amber-400/25';
+
+const SAS_KALEM_TBL_HEAD_ROW =
+  'border-b border-[var(--pr-line)] bg-[var(--pr-paper)] text-left align-middle text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-2)]';
+
+const SAS_KALEM_TBL_ROW =
+  'border-b border-[var(--pr-line)] transition-colors hover:bg-[#fafbff]';
+
+/* ============================================================
+   prm- görsel dili — talep ekranıyla birebir aynı yardımcı stiller
+   ve bileşenler (paylaşımlı dosyaya çıkarılmadı; talep ekranı
+   dokunulmadan kalsın diye burada çoğaltıldı).
+============================================================ */
+
+const prmInput: CSSProperties = {
+  height: 38,
+  padding: '0 12px',
+  border: '1px solid var(--pm-border)',
+  borderRadius: 10,
+  fontSize: 13,
+  color: 'var(--pm-ink)',
+  background: '#f8fafc',
+  outline: 'none',
+  width: '100%',
+  fontFamily: 'inherit',
+  boxShadow: 'inset 0 1px 1px rgba(15,23,42,0.03)',
+};
+
+const prmCellInput: CSSProperties = {
+  ...prmInput,
+  height: 32,
+  fontSize: 12.5,
+  padding: '0 8px',
+};
+
+function PrmField({
+  label,
+  hint,
+  required,
+  gridColumn,
+  children,
+}: {
+  label: ReactNode;
+  hint?: string;
+  required?: boolean;
+  gridColumn?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn, minWidth: 0 }}>
+      <span style={{ fontSize: 11.5, color: 'var(--pm-ink-2)', fontWeight: 600, letterSpacing: '.02em' }}>
+        {label} {required ? <span style={{ color: 'var(--pm-error)' }}>*</span> : null}
+      </span>
+      {children}
+      {hint ? <span style={{ fontSize: 11, color: 'var(--pm-ink-3)' }}>{hint}</span> : null}
+    </label>
+  );
+}
+
+function PrmFormCard({
+  title,
+  subtitle,
+  icon,
+  right,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  icon: ReactNode;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="prm-surface" style={{ borderRadius: 'var(--pm-radius-lg)', padding: 0, overflow: 'hidden' }}>
+      <div
+        style={{
+          padding: '14px 18px',
+          borderBottom: '1px solid var(--pm-border-soft)',
+          background: 'rgba(248,251,255,0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <div
+          style={{
+            width: 30,
+            height: 30,
+            borderRadius: 8,
+            background: 'var(--pm-primary-soft)',
+            color: 'var(--pm-primary)',
+            display: 'grid',
+            placeItems: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {icon}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--pm-ink)' }}>{title}</div>
+          {subtitle ? (
+            <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 2 }}>{subtitle}</div>
+          ) : null}
+        </div>
+        {right}
+      </div>
+      <div style={{ padding: 18 }}>{children}</div>
+    </div>
+  );
+}
+
+function PrmSidePanelCard({
+  title,
+  icon,
+  children,
+  style,
+}: {
+  title: string;
+  icon: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className="prm-surface"
+      style={{ borderRadius: 'var(--pm-radius-lg)', padding: '14px 16px', ...style }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <span
+          style={{
+            width: 22,
+            height: 22,
+            borderRadius: 6,
+            background: 'var(--pm-primary-soft)',
+            color: 'var(--pm-primary)',
+            display: 'grid',
+            placeItems: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {icon}
+        </span>
+        <span
+          style={{
+            fontSize: 11,
+            color: 'var(--pm-ink-3)',
+            textTransform: 'uppercase',
+            letterSpacing: '.08em',
+            fontWeight: 600,
+          }}
+        >
+          {title}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function PrmRowKV({ label, value, mono }: { label: string; value: ReactNode; mono?: boolean }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+      <span style={{ color: 'var(--pm-ink-3)', fontSize: 12, flexShrink: 0 }}>{label}</span>
+      <span
+        style={{
+          fontWeight: 600,
+          fontSize: 12.5,
+          color: 'var(--pm-ink)',
+          textAlign: 'right',
+          minWidth: 0,
+          fontVariantNumeric: mono ? 'tabular-nums' : undefined,
+          wordBreak: 'break-word',
+        }}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function PrmCheckItem({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+      <span
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 999,
+          background: ok ? 'var(--pm-success-soft)' : 'var(--pm-neutral-soft)',
+          color: ok ? 'var(--pm-success)' : 'var(--pm-ink-4)',
+          display: 'grid',
+          placeItems: 'center',
+          flexShrink: 0,
+        }}
+      >
+        {ok ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : <X className="h-2.5 w-2.5" strokeWidth={3} />}
+      </span>
+      <span style={{ color: ok ? 'var(--pm-ink)' : 'var(--pm-ink-3)' }}>{label}</span>
+    </div>
+  );
+}
+
+type PrmBtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'bannerPrimary' | 'bannerSecondary';
+
+function prmBtnStyle(variant: PrmBtnVariant, size: 'sm' | 'md' | 'lg'): CSSProperties {
+  const sz =
+    size === 'sm'
+      ? { height: 30, padding: '0 10px', fontSize: 12, borderRadius: 8 }
+      : size === 'lg'
+        ? { height: 44, padding: '0 18px', fontSize: 14, borderRadius: 12 }
+        : { height: 38, padding: '0 14px', fontSize: 13, borderRadius: 10 };
+  const variantStyle: CSSProperties =
+    variant === 'primary'
+      ? {
+          background: 'linear-gradient(90deg, var(--pm-primary), var(--pm-primary-hover))',
+          color: '#fff',
+          border: '1px solid transparent',
+          boxShadow: '0 16px 35px rgba(0,102,204,0.26)',
+        }
+      : variant === 'secondary'
+        ? { background: '#fff', color: 'var(--pm-ink)', border: '1px solid var(--pm-border)' }
+        : variant === 'ghost'
+          ? { background: 'transparent', color: 'var(--pm-ink-2)', border: '1px solid transparent' }
+          : variant === 'danger'
+            ? { background: 'var(--pm-error)', color: '#fff', border: '1px solid var(--pm-error)' }
+            : variant === 'bannerPrimary'
+              ? { background: '#fff', color: 'var(--pm-primary-strong)', border: '1px solid #fff' }
+              : {
+                  background: 'rgba(255,255,255,0.14)',
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.20)',
+                };
+  return {
+    ...sz,
+    ...variantStyle,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    fontWeight: 600,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    fontFamily: 'inherit',
+    transition: 'opacity .15s ease',
+  };
+}
+
+/* ============================================================ */
 
 function emptyLine(): OrderLineDraft {
   return {
@@ -100,9 +359,11 @@ function emptyLine(): OrderLineDraft {
     ordered_quantity: '1',
     unit_price: '',
     purchase_requisition_line_id: null,
+    warehouse_id: '',
     requisition_qty: null,
     already_ordered: null,
     requisition_unit_price: null,
+    requisition_warehouse_id: '',
     already_ordered_amount: null,
   };
 }
@@ -158,6 +419,53 @@ function baselineFromPrLine(
   };
 }
 
+function prLineWarehouseNorm(wid: string | null | undefined): string {
+  return (wid ?? '').trim().replace(/[{}]/g, '').toLowerCase();
+}
+
+function warehouseLineLabel(id: string | null | undefined, whList: WarehouseResponse[]): string {
+  const raw = (id ?? '').trim();
+  if (!raw) return '—';
+  const w = whList.find((x) => x.id === raw);
+  if (!w) return raw.replace(/-/g, '').slice(0, 8).toUpperCase();
+  const code = w.code?.trim() ?? '';
+  const name = w.name?.trim() ?? '';
+  if (code && name) return `${code} — ${name}`;
+  return code || name || raw.replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+/** Talep satırlarındaki teslimat depoları — yalnızca gösterim / arama (çoklu seçim süzmesinde kullanılmaz). */
+function warehouseKeySetFromPr(h: PurchaseRequisitionHeaderResponse): Set<string> {
+  const s = new Set<string>();
+  for (const ln of h.lines ?? []) {
+    s.add(prLineWarehouseNorm(ln.warehouse_id));
+  }
+  return s;
+}
+
+function formatPrWarehouseCodesSummary(h: PurchaseRequisitionHeaderResponse, whList: WarehouseResponse[]): string {
+  const keys = [...warehouseKeySetFromPr(h)].sort();
+  if (keys.length === 0) return '—';
+  return keys
+    .map((k) => {
+      if (!k) return 'Depo atanmamış';
+      const w = whList.find((x) => prLineWarehouseNorm(x.id) === k);
+      return w?.code?.trim() || k.replace(/-/g, '').slice(0, 8).toUpperCase();
+    })
+    .join(' · ');
+}
+
+function prWarehouseSearchBlob(h: PurchaseRequisitionHeaderResponse, whList: WarehouseResponse[]): string {
+  const parts: string[] = [];
+  for (const ln of h.lines ?? []) {
+    const k = prLineWarehouseNorm(ln.warehouse_id);
+    if (!k) continue;
+    const w = whList.find((x) => prLineWarehouseNorm(x.id) === k);
+    parts.push(w?.code ?? '', w?.name ?? '', ln.warehouse_id ?? '');
+  }
+  return parts.join(' ');
+}
+
 /** Yalnızca sipariş oluşturma formu; liste ayrı ekranda (`PurchaseOrderListView`). */
 export function PurchaseOrderCreateScreen() {
   const router = useRouter();
@@ -183,25 +491,15 @@ export function PurchaseOrderCreateScreen() {
   const [satPickerQuery, setSatPickerQuery] = useState('');
   /** Çoklu SAT uygulaması sonrası rozet gösterimi (tek talep dropdown’da []). */
   const [bundledSatIds, setBundledSatIds] = useState<string[]>([]);
+  /** Kayıtlı SAS API’sinden gelen bağlı SAT listesi (belge no fallback için). */
+  const [savedPoLinkedRefs, setSavedPoLinkedRefs] = useState<PurchaseOrderLinkedRequisitionRef[]>([]);
   const [loadingReqDoc, setLoadingReqDoc] = useState(false);
 
   const [partnerId, setPartnerId] = useState('');
-  /** Seçili tedarikçi: onaylı fişlerden borç / alacak / bakiye (TRY). */
-  const [supplierVoucherBal, setSupplierVoucherBal] = useState<{
-    borc: string;
-    alacak: string;
-    bakiye: string;
-  } | null>(null);
-  const [supplierBalLoading, setSupplierBalLoading] = useState(false);
-  const [supplierBalError, setSupplierBalError] = useState(false);
   const [branchId, setBranchId] = useState('');
-  const [warehouseId, setWarehouseId] = useState('');
   const [orderDate, setOrderDate] = useState(todayIsoDate());
-  /**
-   * Kayıt tarihi — `created_at`'tan türer, yeni belgede bugün.
-   * Sadece görüntülenir; her zaman readonly.
-   */
-  const [recordCreatedAt, setRecordCreatedAt] = useState<string>(todayIsoDate());
+  /** Teslim / termin tarihi — opsiyonel; kullanıcı girer. */
+  const [deliveryDate, setDeliveryDate] = useState('');
   const [currency, setCurrency] = useState('TRY');
   const [documentNo, setDocumentNo] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -215,8 +513,8 @@ export function PurchaseOrderCreateScreen() {
   const skipTalepMismatchGuardRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const [viewingSavedPoId, setViewingSavedPoId] = useState<string | null>(null);
-  /** Kayıtlı sipariş + bağlı talep: görüntülemede talep ile satır karşılaştırması */
-  const [comparisonPr, setComparisonPr] = useState<PurchaseRequisitionHeaderResponse | null>(null);
+  /** Kayıtlı sipariş + bağlı talep(ler): görüntülemede talep ile satır karşılaştırması (çoklu SAT’ta tüm başlıklar). */
+  const [comparisonPrDocs, setComparisonPrDocs] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [comparisonPrLoading, setComparisonPrLoading] = useState(false);
   const [comparisonPrError, setComparisonPrError] = useState('');
 
@@ -265,30 +563,15 @@ export function PurchaseOrderCreateScreen() {
     [branches],
   );
 
-  const warehousePoOptions = useMemo(
-    () =>
-      warehousesForBranch.map((w) => ({
-        value: w.id,
-        title: `${w.code} — ${w.name}`,
-        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
-      })),
-    [warehousesForBranch],
-  );
-
   const poBranchMaterialFilterActive = Boolean(branchId.trim());
-  const poLocationMaterialFilterActive = Boolean(branchId.trim() && warehouseId.trim());
 
   const purchaseOrderMaterialModalSubtitle = useMemo(() => {
-    const base =
-      'Sipariş satırına eklenecek malzemeyi numara, ad veya tür ile arayın. Satın alma talebi ile aynı süzüm uygulanır.';
+    const base = 'Malzeme kodu, tanım veya sınıf ile arama yapın.';
     if (!poBranchMaterialFilterActive) {
-      return `${base} Şube seçildiğinde liste önce şubeye göre daralır; teslimat deposu seçilince karttaki varsayılan depo tanımına göre de süzülür.`;
+      return `${base} Liste; şube ve satır deposu seçimine göre daraltılır (SAT süzümü ile uyumlu).`;
     }
-    if (!poLocationMaterialFilterActive) {
-      return `${base} Liste şu an seçili şubedeki tanıma göre süzülüyor; depo seçildiğinde varsayılan depo kuralı da devreye girer (malzeme kartı).`;
-    }
-    return `${base} Liste: seçili teslimat şubesi ve deposuyla uyumlu kalemler; kartta varsayılan depo varsa satın alma talebinde olduğu gibi eşlenir.`;
-  }, [poBranchMaterialFilterActive, poLocationMaterialFilterActive]);
+    return `${base} Liste şube ve seçilen teslimat deposuna göre süzülür.`;
+  }, [poBranchMaterialFilterActive]);
 
   /**
    * Her satırda yalnızca şube/depoya göre süzülmüş katalog + o satırın mevcut `material_id`'si (talep satırında
@@ -296,18 +579,15 @@ export function PurchaseOrderCreateScreen() {
    */
   const materialPoOptionsByLineKey = useMemo(() => {
     const selectable = materials.filter(isProcurementMaterialSelectable);
-    const scoped =
-      branchId.trim() && warehouseId.trim()
-        ? selectable.filter((m) => materialMatchesProcurementLocation(m, branchId, warehouseId))
+
+    const buildScoped = (lineWh: string) => {
+      const wh = lineWh.trim();
+      return branchId.trim() && wh
+        ? selectable.filter((m) => materialMatchesProcurementLocation(m, branchId, wh))
         : branchId.trim()
           ? selectable.filter((m) => materialMatchesProcurementBranchOnly(m, branchId))
           : selectable;
-    const baseOpts: ProcurementSelectOption[] = scoped.map((m) => ({
-      value: m.id,
-      prefix: m.material_number,
-      title: m.name,
-      subtitle: materialTypeLabel(m.material_type ?? ''),
-    }));
+    };
 
     const pushLineMaterialInto = (
       opts: ProcurementSelectOption[],
@@ -339,13 +619,55 @@ export function PurchaseOrderCreateScreen() {
 
     const byKey = new Map<string, ProcurementSelectOption[]>();
     for (const line of lines) {
+      const scoped = buildScoped(line.warehouse_id ?? '');
+      const baseOpts: ProcurementSelectOption[] = scoped.map((m) => ({
+        value: m.id,
+        prefix: m.material_number,
+        title: m.name,
+        subtitle: materialTypeLabel(m.material_type ?? ''),
+      }));
       const opts = [...baseOpts];
       const seen = new Set(opts.map((o) => o.value));
       pushLineMaterialInto(opts, seen, line);
       byKey.set(line.key, opts);
     }
     return byKey;
-  }, [materials, lines, branchId, warehouseId]);
+  }, [materials, lines, branchId]);
+
+  const lineWarehouseOptsByKey = useMemo(() => {
+    const m = new Map<string, ProcurementSelectOption[]>();
+    for (const line of lines) {
+      /* Malzeme kartında varsayılan depo tanımlıysa yalnız o depo; aksi halde şubenin tüm depoları. */
+      const mat = line.material_id ? materials.find((x) => x.id === line.material_id) : undefined;
+      const defWh = mat?.default_warehouse_id?.trim() || '';
+      let scoped = warehousesForBranch;
+      if (defWh) {
+        const only = warehousesForBranch.filter((w) => w.id === defWh);
+        if (only.length) scoped = only;
+      }
+      const base = scoped.map((w) => ({
+        value: w.id,
+        title: `${w.code} — ${w.name}`,
+        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
+      }));
+      const wid = line.warehouse_id?.trim() ?? '';
+      if (!wid || base.some((o) => o.value === wid)) {
+        m.set(line.key, base);
+        continue;
+      }
+      const w = warehouses.find((x) => x.id === wid);
+      const short = wid.replace(/-/g, '').slice(0, 8).toUpperCase();
+      m.set(line.key, [
+        ...base,
+        {
+          value: wid,
+          title: w ? `${w.code} — ${w.name}` : `Depo (${short})`,
+          subtitle: w ? 'Şube filtresi dışında; kayıttaki değer korunur.' : 'Tanım listesinde bulunamadı.',
+        },
+      ]);
+    }
+    return m;
+  }, [lines, warehousesForBranch, warehouses, materials]);
 
   const unitPoSelectOptions = useMemo<ProcurementSelectOption[]>(() => {
     const base = units.map((u) => ({
@@ -436,14 +758,22 @@ export function PurchaseOrderCreateScreen() {
   const satBannerChips = useMemo(() => {
     return satIdsForBanner.map((id) => {
       const r = reqsForSelect.find((x) => x.id === id);
-      const label = r?.document_no?.trim() || `SAT-${shortSatLabel(id)}`;
-      const sup = r?.partner_id ? suppliers.find((p) => p.id === r.partner_id)?.code : '';
+      const savedRef = savedPoLinkedRefs.find((x) => x.id === id);
+      const label =
+        r?.document_no?.trim() ||
+        savedRef?.document_no?.trim() ||
+        `SAT-${shortSatLabel(id)}`;
       const secondary = r
-        ? `${r.request_date ?? '—'} · ${r.lines?.length ?? 0} kalem${sup ? ` · ${sup}` : ''}`
-        : 'Belge özeti yüklenemedi';
+        ? `${r.request_date ?? '—'} · ${r.lines?.length ?? 0} kalem · ${formatPrWarehouseCodesSummary(r, warehouses)}`
+        : savedRef
+          ? 'Kayıtlı sipariş bağlantısı'
+          : 'Belge özeti yüklenemedi';
       return { id, primary: label, secondary };
     });
-  }, [satIdsForBanner, reqsForSelect, suppliers]);
+  }, [satIdsForBanner, reqsForSelect, warehouses, savedPoLinkedRefs]);
+
+  /** Yeni siparişte önce SAT seçilmeden şube / tedarikçi / tarih / kalem alanları kapalı. */
+  const satGateLocked = !viewingSavedPoId && satIdsForBanner.length === 0;
 
   const selectedTalepDocLabel = useMemo(() => {
     const ids = bundledSatIds.length ? bundledSatIds : selectedReqId ? [selectedReqId] : [];
@@ -453,8 +783,11 @@ export function PurchaseOrderCreateScreen() {
     const r = reqsForSelect.find((x) => x.id === id);
     const d = r?.document_no?.trim();
     if (d) return d;
+    const lr = savedPoLinkedRefs.find((x) => x.id === id);
+    const dn = lr?.document_no?.trim();
+    if (dn) return dn;
     return `SAT-${shortSatLabel(id)}`;
-  }, [bundledSatIds, selectedReqId, reqsForSelect]);
+  }, [bundledSatIds, selectedReqId, reqsForSelect, savedPoLinkedRefs]);
 
   const satPickerAnchorReq = useMemo(
     () => reqsForSelect.find((r) => r.id === satDraftIds[0]) ?? null,
@@ -466,45 +799,37 @@ export function PurchaseOrderCreateScreen() {
     const anchor = satPickerAnchorReq;
     return reqsForSelect.filter((r) => {
       if (anchor && r.id !== anchor.id) {
-        if ((r.partner_id ?? '') !== (anchor.partner_id ?? '')) return false;
         if ((r.branch_id ?? '') !== (anchor.branch_id ?? '')) return false;
-        if ((r.warehouse_id ?? '') !== (anchor.warehouse_id ?? '')) return false;
       }
       if (!q) return true;
       const blob = [
         r.document_no ?? '',
         r.request_date ?? '',
         r.notes ?? '',
+        prWarehouseSearchBlob(r, warehouses),
         r.id,
-        suppliers.find((p) => p.id === r.partner_id)?.code ?? '',
       ]
         .join(' ')
         .toLowerCase();
       return blob.includes(q);
     });
-  }, [reqsForSelect, satPickerAnchorReq, satPickerQuery, suppliers]);
+  }, [reqsForSelect, satPickerAnchorReq, satPickerQuery, warehouses]);
 
   const satPickerScopeHint = useMemo(() => {
     if (!satPickerAnchorReq) {
-      return (
-        <span>
-          Önce bir talep seçin; sonraki seçenekler otomatik uyumlu belgelerle sınırlandırılır.
-        </span>
-      );
+      return <span>Bir SAT seçtikten sonra liste aynı şubeye göre süzülür.</span>;
     }
-    const whCode = warehouses.find((w) => w.id === satPickerAnchorReq.warehouse_id)?.code ?? '—';
     const brCode = satPickerAnchorReq.branch_id
       ? branchById.get(satPickerAnchorReq.branch_id)?.code ?? '—'
       : '—';
     return (
       <span>
-        İlk seçime göre liste aynı tedarikçi, şube ve teslimat deposu ile sınırlandı:{' '}
-        <span className="font-bold text-[var(--pr-ink-2)]">
-          {suppliers.find((p) => p.id === satPickerAnchorReq.partner_id)?.code ?? '—'} · {brCode} · {whCode}
-        </span>
+        Çoklu seçimde süzüm:{' '}
+        <strong className="font-semibold text-[var(--pr-ink-2)]">aynı şube</strong>. Şube kodu:{' '}
+        <span className="font-bold text-[var(--pr-ink-2)]">{brCode}</span>
       </span>
     );
-  }, [satPickerAnchorReq, suppliers, warehouses, branchById]);
+  }, [satPickerAnchorReq, branchById]);
 
   useEffect(() => {
     void loadRefs();
@@ -513,41 +838,6 @@ export function PurchaseOrderCreateScreen() {
   useEffect(() => {
     void loadApprovedReqs();
   }, [loadApprovedReqs]);
-
-  useEffect(() => {
-    const pid = partnerId.trim();
-    if (!pid) {
-      setSupplierVoucherBal(null);
-      setSupplierBalError(false);
-      setSupplierBalLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSupplierBalLoading(true);
-    setSupplierBalError(false);
-    void getPartnerVoucherBalanceSummary(pid)
-      .then((rows) => {
-        if (cancelled) return;
-        const hit = rows[0];
-        setSupplierVoucherBal(
-          hit
-            ? { borc: hit.borc_total, alacak: hit.alacak_total, bakiye: hit.bakiye }
-            : { borc: '0', alacak: '0', bakiye: '0' },
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSupplierVoucherBal(null);
-          setSupplierBalError(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setSupplierBalLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [partnerId]);
 
   useEffect(() => {
     if (!selectedReqId) {
@@ -572,16 +862,21 @@ export function PurchaseOrderCreateScreen() {
   }, [selectedReqId, approvedReqs]);
 
   /**
-   * Depo seçenekleri `listWarehouses` gelmeden talep yüklemesi bazen daha hızlı biter:
-   * `warehousesForBranch` boş iken doğrulama deposu sıfırlıyordu (şube kalırdı).
+   * Şube değişince satır depoları şube dışı kalırsa temizlenir.
    */
   useEffect(() => {
     if (viewingSavedPoId) return;
-    if (!warehouseId) return;
     if (loadingRefs) return;
     if (!warehouses.length) return;
-    if (!warehousesForBranch.some((w) => w.id === warehouseId)) setWarehouseId('');
-  }, [warehousesForBranch, warehouseId, viewingSavedPoId, loadingRefs, warehouses.length]);
+    setLines((prev) =>
+      prev.map((line) => {
+        const w = line.warehouse_id?.trim();
+        if (!w) return line;
+        if (warehousesForBranch.some((x) => x.id === w)) return line;
+        return { ...line, warehouse_id: '' };
+      }),
+    );
+  }, [warehousesForBranch, viewingSavedPoId, loadingRefs, warehouses.length]);
 
   useEffect(() => {
     poFromUrlAppliedRef.current = false;
@@ -600,18 +895,30 @@ export function PurchaseOrderCreateScreen() {
         setViewingSavedPoId(urlPoHeaderId);
         setPartnerId(po.partner_id ?? '');
         setBranchId(po.branch_id ?? '');
-        setWarehouseId(po.warehouse_id ?? '');
         setOrderDate((po.order_date || '').slice(0, 10) || todayIsoDate());
-        setRecordCreatedAt(
-          typeof po.created_at === 'string' && po.created_at.length >= 10
-            ? po.created_at.slice(0, 10)
-            : todayIsoDate(),
-        );
+        setDeliveryDate((po.delivery_date || '').slice(0, 10));
         setCurrency((po.currency_code || 'TRY').trim().toUpperCase().slice(0, 3) || 'TRY');
         setDocumentNo(po.document_no ?? '');
         setReferenceNo(po.reference_no ?? '');
-        setBundledSatIds([]);
-        setSelectedReqId(po.purchase_requisition_id ?? '');
+        const linkedRaw = po.linked_purchase_requisitions ?? [];
+        setSavedPoLinkedRefs(linkedRaw);
+        const idsFromLinked = linkedRaw.map((ref) => ref.id).filter(Boolean);
+        if (idsFromLinked.length > 1) {
+          setBundledSatIds(idsFromLinked);
+          setSelectedReqId(idsFromLinked[0] ?? '');
+        } else if (idsFromLinked.length === 1) {
+          setBundledSatIds([]);
+          setSelectedReqId(idsFromLinked[0]!);
+        } else {
+          setBundledSatIds([]);
+          const hdrId = (po.purchase_requisition_id ?? '').trim();
+          setSelectedReqId(hdrId);
+          if (hdrId && linkedRaw.length === 0) {
+            setSavedPoLinkedRefs([
+              { id: hdrId, document_no: po.purchase_requisition_document_no ?? null },
+            ]);
+          }
+        }
         const mapped: OrderLineDraft[] = (po.lines ?? []).map((ln) => ({
           key: randomUUID(),
           material_id: ln.material_id,
@@ -622,9 +929,11 @@ export function PurchaseOrderCreateScreen() {
               ? formatCurrencyLikeInputTr(String(ln.unit_price))
               : '',
           purchase_requisition_line_id: ln.purchase_requisition_line_id,
+          warehouse_id: ln.warehouse_id ?? '',
           requisition_qty: null,
           already_ordered: null,
           requisition_unit_price: null,
+          requisition_warehouse_id: '',
           already_ordered_amount: null,
         }));
         setLines(mapped.length ? mapped : [emptyLine()]);
@@ -633,6 +942,9 @@ export function PurchaseOrderCreateScreen() {
         if (!cancelled) {
           setFormError(getAxiosErrorMessage(e as AxiosError));
           setViewingSavedPoId(null);
+          setSavedPoLinkedRefs([]);
+          setBundledSatIds([]);
+          setSelectedReqId('');
         }
         poFromUrlAppliedRef.current = true;
       }
@@ -650,10 +962,10 @@ export function PurchaseOrderCreateScreen() {
     setPartnerId('');
     setSelectedReqId('');
     setBundledSatIds([]);
+    setSavedPoLinkedRefs([]);
     setBranchId('');
-    setWarehouseId('');
     setOrderDate(todayIsoDate());
-    setRecordCreatedAt(todayIsoDate());
+    setDeliveryDate('');
     setCurrency('TRY');
     setDocumentNo('');
     setReferenceNo('');
@@ -662,10 +974,23 @@ export function PurchaseOrderCreateScreen() {
     setOrderDocSuccess(null);
   }, [urlPoHeaderId, viewingSavedPoId]);
 
-  /** Salt okunur sipariş: bağlı talebi çekerek satır satır karşılaştırma yapılır */
+  /** Salt okunur sipariş: bağlı tüm talepleri çekerek satır satır karşılaştırma (tek SAT kimliği yetmez). */
   useEffect(() => {
-    if (!viewingSavedPoId || !selectedReqId.trim()) {
-      setComparisonPr(null);
+    if (!viewingSavedPoId) {
+      setComparisonPrDocs([]);
+      setComparisonPrError('');
+      setComparisonPrLoading(false);
+      return;
+    }
+    const rawIds =
+      bundledSatIds.length > 0
+        ? bundledSatIds
+        : selectedReqId.trim()
+          ? [selectedReqId.trim()]
+          : [];
+    const uniq = [...new Set(rawIds.filter(Boolean))];
+    if (!uniq.length) {
+      setComparisonPrDocs([]);
       setComparisonPrError('');
       setComparisonPrLoading(false);
       return;
@@ -673,16 +998,16 @@ export function PurchaseOrderCreateScreen() {
     let cancelled = false;
     setComparisonPrLoading(true);
     setComparisonPrError('');
-    setComparisonPr(null);
-    void getPurchaseRequisition(selectedReqId.trim())
-      .then((h) => {
-        if (!cancelled) setComparisonPr(h);
+    setComparisonPrDocs([]);
+    void Promise.all(uniq.map((id) => getPurchaseRequisition(id)))
+      .then((headers) => {
+        if (!cancelled) setComparisonPrDocs(headers);
       })
       .catch(() => {
         if (!cancelled) {
-          setComparisonPr(null);
+          setComparisonPrDocs([]);
           setComparisonPrError(
-            'Bağlı talep yüklenemedi; miktar/fiyat/talep dışı satır göstergeleri kullanılamıyor.',
+            'Bağlı talep(ler) yüklenemedi; miktar/fiyat/talep satırı göstergeleri kullanılamıyor.',
           );
         }
       })
@@ -692,7 +1017,7 @@ export function PurchaseOrderCreateScreen() {
     return () => {
       cancelled = true;
     };
-  }, [viewingSavedPoId, selectedReqId]);
+  }, [viewingSavedPoId, bundledSatIds, selectedReqId]);
 
   /**
    * URL `?pr=` ile seçilen talep kimliği: onaylı liste henüz gelmeden de doğrudan GET ile eşlenir;
@@ -749,7 +1074,7 @@ export function PurchaseOrderCreateScreen() {
       setLines([emptyLine()]);
       setFormError('');
       setBranchId('');
-      setWarehouseId('');
+      setCurrency('TRY');
       return;
     }
 
@@ -769,7 +1094,6 @@ export function PurchaseOrderCreateScreen() {
           return;
         }
         setBranchId(h.branch_id ?? '');
-        setWarehouseId(h.warehouse_id ?? '');
         const orderedMap = sumOrderedByPrLine(poRows);
         const amountOrderedMap = sumOrderedAmountByPrLine(poRows);
         const rawLines = h.lines ?? [];
@@ -791,9 +1115,11 @@ export function PurchaseOrderCreateScreen() {
                 ? formatCurrencyLikeInputTr(String(ln.unit_price))
                 : '',
             purchase_requisition_line_id: ln.id,
+            warehouse_id: ln.warehouse_id ?? '',
             requisition_qty: reqQ,
             already_ordered: already,
             requisition_unit_price: ru,
+            requisition_warehouse_id: ln.warehouse_id ?? '',
             already_ordered_amount: amountOrderedMap.get(ln.id) ?? 0,
           };
         });
@@ -825,7 +1151,7 @@ export function PurchaseOrderCreateScreen() {
     setLines([emptyLine()]);
     setFormError('');
     setBranchId('');
-    setWarehouseId('');
+    setCurrency('TRY');
     const params = new URLSearchParams(searchParams.toString());
     if (!params.has('pr')) return;
     params.delete('pr');
@@ -847,27 +1173,15 @@ export function PurchaseOrderCreateScreen() {
         setFormError('Çoklu seçime yalnızca onaylı SAT belgeleri eklenebilir.');
         return false;
       }
-      if (docs.some((h) => h.partner_id !== first.partner_id)) {
-        setFormError('Tek SAS içinde yalnız aynı tedarikçiye ait SAT belgeleri seçilebilir.');
-        return false;
-      }
-      const satPartnerRaw = first.partner_id;
-      const satPartner = (satPartnerRaw != null ? String(satPartnerRaw) : '').trim();
-      const existingPartner = partnerId.trim();
       const refBranch = first.branch_id ?? null;
-      const refWh = first.warehouse_id ?? null;
-      if (
-        docs.some(
-          (h) => (h.branch_id ?? null) !== refBranch || (h.warehouse_id ?? null) !== refWh,
-        )
-      ) {
+      if (docs.some((h) => (h.branch_id ?? null) !== refBranch)) {
         setFormError(
-          'Birleştirilecek talepler aynı şube ve aynı teslimat deposunu paylaşmalıdır; farklı şube veya depolu SAT seçilemez.',
+          'Birleştirilecek talepler aynı şubeyi paylaşmalıdır; farklı şubeli SAT seçilemez.',
         );
         return false;
       }
-      if (!refBranch || !refWh) {
-        setFormError('Seçilen taleplerde şube ve teslimat deposu tanımlı olmalıdır.');
+      if (!refBranch) {
+        setFormError('Seçilen taleplerde şube tanımlı olmalıdır.');
         return false;
       }
       const nextLines = docs.flatMap((h, docIndex) => {
@@ -888,9 +1202,11 @@ export function PurchaseOrderCreateScreen() {
                 ? formatCurrencyLikeInputTr(String(ln.unit_price))
                 : '',
             purchase_requisition_line_id: ln.id,
+            warehouse_id: ln.warehouse_id ?? '',
             requisition_qty: reqQ,
             already_ordered: already,
             requisition_unit_price: ru,
+            requisition_warehouse_id: ln.warehouse_id ?? '',
             already_ordered_amount: amountOrderedMap.get(ln.id) ?? 0,
           };
         });
@@ -899,24 +1215,10 @@ export function PurchaseOrderCreateScreen() {
         setFormError('Seçilen SAT belgelerinde siparişe aktarılacak kalem bulunamadı.');
         return false;
       }
-      if (satPartner) {
-        const normPid = (s: string) => s.trim().toLowerCase().replace(/[{}]/g, '');
-        if (existingPartner && normPid(existingPartner) !== normPid(satPartner)) {
-          setFormError(
-            'Önceden seçtiğiniz tedarikçi ile talepte kayıtlı talep eden cari uyuşmuyor.',
-          );
-          return false;
-        }
-      }
 
       setBundledSatIds(ids);
       setSelectedReqId(ids.length === 1 ? ids[0] : '');
-      if (satPartner) {
-        setPartnerId(satPartner);
-      }
-      /* Talepte cari yoksa kullanıcı tedarikçi seçimi korunur (önce seçildiyse silinmez). */
       setBranchId(refBranch ?? '');
-      setWarehouseId(refWh ?? '');
       setLines(nextLines);
       setReferenceNo('');
       return true;
@@ -926,7 +1228,7 @@ export function PurchaseOrderCreateScreen() {
     } finally {
       setLoadingReqDoc(false);
     }
-  }, [partnerId]);
+  }, []);
 
   const openSatPicker = () => {
     setSatPickerQuery('');
@@ -970,8 +1272,26 @@ export function PurchaseOrderCreateScreen() {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
         if (patch.material_id != null && patch.material_id !== l.material_id && !l.purchase_requisition_line_id) {
-          const mat = materials.find((m) => m.id === patch.material_id);
-          if (mat) next.unit_of_measure_id = mat.base_unit_of_measure_id;
+          if (!patch.material_id.trim()) {
+            next.unit_of_measure_id = '';
+            next.unit_price = '';
+          } else {
+            const mat = materials.find((m) => m.id === patch.material_id);
+            if (mat) {
+              const pu = mat.purchase_unit_of_measure_id?.trim();
+              next.unit_of_measure_id = pu || mat.base_unit_of_measure_id;
+              const n = parseNum(mat.purchase_price);
+              next.unit_price =
+                n != null && Number.isFinite(n) && n >= 0
+                  ? formatCurrencyLikeInputTr(String(n))
+                  : formatCurrencyLikeInputTr('0');
+              /* Malzeme kartında varsayılan depo tanımlıysa teslimat deposunu otomatik ata. */
+              const defWh = mat.default_warehouse_id?.trim();
+              if (defWh) {
+                next.warehouse_id = defWh;
+              }
+            }
+          }
         }
         return next;
       }),
@@ -988,9 +1308,24 @@ export function PurchaseOrderCreateScreen() {
     return lines.filter((l) => l.material_id && l.unit_of_measure_id);
   }, [lines]);
 
+  const summaryWarehouseCodes = useMemo(() => {
+    const ids = [
+      ...new Set(
+        linesForSubmit.map((l) => l.warehouse_id?.trim()).filter((x): x is string => Boolean(x)),
+      ),
+    ];
+    if (!ids.length) return '—';
+    return ids
+      .map((id) => {
+        const w = warehouses.find((x) => x.id === id);
+        return w?.code?.trim() || id.replace(/-/g, '').slice(0, 8).toUpperCase();
+      })
+      .join(', ');
+  }, [linesForSubmit, warehouses]);
+
   const validationChecks = useMemo(() => {
     const hasBranch = Boolean(branchId.trim());
-    const hasWarehouse = Boolean(warehouseId.trim());
+    const lineWarehousesOk = linesForSubmit.every((l) => Boolean(l.warehouse_id?.trim()));
     const hasSupplier = Boolean(partnerId);
     const hasLines = linesForSubmit.length > 0;
     const hasOrderDate = Boolean(orderDate.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim());
@@ -1003,9 +1338,11 @@ export function PurchaseOrderCreateScreen() {
       const up = upRaw === '' ? null : parseNum(upRaw);
       if (upRaw === '' || up == null || !Number.isFinite(up) || up < 0) priceOk = false;
     }
+    const hasSatSelected = satIdsForBanner.length > 0;
     return {
+      hasSatSelected,
       hasBranch,
-      hasWarehouse,
+      lineWarehousesOk,
       hasSupplier,
       hasLines,
       hasOrderDate,
@@ -1013,37 +1350,19 @@ export function PurchaseOrderCreateScreen() {
       priceOk,
       currencyOk,
     };
-  }, [branchId, warehouseId, partnerId, linesForSubmit, currencyOk, orderDate]);
-
-  const stepActive = useMemo(() => {
-    if (
-      !validationChecks.hasBranch ||
-      !validationChecks.hasWarehouse ||
-      !validationChecks.hasSupplier ||
-      !validationChecks.currencyOk ||
-      !validationChecks.hasOrderDate
-    )
-      return 1;
-    if (
-      !validationChecks.hasLines ||
-      !validationChecks.qtyOk ||
-      !validationChecks.priceOk
-    )
-      return 2;
-    return 3;
-  }, [validationChecks]);
+  }, [branchId, partnerId, linesForSubmit, currencyOk, orderDate, viewingSavedPoId, satIdsForBanner.length]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (viewingSavedPoId) return;
     setFormError('');
     setOrderDocSuccess(null);
-    if (!branchId.trim()) {
-      setFormError('Şube seçimi zorunludur.');
+    if (satIdsForBanner.length === 0) {
+      setFormError('Önce en az bir onaylı talep (SAT) seçmelisiniz.');
       return;
     }
-    if (!warehouseId.trim()) {
-      setFormError('Depo seçimi zorunludur.');
+    if (!branchId.trim()) {
+      setFormError('Şube seçimi zorunludur.');
       return;
     }
     if (!partnerId) {
@@ -1051,11 +1370,11 @@ export function PurchaseOrderCreateScreen() {
       return;
     }
     if (!orderDate.trim()) {
-      setFormError('Sipariş tarihi zorunludur.');
+      setFormError('Belge tarihi girilmelidir.');
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim())) {
-      setFormError('Sipariş tarihi geçerli bir tarih olmalıdır (yıl-ay-gün).');
+      setFormError('Belge tarihi geçerli bir tarih olmalıdır (Yıl-Ay-Gün).');
       return;
     }
     const cur = currency.trim().toUpperCase();
@@ -1071,11 +1390,18 @@ export function PurchaseOrderCreateScreen() {
         ordered_quantity: parseNum(l.ordered_quantity) ?? 0,
         unit_price: up === '' ? null : parseNum(up),
         purchase_requisition_line_id: l.purchase_requisition_line_id,
+        warehouse_id: l.warehouse_id.trim(),
       };
     });
     if (!payloadLines.length) {
       setFormError('En az bir geçerli satır girin (malzeme ve birim seçili).');
       return;
+    }
+    for (const pl of payloadLines) {
+      if (!pl.warehouse_id?.trim()) {
+        setFormError('Her sipariş satırı için teslimat deposu seçilmelidir.');
+        return;
+      }
     }
     for (const pl of payloadLines) {
       if (!Number.isFinite(pl.ordered_quantity) || pl.ordered_quantity <= 0) {
@@ -1113,18 +1439,19 @@ export function PurchaseOrderCreateScreen() {
       ordered_quantity: pl.ordered_quantity,
       unit_price: pl.unit_price!,
       purchase_requisition_line_id: pl.purchase_requisition_line_id,
+      warehouse_id: pl.warehouse_id,
     }));
     setSubmitting(true);
     try {
       const created = await createPurchaseOrder({
         partner_id: partnerId,
         order_date: orderDate,
+        delivery_date: deliveryDate.trim() || null,
         currency_code: cur,
         document_no: null,
-        reference_no: referenceNo.trim() || null,
+        reference_no: null,
         purchase_requisition_id: selectedReqId || null,
         branch_id: branchId.trim(),
-        warehouse_id: warehouseId.trim(),
         lines: orderLines,
       });
       setDocumentNo(created.document_no?.trim() ?? '');
@@ -1174,17 +1501,20 @@ export function PurchaseOrderCreateScreen() {
 
   const prLineById = useMemo(() => {
     const m = new Map<string, PurchaseRequisitionLineResponse>();
-    for (const ln of comparisonPr?.lines ?? []) {
-      m.set(ln.id, ln);
+    for (const doc of comparisonPrDocs) {
+      for (const ln of doc.lines ?? []) {
+        m.set(ln.id, ln);
+      }
     }
     return m;
-  }, [comparisonPr]);
+  }, [comparisonPrDocs]);
 
   const savedPoVersusTalep = useMemo(() => {
-    if (!poViewOnly || !comparisonPr) return null;
+    if (!poViewOnly || comparisonPrDocs.length === 0) return null;
     let talepDisi = 0;
     let miktarFarki = 0;
     let fiyatFarki = 0;
+    let depoFarki = 0;
     let malzemeBirimFarki = 0;
     for (const line of lines) {
       if (!line.material_id || !line.unit_of_measure_id) continue;
@@ -1209,1116 +1539,1157 @@ export function PurchaseOrderCreateScreen() {
         Math.abs(upPo - base.unitPrice) > 1e-6;
       const matDiff =
         line.material_id !== base.material_id || line.unit_of_measure_id !== base.uom_id;
+      const whPr = prLineWarehouseNorm(prLn.warehouse_id);
+      const whPo = prLineWarehouseNorm(line.warehouse_id);
+      const whDiff = whPr !== '' && whPo !== '' && whPr !== whPo;
       if (qtyDiff) miktarFarki++;
       if (priceDiff) fiyatFarki++;
       if (matDiff) malzemeBirimFarki++;
+      if (whDiff) depoFarki++;
     }
     const uyumsuz =
-      talepDisi > 0 || miktarFarki > 0 || fiyatFarki > 0 || malzemeBirimFarki > 0;
-    return { uyumsuz, talepDisi, miktarFarki, fiyatFarki, malzemeBirimFarki };
-  }, [poViewOnly, comparisonPr, lines, prLineById]);
+      talepDisi > 0 || miktarFarki > 0 || fiyatFarki > 0 || malzemeBirimFarki > 0 || depoFarki > 0;
+    return { uyumsuz, talepDisi, miktarFarki, fiyatFarki, malzemeBirimFarki, depoFarki };
+  }, [poViewOnly, comparisonPrDocs.length, lines, prLineById]);
 
-  /** Tedarikçi seçilince: onaylı fiş özetinden borç / alacak / bakiye (TRY). */
-  const supplierVoucherBalancePanel = useMemo(() => {
-    const pid = partnerId.trim();
-    if (!pid) return null;
-    const money = (v: string) => `₺${formatTrAmount(v)}`;
-    return (
-      <div
-        className="mt-2 rounded-xl border border-[var(--pr-line)] bg-slate-50/90 p-2.5 shadow-sm"
-        role="region"
-        aria-label="Tedarikçi cari fiş özeti TRY"
-      >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[var(--pr-ink-3)]">
-            <Wallet className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden strokeWidth={2} />
-            Cari borç · alacak · bakiye
-          </span>
-          <Link
-            href={`/dashboard/cari/goruntule/${encodeURIComponent(pid)}`}
-            className="shrink-0 text-[11px] font-semibold text-[var(--pr-blue)] underline-offset-2 hover:underline"
-            prefetch={false}
-          >
-            Cari detayı
-          </Link>
-        </div>
-        {supplierBalLoading ? (
-          <p className="flex items-center gap-2 text-[12px] text-[var(--pr-ink-3)]">
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--pr-blue)]" aria-hidden />
-            Fiş özeti getiriliyor…
-          </p>
-        ) : supplierBalError ? (
-          <p className="text-[12px] leading-snug text-rose-700" role="alert">
-            Borç/alacak özeti yüklenemedi. İzninizi veya ağı kontrol edin.
-          </p>
-        ) : supplierVoucherBal ? (
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-lg border border-rose-200/70 bg-rose-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-rose-900/90">Borç</div>
-              <div className="mt-0.5 pr-mono text-[12px] font-semibold tabular-nums text-[var(--pr-ink)]">
-                {money(supplierVoucherBal.borc)}
-              </div>
-            </div>
-            <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-emerald-900/90">Alacak</div>
-              <div className="mt-0.5 pr-mono text-[12px] font-semibold tabular-nums text-[var(--pr-ink)]">
-                {money(supplierVoucherBal.alacak)}
-              </div>
-            </div>
-            <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/80 px-2 py-1.5">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-indigo-900/90">Bakiye</div>
-              <div className="mt-0.5 pr-mono text-[12px] font-semibold tabular-nums text-[var(--pr-ink)]">
-                {money(supplierVoucherBal.bakiye)}
-              </div>
-            </div>
-          </div>
-        ) : null}
-        <p className="mt-2 border-t border-[var(--pr-line)]/70 pt-2 text-[10px] leading-snug text-[var(--pr-ink-3)]">
-          Kaynak: onaylı muhasebe fişleri (TRY yerel tutar özeti); sipariş para biriminiz ile ayrıdır.
-        </p>
-      </div>
-    );
-  }, [partnerId, supplierBalLoading, supplierBalError, supplierVoucherBal]);
+
+  const bannerTitle = poViewOnly ? 'Satın alma siparişi — görüntüleme' : 'Yeni satın alma siparişi';
+  const bannerDesc = poViewOnly
+    ? 'Bu sipariş kaydı salt okunur olarak görüntülenmektedir. Yeni bir tedarik için yeni satın alma siparişi oluşturabilirsiniz.'
+    : 'Onaylı satınalma talebini seçtikten sonra şube, tedarikçi ve sipariş kalemlerini tamamlayın. Zorunlu alanları eksiksiz doldurarak siparişi kaydedebilirsiniz.';
+
+  const primaryDisabled =
+    submitting ||
+    loadingReqDoc ||
+    !validationChecks.hasSatSelected ||
+    !validationChecks.hasBranch ||
+    !validationChecks.lineWarehousesOk ||
+    !validationChecks.hasSupplier ||
+    !validationChecks.currencyOk ||
+    !validationChecks.hasOrderDate ||
+    !validationChecks.hasLines ||
+    !validationChecks.qtyOk ||
+    !validationChecks.priceOk;
+
+  /* Aksiyon butonları — banner ve sağ panelde paylaşılır */
+  const renderActions = (placement: 'banner' | 'panel'): ReactNode[] => {
+    const onBanner = placement === 'banner';
+    const nodes: ReactNode[] = [];
+    if (poViewOnly) {
+      nodes.push(
+        <Link
+          key="yeni"
+          href={PROCUREMENT_SIPARIS_YENI_HREF}
+          prefetch={false}
+          style={prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md')}
+          onClick={(e) => {
+            e.preventDefault();
+            router.push(procurementSiparisYeniHrefWithFreshQuery());
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          Yeni satın alma siparişi
+        </Link>,
+      );
+    } else {
+      nodes.push(
+        <button
+          key="kaydet"
+          type="submit"
+          form="po-create-form"
+          style={{ ...prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md'), opacity: primaryDisabled ? 0.55 : 1 }}
+          disabled={primaryDisabled}
+        >
+          {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" strokeWidth={2} />}
+          Siparişi kaydet
+        </button>,
+      );
+    }
+    return nodes;
+  };
+
+  const supplierCode = partnerId ? suppliers.find((p) => p.id === partnerId)?.code ?? '—' : '—';
+  const branchCode = branchId ? branchById.get(branchId)?.code ?? '—' : '—';
 
   return (
-    <div className="pr-page max-w-full">
-      <div className="pr-page-hd pr-entry-header">
-        <div>
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            {poViewOnly ? 'Satın alma siparişi — görüntüleme' : 'Yeni satın alma siparişi'}
-          </h1>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            {poViewOnly ? (
-              <>
-                Bu sayfa kayıtlı siparişi salt okunur gösterir. Yeni belge oluşturmak için{' '}
-                <Link
-                  href={PROCUREMENT_SIPARIS_YENI_HREF}
-                  prefetch={false}
-                  className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    router.push(procurementSiparisYeniHrefWithFreshQuery());
-                  }}
-                >
-                  yeni sipariş formu
-                </Link>{' '}
-                bağlantısını kullanın.
-              </>
-            ) : (
-              <>
-                Onaylı talepten kalemleri aktarabilir veya doğrudan malzeme seçerek tedarikçiye sipariş verebilirsiniz.{' '}
-                <Link
-                  href={PROCUREMENT_SIPARIS_LISTE_HREF}
-                  className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline"
-                >
-                  Sipariş listesinden
-                </Link>{' '}
-                göz simgesiyle mevcut siparişi burada açabilir; yeni kayıt için aynı formu boş bırakın. Mal kabul için{' '}
-                <Link href={PROCUREMENT_MAK_YENI_HREF} className="font-medium text-[var(--pr-blue)] underline-offset-2 hover:underline">
-                  yeni mal kabul
-                </Link>{' '}
-                ekranına geçebilirsiniz.
-              </>
-            )}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--pr-line)] bg-[var(--pr-paper)] px-3 py-1.5 text-xs font-semibold tracking-wide text-[var(--pr-ink-2)]">
-          Sipariş
-        </div>
+    <div className="prm-root" style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 12 }}>
+      {/* Üst gezinme */}
+      <div>
+        <Link href={PROCUREMENT_TALEP_LISTE_HREF} style={prmBtnStyle('ghost', 'sm')}>
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Talep listesine dön
+        </Link>
       </div>
 
-      <div className="pr-stepper" aria-hidden>
-        {(
-          [
-            {
-              n: 1,
-              label: 'Üst bilgiler',
-              desc: 'Talep (isteğe bağlı), tedarikçi, şube, depo ve dış referans',
-            },
-            { n: 2, label: 'Sipariş kalemleri', desc: 'Malzeme, miktar ve birim fiyat' },
-            { n: 3, label: 'Kayıt', desc: 'Kontrol ve kaydetme' },
-          ] as const
-        ).map((s) => (
-          <div
-            key={s.n}
-            className={cn(
-              'pr-step-item',
-              stepActive === s.n && 'pr-step-item-active',
-              stepActive > s.n && 'pr-step-item-done',
-            )}
-          >
-            <div className="pr-step-num">{stepActive > s.n ? '✓' : s.n}</div>
-            <div>
-              <div className="pr-step-label">{s.label}</div>
-              <div className="pr-step-desc">{s.desc}</div>
+      {/* Banner */}
+      <div className="prm-banner" style={{ borderRadius: 'var(--pm-radius-xl)', padding: '22px 28px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 24,
+            position: 'relative',
+            zIndex: 1,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <div
+              style={{
+                fontSize: 11,
+                color: 'rgba(255,255,255,0.72)',
+                textTransform: 'uppercase',
+                letterSpacing: '.15em',
+                marginBottom: 8,
+                fontWeight: 600,
+              }}
+            >
+              Satınalma · {poViewOnly ? 'Sipariş' : 'Yeni Sipariş'}
             </div>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 24,
+                fontWeight: 600,
+                letterSpacing: '-.3px',
+                color: '#fff',
+                lineHeight: 1.15,
+              }}
+            >
+              {bannerTitle}
+            </h1>
+            <p
+              style={{
+                marginTop: 8,
+                marginBottom: 0,
+                color: 'rgba(255,255,255,0.84)',
+                fontSize: 13.5,
+                maxWidth: 680,
+                lineHeight: 1.55,
+              }}
+            >
+              {bannerDesc}
+            </p>
           </div>
-        ))}
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>{renderActions('banner')}</div>
+        </div>
       </div>
 
       {loadingRefs ? (
-        <div className="flex items-center gap-2 py-12 text-sm text-[var(--pr-ink-3)]">
-          <Loader2 className="h-5 w-5 animate-spin text-[var(--pr-blue)]" />
-          Tanımlar yüklenmektedir…
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '48px 0',
+            fontSize: 13,
+            color: 'var(--pm-ink-3)',
+          }}
+        >
+          <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--pm-primary)' }} />
+          Tanım verileri yüklenmektedir…
         </div>
       ) : (
-        <form ref={formRef} onSubmit={onSubmit} className="pr-form-layout">
-          <div>
-            <div className="pr-card">
-              <div className="pr-card-hd">
-                <div className="pr-card-title">
-                  <span className="pr-card-num">1</span>
-                  Üst bilgiler
-                </div>
-                <span className="pr-card-hint">
-                  Onaylı talep seçmek zorunlu değildir; talep yalnızca izlenebilirlik ve önceki sipariş özetleri için kullanılır.
-                  Aynı talepten birden fazla sipariş oluşturabilirsiniz.
-                </span>
-              </div>
-              <div className="pr-card-body space-y-4">
-                {!poViewOnly ? (
-                  <>
-                    <div className="grid gap-3 xl:grid-cols-12 xl:items-start xl:gap-4">
-                      <div className="min-w-0 xl:col-span-8">
+        <form id="po-create-form" ref={formRef} onSubmit={onSubmit} className="prm-layout">
+          {/* SOL */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <PrmFormCard
+              title="Belge Bilgileri"
+              subtitle={
+                poViewOnly
+                  ? 'Salt okunur görünüm; bağlı satınalma talebi kalemleri referans amaçlıdır.'
+                  : 'Sipariş onaylı bir satınalma talebine dayanır; teslimat deposu satır bazında belirlenir.'
+              }
+              icon={<FileText className="h-[15px] w-[15px]" strokeWidth={2} />}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="prm-bilgi-grid">
+                  <div style={{ minWidth: 0, gridColumn: '1 / -1' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <ProcurementMultiBelgePickTrigger
+                        chipPlacement="beside"
                         density="compact"
                         label={
                           <span className="flex items-center gap-1 font-semibold leading-tight">
-                            <Link2 className="h-3 w-3 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                            <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
                             Talepler (SAT)
                           </span>
                         }
-                        pickerDisabled={loadingReqDoc || poViewOnly || loadingReqList || approvedReqs.length === 0}
+                        pickerDisabled={
+                          loadingReqDoc || poViewOnly || loadingReqList || approvedReqs.length === 0
+                        }
                         disabledHint={
-                          approvedReqs.length === 0 && !loadingReqList
-                            ? 'Onaylı SAT listesi boş. Talep listesinde onaylı belge olduğundan emin olun.'
+                          !poViewOnly && approvedReqs.length === 0 && !loadingReqList
+                            ? 'Onaylı SAT bulunmuyor; talep listesini kontrol edin.'
                             : undefined
                         }
-                        onOpenPicker={openSatPicker}
+                        onOpenPicker={poViewOnly ? () => undefined : openSatPicker}
                         badgeLabelShort="Seç"
                         buttonTitle={
-                          satBannerChips.length > 0 ? `${satBannerChips.length} talep` : 'SAT seç'
+                          poViewOnly
+                            ? satBannerChips.length > 0
+                              ? `${satBannerChips.length} talep`
+                              : 'Bağlı talep yok'
+                            : satBannerChips.length > 0
+                              ? `${satBannerChips.length} talep`
+                              : 'SAT seç'
                         }
-                        buttonSubtitle="Modalda ara; uyumlu birden fazla talep seçilebilir."
+                        buttonSubtitle={poViewOnly ? 'Kayıtlı — salt okunur' : 'Modal üzerinden seçim'}
                         chips={satBannerChips}
-                        onRemoveChip={loadingReqDoc ? undefined : removeSatBannerChip}
+                        onRemoveChip={poViewOnly || loadingReqDoc ? undefined : removeSatBannerChip}
                         removeDisabled={loadingReqDoc}
-                        footerHelp="İsteğe bağlıdır."
+                        footerHelp={
+                          poViewOnly
+                            ? undefined
+                            : 'Aynı şubeye ait uyumlu SAT tek siparişte birleştirilebilir.'
+                        }
                       />
-                      {satIdsForBanner.length > 0 ? (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button type="button" className="pr-btn pr-btn-outline pr-btn-sm" onClick={clearRequisition}>
-                            Talep bağlantılarını kaldır
+                      {satIdsForBanner.length > 0 && !poViewOnly ? (
+                        <div>
+                          <button type="button" style={prmBtnStyle('secondary', 'sm')} onClick={clearRequisition}>
+                            Bağlantıları kaldır
                           </button>
-                          {satIdsForBanner.map((id) => {
-                            const r = reqsForSelect.find((x) => x.id === id);
-                            const short = id.replace(/-/g, '').slice(0, 8).toUpperCase();
-                            const lbl = r?.document_no?.trim() || `SAT-${short}`;
-                            return (
-                              <Link
-                                key={id}
-                                href={`${PROCUREMENT_TALEP_YENI_HREF}?id=${encodeURIComponent(id)}`}
-                                className="pr-btn pr-btn-ghost pr-btn-sm"
-                                prefetch={false}
-                              >
-                                Talebi aç ({lbl})
-                              </Link>
-                            );
-                          })}
                         </div>
                       ) : null}
-                      </div>
-                      <div className="min-w-0 xl:col-span-4">
-                      <label className="pr-field-label flex items-center gap-1">
-                        <Truck className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                        Tedarikçi cari
-                      </label>
-                      <ProcurementSearchableSelect
-                        value={partnerId}
-                        onChange={setPartnerId}
-                        options={supplierSelectOptions}
-                        placeholder="Tedarikçi seçiniz (zorunlu)"
-                        searchPlaceholder="Kod, ünvan veya arama adı…"
-                        disabled={loadingRefs || poViewOnly}
-                        debounceMs={120}
-                        searchHelp="Tedarikçi kod veya unvan; net kelime büyük listelerde işe yarar."
-                        presentation="modal"
-                        modalTitle="Tedarikçi seçimi"
-                        modalSubtitle="Siparişin tedarikçi cari kartını kod, unvan veya arama adı ile bulun."
-                        aria-label="Tedarikçi"
-                        emptyContent="Tedarikçi cari kaydı bulunamadı. Cari tanımlarını kontrol edin."
-                      />
-                      {supplierVoucherBalancePanel}
-                      </div>
-                    </div>
-                    <div className="pr-grid-2 pr-grid-gap">
-                      <div>
-                        <label className="pr-field-label flex items-center gap-1">
-                          <Building2 className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                          Şube
-                        </label>
-                        <ProcurementSearchableSelect
-                          value={branchId}
-                          onChange={setBranchId}
-                          options={branchPoOptions}
-                          placeholder="Şube seçiniz (zorunlu)"
-                          searchPlaceholder="Şube kodu veya adı…"
-                          searchHelp="Şube kodu veya adı."
-                          disabled={loadingRefs || poViewOnly}
-                          presentation="modal"
-                          modalTitle="Şube seçimi"
-                          modalSubtitle="Siparişin muhasebe şubesini arayın ve seçin."
-                          aria-label="Muhasebe şubesi"
-                        />
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                          Malzeme listesi şubeye göre daralır; depo seçilince talepteki gibi varsayılan depo kuralı da uygulanır.
+                      {!poViewOnly && approvedReqs.length === 0 && !loadingReqList ? (
+                        <p style={{ fontSize: 11.5, color: 'var(--pm-warning, #b45309)' }}>
+                          Uygun SAT yok.{' '}
+                          <Link
+                            href={PROCUREMENT_TALEP_LISTE_HREF}
+                            style={{ fontWeight: 600, color: 'var(--pm-primary)' }}
+                          >
+                            Talep listesi
+                          </Link>
                         </p>
-                      </div>
-                      <div>
-                        <label className="pr-field-label flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                          Depo
-                        </label>
-                        <ProcurementSearchableSelect
-                          value={warehouseId}
-                          onChange={setWarehouseId}
-                          options={warehousePoOptions}
-                          placeholder={branchId ? 'Depo seçiniz (zorunlu)' : 'Önce şube seçiniz'}
-                          searchPlaceholder="Depo kodu veya adı…"
-                          searchHelp="Depo kodu veya adı."
-                          disabled={loadingRefs || !branchId || poViewOnly}
-                          presentation="modal"
-                          modalTitle="Teslimat deposu"
-                          modalSubtitle="Seçili şubeye bağlı teslimat deposunu arayın."
-                          aria-label="Teslimat deposu"
-                        />
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                          {branchId
-                            ? 'Yalnızca seçilen şubeye bağlı depolar listelenir.'
-                            : 'Depo seçmek için önce şube seçiniz.'}
-                        </p>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-3">
-                    <p className="text-[11px] text-[var(--pr-ink-3)]">
-                      Talep bağlantısı:{' '}
-                      <span className="font-semibold text-[var(--pr-ink-2)]">{selectedTalepDocLabel}</span>
-                    </p>
-                    <div>
-                      <label className="pr-field-label flex items-center gap-1">
-                        <Truck className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                        Tedarikçi cari
-                      </label>
-                      <ProcurementSearchableSelect
-                        value={partnerId}
-                        onChange={setPartnerId}
-                        options={supplierSelectOptions}
-                        placeholder="—"
-                        searchPlaceholder="Kod veya ünvan…"
-                        disabled
-                        presentation="modal"
-                        modalTitle="Tedarikçi"
-                        modalSubtitle="Kayıtlı sipariş tedarikçisi"
-                        aria-label="Tedarikçi salt okunur"
-                      />
-                      {supplierVoucherBalancePanel}
-                    </div>
-                    <div className="pr-grid-2 pr-grid-gap">
-                      <div>
-                        <label className="pr-field-label flex items-center gap-1">
-                          <Building2 className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                          Şube
-                        </label>
-                        <ProcurementSearchableSelect
-                          value={branchId}
-                          onChange={setBranchId}
-                          options={branchPoOptions}
-                          placeholder="—"
-                          searchPlaceholder="Şube kodu veya adı…"
-                          searchHelp="Şube kodu veya adı."
-                          disabled
-                          presentation="modal"
-                          modalTitle="Şube"
-                          modalSubtitle="Kayıtlı sipariş teslimat şubesi"
-                          aria-label="Muhasebe şubesi salt okunur"
-                        />
-                      </div>
-                      <div>
-                        <label className="pr-field-label flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-                          Depo
-                        </label>
-                        <ProcurementSearchableSelect
-                          value={warehouseId}
-                          onChange={setWarehouseId}
-                          options={warehousePoOptions}
-                          placeholder="—"
-                          searchPlaceholder="Depo kodu veya adı…"
-                          searchHelp="Depo kodu veya adı."
-                          disabled
-                          presentation="modal"
-                          modalTitle="Teslimat deposu"
-                          modalSubtitle="Kayıtlı sipariş teslimat deposu"
-                          aria-label="Teslimat deposu salt okunur"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {loadingReqDoc ? (
-                  <p className="flex items-center gap-1 text-[11px] text-[var(--pr-ink-3)]">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Talep bilgileri yüklenmektedir…
-                  </p>
-                ) : !poViewOnly ? (
-                  <p className="text-[11px] text-[var(--pr-ink-3)]">
-                    <span className="font-medium text-[var(--pr-ink-2)]">Talepsiz sipariş:</span> Talep seçmeden de oluşturabilirsiniz.
-                    Talep/satır ön seçimi yalnızca «Sipariş» veya bağlantılı URL ile gelindiğinde uygulanır; boş forma dönmek için «Yeni sipariş» düğmesi adresi kısa süreli olarak yenileyerek sıfırlar.
-                  </p>
-                ) : null}
-
-                <div className="pr-grid-2 pr-grid-gap">
-                  <div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="pr-field-label">Belge tarihi</label>
-                        <input
-                          type="date"
-                          className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
-                          value={orderDate}
-                          onChange={(e) => setOrderDate(e.target.value)}
-                          required
-                          disabled={poViewOnly}
-                        />
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                          Belgenin efektif tarihi (eskiden &laquo;Sipariş tarihi&raquo;).
-                        </p>
-                      </div>
-                      <div>
-                        <label className="pr-field-label">Kayıt tarihi</label>
-                        <input
-                          type="date"
-                          className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
-                          value={recordCreatedAt}
-                          readOnly
-                          disabled
-                          aria-readonly
-                        />
-                        <p className="mt-1 text-[11px] text-[var(--pr-ink-3)]">
-                          Kaydın oluşturulduğu tarih (otomatik, değiştirilemez).
-                        </p>
-                      </div>
+                      ) : null}
                     </div>
                   </div>
 
-                  <div>
-                    <label className="pr-field-label">Para birimi</label>
+                  <PrmField
+                    label={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Truck className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Tedarikçi cari
+                      </span>
+                    }
+                    gridColumn="1 / -1"
+                  >
+                    <ProcurementSearchableSelect
+                      value={partnerId}
+                      onChange={setPartnerId}
+                      options={supplierSelectOptions}
+                      placeholder={poViewOnly ? '—' : 'Tedarikçi seçiniz'}
+                      searchPlaceholder="Kod, ünvan veya arama adı…"
+                      disabled={loadingRefs || poViewOnly || satGateLocked}
+                      debounceMs={120}
+                      searchHelp="Tedarikçi kod veya unvan; net kelime büyük listelerde işe yarar."
+                      presentation="modal"
+                      modalTitle="Tedarikçi seçimi"
+                      modalSubtitle="Siparişin tedarikçi cari kartını kod, unvan veya arama adı ile bulun."
+                      aria-label="Tedarikçi"
+                      className="w-full min-w-0"
+                      emptyContent="Tedarikçi cari kaydı bulunamadı. Cari tanımlarını kontrol edin."
+                    />
+                    <SupplierVoucherBalancePanel partnerId={partnerId} procShell />
+                  </PrmField>
+
+                  <PrmField label="Sipariş tarihi" required hint="Siparişin verildiği tarih.">
                     <input
-                      className={cn(inputClass, 'pr-inp pr-inp-elevate w-full')}
+                      type="date"
+                      value={orderDate}
+                      onChange={(e) => setOrderDate(e.target.value)}
+                      required
+                      disabled={poViewOnly || satGateLocked}
+                      style={{ ...prmInput, opacity: poViewOnly || satGateLocked ? 0.6 : 1 }}
+                    />
+                  </PrmField>
+
+                  <PrmField label="Teslim tarihi" hint="Beklenen teslim / termin tarihi (opsiyonel).">
+                    <input
+                      type="date"
+                      value={deliveryDate}
+                      onChange={(e) => setDeliveryDate(e.target.value)}
+                      disabled={poViewOnly || satGateLocked}
+                      style={{ ...prmInput, opacity: poViewOnly || satGateLocked ? 0.6 : 1 }}
+                    />
+                  </PrmField>
+
+                  <PrmField
+                    label="Para birimi"
+                    hint={
+                      !currencyOk && currency.trim()
+                        ? 'Üç karakter kod (örn. TRY).'
+                        : 'ISO para birimi kodu.'
+                    }
+                  >
+                    <input
                       value={currency}
                       onChange={(e) => setCurrency(e.target.value.toUpperCase())}
                       maxLength={3}
                       placeholder="TRY"
-                      disabled={poViewOnly}
+                      disabled={poViewOnly || satGateLocked}
+                      aria-label="Para birimi kodu"
+                      style={{
+                        ...prmInput,
+                        textTransform: 'uppercase',
+                        letterSpacing: '.05em',
+                        fontVariantNumeric: 'tabular-nums',
+                        opacity: poViewOnly || satGateLocked ? 0.6 : 1,
+                      }}
                     />
-                    {!currencyOk && currency.trim() ? (
-                      <p className="mt-1 text-[11px] text-[var(--pr-amber)]">Üç harfli kod giriniz (ör. TRY).</p>
-                    ) : null}
-                  </div>
-                </div>
+                  </PrmField>
 
-                <div>
-                  <label className="pr-field-label">Dış referans (isteğe bağlı)</label>
-                  <input
-                    className={cn(inputClass, 'pr-inp pr-inp-elevate')}
-                    value={referenceNo}
-                    onChange={(e) => setReferenceNo(e.target.value)}
-                    maxLength={128}
-                    disabled={poViewOnly}
-                    placeholder={
-                      selectedReqId
-                        ? 'Boş bırakılırsa otomatik referans atanır'
-                        : 'Örn. tedarikçi teklif numarası'
+                  <PrmField
+                    label={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[var(--pr-blue)]" aria-hidden />
+                        Şube
+                      </span>
                     }
-                  />
+                    hint={
+                      poViewOnly
+                        ? 'Satır teslimat depolarına bakınız.'
+                        : 'Malzeme listesi şube ve satır deposuna göre süzülür.'
+                    }
+                  >
+                    <ProcurementSearchableSelect
+                      value={branchId}
+                      onChange={setBranchId}
+                      options={branchPoOptions}
+                      placeholder={poViewOnly ? '—' : 'Şube seçiniz'}
+                      searchPlaceholder="Şube kodu veya adı…"
+                      searchHelp="Şube kodu veya adı."
+                      disabled={loadingRefs || poViewOnly || satGateLocked}
+                      presentation="modal"
+                      modalTitle="Şube seçimi"
+                      modalSubtitle={
+                        poViewOnly
+                          ? 'Kayıtlı sipariş şubesi'
+                          : 'Siparişin muhasebe şubesini arayın ve seçin.'
+                      }
+                      aria-label="Muhasebe şubesi"
+                      className="w-full min-w-0"
+                    />
+                  </PrmField>
                 </div>
-              </div>
-            </div>
 
-            <div className="pr-card mt-5">
-              <div className="pr-card-hd">
-                <div className="pr-card-title flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    <span className="pr-card-num">2</span>
-                    Sipariş kalemleri
-                  </span>
-                  {lines.length >= 2 ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-sky-950 shadow-sm">
-                      <ListChecks className="h-3 w-3 shrink-0" aria-hidden strokeWidth={2.5} />
-                      {lines.length} kalem
+                {loadingReqDoc ? (
+                  <p
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 11.5,
+                      color: 'var(--pm-ink-3)',
+                    }}
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Talep bilgileri yüklenmektedir…
+                  </p>
+                ) : null}
+
+                {!poViewOnly && satGateLocked ? (
+                  <p style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--pm-ink-2)' }}>SAT:</span> En az bir onaylı talep
+                    seçilmeden üst bilgi ve kalemler düzenlenemez.
+                  </p>
+                ) : null}
+
+                {poViewOnly && referenceNo.trim() ? (
+                  <p style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--pm-ink-2)' }}>Kayıtlı referans:</span>{' '}
+                    <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--pm-ink)' }}>
+                      {referenceNo.trim()}
                     </span>
-                  ) : null}
-                </div>
-                <span className="pr-card-hint">
-                  Talep satırlarında malzeme ve birim sabittir; miktar ve birim fiyat tedarikçiye göre değişebilir.
-                  Teslimat şubesi ve deposu belge başlığındadır. Talebe bağlı değilken eklediğiniz satırlar
-                  &quot;talep dışı&quot; olarak işaretlenir. Aynı talep üzerinden birden fazla sipariş
-                  açılabilir; miktar üst sınırı ve iadeye özgü kalan takibi satın alma siparişinde zorunlu değildir.
-                </span>
+                  </p>
+                ) : null}
               </div>
-              {lines.length >= 2 ? (
-                <div
-                  className="border-b border-sky-200 bg-gradient-to-r from-sky-50 to-white px-4 py-2.5 text-[12px] leading-snug text-sky-950"
-                  role="status"
-                >
-                  <p className="font-semibold text-[var(--pr-ink)]">
-                    Bu belgede {lines.length} kalem bulunuyor.
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-medium text-sky-900/85">
-                    Tümünü görüntülemek için aşağıdaki listeyi kaydırın.
-                    {linesForSubmit.length !== lines.length
-                      ? ` (${linesForSubmit.length} dolu malzeme satırı; boş ek satırlar sayı dahil.)`
-                      : ''}
-                  </p>
-                </div>
-              ) : null}
-              {poViewOnly && selectedReqId ? (
-                <div className="border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-4 py-3">
+            </PrmFormCard>
+
+            <PrmFormCard
+              title="Sipariş Kalemleri"
+              subtitle="Satınalma talebine bağlı satırlarda malzeme ve birim değiştirilemez; yalnızca miktar ve birim fiyat güncellenebilir."
+              icon={<ListChecks className="h-[15px] w-[15px]" strokeWidth={2} />}
+              right={
+                !poViewOnly ? (
+                  <button
+                    type="button"
+                    style={{ ...prmBtnStyle('secondary', 'sm'), opacity: satGateLocked ? 0.55 : 1 }}
+                    onClick={addLine}
+                    disabled={satGateLocked}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Satır Ekle
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11.5, color: 'var(--pm-ink-3)' }}>{linesForSubmit.length} kalem</span>
+                )
+              }
+            >
+              {poViewOnly && satIdsForBanner.length > 0 ? (
+                <div style={{ marginBottom: 12 }}>
                   {comparisonPrLoading ? (
-                    <p className="flex items-center gap-2 text-[12px] text-[var(--pr-ink-3)]">
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--pr-blue)]" aria-hidden />
-                      Talep belgesi yükleniyor (siparişle karşılaştırılıyor)…
+                    <p
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: 12,
+                        color: 'var(--pm-ink-3)',
+                      }}
+                    >
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" style={{ color: 'var(--pm-primary)' }} />
+                      Talep karşılaştırması yükleniyor…
                     </p>
                   ) : comparisonPrError ? (
-                    <p className="text-[12px] text-rose-700" role="alert">
+                    <p style={{ fontSize: 12, color: 'var(--pm-error)' }} role="alert">
                       {comparisonPrError}
                     </p>
                   ) : savedPoVersusTalep?.uyumsuz ? (
                     <div
-                      className="flex gap-2 rounded-lg border border-amber-200/90 bg-amber-50/90 px-3 py-2.5 text-[12px] leading-snug text-amber-950"
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        borderRadius: 8,
+                        border: '1px solid rgba(245,158,11,0.4)',
+                        background: 'rgba(254,243,199,0.6)',
+                        padding: '10px 12px',
+                        fontSize: 12,
+                        lineHeight: 1.45,
+                        color: '#78350f',
+                      }}
                       role="status"
                     >
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--pr-amber)]" aria-hidden />
+                      <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: '#d97706', marginTop: 1 }} aria-hidden />
                       <div>
-                        <p className="font-semibold text-[var(--pr-ink)]">Talebe göre farklar</p>
-                        <p className="mt-1 text-[var(--pr-ink-2)]">
-                          Kayıtlı sipariş, bağlı talepteki kalemlerle birebir aynı değil:
+                        <p style={{ fontWeight: 600, color: 'var(--pm-ink)' }}>SAT referansından sapma</p>
+                        <p style={{ marginTop: 4, color: 'var(--pm-ink-2)' }}>
+                          Kayıtlı sipariş, bağlı talep ile birebir eşleşmiyor:
                           {savedPoVersusTalep.talepDisi ? (
-                            <span className="ml-1">
+                            <span style={{ marginLeft: 4 }}>
                               {savedPoVersusTalep.talepDisi} talep dışı satır
                               {savedPoVersusTalep.miktarFarki ||
                               savedPoVersusTalep.fiyatFarki ||
-                              savedPoVersusTalep.malzemeBirimFarki
+                              savedPoVersusTalep.malzemeBirimFarki ||
+                              savedPoVersusTalep.depoFarki
                                 ? ';'
                                 : '.'}
                             </span>
                           ) : null}
                           {savedPoVersusTalep.miktarFarki ? (
-                            <span className="ml-1">{savedPoVersusTalep.miktarFarki} satırda miktar farkı;</span>
+                            <span style={{ marginLeft: 4 }}>
+                              {savedPoVersusTalep.miktarFarki} satırda miktar farkı;
+                            </span>
                           ) : null}
                           {savedPoVersusTalep.fiyatFarki ? (
-                            <span className="ml-1">{savedPoVersusTalep.fiyatFarki} satırda birim fiyat farkı;</span>
+                            <span style={{ marginLeft: 4 }}>
+                              {savedPoVersusTalep.fiyatFarki} satırda birim fiyat farkı;
+                            </span>
                           ) : null}
                           {savedPoVersusTalep.malzemeBirimFarki ? (
-                            <span className="ml-1">
-                              {savedPoVersusTalep.malzemeBirimFarki} satırda talep ile malzeme veya birim uyuşmazlığı.
+                            <span style={{ marginLeft: 4 }}>
+                              {savedPoVersusTalep.malzemeBirimFarki} satırda talep ile malzeme veya birim
+                              uyuşmazlığı.
+                            </span>
+                          ) : null}
+                          {savedPoVersusTalep.depoFarki ? (
+                            <span style={{ marginLeft: 4 }}>
+                              {savedPoVersusTalep.depoFarki} satırda teslimat deposu farkı;
                             </span>
                           ) : null}
                         </p>
                       </div>
                     </div>
                   ) : (
-                    <p className="text-[12px] text-[var(--pr-ink-2)]">
-                      Sipariş satırları, yüklenen talep ile malzeme, birim, miktar ve birim fiyat açısından eşleşiyor.
+                    <p style={{ fontSize: 12, color: 'var(--pm-ink-2)' }}>
+                      Sipariş kalemleri yüklenen talep ile uyumlu.
                     </p>
                   )}
                 </div>
               ) : null}
-              <div className="pr-card-body border-t-0 p-0">
-                <div className="flex min-h-0 max-h-[min(70vh,36rem)] flex-col overflow-hidden sm:max-h-[min(75vh,40rem)]">
-                  <div className="sticky top-0 z-[1] flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--pr-line)] bg-[var(--pr-paper)] px-4 py-2 shadow-[0_1px_0_0_rgba(15,23,42,0.04)]">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <p
-                        className={cn(
-                          'text-[11px] font-semibold tabular-nums',
-                          lines.length >= 2 ? 'text-sky-950' : 'text-[var(--pr-ink-3)]',
+
+              <div style={{ border: '1px solid var(--pm-border-soft)', borderRadius: 10, overflow: 'hidden' }}>
+                <div style={{ overflowX: 'auto' }}>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'separate',
+                      borderSpacing: 0,
+                      fontSize: 12.5,
+                      minWidth: 820,
+                    }}
+                  >
+                    <thead>
+                      <tr>
+                        {['#', 'Malzeme', 'Teslimat Deposu', 'Birim', 'Miktar', 'Birim Fiyat', 'Satır Toplam', ''].map(
+                          (h, i) => (
+                            <th
+                              key={i}
+                              style={{
+                                textAlign: i >= 4 && i <= 6 ? 'right' : i === 0 || i === 3 ? 'center' : 'left',
+                                padding: '9px 10px',
+                                fontSize: 10.5,
+                                fontWeight: 600,
+                                color: 'var(--pm-ink-3)',
+                                textTransform: 'uppercase',
+                                letterSpacing: '.07em',
+                                background: 'rgba(248,251,255,0.7)',
+                                borderBottom: '1px solid var(--pm-border-soft)',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {h}
+                            </th>
+                          ),
                         )}
-                      >
-                        Kalemler: <span>{lines.length}</span>
-                      </p>
-                      {lines.length >= 2 ? (
-                        <span className="text-[11px] font-semibold text-sky-800">↓ Liste kaydırmalıdır</span>
-                      ) : (
-                        <span className="hidden text-[10px] text-[var(--pr-ink-3)] sm:inline">
-                          Liste alanı kaydırılır — çok satırda sayfa boyu uzamaz.
-                        </span>
-                      )}
-                    </div>
-                    {!poViewOnly ? (
-                      <button type="button" className="pr-btn pr-btn-outline pr-btn-sm" onClick={addLine}>
-                        <Plus className="h-3.5 w-3.5" />
-                        Satır ekle
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--pr-line)]">
-                  {lines.map((line, index) => {
-                    const prLineLocked =
-                      Boolean(line.purchase_requisition_line_id) && !poViewOnly;
-                    const pid = line.purchase_requisition_line_id;
-                    const prLn = pid ? prLineById.get(pid) : undefined;
-                    const prBaseSnap = baselineFromPrLine(prLn);
-                    const qCur = parseNum(line.ordered_quantity);
-                    const upCur = parseNum(line.unit_price.trim());
-                    let baselineQty: number | null = null;
-                    let baselinePrice: number | null = null;
-                    if (poViewOnly && prBaseSnap) {
-                      baselineQty = prBaseSnap.qty;
-                      baselinePrice = prBaseSnap.unitPrice;
-                    } else if (!poViewOnly) {
-                      baselineQty = line.requisition_qty;
-                      baselinePrice = line.requisition_unit_price;
-                    }
-                    const qtyDiffersFromReq =
-                      baselineQty != null &&
-                      Number.isFinite(baselineQty) &&
-                      qCur != null &&
-                      Number.isFinite(qCur) &&
-                      Math.abs(qCur - baselineQty) > 1e-9;
-                    const priceDiffersFromReq =
-                      baselinePrice != null &&
-                      Number.isFinite(baselinePrice) &&
-                      upCur != null &&
-                      Number.isFinite(upCur) &&
-                      Math.abs(upCur - baselinePrice) > 1e-9;
-                    const materialDiffersFromTalep =
-                      poViewOnly &&
-                      prLn != null &&
-                      (line.material_id !== prLn.material_id ||
-                        line.unit_of_measure_id !== prLn.unit_of_measure_id);
-                    const rowSapmaHighlight =
-                      poViewOnly &&
-                      Boolean(selectedReqId) &&
-                      Boolean(line.material_id && line.unit_of_measure_id) &&
-                      ((!pid && !comparisonPrLoading) ||
-                        qtyDiffersFromReq ||
-                        priceDiffersFromReq ||
-                        materialDiffersFromTalep ||
-                        (pid && comparisonPr && !comparisonPrLoading && !prLn));
-                    const maxRefAmt =
-                      line.requisition_qty != null &&
-                      line.requisition_unit_price != null &&
-                      Number.isFinite(line.requisition_unit_price)
-                        ? line.requisition_qty * line.requisition_unit_price
-                        : null;
-                    return (
-                      <div
-                        key={line.key}
-                        className={cn(
-                          'pr-line-card overflow-hidden',
-                          rowSapmaHighlight &&
-                            'rounded-lg bg-amber-50/65 ring-1 ring-amber-300/65 dark:bg-amber-950/25 dark:ring-amber-600/35',
-                        )}
-                      >
-                        <div className="pr-line-card-hd flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold text-[var(--pr-ink-2)]">
-                            <ShoppingCart className="h-3.5 w-3.5 text-[var(--pr-blue)] shrink-0" />
-                            {line.purchase_requisition_line_id ? (
-                              poViewOnly && selectedReqId ? (
-                                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-[var(--pr-ink-2)]">
-                                  {comparisonPrLoading || !comparisonPr ? (
-                                    <span className="font-normal text-[var(--pr-ink-3)]">
-                                      Talep ile karşılaştırılıyor…
-                                    </span>
-                                  ) : !prLn || !prBaseSnap ? (
-                                    <span className="font-normal text-[var(--pr-ink-3)]">
-                                      Talep satırı eşlemesi bulunamadı
-                                    </span>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lines.flatMap((line, index) => {
+                        const prLineLocked = Boolean(line.purchase_requisition_line_id) && !poViewOnly;
+                        const pid = line.purchase_requisition_line_id;
+                        const prLn = pid ? prLineById.get(pid) : undefined;
+                        const prBaseSnap = baselineFromPrLine(prLn);
+                        const qCur = parseNum(line.ordered_quantity);
+                        const upCur = parseNum(line.unit_price.trim());
+                        let baselineQty: number | null = null;
+                        let baselinePrice: number | null = null;
+                        if (poViewOnly && prBaseSnap) {
+                          baselineQty = prBaseSnap.qty;
+                          baselinePrice = prBaseSnap.unitPrice;
+                        } else if (!poViewOnly) {
+                          baselineQty = line.requisition_qty;
+                          baselinePrice = line.requisition_unit_price;
+                        }
+                        const qtyDiffersFromReq =
+                          baselineQty != null &&
+                          Number.isFinite(baselineQty) &&
+                          qCur != null &&
+                          Number.isFinite(qCur) &&
+                          Math.abs(qCur - baselineQty) > 1e-9;
+                        const priceDiffersFromReq =
+                          baselinePrice != null &&
+                          Number.isFinite(baselinePrice) &&
+                          upCur != null &&
+                          Number.isFinite(upCur) &&
+                          Math.abs(upCur - baselinePrice) > 1e-9;
+                        const talepWhRaw = !poViewOnly
+                          ? (line.requisition_warehouse_id ?? '').trim()
+                          : (prLn?.warehouse_id ?? '').trim();
+                        const talepWhNorm = prLineWarehouseNorm(talepWhRaw);
+                        const orderWhNorm = prLineWarehouseNorm(line.warehouse_id);
+                        const warehouseDiffersFromReq =
+                          Boolean(pid) &&
+                          talepWhNorm !== '' &&
+                          orderWhNorm !== '' &&
+                          talepWhNorm !== orderWhNorm;
+                        const materialDiffersFromTalep =
+                          poViewOnly &&
+                          prLn != null &&
+                          (line.material_id !== prLn.material_id ||
+                            line.unit_of_measure_id !== prLn.unit_of_measure_id);
+                        const rowSapmaHighlight =
+                          poViewOnly &&
+                          satIdsForBanner.length > 0 &&
+                          Boolean(line.material_id && line.unit_of_measure_id) &&
+                          ((!pid && !comparisonPrLoading) ||
+                            qtyDiffersFromReq ||
+                            priceDiffersFromReq ||
+                            warehouseDiffersFromReq ||
+                            materialDiffersFromTalep ||
+                            (pid && comparisonPrDocs.length > 0 && !comparisonPrLoading && !prLn));
+                        const maxRefAmt =
+                          line.requisition_qty != null &&
+                          line.requisition_unit_price != null &&
+                          Number.isFinite(line.requisition_unit_price)
+                            ? line.requisition_qty * line.requisition_unit_price
+                            : null;
+                        const lt =
+                          line.material_id && line.unit_of_measure_id
+                            ? lineTotal(line.ordered_quantity, line.unit_price)
+                            : null;
+                        const deviationTooltipParts: string[] = [];
+                        if (qtyDiffersFromReq && baselineQty != null) {
+                          deviationTooltipParts.push(
+                            `Talepte ${baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })} miktar; sipariş satırında farklı.`,
+                          );
+                        }
+                        if (priceDiffersFromReq) {
+                          deviationTooltipParts.push(
+                            baselinePrice != null
+                              ? `Birim fiyat talepten farklı (talep ${baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${displayCurrency}).`
+                              : 'Birim fiyat talepten farklı.',
+                          );
+                        }
+                        if (warehouseDiffersFromReq && talepWhRaw) {
+                          deviationTooltipParts.push(
+                            `Talep deposu: ${warehouseLineLabel(talepWhRaw, warehouses)}.`,
+                          );
+                        }
+                        if (materialDiffersFromTalep && prLn) {
+                          deviationTooltipParts.push(
+                            `Malzeme/birim talep satırı ${prLn.line_no} ile uyumsuz.`,
+                          );
+                        }
+                        const metaStripTitle =
+                          deviationTooltipParts.length > 0 ? deviationTooltipParts.join(' ') : undefined;
+                        const warehouseDepotTitle = !pid
+                          ? undefined
+                          : comparisonPrLoading
+                            ? 'Talep deposu bilgisi yükleniyor…'
+                            : !prLn
+                              ? 'Talep satırı yüklenen taleplerde bulunamadı.'
+                              : !talepWhRaw
+                                ? 'Talep satırında teslimat deposu tanımlı değil.'
+                                : `Talep deposu: ${warehouseLineLabel(talepWhRaw, warehouses)}${warehouseDiffersFromReq ? ' · Sipariş deposu farklı.' : ''}`;
+                        const talepDepoOzeti =
+                          talepWhRaw.trim() !== '' ? warehouseLineLabel(talepWhRaw, warehouses) : null;
+                        const cellTd: CSSProperties = {
+                          padding: '6px 8px',
+                          borderBottom: '1px solid var(--pm-border-soft)',
+                          background: rowSapmaHighlight ? 'rgba(254,243,199,0.4)' : undefined,
+                        };
+                        const metaTd: CSSProperties = {
+                          padding: 0,
+                          borderBottom: '1px solid var(--pm-border-soft)',
+                          background: rowSapmaHighlight ? 'rgba(254,243,199,0.55)' : 'rgba(248,251,255,0.55)',
+                          verticalAlign: 'top',
+                        };
+                        return [
+                          <tr key={`${line.key}-meta`}>
+                            <td colSpan={8} style={metaTd}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  alignItems: 'center',
+                                  gap: '4px 8px',
+                                  padding: '4px 10px',
+                                  fontSize: 10.5,
+                                  lineHeight: 1.4,
+                                  color: 'var(--pm-ink-2)',
+                                }}
+                                title={metaStripTitle}
+                              >
+                                {line.purchase_requisition_line_id ? (
+                                  poViewOnly && satIdsForBanner.length > 0 ? (
+                                    <>
+                                      {comparisonPrLoading ? (
+                                        <span style={{ color: 'var(--pm-ink-3)' }}>Talep ile karşılaştırılıyor…</span>
+                                      ) : comparisonPrDocs.length === 0 ? (
+                                        <span style={{ color: 'var(--pm-ink-3)' }}>
+                                          Talep belgesi yüklenemedi veya bağlı talep kimliği yok.
+                                        </span>
+                                      ) : !prLn || !prBaseSnap ? (
+                                        <span className={PO_TALEP_HINT_PILL}>Talep satırı eşlenemedi</span>
+                                      ) : (
+                                        <>
+                                          <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--pm-ink-2)' }}>
+                                            Talep {prLn.line_no}: talepte{' '}
+                                            {baselineQty != null
+                                              ? baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
+                                              : '—'}{' '}
+                                            miktar
+                                            {baselinePrice != null ? (
+                                              <>
+                                                {' '}
+                                                ·{' '}
+                                                {baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
+                                                {displayCurrency}/birim
+                                              </>
+                                            ) : (
+                                              <span style={{ color: 'var(--pm-ink-3)' }}> · talepte birim fiyat yok</span>
+                                            )}
+                                          </span>
+                                          {qtyDiffersFromReq ? (
+                                            <span className={PO_TALEP_HINT_PILL}>Miktar farklı</span>
+                                          ) : null}
+                                          {priceDiffersFromReq ? (
+                                            <span className={PO_TALEP_HINT_PILL}>Birim fiyat farklı</span>
+                                          ) : null}
+                                          {warehouseDiffersFromReq ? (
+                                            <>
+                                              <span className={PO_TALEP_HINT_PILL}>Depo farklı</span>
+                                              {talepDepoOzeti ? (
+                                                <span
+                                                  style={{
+                                                    maxWidth: 'min(100%, 22rem)',
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    whiteSpace: 'nowrap',
+                                                    fontWeight: 500,
+                                                    color: 'var(--pm-ink)',
+                                                  }}
+                                                  title={`Talep teslimat deposu: ${talepDepoOzeti}`}
+                                                >
+                                                  · Talep: {talepDepoOzeti}
+                                                </span>
+                                              ) : null}
+                                            </>
+                                          ) : null}
+                                          {materialDiffersFromTalep ? (
+                                            <span className={PO_TALEP_HINT_PILL}>Malzeme/birim farklı</span>
+                                          ) : null}
+                                        </>
+                                      )}
+                                    </>
                                   ) : (
                                     <>
-                                      <span className="tabular-nums font-normal text-[var(--pr-ink-3)]">
-                                        Talep satırı {prLn.line_no}: talepte{' '}
-                                        {baselineQty != null ? baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 }) : '—'}{' '}
+                                      <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--pm-ink-2)' }}>
+                                        Talep · talepte{' '}
+                                        {line.requisition_qty != null
+                                          ? line.requisition_qty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
+                                          : '—'}{' '}
                                         miktar
-                                        {baselinePrice != null ? (
+                                        {line.already_ordered != null && line.already_ordered > 0 ? (
                                           <>
                                             {' '}
-                                            ·{' '}
-                                            {baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
-                                            {displayCurrency} / birim
+                                            · önceki SAS toplam{' '}
+                                            {line.already_ordered.toLocaleString('tr-TR', {
+                                              maximumFractionDigits: 4,
+                                            })}
+                                          </>
+                                        ) : null}
+                                        {maxRefAmt != null ? (
+                                          <>
+                                            {' '}
+                                            · ref. tutar{' '}
+                                            {maxRefAmt.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
+                                            {displayCurrency}
+                                            {line.already_ordered_amount != null &&
+                                            line.already_ordered_amount > 0 ? (
+                                              <>
+                                                {' '}
+                                                (önceki sip.:{' '}
+                                                {line.already_ordered_amount.toLocaleString('tr-TR', {
+                                                  maximumFractionDigits: 2,
+                                                })}
+                                                )
+                                              </>
+                                            ) : null}
                                           </>
                                         ) : (
-                                          <span className="text-[var(--pr-ink-3)]"> · talepte birim fiyat yok</span>
+                                          <span style={{ color: 'var(--pm-ink-3)' }}> · talep birim fiyatı yok</span>
                                         )}
                                       </span>
                                       {qtyDiffersFromReq ? (
-                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                          Siparişte miktar farklı
-                                        </span>
+                                        <span className={PO_TALEP_HINT_PILL}>Miktar farklı</span>
                                       ) : null}
                                       {priceDiffersFromReq ? (
-                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                          Siparişte birim fiyat farklı
-                                        </span>
+                                        <span className={PO_TALEP_HINT_PILL}>Fiyat farklı</span>
                                       ) : null}
-                                      {materialDiffersFromTalep ? (
-                                        <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                          Malzeme veya birim talepten farklı
-                                        </span>
-                                      ) : null}
-                                    </>
-                                  )}
-                                </span>
-                              ) : (
-                                <span className="text-[11px] tabular-nums text-[var(--pr-ink-3)]">
-                                  Talep satırı · talepte{' '}
-                                  {line.requisition_qty != null
-                                    ? line.requisition_qty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
-                                    : '—'}{' '}
-                                  miktar
-                                  {line.already_ordered != null && line.already_ordered > 0 ? (
-                                    <>
-                                      {' '}
-                                      · önceki siparişlerde bu satır için toplam{' '}
-                                      {line.already_ordered.toLocaleString('tr-TR', {
-                                        maximumFractionDigits: 4,
-                                      })}
-                                    </>
-                                  ) : null}
-                                  {maxRefAmt != null ? (
-                                    <>
-                                      {' '}
-                                      · talep referans tutarı (bilgi):{' '}
-                                      {maxRefAmt.toLocaleString('tr-TR', { maximumFractionDigits: 2 })}{' '}
-                                      {displayCurrency}
-                                      {line.already_ordered_amount != null && line.already_ordered_amount > 0 ? (
+                                      {warehouseDiffersFromReq ? (
                                         <>
-                                          {' '}
-                                          (önceki sipariş tutarları bu satır:{' '}
-                                          {line.already_ordered_amount.toLocaleString('tr-TR', {
-                                            maximumFractionDigits: 2,
-                                          })}
-                                          )
+                                          <span className={PO_TALEP_HINT_PILL}>Depo farklı</span>
+                                          {talepDepoOzeti ? (
+                                            <span
+                                              style={{
+                                                maxWidth: 'min(100%, 22rem)',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap',
+                                                fontWeight: 500,
+                                                color: 'var(--pm-ink)',
+                                              }}
+                                              title={`Talep teslimat deposu: ${talepDepoOzeti}`}
+                                            >
+                                              · Talep: {talepDepoOzeti}
+                                            </span>
+                                          ) : null}
                                         </>
                                       ) : null}
                                     </>
-                                  ) : (
-                                    <span className="font-normal text-[var(--pr-ink-3)]">
-                                      {' '}
-                                      · talep birim fiyatı yok — önceki sipariş tutarı takibi yok
-                                    </span>
-                                  )}
-                                  {qtyDiffersFromReq ? (
-                                    <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                      Talep miktarından farklı
-                                    </span>
-                                  ) : null}
-                                  {priceDiffersFromReq ? (
-                                    <span className="rounded bg-[var(--pr-amber)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--pr-amber)]">
-                                      Talep fiyatından farklı
-                                    </span>
-                                  ) : null}
-                                </span>
-                              )
-                            ) : poViewOnly ? (
-                              <span className="rounded bg-[var(--pr-amber)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--pr-amber)]">
-                                Talep dışı ek satır
-                              </span>
-                            ) : selectedReqId ? (
-                              <span className="rounded bg-[var(--pr-amber)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--pr-amber)]">
-                                Talep dışı satır
-                              </span>
-                            ) : (
-                              <span className="text-[var(--pr-ink-3)]">Serbest satır</span>
-                            )}
-                          </div>
-                        </div>
-                        {line.purchase_requisition_line_id && !poViewOnly ? (
-                          <p className="border-b border-[var(--pr-line)] px-4 pb-2.5 text-[11px] leading-snug text-[var(--pr-ink-3)]">
-                            Malzeme ve birim taleple sabittir. Sipariş miktarı ve birim fiyatı tedarik anlaşmasına göre
-                            değiştirilebilir; talep belgesindeki miktar veya birim fiyatından farklıysanız kayıt öncesi
-                            onay istenir.
-                          </p>
-                        ) : null}
-                        {(qtyDiffersFromReq || priceDiffersFromReq || materialDiffersFromTalep) ? (
-                          <p className="border-b border-[var(--pr-line)] px-4 py-2 text-[11px] font-medium text-[var(--pr-amber)]">
-                            Dikkat: Bu satır talep ile tam örtüşmüyor.
-                            {qtyDiffersFromReq && baselineQty != null ? (
-                              <>
-                                {' '}
-                                Talepte {baselineQty.toLocaleString('tr-TR', { maximumFractionDigits: 4 })} miktar vardı;
-                                siparişte farklı miktar yazılmış.
-                              </>
-                            ) : null}
-                            {priceDiffersFromReq ? (
-                              <>
-                                {' '}
-                                Talepte birim fiyat{' '}
-                                {baselinePrice != null
-                                  ? `${baselinePrice.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${displayCurrency}`
-                                  : 'tanımlı değildi'}
-                                ; siparişte birim fiyat talepten (veya onay sürecinden) farklı.
-                              </>
-                            ) : null}
-                            {materialDiffersFromTalep && prLn ? (
-                              <>
-                                {' '}
-                                Siparişte seçilen malzeme veya birim talep satırı {prLn.line_no} ile uyumsuz.
-                              </>
-                            ) : null}{' '}
-                            Bilgilendirme amaçlıdır.
-                          </p>
-                        ) : null}
-                        <div className="grid gap-3 px-3 py-3 sm:grid-cols-12">
-                          <div className="sm:col-span-4">
-                            <label className="pr-field-label">Malzeme</label>
-                            <ProcurementSearchableSelect
-                              key={`po-mat-${branchId}-${warehouseId}-${line.key}`}
-                              value={line.material_id}
-                              onChange={(v) => updateLine(line.key, { material_id: v })}
-                              options={materialPoOptionsByLineKey.get(line.key) ?? []}
-                              placeholder="Malzeme seçiniz"
-                              searchPlaceholder="Malzeme no, ad veya tür…"
-                              disabled={poViewOnly || prLineLocked || loadingRefs}
-                              allowEmpty
-                              emptyLabel="Malzeme seçilmedi"
-                              debounceMs={120}
-                              searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
-                              presentation="modal"
-                              modalTitle="Sipariş satırı malzeme"
-                              modalSubtitle={purchaseOrderMaterialModalSubtitle}
-                              aria-label="Sipariş satırı malzeme"
-                              compact
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="pr-field-label">Birim</label>
-                            <ProcurementSearchableSelect
-                              value={line.unit_of_measure_id}
-                              onChange={(v) => updateLine(line.key, { unit_of_measure_id: v })}
-                              options={unitPoSelectOptions}
-                              placeholder="Birim seçiniz"
-                              searchPlaceholder="Birim kodu veya adı…"
-                              disabled={poViewOnly || prLineLocked}
-                              allowEmpty
-                              emptyLabel="—"
-                              debounceMs={80}
-                              searchHelp="Kod veya ad; malzeme seçildikten sonra kontrol edin."
-                              presentation="modal"
-                              modalTitle="Ölçü birimi"
-                              modalSubtitle="Sipariş satırında kullanılacak ölçü birimini arayın."
-                              aria-label="Sipariş satırı ölçü birimi"
-                              className="w-full min-w-0"
-                              compact
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="pr-field-label">
-                              Sipariş miktarı
-                              {line.material_id && line.unit_of_measure_id ? (
-                                <span className="font-semibold text-[var(--pr-ink-2)]"> · zorunlu</span>
-                              ) : null}
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              className={cn(inputClass, 'pr-inp tabular-nums')}
-                              value={line.ordered_quantity}
-                              onChange={(e) =>
-                                updateLine(line.key, { ordered_quantity: sanitizeTrDecimalInput(e.target.value) })
-                              }
-                              onFocus={(e) => selectAllIfNumericZero(e, line.ordered_quantity)}
-                              onKeyDown={(e) =>
-                                onLoneZeroDigitKeyDown(
-                                  e,
-                                  line.ordered_quantity,
-                                  sanitizeTrDecimalInput,
-                                  (next) => updateLine(line.key, { ordered_quantity: next }),
-                                )
-                              }
-                              onBlur={() =>
-                                updateLine(line.key, {
-                                  ordered_quantity: formatDecimal(line.ordered_quantity, 4),
-                                })
-                              }
-                              aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
-                              disabled={poViewOnly}
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="pr-field-label">
-                              Birim fiyat
-                              {line.material_id && line.unit_of_measure_id ? (
-                                <span className="font-semibold text-[var(--pr-ink-2)]"> · zorunlu</span>
-                              ) : null}
-                            </label>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              className={cn(inputClass, 'pr-inp tabular-nums')}
-                              value={line.unit_price}
-                              onChange={(e) =>
-                                updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })
-                              }
-                              onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
-                              onKeyDown={(e) =>
-                                onLoneZeroDigitKeyDown(
-                                  e,
-                                  line.unit_price,
-                                  sanitizeTrDecimalInput,
-                                  (next) => updateLine(line.key, { unit_price: next }),
-                                )
-                              }
-                              onBlur={() =>
-                                updateLine(line.key, { unit_price: formatCurrencyLikeInputTr(line.unit_price) })
-                              }
-                              placeholder={line.material_id && line.unit_of_measure_id ? '' : undefined}
-                              aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
-                              disabled={poViewOnly}
-                            />
-                          </div>
-                          <div className="sm:col-span-2 flex justify-end pt-6 sm:pt-0">
-                            {!poViewOnly ? (
-                              <button
-                                type="button"
-                                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200/80 bg-white/90 text-rose-700 shadow-sm transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                onClick={() => removeLine(line.key)}
-                                disabled={lines.length <= 1}
-                                title="Satırı sil"
-                                aria-label="Sipariş satırını sil"
+                                  )
+                                ) : poViewOnly ? (
+                                  <span className={PO_TALEP_HINT_PILL}>Talep dışı ek satır</span>
+                                ) : selectedReqId ? (
+                                  <span className={PO_TALEP_HINT_PILL}>Talep dışı satır</span>
+                                ) : (
+                                  <span style={{ color: 'var(--pm-ink-3)' }}>Serbest satır</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>,
+                          <tr key={`${line.key}-fld`}>
+                            <td style={{ ...cellTd, textAlign: 'center', width: 40 }}>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: 'var(--pm-ink-3)',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
                               >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 border-t border-indigo-100/60 bg-slate-50/50 px-3 py-2 text-[11px]">
-                          <span className="rounded-full bg-white/90 px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200/80">
-                            Satır {index + 1}
-                          </span>
-                          <span
-                            className={cn(
-                              'rounded-full px-2 py-0.5',
-                              line.purchase_requisition_line_id
-                                ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-100'
-                                : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200',
-                            )}
-                          >
-                            {line.purchase_requisition_line_id ? 'Talep bağlantılı' : 'Serbest satır'}
-                          </span>
-                          {qtyDiffersFromReq || priceDiffersFromReq || materialDiffersFromTalep ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-100">
-                              Talep ile farklılık var
-                            </span>
-                          ) : null}
-                          <span className="ml-auto font-semibold tabular-nums text-indigo-800">
-                            {formatMoneyDisplayTr(lineTotal(line.ordered_quantity, line.unit_price))} {displayCurrency}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  </div>
+                                {index + 1}
+                              </span>
+                            </td>
+                            <td style={{ ...cellTd, minWidth: 220 }}>
+                              <ProcurementSearchableSelect
+                                key={`po-mat-${branchId}-${line.warehouse_id}-${line.key}`}
+                                value={line.material_id}
+                                onChange={(v) => updateLine(line.key, { material_id: v })}
+                                options={materialPoOptionsByLineKey.get(line.key) ?? []}
+                                placeholder="Malzeme seçiniz"
+                                searchPlaceholder="Malzeme no, ad veya tür…"
+                                disabled={poViewOnly || prLineLocked || loadingRefs || satGateLocked}
+                                allowEmpty
+                                emptyLabel="Malzeme seçilmedi"
+                                debounceMs={120}
+                                searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
+                                presentation="modal"
+                                modalTitle="Sipariş satırı malzeme"
+                                modalSubtitle={purchaseOrderMaterialModalSubtitle}
+                                triggerAppearance="picker"
+                                aria-label="Sipariş satırı malzeme"
+                                className="w-full min-w-0 max-w-full"
+                                compact
+                              />
+                            </td>
+                            <td style={{ ...cellTd, minWidth: 170 }}>
+                              <ProcurementSearchableSelect
+                                key={`po-wh-${branchId}-${line.key}`}
+                                value={line.warehouse_id}
+                                onChange={(v) => updateLine(line.key, { warehouse_id: v })}
+                                options={lineWarehouseOptsByKey.get(line.key) ?? []}
+                                placeholder={branchId ? 'Depo seçiniz' : 'Önce şube seçin'}
+                                searchPlaceholder="Depo kodu veya adı…"
+                                searchHelp="Depo kodu veya adı."
+                                disabled={poViewOnly || !branchId.trim() || loadingRefs || satGateLocked}
+                                presentation="modal"
+                                modalTitle="Satır teslimat deposu"
+                                modalSubtitle="Seçili şubeye bağlı depolar listelenir."
+                                triggerAppearance="picker"
+                                triggerTitle={warehouseDepotTitle}
+                                aria-label="Sipariş satırı teslimat deposu"
+                                className="w-full min-w-0"
+                                compact
+                              />
+                            </td>
+                            <td style={{ ...cellTd, width: 110 }}>
+                              <ProcurementSearchableSelect
+                                value={line.unit_of_measure_id}
+                                onChange={(v) => updateLine(line.key, { unit_of_measure_id: v })}
+                                options={unitPoSelectOptions}
+                                placeholder="Birim seçiniz"
+                                searchPlaceholder="Birim kodu veya adı…"
+                                disabled={poViewOnly || prLineLocked || satGateLocked}
+                                allowEmpty
+                                emptyLabel="—"
+                                debounceMs={80}
+                                searchHelp="Kod veya ad; malzeme seçildikten sonra kontrol edin."
+                                presentation="modal"
+                                modalTitle="Ölçü birimi"
+                                modalSubtitle="Sipariş satırında kullanılacak ölçü birimini arayın."
+                                triggerAppearance="picker"
+                                aria-label="Sipariş satırı ölçü birimi"
+                                className="w-full min-w-[4.75rem]"
+                                compact
+                              />
+                            </td>
+                            <td style={{ ...cellTd, width: 104 }}>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={line.ordered_quantity}
+                                onChange={(e) =>
+                                  updateLine(line.key, {
+                                    ordered_quantity: sanitizeTrDecimalInput(e.target.value),
+                                  })
+                                }
+                                onFocus={(e) => selectAllIfNumericZero(e, line.ordered_quantity)}
+                                onKeyDown={(e) =>
+                                  onLoneZeroDigitKeyDown(
+                                    e,
+                                    line.ordered_quantity,
+                                    sanitizeTrDecimalInput,
+                                    (next) => updateLine(line.key, { ordered_quantity: next }),
+                                  )
+                                }
+                                onBlur={() =>
+                                  updateLine(line.key, {
+                                    ordered_quantity: formatDecimal(line.ordered_quantity, 4),
+                                  })
+                                }
+                                aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
+                                aria-label={`Sipariş satırı ${index + 1} miktarı`}
+                                disabled={poViewOnly || satGateLocked}
+                                style={{
+                                  ...prmCellInput,
+                                  textAlign: 'right',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  fontWeight: 600,
+                                  opacity: poViewOnly || satGateLocked ? 0.6 : 1,
+                                }}
+                              />
+                            </td>
+                            <td style={{ ...cellTd, width: 140 }}>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={line.unit_price}
+                                onChange={(e) =>
+                                  updateLine(line.key, { unit_price: sanitizeTrDecimalInput(e.target.value) })
+                                }
+                                onFocus={(e) => selectAllIfNumericZero(e, line.unit_price)}
+                                onKeyDown={(e) =>
+                                  onLoneZeroDigitKeyDown(
+                                    e,
+                                    line.unit_price,
+                                    sanitizeTrDecimalInput,
+                                    (next) => updateLine(line.key, { unit_price: next }),
+                                  )
+                                }
+                                onBlur={() =>
+                                  updateLine(line.key, {
+                                    unit_price: formatCurrencyLikeInputTr(line.unit_price),
+                                  })
+                                }
+                                placeholder={line.material_id && line.unit_of_measure_id ? '0,00' : undefined}
+                                aria-required={Boolean(line.material_id && line.unit_of_measure_id)}
+                                aria-label={`Sipariş satırı ${index + 1} birim fiyat`}
+                                disabled={poViewOnly || satGateLocked}
+                                style={{
+                                  ...prmCellInput,
+                                  textAlign: 'right',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  fontWeight: 600,
+                                  opacity: poViewOnly || satGateLocked ? 0.6 : 1,
+                                }}
+                              />
+                            </td>
+                            <td
+                              style={{
+                                ...cellTd,
+                                width: 140,
+                                textAlign: 'right',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                color: lt != null && lt > 0 ? 'var(--pm-ink)' : 'var(--pm-ink-4)',
+                                fontVariantNumeric: 'tabular-nums',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {lt != null
+                                ? displayCurrency === 'TRY'
+                                  ? `₺${formatMoneyDisplayTr(lt)}`
+                                  : `${formatMoneyDisplayTr(lt)} ${displayCurrency}`
+                                : '—'}
+                            </td>
+                            <td style={{ ...cellTd, width: 44, textAlign: 'center' }}>
+                              {!poViewOnly ? (
+                                <button
+                                  type="button"
+                                  title="Satırı sil"
+                                  onClick={() => removeLine(line.key)}
+                                  disabled={lines.length <= 1 || satGateLocked}
+                                  aria-label="Sipariş satırını sil"
+                                  style={{
+                                    height: 32,
+                                    width: 32,
+                                    border: '1px solid var(--pm-border-soft)',
+                                    background: '#fff',
+                                    borderRadius: 7,
+                                    cursor: lines.length <= 1 || satGateLocked ? 'not-allowed' : 'pointer',
+                                    opacity: lines.length <= 1 || satGateLocked ? 0.4 : 1,
+                                    display: 'inline-grid',
+                                    placeItems: 'center',
+                                  }}
+                                >
+                                  <Trash2 className="h-3 w-3" style={{ color: 'var(--pm-ink-3)' }} />
+                                </button>
+                              ) : null}
+                            </td>
+                          </tr>,
+                        ];
+                      })}
+                      <tr style={{ background: 'rgba(232,244,255,0.5)', borderTop: '2px solid var(--pm-border)' }}>
+                        <td
+                          colSpan={6}
+                          style={{
+                            padding: '9px 10px',
+                            textAlign: 'right',
+                            fontSize: 10.5,
+                            color: 'var(--pm-ink-3)',
+                            textTransform: 'uppercase',
+                            letterSpacing: '.06em',
+                            fontWeight: 600,
+                          }}
+                        >
+                          Tahmini Toplam
+                        </td>
+                        <td
+                          style={{
+                            padding: '9px 10px',
+                            textAlign: 'right',
+                            fontSize: 14,
+                            fontWeight: 700,
+                            color: 'var(--pm-primary-strong)',
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {displayCurrency === 'TRY'
+                            ? `₺${formatMoneyDisplayTr(estimatedTotal)}`
+                            : `${formatMoneyDisplayTr(estimatedTotal)} ${displayCurrency}`}
+                        </td>
+                        <td />
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
-            </div>
-
-            <div className="pr-sticky-footer">
-              <div>
-                <div className="text-[12.5px] text-[var(--pr-ink-3)]">Tahmini tutar (KDV hariç)</div>
-                <div className="pr-footer-total-amt pr-mono">
-                  {displayCurrency === 'TRY'
-                    ? `₺${formatMoneyDisplayTr(estimatedTotal)}`
-                    : `${formatMoneyDisplayTr(estimatedTotal)} ${displayCurrency}`}
-                </div>
-                <p className="mt-0.5 text-[11px] text-[var(--pr-ink-3)]">
-                  {linesForSubmit.length} geçerli kalem, {lines.length} satır —{' '}
-                  {poViewOnly
-                    ? 'salt okunur'
-                    : documentNo.trim()
-                      ? 'sistemde kayıtlı (belge atandı)'
-                      : 'yeni kayıt'}
-                </p>
-              </div>
-              <div className="pr-footer-actions">
-                <Link href={PROCUREMENT_TALEP_LISTE_HREF} className="pr-btn pr-btn-ghost pr-btn-sm">
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Talep listesine dön
-                </Link>
-                {poViewOnly ? (
-                  <Link
-                    href={PROCUREMENT_SIPARIS_YENI_HREF}
-                    prefetch={false}
-                    className="pr-btn pr-btn-primary pr-btn-sm shadow-md shadow-[var(--pr-blue)]/20"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      router.push(procurementSiparisYeniHrefWithFreshQuery());
-                    }}
-                  >
-                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                    Yeni satın alma siparişi
-                  </Link>
-                ) : (
-                  <button
-                    type="submit"
-                    className="pr-btn pr-btn-send pr-btn-sm shadow-md shadow-[var(--pr-purple)]/25"
-                    disabled={
-                      submitting ||
-                      loadingReqDoc ||
-                      !validationChecks.hasBranch ||
-                      !validationChecks.hasWarehouse ||
-                      !validationChecks.hasSupplier ||
-                      !validationChecks.currencyOk ||
-                      !validationChecks.hasOrderDate ||
-                      !validationChecks.hasLines ||
-                      !validationChecks.qtyOk ||
-                      !validationChecks.priceOk
-                    }
-                  >
-                    {submitting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" strokeWidth={2} />
-                    )}
-                    Siparişi kaydet
-                  </button>
-                )}
-              </div>
-            </div>
+            </PrmFormCard>
           </div>
 
-          <aside className="pr-side-panel" aria-label="Özet ve kontroller">
-            <ProcurementBelgeFiscalBlock belgeValue={documentNo} isUnassigned={!documentNo.trim()} />
-            <div className="pr-mini-card">
-              <div className="pr-mini-card-title">
-                <ListChecks className="h-3.5 w-3.5" strokeWidth={2} />
-                Sipariş özeti
+          {/* SAĞ */}
+          <div
+            style={{
+              position: 'sticky',
+              top: 16,
+              alignSelf: 'start',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            {/* Sipariş Özeti */}
+            <div
+              className="prm-surface"
+              style={{
+                borderRadius: 'var(--pm-radius-lg)',
+                padding: '16px 18px',
+                background: 'linear-gradient(180deg, var(--pm-primary-soft), #fff)',
+                border: '1px solid rgba(0,102,204,0.20)',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--pm-ink-3)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '.08em',
+                  fontWeight: 600,
+                  marginBottom: 10,
+                }}
+              >
+                Sipariş Özeti
               </div>
-              <div className="pr-summary-total-val pr-mono">
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--pm-ink-3)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '.08em',
+                  fontWeight: 600,
+                }}
+              >
+                Tahmini Tutar
+              </div>
+              <div
+                style={{
+                  fontSize: 24,
+                  fontWeight: 700,
+                  color: 'var(--pm-primary)',
+                  letterSpacing: '-.4px',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
                 {displayCurrency === 'TRY'
                   ? `₺${formatMoneyDisplayTr(estimatedTotal)}`
                   : `${formatMoneyDisplayTr(estimatedTotal)} ${displayCurrency}`}
               </div>
-              <div className="pr-summary-label">
-                Tahmini tutar (KDV hariç; birim fiyat ve miktar üzerinden)
-              </div>
-              <div className="mt-3 space-y-1.5 border-t border-[var(--pr-line)] pt-3 text-[12px]">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]">Şube</span>
-                  <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                    {branchId ? branchById.get(branchId)?.code ?? '—' : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]">Depo</span>
-                  <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                    {warehouseId ? warehouses.find((w) => w.id === warehouseId)?.code ?? '—' : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]">Tedarikçi</span>
-                  <span className="max-w-[55%] truncate text-right font-semibold text-[var(--pr-ink-2)]">
-                    {partnerId ? suppliers.find((p) => p.id === partnerId)?.code ?? '—' : '—'}
-                  </span>
-                </div>
-                {partnerId.trim() ? (
-                  <div className="space-y-1 rounded-lg bg-slate-50/90 px-2 py-1.5 text-[11px] ring-1 ring-[var(--pr-line)]/80">
-                    <div className="font-semibold text-[var(--pr-ink-2)]">Tedarikçi fiş özeti (TRY)</div>
-                    {supplierBalLoading ? (
-                      <span className="flex items-center gap-1 text-[var(--pr-ink-3)]">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        Özet…
-                      </span>
-                    ) : supplierBalError ? (
-                      <span className="text-rose-700">Özet alınamadı</span>
-                    ) : supplierVoucherBal ? (
-                      <div className="space-y-0.5 pr-mono tabular-nums">
-                        <div className="flex justify-between gap-1">
-                          <span className="text-[var(--pr-ink-3)]">Borç</span>
-                          <span>₺{formatTrAmount(supplierVoucherBal.borc)}</span>
-                        </div>
-                        <div className="flex justify-between gap-1">
-                          <span className="text-[var(--pr-ink-3)]">Alacak</span>
-                          <span>₺{formatTrAmount(supplierVoucherBal.alacak)}</span>
-                        </div>
-                        <div className="flex justify-between gap-1 font-semibold text-[var(--pr-ink)]">
-                          <span className="text-[var(--pr-ink-3)]">Bakiye</span>
-                          <span>₺{formatTrAmount(supplierVoucherBal.bakiye)}</span>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]" title="Bir önceki adım: talep (SAT)">
-                    Talep
-                  </span>
-                  <span className="max-w-[55%] truncate text-right text-xs font-semibold tabular-nums text-[var(--pr-ink-2)]">
-                    {selectedTalepDocLabel}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]">Kalem satırları</span>
-                  <span
-                    className={cn(
-                      'text-right font-semibold tabular-nums',
-                      lines.length >= 2 && 'rounded-md bg-sky-50 px-1.5 py-0.5 text-sky-950 ring-1 ring-sky-200/80',
-                    )}
-                  >
-                    {lines.length >= 2
-                      ? `${lines.length} satır${linesForSubmit.length !== lines.length ? ` (${linesForSubmit.length} gönderilir)` : ''}`
-                      : String(linesForSubmit.length)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[var(--pr-ink-3)]">İşlem durumu</span>
-                  <span className="font-semibold text-[var(--pr-ink-3)]">
-                    {documentNo.trim() ? 'Sistemde' : 'Yeni'}
-                  </span>
-                </div>
+              <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 3 }}>
+                {lines.length} satır · {linesForSubmit.length} kalem · KDV hariç
               </div>
             </div>
-            <div className="pr-mini-card">
-              <div className="pr-mini-card-title">Kontrol listesi</div>
-              <div className="mt-2 space-y-2">
+
+            {/* Özet */}
+            <PrmSidePanelCard title="Özet" icon={<ListChecks className="h-3.5 w-3.5" strokeWidth={2} />}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <PrmRowKV label="Şube" value={branchCode} />
+                <PrmRowKV label="Depolar (satır)" value={summaryWarehouseCodes} />
+                <PrmRowKV label="Tedarikçi" value={supplierCode} />
+                <PrmRowKV label="Talep" value={selectedTalepDocLabel} mono />
+                <PrmRowKV
+                  label="Satır sayısı"
+                  value={
+                    lines.length >= 2
+                      ? `${lines.length} satır${
+                          linesForSubmit.length !== lines.length
+                            ? ` (${linesForSubmit.length} gönderilir)`
+                            : ''
+                        }`
+                      : String(linesForSubmit.length)
+                  }
+                  mono
+                />
+                <PrmRowKV label="İşlem durumu" value={documentNo.trim() ? 'Sistemde' : 'Yeni'} />
+              </div>
+            </PrmSidePanelCard>
+
+            {/* Kontrol Listesi */}
+            <PrmSidePanelCard
+              title="Kontrol Listesi"
+              icon={<ClipboardList className="h-3.5 w-3.5" strokeWidth={2} />}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {[
-                  { ok: validationChecks.hasBranch, label: 'Şube belirlendi' },
-                  { ok: validationChecks.hasWarehouse, label: 'Depo belirlendi' },
-                  { ok: validationChecks.hasSupplier, label: 'Tedarikçi belirlendi' },
-                  { ok: validationChecks.hasOrderDate, label: 'Sipariş tarihi uygun' },
-                  { ok: validationChecks.currencyOk, label: 'Para birimi uygun' },
-                  { ok: validationChecks.hasLines, label: 'En az bir kalem var' },
-                  { ok: validationChecks.qtyOk, label: 'Her kalemde miktar zorunlu (>0)' },
-                  { ok: validationChecks.priceOk, label: 'Her kalemde birim fiyat zorunlu' },
+                  { ok: validationChecks.hasSatSelected, label: 'Onaylı SAT seçili' },
+                  { ok: validationChecks.hasBranch, label: 'Şube seçili' },
+                  { ok: validationChecks.lineWarehousesOk, label: 'Tüm satırlarda teslimat deposu' },
+                  { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
+                  { ok: validationChecks.hasOrderDate, label: 'Belge tarihi geçerli' },
+                  { ok: validationChecks.currencyOk, label: 'Para birimi geçerli' },
+                  { ok: validationChecks.hasLines, label: 'En az bir kalem' },
+                  { ok: validationChecks.qtyOk, label: 'Pozitif miktar' },
+                  { ok: validationChecks.priceOk, label: 'Birim fiyat tanımlı' },
                 ].map((row) => (
-                  <div key={row.label} className="pr-check-item">
-                    <div className={cn('pr-check-icon', row.ok ? 'pr-ci-ok' : 'pr-ci-no')}>
-                      {row.ok ? '✓' : '!'}
-                    </div>
-                    <span className={row.ok ? 'text-[var(--pr-ink)]' : 'text-[var(--pr-ink-3)]'}>{row.label}</span>
-                  </div>
+                  <PrmCheckItem key={row.label} ok={row.ok} label={row.label} />
                 ))}
               </div>
+            </PrmSidePanelCard>
+
+            {/* Aksiyonlar — sağ özet paneliyle birlikte sticky kalır */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{renderActions('panel')}</div>
+              {!poViewOnly ? (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: 'var(--pm-info-soft)',
+                    color: '#1e40af',
+                    borderRadius: 8,
+                    fontSize: 11.5,
+                    lineHeight: 1.5,
+                    border: '1px solid rgba(59,130,246,.2)',
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'flex-start',
+                  }}
+                >
+                  <Check
+                    className="h-3.5 w-3.5"
+                    strokeWidth={3}
+                    style={{ marginTop: 1, flexShrink: 0, color: 'var(--pm-primary)' }}
+                  />
+                  <span>
+                    Onaylı SAT seçimi sonrasında üst bilgi ve kalemler düzenlenebilir; kayıt sonrası belge
+                    numarası özetin üstünde görünür.
+                  </span>
+                </div>
+              ) : null}
             </div>
-          </aside>
+          </div>
         </form>
       )}
 
-      <ProcurementErrorDialog
-        open={Boolean(formError)}
-        message={formError}
-        onClose={() => setFormError('')}
-      />
+      <ProcurementErrorDialog open={Boolean(formError)} message={formError} onClose={() => setFormError('')} />
       <ProcurementMultiBelgePickModalShell
         open={satPickerOpen}
         onClose={() => setSatPickerOpen(false)}
         eyebrow="Çoklu seçim"
-        title="Sipariş için SAT belgelerini seç"
-        description="Satırları işaretleyin. Aynı tedarikçi, şube ve teslimat deposundaki onaylı talepler tek satın alma siparişinde birleştirilir."
+        title="SAT belgelerini seç"
+        description="Uyumlu, aynı şubedeki onaylı SAT’lar tek siparişte birleştirilebilir. Teslimat deposu satır bazındadır."
         searchPlaceholder="SAT no, tarih veya not ara…"
         searchValue={satPickerQuery}
         onSearchChange={setSatPickerQuery}
@@ -2327,8 +2698,8 @@ export function PurchaseOrderCreateScreen() {
         scopeHint={satPickerScopeHint}
         footerHint={
           satDraftIds.length > 0
-            ? `${satDraftIds.length} talep tek SAS için birleştirilecek.`
-            : 'En az bir SAT seçerek devam edin.'
+            ? `${satDraftIds.length} SAT birleştirilir.`
+            : 'Devam etmek için en az bir SAT seçin.'
         }
         applyLabel="Seçimi uygula"
         onApply={applySatPicker}
@@ -2344,7 +2715,7 @@ export function PurchaseOrderCreateScreen() {
               const selected = satDraftIds.includes(r.id);
               const doc = r.document_no?.trim() || `SAT-${shortSatLabel(r.id)}`;
               const lc = r.lines?.length ?? 0;
-              const pcode = suppliers.find((p) => p.id === r.partner_id)?.code ?? '—';
+              const depoLbl = formatPrWarehouseCodesSummary(r, warehouses);
               return (
                 <ProcurementMultiPickToggleRow
                   key={r.id}
@@ -2353,12 +2724,12 @@ export function PurchaseOrderCreateScreen() {
                   primaryLeft={<span className="pr-mono font-bold text-[var(--pr-ink)]">{doc}</span>}
                   badges={
                     <>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                         {lc} kalem
                       </span>
                     </>
                   }
-                  tertiary={`${r.request_date ?? '—'} · ${pcode}`}
+                  tertiary={`${r.request_date ?? '—'} · ${depoLbl}`}
                 />
               );
             })}
@@ -2375,12 +2746,12 @@ export function PurchaseOrderCreateScreen() {
         }}
         tone="warning"
         badge="Talep ile uyumsuzluk"
-        title="Miktar veya birim fiyat talepten farklı"
+        title="Miktar veya birim fiyat SAT’tan farklı"
         cancelLabel="Vazgeç"
         confirmLabel="Siparişi kaydet"
         message={
-          'Bu siparişte talep satırından gelen en az bir kalem için miktar veya birim fiyat talepteki değerlerden farklıdır.\n\n' +
-          'Talep belgesi ile uyumsuz sipariş kaydı oluşturulacaktır.\n\n' +
+          'Bir veya daha fazla satırda miktar ya da birim fiyat bağlı SAT değerlerinden sapıyor.\n\n' +
+          'SAT ile tam uyumlu olmayan bir sipariş kaydı oluşturulacaktır.\n\n' +
           'Devam etmek istiyor musunuz?'
         }
       />

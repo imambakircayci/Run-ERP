@@ -1,7 +1,19 @@
 import type { Metadata } from 'next';
-import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { Geist, Geist_Mono, Inter, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import QueryProvider from '@/components/providers/QueryProvider';
 import './globals.css';
+
+const geist = Geist({
+  variable: '--font-geist-sans',
+  subsets: ['latin'],
+  weight: ['300', '400', '500', '600', '700'],
+});
+
+const geistMono = Geist_Mono({
+  variable: '--font-geist-mono',
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+});
 
 const plusJakarta = Plus_Jakarta_Sans({
   variable: '--font-plus-jakarta',
@@ -31,7 +43,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="tr" className={`${plusJakarta.variable} ${inter.variable} ${jetBrainsMono.variable} h-full antialiased`}>
+    <html lang="tr" className={`${geist.variable} ${geistMono.variable} ${plusJakarta.variable} ${inter.variable} ${jetBrainsMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col text-text-heading">
         <QueryProvider>{children}</QueryProvider>
       </body>
