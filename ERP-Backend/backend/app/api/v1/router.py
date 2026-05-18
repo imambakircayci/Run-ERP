@@ -16,6 +16,7 @@ from app.api.v1 import (
     material_suppliers,
     materials,
     partners,
+    pos,
     procurement_workspace,
     production_orders,
     purchase_orders,
@@ -62,6 +63,7 @@ api_v1_router.include_router(material_suppliers.router, prefix="/materials", tag
 api_v1_router.include_router(materials.router, prefix="/materials", tags=["Materials"])
 api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
 api_v1_router.include_router(checks.router, prefix="/checks", tags=["Checks"])
+api_v1_router.include_router(pos.router, prefix="/pos", tags=["POS"])
 api_v1_router.include_router(
     production_orders.router,
     prefix="/production",

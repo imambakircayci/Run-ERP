@@ -74,6 +74,35 @@ function getChildrenForItem(
   return children;
 }
 
+/* ------------------------- Alt-grup tanımları -------------------------
+   Bazı sidebar grupları (örn. Finans Yönetimi) tek seviye yerine
+   alt-gruplara bölünür. Burada `rootHref` ana grup, `subgroups` o grup
+   içindeki alt-başlıklar ve hangi href prefix'lerini içerdikleri. */
+
+type SubGroupDef = {
+  label: string;
+  /** Bu alt-gruba dahil edilecek href prefix'leri. */
+  prefixes: string[];
+};
+
+const SUBGROUPS_BY_ROOT: Record<string, SubGroupDef[]> = {
+  '/dashboard/finance-management': [
+    { label: 'Kasa', prefixes: ['/dashboard/finance-management/kasa'] },
+    { label: 'Banka', prefixes: ['/dashboard/finance-management/banka'] },
+    { label: 'POS', prefixes: ['/dashboard/finance-management/pos'] },
+    { label: 'Çek', prefixes: ['/dashboard/cek'] },
+  ],
+};
+
+type SidebarSubGroup = {
+  /** Alt-grup başlığı (örn. "Kasa") */
+  label: string;
+  /** Stable key */
+  key: string;
+  /** Alt-gruptaki rotalar (sıralı) */
+  routes: AppRouteDefinition[];
+};
+
 type SidebarGroup = {
   /** Group başlığı (uppercase) — top-level item'ın label'ı */
   label: string;
@@ -81,9 +110,41 @@ type SidebarGroup = {
   key: string;
   /** Section root href (active highlight için) */
   rootHref: string;
-  /** Group altındaki tüm rotalar (section root + children) */
-  routes: AppRouteDefinition[];
+  /** Alt-gruplara ayrılmamış doğrudan rotalar (root + virman/nakit-akış vb.) */
+  topRoutes: AppRouteDefinition[];
+  /** Varsa alt-gruplar (Kasa, Banka, POS, Çek) — yoksa [] */
+  subgroups: SidebarSubGroup[];
 };
+
+function splitIntoSubgroups(
+  rootHref: string,
+  routes: AppRouteDefinition[],
+): { topRoutes: AppRouteDefinition[]; subgroups: SidebarSubGroup[] } {
+  const defs = SUBGROUPS_BY_ROOT[rootHref];
+  if (!defs) return { topRoutes: routes, subgroups: [] };
+  const topRoutes: AppRouteDefinition[] = [];
+  const buckets: Record<string, AppRouteDefinition[]> = {};
+  for (const def of defs) buckets[def.label] = [];
+  outer: for (const r of routes) {
+    for (const def of defs) {
+      for (const p of def.prefixes) {
+        if (r.href === p || r.href.startsWith(`${p}/`)) {
+          buckets[def.label].push(r);
+          continue outer;
+        }
+      }
+    }
+    topRoutes.push(r);
+  }
+  const subgroups: SidebarSubGroup[] = defs
+    .map((def) => ({
+      label: def.label,
+      key: `${rootHref}::${def.label}`,
+      routes: buckets[def.label],
+    }))
+    .filter((s) => s.routes.length > 0);
+  return { topRoutes, subgroups };
+}
 
 export default function RunErpSidebar({
   items,
@@ -108,18 +169,25 @@ export default function RunErpSidebar({
         : children.length > 0
           ? [item, ...children]
           : [item];
+      const { topRoutes, subgroups } = splitIntoSubgroups(item.href, routes);
       return {
         label: item.label,
         key: item.href,
         rootHref: item.href,
-        routes,
+        topRoutes,
+        subgroups,
       };
     });
   }, [items, allRoutes]);
 
+  const allGroupRoutes = (g: SidebarGroup) => [
+    ...g.topRoutes,
+    ...g.subgroups.flatMap((s) => s.routes),
+  ];
+
   const activeGroupKey = useMemo(() => {
     for (const g of groups) {
-      if (g.routes.some((r) => isActive(r.href))) return g.key;
+      if (allGroupRoutes(g).some((r) => isActive(r.href))) return g.key;
     }
     // Fallback: pathname'in href prefix'ine göre en yakın grubu seç
     for (const g of groups) {
@@ -191,7 +259,8 @@ export default function RunErpSidebar({
           <div className="flex flex-col gap-1">
             {groups.map((group) => {
               const isOpen = isGroupOpen(group.key);
-              const groupHasActive = group.routes.some((r) => isActive(r.href));
+              const groupHasActive = allGroupRoutes(group).some((r) => isActive(r.href));
+              const totalCount = group.topRoutes.length + group.subgroups.reduce((s, sg) => s + sg.routes.length, 0);
               return (
                 <div key={group.key}>
                   {/* Grup başlığı */}
@@ -211,7 +280,7 @@ export default function RunErpSidebar({
                         color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
                       }}
                     >
-                      {group.routes.length}
+                      {totalCount}
                     </span>
                     <ChevronDown
                       className="h-3 w-3 transition-transform"
@@ -222,46 +291,42 @@ export default function RunErpSidebar({
                     />
                   </button>
 
-                  {/* Grup item'ları */}
+                  {/* Grup item'ları — root row (varsa) önce, alt-gruplar ortada, ek
+                       bağımsız satırlar (Virman, Nakit akış vb.) en sonda. */}
                   {isOpen && (
                     <div className="mb-1.5 mt-0.5 flex flex-col gap-px">
-                      {group.routes.map((r) => {
-                        const Icon = r.icon;
-                        const active = isActive(r.href);
-                        return (
-                          <Link
+                      {group.topRoutes
+                        .filter((r) => r.href === group.rootHref)
+                        .map((r) => (
+                          <NavRow
                             key={r.href}
-                            href={r.href}
+                            route={r}
+                            active={isActive(r.href)}
                             onClick={onMobileClose}
-                            className="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
-                            style={{
-                              background: active ? 'var(--primary-soft)' : 'transparent',
-                              color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
-                              fontWeight: active ? 600 : 500,
-                            }}
-                            onMouseEnter={(e) => {
-                              if (!active) e.currentTarget.style.background = 'rgba(15,45,98,0.05)';
-                            }}
-                            onMouseLeave={(e) => {
-                              if (!active) e.currentTarget.style.background = 'transparent';
-                            }}
-                          >
-                            {active && (
-                              <span
-                                aria-hidden
-                                className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
-                                style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
-                              />
-                            )}
-                            <Icon
-                              className="h-[15px] w-[15px] shrink-0"
-                              strokeWidth={1.75}
-                              style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{r.label}</span>
-                          </Link>
-                        );
-                      })}
+                          />
+                        ))}
+
+                      {group.subgroups.map((sg) => (
+                        <SubGroup
+                          key={sg.key}
+                          subgroup={sg}
+                          isActive={isActive}
+                          onMobileClose={onMobileClose}
+                          parentOverrides={overrides}
+                          setParentOverrides={setOverrides}
+                        />
+                      ))}
+
+                      {group.topRoutes
+                        .filter((r) => r.href !== group.rootHref)
+                        .map((r) => (
+                          <NavRow
+                            key={r.href}
+                            route={r}
+                            active={isActive(r.href)}
+                            onClick={onMobileClose}
+                          />
+                        ))}
                     </div>
                   )}
                 </div>
@@ -270,6 +335,7 @@ export default function RunErpSidebar({
           </div>
         </nav>
 
+        {/* dummy: end of nav */}
         {/* Footer user card */}
         <div className="mt-1 border-t border-border-soft pt-2.5">
           <div className="flex items-center gap-2.5 px-1.5 py-1.5">
@@ -301,5 +367,117 @@ export default function RunErpSidebar({
         </div>
       </aside>
     </>
+  );
+}
+
+/* ============================ Sub-components ============================ */
+
+function NavRow({
+  route,
+  active,
+  onClick,
+  indent,
+}: {
+  route: AppRouteDefinition;
+  active: boolean;
+  onClick: () => void;
+  indent?: boolean;
+}) {
+  const Icon = route.icon;
+  return (
+    <Link
+      href={route.href}
+      onClick={onClick}
+      className="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
+      style={{
+        background: active ? 'var(--primary-soft)' : 'transparent',
+        color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
+        fontWeight: active ? 600 : 500,
+        paddingLeft: indent ? 22 : 10,
+      }}
+      onMouseEnter={(e) => {
+        if (!active) e.currentTarget.style.background = 'rgba(15,45,98,0.05)';
+      }}
+      onMouseLeave={(e) => {
+        if (!active) e.currentTarget.style.background = 'transparent';
+      }}
+    >
+      {active && (
+        <span
+          aria-hidden
+          className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
+          style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
+        />
+      )}
+      <Icon
+        className="h-[15px] w-[15px] shrink-0"
+        strokeWidth={1.75}
+        style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
+      />
+      <span className="min-w-0 flex-1 truncate">{route.label}</span>
+    </Link>
+  );
+}
+
+function SubGroup({
+  subgroup,
+  isActive,
+  onMobileClose,
+  parentOverrides,
+  setParentOverrides,
+}: {
+  subgroup: SidebarSubGroup;
+  isActive: (href: string) => boolean;
+  onMobileClose: () => void;
+  parentOverrides: Record<string, boolean>;
+  setParentOverrides: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+}) {
+  const hasActive = subgroup.routes.some((r) => isActive(r.href));
+  const isOpen = subgroup.key in parentOverrides ? parentOverrides[subgroup.key] : hasActive;
+  const toggle = () =>
+    setParentOverrides((prev) => ({ ...prev, [subgroup.key]: !isOpen }));
+
+  return (
+    <div className="mt-0.5">
+      <button
+        type="button"
+        onClick={toggle}
+        className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] transition hover:bg-[rgba(15,45,98,0.04)]"
+        style={{
+          color: hasActive ? 'var(--primary-strong)' : 'var(--ink-3)',
+        }}
+      >
+        <ChevronDown
+          className="h-3 w-3 transition-transform"
+          style={{
+            transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+            color: 'var(--ink-4)',
+          }}
+        />
+        <span className="flex-1">{subgroup.label}</span>
+        <span
+          className="rounded-full px-1.5 py-px font-mono text-[9.5px]"
+          style={{
+            background: hasActive ? 'var(--primary-soft)' : 'var(--neutral-soft, #f1f5f9)',
+            color: hasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+          }}
+        >
+          {subgroup.routes.length}
+        </span>
+      </button>
+      {isOpen && (
+        <div className="mt-px flex flex-col gap-px">
+          {subgroup.routes.map((r) => (
+            <NavRow
+              key={r.href}
+              route={r}
+              active={isActive(r.href)}
+              onClick={onMobileClose}
+              indent
+            />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
