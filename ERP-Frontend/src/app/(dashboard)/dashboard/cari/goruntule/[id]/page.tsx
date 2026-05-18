@@ -114,6 +114,22 @@ const BANK_NAMES: Record<string, string> = {
 /* Voucher type → kind dot meta                                       */
 /* ------------------------------------------------------------------ */
 
+/** Ekstre açıklaması — sistem içi marker / boş header_text yerine okunabilir metin. */
+function voucherDisplayDesc(voucherType: string, headerText?: string | null): string {
+  const ht = (headerText || '').trim();
+  if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:')) return 'Satınalma faturası';
+  if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_RETURN_INVOICE:')) return 'Satınalma iade faturası';
+  if (ht) return ht;
+  const map: Record<string, string> = {
+    PARTNER_DEBIT: 'Cari borç fişi',
+    PARTNER_CREDIT: 'Cari alacak fişi',
+    PARTNER_VIRMAN: 'Cari virman',
+    SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
+    SUPPLIER_PURCHASE_RETURN_INVOICE: 'Satınalma iade faturası',
+  };
+  return map[voucherType] || voucherType;
+}
+
 function voucherKindMeta(voucherType: string, headerText?: string | null): { bg: string; fg: string; label: string } {
   /** HTML mock: AÇL / FAT / ÇEK / TAH / ÖDM / K.S. / VRM / MAS */
   const ht = (headerText || '').toLowerCase();
@@ -568,7 +584,7 @@ export default function CariDetailPage() {
                   ledgerView.map((r, i) => {
                     const meta = voucherKindMeta(r.voucher_type, r.header_text);
                     const docNo = r.document_number_10 ? `${r.series_code}-${r.document_number_10}` : r.series_code;
-                    const desc = r.header_text?.trim() || r.voucher_type;
+                    const desc = voucherDisplayDesc(r.voucher_type, r.header_text);
                     const debit = num(r.borc_local);
                     const credit = num(r.alacak_local);
                     return (

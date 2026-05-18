@@ -5,6 +5,8 @@ from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.procurement.purchase_order_header import PurchaseOrderHeader
+from app.models.procurement.purchase_order_line import PurchaseOrderLine
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
 from app.models.procurement.purchase_requisition_line import PurchaseRequisitionLine
 from app.repositories.base import BaseRepository
@@ -59,6 +61,25 @@ def _eligible_for_po_exists():
     )
 
 
+def _has_linked_po_exists():
+    """Talebin SAS ile bağı var mı: başlık (purchase_requisition_id) veya sipariş satırı referansı."""
+    header_link = exists(
+        select(1)
+        .select_from(PurchaseOrderHeader)
+        .where(PurchaseOrderHeader.purchase_requisition_id == PurchaseRequisitionHeader.id),
+    )
+    line_link = exists(
+        select(1)
+        .select_from(PurchaseOrderLine)
+        .join(
+            PurchaseRequisitionLine,
+            PurchaseRequisitionLine.id == PurchaseOrderLine.purchase_requisition_line_id,
+        )
+        .where(PurchaseRequisitionLine.header_id == PurchaseRequisitionHeader.id),
+    )
+    return or_(header_link, line_link)
+
+
 class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(PurchaseRequisitionHeader, session)
@@ -81,6 +102,7 @@ class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
         request_date_to: date | None = None,
         eligible_for_po: bool = False,
         partner_id: uuid.UUID | None = None,
+        has_linked_purchase_order: bool | None = None,
     ) -> int:
         stmt = select(func.count()).select_from(PurchaseRequisitionHeader)
         if status is not None:
@@ -95,6 +117,10 @@ class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
             stmt = stmt.where(dr)
         if eligible_for_po:
             stmt = stmt.where(_eligible_for_po_exists())
+        if has_linked_purchase_order is True:
+            stmt = stmt.where(_has_linked_po_exists())
+        elif has_linked_purchase_order is False:
+            stmt = stmt.where(~_has_linked_po_exists())
         result = await self._session.execute(stmt)
         return int(result.scalar_one() or 0)
 
@@ -109,6 +135,7 @@ class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
         request_date_to: date | None = None,
         eligible_for_po: bool = False,
         partner_id: uuid.UUID | None = None,
+        has_linked_purchase_order: bool | None = None,
     ) -> list[PurchaseRequisitionHeader]:
         stmt = (
             select(PurchaseRequisitionHeader)
@@ -129,6 +156,10 @@ class PurchaseRequisitionRepository(BaseRepository[PurchaseRequisitionHeader]):
             stmt = stmt.where(dr)
         if eligible_for_po:
             stmt = stmt.where(_eligible_for_po_exists())
+        if has_linked_purchase_order is True:
+            stmt = stmt.where(_has_linked_po_exists())
+        elif has_linked_purchase_order is False:
+            stmt = stmt.where(~_has_linked_po_exists())
         result = await self._session.execute(stmt)
         return list(result.scalars().unique().all())
 

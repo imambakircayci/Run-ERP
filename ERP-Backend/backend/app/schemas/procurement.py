@@ -93,6 +93,7 @@ class PurchaseReceiptHeaderResponse(BaseModel):
     status: str
     currency_code: str
     created_by: uuid.UUID | None
+    created_by_name: str | None = Field(None, description="Oluşturan kullanıcı tam adı (veya e-posta öneki).")
     posted_at: object | None
     created_at: object
     updated_at: object
@@ -311,6 +312,7 @@ class PurchaseOrderLineCreate(BaseModel):
 class PurchaseOrderCreate(BaseModel):
     partner_id: uuid.UUID
     order_date: date
+    delivery_date: date | None = Field(None, description="Beklenen teslim / termin tarihi.")
     document_no: str | None = Field(None, max_length=64)
     reference_no: str | None = Field(None, max_length=128)
     currency_code: str = Field(default="TRY", min_length=3, max_length=3)
@@ -354,6 +356,7 @@ class PurchaseOrderHeaderResponse(BaseModel):
     id: uuid.UUID
     partner_id: uuid.UUID
     order_date: date
+    delivery_date: date | None = None
     document_no: str | None
     reference_no: str | None
     purchase_requisition_id: uuid.UUID | None = None
@@ -369,6 +372,7 @@ class PurchaseOrderHeaderResponse(BaseModel):
     status: str
     currency_code: str
     created_by: uuid.UUID | None
+    created_by_name: str | None = Field(None, description="Oluşturan kullanıcı tam adı (veya e-posta öneki).")
     created_at: object
     updated_at: object
     lines: list[PurchaseOrderLineResponse] = Field(default_factory=list)
@@ -396,8 +400,12 @@ class PurchaseRequisitionLineCreate(BaseModel):
     warehouse_id: uuid.UUID = Field(description="Talep kaleminin teslimat deposu (seçili şubeye bağlı).")
 
 
+PurchaseRequisitionPriority = Literal["yuksek", "normal", "dusuk"]
+
+
 class PurchaseRequisitionCreate(BaseModel):
     request_date: date
+    priority: PurchaseRequisitionPriority = "normal"
     notes: str | None = Field(None, max_length=4000)
     branch_id: uuid.UUID = Field(description="Muhasebe şube kaydı (branches).")
     partner_id: uuid.UUID | None = Field(
@@ -425,6 +433,7 @@ class PurchaseRequisitionHeaderResponse(BaseModel):
     id: uuid.UUID
     document_no: str | None = None
     request_date: date
+    priority: PurchaseRequisitionPriority = "normal"
     status: str
     notes: str | None
     branch_id: uuid.UUID | None = None

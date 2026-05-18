@@ -9,6 +9,7 @@ from app.api.deps import (
     get_purchase_receipt_service,
     get_tenant_session,
 )
+from app.api.v1.procurement_creator_display import creator_display_map
 from app.core.exceptions import ERPException
 from app.core.procurement_constants import PURCHASE_HEADER_RETURN_KINDS
 from app.models.finance.voucher_entry import VoucherEntryHeader
@@ -91,7 +92,12 @@ async def _linked_source_receipt_refs(
     ]
 
 
-async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -> dict:
+async def _header_to_response(
+    session: AsyncSession,
+    h: PurchaseReceiptHeader,
+    *,
+    creator_names: dict[uuid.UUID, str] | None = None,
+) -> dict:
     """Satırları async güvenli yükle: başlık expire olunca `h.lines` lazy → MissingGreenlet (500)."""
     receipt_repo = PurchaseReceiptRepository(session)
     hdr = await receipt_repo.get_with_lines(h.id)
@@ -172,6 +178,11 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
 
     linked_sources = await _linked_source_receipt_refs(session, hdr.kind, lines)
 
+    names = creator_names
+    if names is None:
+        names = await creator_display_map(session, [hdr.created_by])
+    created_by_name = names.get(hdr.created_by) if hdr.created_by else None
+
     payload = PurchaseReceiptHeaderResponse(
         id=hdr.id,
         partner_id=hdr.partner_id,
@@ -190,6 +201,7 @@ async def _header_to_response(session: AsyncSession, h: PurchaseReceiptHeader) -
         status=hdr.status,
         currency_code=hdr.currency_code,
         created_by=hdr.created_by,
+        created_by_name=created_by_name,
         posted_at=hdr.posted_at,
         created_at=hdr.created_at,
         updated_at=hdr.updated_at,
@@ -238,6 +250,7 @@ async def list_purchase_receipts(
         kind=kind,
         source_purchase_receipt_id=source_purchase_receipt_id,
     )
+    creator_names = await creator_display_map(session, (r.created_by for r in rows))
     receipt_repo = PurchaseReceiptRepository(session)
     out: list[dict] = []
     for r in rows:
@@ -245,7 +258,7 @@ async def list_purchase_receipts(
         await service.ensure_header_document_numbers(r)
         fresh = await receipt_repo.get_with_lines(rid)
         if fresh is not None:
-            out.append(await _header_to_response(session, fresh))
+            out.append(await _header_to_response(session, fresh, creator_names=creator_names))
     return APIResponse(data=out)
 
 

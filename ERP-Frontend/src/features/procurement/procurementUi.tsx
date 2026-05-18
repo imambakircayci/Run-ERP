@@ -12,6 +12,18 @@ import { randomUUID } from '@/utils/randomUUID';
 export const PROCUREMENT_SECTION_MAX_CLASS =
   'mx-auto w-full max-w-[1920px] px-4 pb-6 pt-2 sm:px-5 sm:pb-8 sm:pt-3 lg:px-8';
 
+/** Belge listesi «Kaydı oluşturan» hücresi: tam ad veya kullanıcı id kısaltması. */
+export function procurementCreatorDisplayCell(r: {
+  created_by_name?: string | null;
+  created_by?: string | null;
+}): string {
+  const name = r.created_by_name?.trim();
+  if (name) return name;
+  const id = r.created_by?.trim();
+  if (id) return `${id.replace(/-/g, '').slice(0, 8).toUpperCase()}…`;
+  return '—';
+}
+
 /** Satınalma talepleri (SAT) hub ve alt rotalar. */
 export const PROCUREMENT_TALEP_HUB_HREF = '/dashboard/procurement/talep';
 /** Birleşik liste sayfasının yolu (sorgusuz); `buildListelerHref` ve benzeri birleştirmeler bunu kullanır. */

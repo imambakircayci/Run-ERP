@@ -100,7 +100,14 @@ export default function RunErpSidebar({
   const groups = useMemo<SidebarGroup[]>(() => {
     return items.map((item) => {
       const children = getChildrenForItem(item, allRoutes);
-      const routes = children.length > 0 ? [item, ...children] : [item];
+      // Satınalma bölümünün genel bakış ekranı kaldırıldı: kök satır gösterilmez,
+      // grup yalnızca başlık + alt ekranlardan oluşur.
+      const hideRootRow = item.href === '/dashboard/procurement' && children.length > 0;
+      const routes = hideRootRow
+        ? children
+        : children.length > 0
+          ? [item, ...children]
+          : [item];
       return {
         label: item.label,
         key: item.href,

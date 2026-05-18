@@ -1,11 +1,14 @@
 import type { FocusEvent, KeyboardEvent } from 'react';
 import type { BomTreeNode, MaterialResponse } from '@/types';
-import type { PurchaseRequisitionHeaderResponse } from '@/features/procurement/services/procurementApi';
+import type {
+  PurchaseRequisitionHeaderResponse,
+  PurchaseRequisitionPriority,
+} from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 
 export const fieldBase =
-  'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
+  'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-500 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
 export const selectClass = cn('block', fieldBase);
 export const inputClass = fieldBase;
 
@@ -258,9 +261,11 @@ export function buildPayload(
   context?: {
     branchId: string;
     partnerId: string;
+    priority?: PurchaseRequisitionPriority;
   },
 ): {
   request_date: string;
+  priority: PurchaseRequisitionPriority;
   notes: string | null;
   branch_id: string;
   partner_id: string | null;
@@ -306,6 +311,7 @@ export function buildPayload(
   const pr = context?.partnerId?.trim() || null;
   return {
     request_date: requestDate,
+    priority: context?.priority ?? 'normal',
     notes: notes.trim() || null,
     branch_id: br,
     partner_id: pr,

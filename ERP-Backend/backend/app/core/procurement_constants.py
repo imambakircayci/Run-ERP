@@ -4,6 +4,9 @@ from decimal import Decimal
 
 PURCHASE_RECEIPT_LINE_REF = "PURCHASE_RECEIPT_LINE"
 
+# Stok listelerinde 101: sipariş satırı bağlı olmayan MAK kalemi için Türkçe açıklama
+MAK_ORDERLESS_RECEIPT_MOVEMENT_LABEL_TR = "Mal kabul ile siparişsiz giriş"
+
 # SAS başlık durumu (küçük harf; API/DB ile uyumlu)
 PO_STATUS_OPEN = "open"
 PO_STATUS_PARTIAL = "partial"

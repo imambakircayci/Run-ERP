@@ -2,7 +2,7 @@
 
 Türkiye'deki küçük ve orta ölçekli işletmeler (KOBİ) için geliştirilmiş, kurumsal seviye (Enterprise-Grade) bir ERP backend sistemi.
 
-Bu klasör monorepo içinde **`ERP-Backend/`** olarak durur; komutları bu dizinde çalıştırın (`docker compose`, `cd backend`, vb.). Arayüz **`../ERP-Frontend/`** içindedir.
+Bu klasör monorepo içinde **`ERP-Backend/`** olarak durur. Docker ile tam kurulum **monorepo kökündeki** `docker-compose.yml` ile yapılır (`runerp`). Arayüz **`../ERP-Frontend/`** içindedir.
 
 ## Mimari
 
@@ -56,20 +56,21 @@ backend/
 ### 2. Docker ile Ayağa Kaldır
 
 ```bash
-cd ERP-Backend   # monorepo kökünden
-docker compose up --build -d
+cd ..             # monorepo kökü (Run ERP)
+docker compose up -d --build
 ```
 
-Servisler:
-- Backend API: `http://localhost:80/api/v1/health`
+Özet erişim (varsayılan portlar; `NGINX_HOST_PORT` vb. ile değişebilir):
+
+- Arayüz / API ön kapı: `http://localhost:8080` (Nginx)
+- Backend doğrudan: `http://localhost:8000`
 - PostgreSQL: `localhost:5432`
 - Redis: `localhost:6379`
-- API Docs: `http://localhost:80/docs`
 
 ### 3. İlk Tenant'ı Oluştur
 
 ```bash
-curl -X POST http://localhost:80/api/v1/tenants \
+curl -X POST http://localhost:8080/api/v1/tenants \
   -H "Content-Type: application/json" \
   -H "X-System-API-Key: <.env'deki SYSTEM_API_KEY>" \
   -d '{
@@ -87,7 +88,7 @@ Yanıttan gelen `id` değerini not al — bu senin `X-Tenant-ID` header'ın olac
 Tenant, kayıtlı **e-posta** adresine göre otomatik seçilir; `X-Tenant-ID` gerekmez.
 
 ```bash
-curl -X POST http://localhost:80/api/v1/auth/login \
+curl -X POST http://localhost:8080/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "admin@demo.com",
@@ -125,7 +126,7 @@ Tenant izolasyonunu test etmek için:
 
 ```bash
 # Tenant A'nın ID'si ile Tenant B'nin verisine erişmeye çalış
-curl http://localhost:80/api/v1/users \
+curl http://localhost:8080/api/v1/users \
   -H "X-Tenant-ID: <tenant-a-uuid>" \
   -H "Authorization: Bearer <tenant-b-token>"
 ```

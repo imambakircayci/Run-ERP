@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosError } from 'axios';
-import type { APIResponse } from '@/types';
+import type { APIResponse, TokenResponse } from '@/types';
+import { useAuthStore } from '@/features/auth/store/authStore';
 
 /**
  * Tarayıcıda: boş baseURL → istekler sayfanın host:port’una gider (/api…); Next rewrites backend’e iletir.
@@ -37,6 +38,60 @@ function isSystemAdminApiUrl(url: string): boolean {
   );
 }
 
+function refreshEndpointURL(): string {
+  const base = resolveApiBaseURL().replace(/\/$/, '');
+  return base ? `${base}/api/v1/auth/refresh` : '/api/v1/auth/refresh';
+}
+
+/** Refresh döngüsü ve login denemesi path’lerinde 401 ile yenileme yapılmaz. */
+function shouldAttemptRefresh401(urlPath: string): boolean {
+  if (urlPath.includes('/api/v1/auth/refresh')) return false;
+  if (urlPath.includes('/api/v1/auth/login')) return false;
+  return true;
+}
+
+let refreshPromise: Promise<string | null> | null = null;
+
+function refreshAccessTokenSilently(): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = (async (): Promise<string | null> => {
+      try {
+        const rt = localStorage.getItem('refreshToken');
+        if (!rt) return null;
+
+        const { data } = await axios.post<APIResponse<TokenResponse>>(
+          refreshEndpointURL(),
+          { refresh_token: rt },
+          {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 15000,
+          },
+        );
+
+        const tokens = data?.data;
+        if (!tokens?.access_token || !tokens.refresh_token) return null;
+
+        const snap = useAuthStore.getState();
+        useAuthStore.getState().setAuth(
+          tokens.access_token,
+          tokens.refresh_token,
+          typeof tokens.must_change_password === 'boolean'
+            ? tokens.must_change_password
+            : snap.mustChangePassword,
+          typeof tokens.email_verified === 'boolean' ? tokens.email_verified : snap.emailVerified,
+        );
+
+        return tokens.access_token;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     if (typeof window === 'undefined') return config;
@@ -64,14 +119,27 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<APIResponse>) => {
-    const path = error.config?.url ?? '';
+  async (error: AxiosError<APIResponse>) => {
+    const cfg = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const path = cfg?.url ?? '';
     const systemAdmin = isSystemAdminApiUrl(path);
+    const status = error.response?.status;
 
-    if (!systemAdmin && error.response?.status === 401) {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('token');
+    if (
+      typeof window !== 'undefined' &&
+      !systemAdmin &&
+      status === 401 &&
+      cfg &&
+      shouldAttemptRefresh401(path) &&
+      !cfg._retry
+    ) {
+      cfg._retry = true;
+      const access = await refreshAccessTokenSilently();
+      if (access) {
+        cfg.headers.Authorization = `Bearer ${access}`;
+        return api(cfg);
       }
+      useAuthStore.getState().logout();
     }
 
     const errorMessage = error.response?.data?.message || error.message;

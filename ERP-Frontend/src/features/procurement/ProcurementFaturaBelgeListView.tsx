@@ -19,6 +19,7 @@ import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   PROCUREMENT_FATURA_YENI_HREF,
   PROCUREMENT_MAK_LISTE_HREF,
+  procurementCreatorDisplayCell,
   procurementFaturaIadeHref,
   procurementMakGoruntuleHref,
 } from '@/features/procurement/procurementUi';
@@ -465,7 +466,8 @@ export default function ProcurementFaturaBelgeListView({
     try {
       const header = [
         'Belge',
-        'Belge tarihi',
+        'Fatura tarihi',
+        'Kaydı oluşturan',
         'Fatura numarasi',
         'Bagli mal kabul',
         'Tedarikci',
@@ -487,6 +489,7 @@ export default function ProcurementFaturaBelgeListView({
         return [
           safNo,
           dateLabel,
+          procurementCreatorDisplayCell(r),
           invNo,
           makNo,
           partnerLabel(r.partner_id, suppliers),
@@ -563,7 +566,7 @@ export default function ProcurementFaturaBelgeListView({
           <div className="pr-talep-filter-field pr-talep-filter-field--dates">
             <div className="pr-talep-filter-label-row">
               <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Belge tarihi</span>
+              <span>Fatura tarihi</span>
             </div>
             <div className="pr-talep-date-range-wrap">
               <label htmlFor="fatura-belge-date-from" className="sr-only">
@@ -698,8 +701,14 @@ export default function ProcurementFaturaBelgeListView({
                 <th className="pr-c-updated pr-th-wrap" title="Kaydın oluşturulduğu tarih (otomatik)">
                   Kayıt tarihi
                 </th>
-                <th className="pr-c-date pr-th-wrap" title="Belgenin efektif tarihi (mal kabul tarihi)">
-                  Belge tarihi
+                <th className="pr-c-date pr-th-wrap" title="Faturanın belge tarihi">
+                  Fatura tarihi
+                </th>
+                <th className="pr-c-date pr-th-wrap" title="Faturanın vade (ödeme) tarihi">
+                  Vade tarihi
+                </th>
+                <th className="pr-c-title pr-th-wrap min-w-[7rem]" title="Kaydı oluşturan kullanıcı">
+                  Kaydı oluşturan
                 </th>
                 <th
                   className="pr-c-no pr-fat-col-inv pr-th-wrap"
@@ -728,7 +737,7 @@ export default function ProcurementFaturaBelgeListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={14}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -737,7 +746,7 @@ export default function ProcurementFaturaBelgeListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={14}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {receipts.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen belge yok'}
@@ -767,6 +776,8 @@ export default function ProcurementFaturaBelgeListView({
                   // eski kayıtlarda receipt_date'e fallback (mal kabul tarihi).
                   const belgeIso = r.supplier_invoice_date || r.receipt_date;
                   const dKey = formatTrDate(receiptDateKey(belgeIso) || belgeIso);
+                  const vadeIso = r.supplier_invoice_due_date;
+                  const vadeKey = vadeIso ? formatTrDate(receiptDateKey(vadeIso) || vadeIso) : '—';
                   // Kayıt tarihi = SAF kaydedildiği gün → header `updated_at` (SAF
                   // kaydı sırasında header güncellenir). MAK `created_at`'i mal
                   // kabul tarihidir, "kayıt tarihi" olarak yanlış olur.
@@ -783,6 +794,10 @@ export default function ProcurementFaturaBelgeListView({
                       </td>
                       <td className="pr-c-updated whitespace-nowrap text-[var(--pr-ink-2)] pr-c-updated-cell">{recKey}</td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
+                      <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{vadeKey}</td>
+                      <td className="pr-c-title max-w-[10rem] truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(r)}>
+                        {procurementCreatorDisplayCell(r)}
+                      </td>
                       <td className="pr-c-no pr-fat-col-inv pr-mono pr-belge-no text-[var(--pr-ink-2)]">
                         <span className="block truncate" title={invNo}>
                           {invNo}

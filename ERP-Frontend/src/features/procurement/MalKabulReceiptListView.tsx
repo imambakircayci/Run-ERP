@@ -16,6 +16,7 @@ import {
   procurementLinkedPurchaseOrdersFromReceipt,
   procurementMakGoruntuleHref,
   procurementSiparisYeniHrefWithFreshQuery,
+  procurementCreatorDisplayCell,
 } from '@/features/procurement/procurementUi';
 import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
 import {
@@ -442,6 +443,7 @@ export default function MalKabulReceiptListView({
       const header = [
         'Belge no',
         'Tarih',
+        'Kaydı oluşturan',
         'Bağlı sipariş',
         'Tedarikçi',
         'Şube',
@@ -458,6 +460,7 @@ export default function MalKabulReceiptListView({
         rows.push([
           r.document_no?.trim() || r.id.slice(0, 8),
           receiptDateKey(r.receipt_date) || r.receipt_date?.slice(0, 10) || '',
+          procurementCreatorDisplayCell(r),
           procurementLinkedPurchaseOrdersFromReceipt(r).map(procurementLinkedPoDocLabel).join('; '),
           partnerLabel(r.partner_id, suppliers),
           receiptBranchCodesText(r, branchById),
@@ -541,7 +544,7 @@ export default function MalKabulReceiptListView({
           <div className="pr-talep-filter-field pr-talep-filter-field--dates">
             <div className="pr-talep-filter-label-row">
               <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Belge tarihi</span>
+              <span>Mal kabul tarihi</span>
             </div>
             <div className="pr-talep-date-range-wrap">
               <label htmlFor="mak-list-date-from" className="sr-only">
@@ -695,14 +698,17 @@ export default function MalKabulReceiptListView({
               <tr>
                 <th className="pr-c-no pr-mak-col-belge pr-th-wrap">Belge</th>
                 <th className="pr-c-updated pr-th-wrap" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
-                <th className="pr-c-date pr-th-wrap" title="Belgenin efektif tarihi">Belge tarihi</th>
+                <th className="pr-c-date pr-th-wrap" title="Malların teslim alındığı tarih">Mal kabul tarihi</th>
+                <th className="pr-mak-col-creator pr-th-wrap" title="Kaydı oluşturan kullanıcı">
+                  Kaydı oluşturan
+                </th>
                 <th
-                  className="pr-c-title pr-mak-col-siparis pr-th-wrap"
+                  className="pr-mak-col-siparis pr-th-wrap"
                   title="Bu mal kabul belgesine bağlı satın alma siparişleri (SAS); birden fazlaysa özet ve liste"
                 >
                   Bağlı sipariş
                 </th>
-                <th className="pr-c-title pr-mak-col-supplier pr-th-wrap">Tedarikçi</th>
+                <th className="pr-mak-col-supplier pr-th-wrap">Tedarikçi</th>
                 <th className="pr-c-branch">Şube</th>
                 <th className="pr-c-amt pr-amt-col-net">Net</th>
                 <th className="pr-c-amt pr-amt-col-vat">KDV</th>
@@ -722,7 +728,7 @@ export default function MalKabulReceiptListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={13}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -731,7 +737,7 @@ export default function MalKabulReceiptListView({
                 </tr>
               ) : displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={13}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {loadError
@@ -775,7 +781,10 @@ export default function MalKabulReceiptListView({
                       </td>
                       <td className="pr-c-updated whitespace-nowrap text-[var(--pr-ink-2)] pr-c-updated-cell">{recKey}</td>
                       <td className="pr-c-date whitespace-nowrap text-[var(--pr-ink-3)]">{dKey}</td>
-                      <td className="pr-c-title pr-cell-title pr-mak-col-siparis">
+                      <td className="pr-mak-col-creator truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(r)}>
+                        {procurementCreatorDisplayCell(r)}
+                      </td>
+                      <td className="pr-cell-title pr-mak-col-siparis">
                         {(() => {
                           const orders = procurementLinkedPurchaseOrdersFromReceipt(r);
                           const summary = procurementLinkedPoListSummary(orders);
@@ -814,7 +823,7 @@ export default function MalKabulReceiptListView({
                         })()}
                       </td>
                       <td
-                        className="pr-c-title pr-cell-title pr-mak-col-supplier text-[var(--pr-ink-2)]"
+                        className="pr-cell-title pr-mak-col-supplier text-[var(--pr-ink-2)]"
                         title={partnerLabel(r.partner_id, suppliers)}
                       >
                         {partnerLabel(r.partner_id, suppliers)}

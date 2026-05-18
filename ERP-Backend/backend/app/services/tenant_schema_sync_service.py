@@ -920,6 +920,12 @@ class TenantSchemaSyncService:
         await connection.execute(
             text(
                 f'ALTER TABLE "{sn}".purchase_requisition_headers '
+                f"ADD COLUMN IF NOT EXISTS priority VARCHAR(10) NOT NULL DEFAULT 'normal'",
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_requisition_headers '
                 f'ADD COLUMN IF NOT EXISTS document_no VARCHAR(64)',
             ),
         )

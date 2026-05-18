@@ -1,127 +1,67 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Building2,
-  ChevronLeft,
-  ChevronRight,
-  ClipboardList,
-  Info,
-  Loader2,
-  Package,
-  RefreshCw,
-  Search,
-  ShoppingCart,
-  TrendingDown,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
 import {
   getRequirementsPlanning,
-  getProcurementWorkspaceSummary,
-  type ProcurementWorkspaceSummary,
   type RequirementsPlanningResponse,
   type RequirementsPlanningRow,
 } from '@/features/procurement/services/procurementApi';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
-import { ProcurementSearchableSelect } from '@/features/procurement/ProcurementSearchableSelect';
-import {
-  PROCUREMENT_SIPARIS_YENI_HREF,
-  procurementSiparisYeniHrefWithFreshQuery,
-  PROCUREMENT_TALEP_YENI_HREF,
-} from '@/features/procurement/procurementUi';
-import { listWarehouses } from '@/features/stock/services/warehouseApi';
-import type { WarehouseResponse } from '@/types';
+import { procurementSiparisYeniHrefWithFreshQuery } from '@/features/procurement/procurementUi';
+import { cn } from '@/utils/cn';
 
 const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 400;
 
-function fmtNum(s: string, frac = 2): string {
+function fmtQty(s: string | number): string {
   const n = Number(s);
-  if (!Number.isFinite(n)) return s;
+  if (!Number.isFinite(n)) return String(s);
+  const frac = Number.isInteger(n) ? 0 : 2;
   return n.toLocaleString('tr-TR', { minimumFractionDigits: frac, maximumFractionDigits: frac });
 }
 
-function severityPill(sev: string) {
-  if (sev === 'critical')
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800 ring-1 ring-rose-200/80">
-        <AlertTriangle className="h-3 w-3" aria-hidden />
-        Kritik
-      </span>
-    );
-  if (sev === 'warning')
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200/90">
-        <TrendingDown className="h-3 w-3" aria-hidden />
-        Minimum altı
-      </span>
-    );
-  return (
-    <span className="inline-flex rounded-full bg-[var(--pr-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--pr-ink-3)] ring-1 ring-[var(--pr-line)]">
-      Normal
-    </span>
-  );
+function fmtNum(s: string | number, frac = 2): string {
+  const n = Number(s);
+  if (!Number.isFinite(n)) return String(s);
+  return n.toLocaleString('tr-TR', { minimumFractionDigits: frac, maximumFractionDigits: frac });
 }
+
+type ChipId = 'hepsi' | 'kritik' | 'oneri';
 
 export function RequirementsPlanningView() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<RequirementsPlanningResponse | null>(null);
-  const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
-  const [warehouses, setWarehouses] = useState<WarehouseResponse[]>([]);
-  const [warehouseId, setWarehouseId] = useState('');
-  const [onlyShortage, setOnlyShortage] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
+  const [chip, setChip] = useState<ChipId>('hepsi');
   const [page, setPage] = useState(0);
 
-  const warehouseFilterOptions = useMemo(
-    () =>
-      warehouses.map((w) => ({
-        value: w.id,
-        title: `${w.code} — ${w.name}`,
-        subtitle: w.is_default ? 'Varsayılan depo' : undefined,
-      })),
-    [warehouses],
-  );
-
   useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), 400);
+    const t = window.setTimeout(() => setDebouncedQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
   }, [searchInput]);
-
-  useEffect(() => {
-    void listWarehouses(true)
-      .then(setWarehouses)
-      .catch(() => setWarehouses([]));
-  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [plan, ws] = await Promise.all([
-        getRequirementsPlanning({
-          warehouse_id: warehouseId || undefined,
-          only_shortage: onlyShortage,
-          q: debouncedQ || undefined,
-          skip: page * PAGE_SIZE,
-          limit: PAGE_SIZE,
-        }),
-        getProcurementWorkspaceSummary().catch(() => null),
-      ]);
+      const plan = await getRequirementsPlanning({
+        q: debouncedQ || undefined,
+        skip: page * PAGE_SIZE,
+        limit: PAGE_SIZE,
+      });
       setData(plan);
-      if (ws) setWorkspace(ws);
     } catch {
       setError('İhtiyaç planlaması verileri yüklenemedi. Oturum ve ağ bağlantınızı kontrol edin.');
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [warehouseId, onlyShortage, debouncedQ, page]);
+  }, [debouncedQ, page]);
 
   useEffect(() => {
     void load();
@@ -129,7 +69,7 @@ export function RequirementsPlanningView() {
 
   useEffect(() => {
     setPage(0);
-  }, [warehouseId, onlyShortage, debouncedQ]);
+  }, [debouncedQ]);
 
   const totalPages = useMemo(() => {
     if (!data) return 1;
@@ -137,289 +77,328 @@ export function RequirementsPlanningView() {
   }, [data]);
 
   const kpi = data?.kpi;
+  const items = data?.items ?? [];
+
+  const reserveCount = useMemo(
+    () =>
+      items.filter((r) => Number(r.available_quantity) > Number(r.min_stock_level) * 1.5).length,
+    [items],
+  );
+
+  const chipCounts = useMemo(
+    () => ({
+      hepsi: items.length,
+      kritik: items.filter((r) => r.severity === 'critical').length,
+      oneri: items.filter((r) => Number(r.suggested_purchase_quantity) > 0).length,
+    }),
+    [items],
+  );
+
+  const filteredItems = useMemo(() => {
+    if (chip === 'kritik') return items.filter((r) => r.severity === 'critical');
+    if (chip === 'oneri') return items.filter((r) => Number(r.suggested_purchase_quantity) > 0);
+    return items;
+  }, [items, chip]);
+
+  const chips: { id: ChipId; label: string; count: number }[] = [
+    { id: 'hepsi', label: 'Hepsi', count: chipCounts.hepsi },
+    { id: 'kritik', label: 'Kritik', count: chipCounts.kritik },
+    { id: 'oneri', label: 'Önerili', count: chipCounts.oneri },
+  ];
 
   return (
-    <div className="pr-page max-w-full pb-8">
-      <div className="pr-page-hd">
-        <div className="min-w-0 flex-1">
-          <div className="pr-page-eyebrow">Satın alma</div>
-          <h1 className="text-[1.35rem] font-semibold leading-tight tracking-tight text-[var(--pr-ink)] sm:text-2xl">
-            İhtiyaç planlaması
-          </h1>
-          <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--pr-ink-3)]">
-            Malzeme kartındaki minimum, maksimum ve kritik stok seviyeleri ile{' '}
-            <strong className="font-medium text-[var(--pr-ink-2)]">güncel stok</strong>,{' '}
-            <strong className="font-medium text-[var(--pr-ink-2)]">açık satın alma siparişleri</strong> ve{' '}
-            <strong className="font-medium text-[var(--pr-ink-2)]">onaylı talep hattı</strong> bir araya getirilir;
-            önerilen satın alma miktarı bu görünümde hesaplanır.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="pr-btn pr-btn-outline pr-btn-sm gap-1.5"
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Yenile
-          </button>
-          <Link href={PROCUREMENT_TALEP_YENI_HREF} className="pr-btn pr-btn-outline pr-btn-sm gap-1">
-            <ClipboardList className="h-3.5 w-3.5" />
-            Yeni satın alma talebi
-          </Link>
-          <Link
-            href={PROCUREMENT_SIPARIS_YENI_HREF}
-            prefetch={false}
-            className="pr-btn pr-btn-primary pr-btn-sm gap-1 shadow-md shadow-[var(--pr-blue)]/20"
-            onClick={(e) => {
-              e.preventDefault();
-              router.push(procurementSiparisYeniHrefWithFreshQuery());
-            }}
-          >
-            <ShoppingCart className="h-3.5 w-3.5" />
-            Yeni satın alma siparişi
-          </Link>
-        </div>
-      </div>
-
-      {workspace ? (
-        <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Açık sipariş</p>
-            <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">{workspace.purchase_orders_open_pipeline}</p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Teslimatı süren belge</p>
-          </div>
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Siparişe hazır talep</p>
-            <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">
-              {workspace.purchase_requisitions_approved}
+    <div className="pr-page pr-listeler-compact pr-listeler-modern max-w-full min-w-0 space-y-3 pb-6">
+      {/* Hero — HTML mockup ProcBanner */}
+      <section
+        className="pr-listeler-hero relative overflow-hidden rounded-[18px] px-4 py-4 text-white shadow-[var(--shadow-card)] sm:px-6 sm:py-5"
+        style={{
+          background:
+            'radial-gradient(circle at top right, rgba(0,168,232,0.26), transparent 32%), linear-gradient(135deg, rgba(0,45,98,0.98), rgba(0,102,204,0.92))',
+        }}
+      >
+        <div
+          className="pointer-events-none absolute -bottom-16 -right-16 h-48 w-48 rounded-full"
+          style={{ background: 'rgba(255,255,255,0.08)' }}
+          aria-hidden
+        />
+        <div className="relative z-[1] flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 max-w-2xl">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70">
+              Satınalma · MRP
+            </div>
+            <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-tight text-white">
+              İhtiyaç planlaması (MRP)
+            </h1>
+            <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-white/85">
+              Min stok seviyeleri, üretim ihtiyacı ve satış rezervleri üzerinden satınalma önerileri otomatik üretilir.
+              Önerileri seçip toplu sipariş başlatın.
             </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Siparişe dönüşebilir</p>
-          </div>
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Mal kabul (işlenmiş)</p>
-            <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">
-              {workspace.purchase_receipts_posted}
-            </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Stok girişi tamamlanan</p>
-          </div>
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] px-3 py-2.5 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Talep (taslak)</p>
-            <p className="pr-mono mt-0.5 text-lg font-bold text-[var(--pr-ink)]">
-              {workspace.purchase_requisitions_draft}
-            </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Hazırlanıyor</p>
-          </div>
-        </div>
-      ) : null}
-
-      {kpi ? (
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
-            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">
-              <Package className="h-3.5 w-3.5 text-[var(--pr-blue)]" aria-hidden />
-              İzlenen malzeme
-            </p>
-            <p className="pr-mono mt-1 text-xl font-bold text-[var(--pr-blue)]">{kpi.materials_tracked}</p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Satın alınabilir + stok yönetimli</p>
-          </div>
-          <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-rose-800/90">Kritik stok</p>
-            <p className="pr-mono mt-1 text-xl font-bold text-rose-700">{kpi.below_critical}</p>
-            <p className="text-[11px] text-rose-800/80">Kritik seviyenin altında</p>
-          </div>
-          <div className="rounded-xl border border-amber-200/90 bg-amber-50/60 p-3 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-900/90">Minimum altı</p>
-            <p className="pr-mono mt-1 text-xl font-bold text-amber-800">{kpi.below_minimum}</p>
-            <p className="text-[11px] text-amber-900/75">Minimumun altında; kritik eşik üzerinde</p>
-          </div>
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Öneri satırı</p>
-            <p className="pr-mono mt-1 text-xl font-bold text-[var(--pr-ink)]">{kpi.with_purchase_suggestion}</p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Pozitif öneri içeren satırlar</p>
-          </div>
-          <div className="rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] p-3 shadow-[var(--pr-shadow-sm)]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pr-ink-3)]">Öneri tutarı (TRY)</p>
-            <p className="pr-mono mt-1 text-xl font-bold text-[var(--pr-ink)]">
-              ₺{fmtNum(kpi.estimated_value_try, 2)}
-            </p>
-            <p className="text-[11px] text-[var(--pr-ink-3)]">Tahmini tutar için kart birim fiyatı kullanılır</p>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="mb-4 overflow-hidden rounded-xl border border-[var(--pr-line)] bg-[var(--pr-white)] shadow-[var(--pr-shadow-sm)]">
-        <div className="flex flex-wrap items-center gap-3 border-b border-[var(--pr-line)] bg-[var(--pr-paper)]/50 p-3">
-          <div className="flex min-w-[200px] flex-1 items-center gap-2">
-            <Building2 className="h-4 w-4 shrink-0 text-[var(--pr-ink-3)]" aria-hidden />
-            <ProcurementSearchableSelect
-              value={warehouseId}
-              onChange={setWarehouseId}
-              options={warehouseFilterOptions}
-              placeholder="Depo süzümü"
-              searchPlaceholder="Depo kodu veya adı…"
-              allowEmpty
-              emptyLabel="Tüm depolar"
-              emptyDescription="Projeksiyon tüm depolarda hesaplanır."
-              debounceMs={100}
-              searchHelp="Kod veya ad; listeden seçin veya tüm depolar için temizleyin."
-              presentation="modal"
-              modalTitle="Depo süzümü"
-              modalSubtitle="İhtiyaç planlamasını belirli bir depo için süzün veya tüm depoları seçin."
-              aria-label="Depo süzümü"
-              className="pr-filter-sel max-w-xs min-w-[12rem] flex-1"
-            />
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--pr-ink-2)]">
-            <input
-              type="checkbox"
-              className="rounded border-[var(--pr-line)]"
-              checked={onlyShortage}
-              onChange={(e) => setOnlyShortage(e.target.checked)}
-            />
-            Yalnızca ihtiyaç / risk satırları
-          </label>
-          <div className="pr-search-box min-w-[200px] flex-1">
-            <Search className="h-4 w-4" strokeWidth={2} aria-hidden />
-            <input
-              type="search"
-              placeholder="Malzeme kodu veya ad…"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              aria-label="Malzeme ara"
-            />
-          </div>
-        </div>
-        <div className="flex items-start gap-2 px-3 py-2">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pr-ink-4)]" aria-hidden />
-          <p className="text-[11px] leading-snug text-[var(--pr-ink-3)]">
-            <strong className="text-[var(--pr-ink-2)]">Projeksiyon</strong>, serbest stok ile açık siparişteki kalan ve
-            onaylı talepte henüz siparişe dönüşmemiş miktarların toplamıdır. Önerilen satın alma miktarı; maksimum stok,
-            minimum hedef ve yeniden sipariş miktarı dikkate alınarak hesaplanır. Tahmini tutarda malzeme kartındaki birim
-            fiyat bilgisi referans kabul edilir.
-          </p>
-        </div>
-      </div>
-
-      <ProcurementErrorDialog
-        open={Boolean(error)}
-        message={error ?? ''}
-        onClose={() => setError(null)}
-      />
-
-      <div className="pr-card">
-        <div className="pr-card-hd">
-          <div className="pr-card-title">Planlama tablosu</div>
-          <span className="pr-card-hint">
-            {data ? `${data.total_count} satır` : '—'} · sayfa {page + 1}/{totalPages}
-          </span>
-        </div>
-        <div className="pr-card-body p-0">
-          {loading && !data ? (
-            <p className="flex items-center gap-2 p-6 text-sm text-[var(--pr-ink-3)]">
-              <Loader2 className="h-5 w-5 animate-spin text-[var(--pr-blue)]" />
-              Hesaplanıyor…
-            </p>
-          ) : !data?.items.length ? (
-            <p className="p-6 text-sm text-[var(--pr-ink-3)]">
-              Kriterlere uyan satır yok. Depo süzümünü kaldırmayı, aramayı temizlemeyi veya tüm malzemeleri görmek için
-              &quot;Yalnızca ihtiyaç / risk satırları&quot; seçimini kapatmayı deneyin.
-            </p>
-          ) : (
-            <div className="pr-tbl-wrap border-0 shadow-none">
-              <div className="pr-tbl-scroll max-h-[min(70vh,720px)]">
-                <table className="pr-tbl">
-                  <thead>
-                    <tr>
-                      <th>Durum</th>
-                      <th>Malzeme</th>
-                      <th className="text-right">Serbest</th>
-                      <th className="text-right">Yolda (SAS)</th>
-                      <th className="text-right">Talep hattı</th>
-                      <th className="text-right">Projeksiyon</th>
-                      <th className="text-right">Min / Krit.</th>
-                      <th className="text-right">Öneri</th>
-                      <th className="text-right">Tahmini TRY</th>
-                      <th className="w-10" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.items.map((row) => (
-                      <PlanningRow key={row.material_id} row={row} />
-                    ))}
-                  </tbody>
-                </table>
+            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5">
+              <div>
+                <div className="text-[10.5px] font-medium uppercase tracking-wide text-white/55">Kritik stok</div>
+                <div className="font-mono text-[15px] font-semibold text-white">
+                  {kpi ? `${kpi.below_critical} malzeme` : '…'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] font-medium uppercase tracking-wide text-white/55">Öneri sayısı</div>
+                <div className="font-mono text-[15px] font-semibold text-white">
+                  {kpi ? kpi.with_purchase_suggestion : '…'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] font-medium uppercase tracking-wide text-white/55">Önerilen toplam</div>
+                <div className="font-mono text-[15px] font-semibold text-white">
+                  {kpi ? `${fmtQty(kpi.suggested_quantity_total)} birim` : '…'}
+                </div>
               </div>
             </div>
-          )}
-        </div>
-      </div>
-
-      {data && data.total_count > PAGE_SIZE ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[12px] text-[var(--pr-ink-3)]">
-            {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, data.total_count)} / {data.total_count}
-          </span>
-          <div className="flex items-center gap-1">
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              className="pr-pg-btn"
-              disabled={page <= 0 || loading}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              aria-label="Önceki sayfa"
+              onClick={() => void load()}
+              disabled={loading}
+              className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-white/20 bg-white/[0.14] px-3.5 py-2.5 text-xs font-semibold text-white transition hover:bg-white/[0.22] disabled:opacity-60 sm:text-[13px]"
             >
-              <ChevronLeft className="h-4 w-4" />
+              {loading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              )}
+              Hesapla
             </button>
             <button
               type="button"
-              className="pr-pg-btn"
-              disabled={page >= totalPages - 1 || loading}
-              onClick={() => setPage((p) => p + 1)}
-              aria-label="Sonraki sayfa"
+              onClick={() => router.push(procurementSiparisYeniHrefWithFreshQuery())}
+              className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-white bg-white px-4 py-2.5 text-xs font-semibold text-[var(--primary-strong)] shadow-sm transition hover:bg-white/90 sm:text-[13px]"
             >
-              <ChevronRight className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden />
+              Toplu Sipariş
             </button>
           </div>
         </div>
-      ) : null}
+      </section>
+
+      {/* KPI kartları — HTML mockup KpiCards */}
+      <section className="pr-kpi-grid grid grid-cols-2 gap-2.5" data-count={4} aria-label="İhtiyaç planlaması özet kartları">
+        <div className="pr-kpi-card pr-kpi-card--danger" aria-busy={loading || undefined}>
+          <div className="pr-kpi-card-head">
+            <span className="pr-kpi-dot" aria-hidden />
+            <span className="pr-kpi-label">Kritik Stok</span>
+          </div>
+          <div className="pr-kpi-value">{kpi ? kpi.below_critical : '…'}</div>
+          <div className="pr-kpi-sub">Min altında</div>
+        </div>
+        <div className="pr-kpi-card pr-kpi-card--warning" aria-busy={loading || undefined}>
+          <div className="pr-kpi-card-head">
+            <span className="pr-kpi-dot" aria-hidden />
+            <span className="pr-kpi-label">Aktif Öneri</span>
+          </div>
+          <div className="pr-kpi-value">{kpi ? kpi.with_purchase_suggestion : '…'}</div>
+          <div className="pr-kpi-sub">Sipariş bekliyor</div>
+        </div>
+        <div className="pr-kpi-card pr-kpi-card--info" aria-busy={loading || undefined}>
+          <div className="pr-kpi-card-head">
+            <span className="pr-kpi-dot" aria-hidden />
+            <span className="pr-kpi-label">Toplam Talep</span>
+          </div>
+          <div className="pr-kpi-value">{kpi ? `${fmtQty(kpi.suggested_quantity_total)} birim` : '…'}</div>
+          <div className="pr-kpi-sub">Önerilen miktar toplamı</div>
+        </div>
+        <div className="pr-kpi-card pr-kpi-card--success" aria-busy={loading || undefined}>
+          <div className="pr-kpi-card-head">
+            <span className="pr-kpi-dot" aria-hidden />
+            <span className="pr-kpi-label">Yedek Stok</span>
+          </div>
+          <div className="pr-kpi-value">{loading && !data ? '…' : `${reserveCount} malzeme`}</div>
+          <div className="pr-kpi-sub">%50 üzeri</div>
+        </div>
+      </section>
+
+      {/* Toolbar — arama + çipler */}
+      <section
+        className="pr-listeler-toolbar rounded-[16px] border border-slate-200/80 bg-white/92 p-2.5 shadow-[0_14px_42px_-30px_rgba(15,23,42,0.38)] ring-1 ring-white/80 backdrop-blur sm:p-3"
+        aria-label="Filtre ve arama"
+      >
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+          <div className="pr-listeler-toolbar-search relative w-full lg:max-w-[22rem]">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+              strokeWidth={2}
+              aria-hidden
+            />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Malzeme ara…"
+              autoComplete="off"
+              aria-label="Malzeme araması"
+              className="h-9 w-full rounded-[10px] border border-slate-200 bg-white pl-9 pr-3 text-[13px] text-slate-800 outline-none transition focus:border-[var(--primary)] focus:ring-4 focus:ring-[rgba(0,102,204,0.12)]"
+            />
+          </div>
+
+          <div className="pr-listeler-chips flex flex-wrap items-center gap-1.5" role="group" aria-label="Durum filtresi">
+            {chips.map((c) => {
+              const active = chip === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setChip(c.id)}
+                  aria-pressed={active}
+                  className={cn(
+                    'pr-listeler-chip inline-flex h-[30px] items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition',
+                    active
+                      ? 'border-[var(--primary)] bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]'
+                      : 'border-slate-200 bg-white font-medium text-slate-600 hover:bg-slate-50',
+                  )}
+                >
+                  {c.label}
+                  <span className="font-mono text-[10.5px] opacity-70">{c.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <ProcurementErrorDialog open={Boolean(error)} message={error ?? ''} onClose={() => setError(null)} />
+
+      {/* Planlama tablosu — HTML mockup DataTable */}
+      <div className="pr-listeler-list-slot min-h-0 min-w-0 rounded-[18px] border border-slate-200/80 bg-white/80 p-1.5 shadow-[0_14px_42px_-32px_rgba(15,23,42,0.48)] ring-1 ring-white/80">
+        <div className="pr-tbl-wrap">
+          <div className="pr-tbl-scroll">
+            <table className="pr-tbl pr-tbl-mrp">
+              <thead>
+                <tr>
+                  <th style={{ width: 40 }} aria-label="Seç" />
+                  <th className="pr-c-no">Malzeme</th>
+                  <th className="pr-c-amt">Eldeki</th>
+                  <th className="pr-c-amt">Rezerv</th>
+                  <th className="pr-c-amt">Kullanılabilir</th>
+                  <th className="pr-c-amt">Min Stok</th>
+                  <th className="pr-c-amt">İhtiyaç</th>
+                  <th className="pr-c-amt">Öneri</th>
+                  <th className="pr-c-title">Tedarikçi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading && !data ? (
+                  <tr>
+                    <td colSpan={9}>
+                      <div className="flex items-center justify-center gap-2 py-16 text-[var(--pr-ink-3)]">
+                        <Loader2 className="h-5 w-5 animate-spin text-[var(--pr-blue)]" />
+                        Hesaplanıyor…
+                      </div>
+                    </td>
+                  </tr>
+                ) : filteredItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={9}>
+                      <div className="py-16 text-center text-sm text-[var(--pr-ink-3)]">
+                        Seçili filtreye uyan malzeme bulunmuyor.
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredItems.map((row) => <PlanningRow key={row.material_id} row={row} />)
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-200/70 bg-[rgba(248,251,255,0.5)] px-3.5 py-2.5 text-[12px] text-slate-500">
+            <span>Toplam {data ? data.total_count : 0} kayıt</span>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white disabled:opacity-40"
+                disabled={page <= 0 || loading}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                aria-label="Önceki sayfa"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-mono">
+                {page + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white disabled:opacity-40"
+                disabled={page >= totalPages - 1 || loading}
+                onClick={() => setPage((p) => p + 1)}
+                aria-label="Sonraki sayfa"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
 function PlanningRow({ row }: { row: RequirementsPlanningRow }) {
+  const critical = row.severity === 'critical';
+  const warning = row.severity === 'warning';
+  const suggestion = Number(row.suggested_purchase_quantity);
+  const need = Number(row.shortage_to_target);
+  /* Stok sağlığına göre renk: kritik=kırmızı, minimum altı=amber, sağlıklı=yeşil. */
+  const sevColor = critical ? 'var(--pr-red)' : warning ? '#b45309' : 'var(--pr-green)';
   return (
     <tr>
-      <td>{severityPill(row.severity)}</td>
-      <td className="max-w-[14rem]">
-        <div className="font-medium text-[var(--pr-ink)]">{row.material_number}</div>
-        <div className="truncate text-[11px] text-[var(--pr-ink-3)]" title={row.material_name}>
-          {row.material_name}
+      <td style={{ width: 40, textAlign: 'center' }}>
+        <input type="checkbox" defaultChecked={suggestion > 0} aria-label={`${row.material_number} seç`} />
+      </td>
+      <td className="pr-c-no">
+        <div className="pr-title-main">{row.material_name}</div>
+        <div className="pr-title-sub">
+          <span className="pr-mono">{row.material_number}</span> · birim: {row.unit_code}
         </div>
-        <div className="text-[10px] text-[var(--pr-ink-4)]">{row.unit_code}</div>
       </td>
-      <td className="pr-mono text-right tabular-nums text-[12px]">{fmtNum(row.available_quantity)}</td>
-      <td className="pr-mono text-right tabular-nums text-[12px]">{fmtNum(row.on_order_quantity)}</td>
-      <td className="pr-mono text-right tabular-nums text-[12px]">{fmtNum(row.pipeline_requisition_quantity)}</td>
-      <td className="pr-mono text-right tabular-nums text-[12px] font-semibold text-[var(--pr-ink)]">
-        {fmtNum(row.projected_quantity)}
+      <td className="pr-c-amt" style={{ color: sevColor, fontWeight: 600 }}>
+        {fmtQty(row.available_quantity)}
       </td>
-      <td className="pr-mono text-right text-[11px] text-[var(--pr-ink-2)]">
-        {fmtNum(row.min_stock_level)} / {fmtNum(row.critical_stock_level)}
+      <td className="pr-c-amt" style={{ color: 'var(--pr-blue)' }}>
+        {fmtQty(row.on_order_quantity)}
       </td>
-      <td className="pr-mono text-right tabular-nums text-[12px] font-semibold text-[var(--pr-blue)]">
-        {fmtNum(row.suggested_purchase_quantity)}
+      <td className="pr-c-amt" style={{ color: sevColor, fontWeight: 600 }}>
+        {fmtQty(row.projected_quantity)}
       </td>
-      <td className="pr-mono text-right tabular-nums text-[12px]">₺{fmtNum(row.estimated_line_value_try)}</td>
-      <td className="text-center">
-        <Link
-          href={`/dashboard/materials/duzenle/${row.material_id}`}
-          className="inline-flex text-[var(--pr-blue)] hover:underline"
-          title="Malzeme kartı"
-          aria-label="Malzeme kartına git"
-        >
-          <ArrowRight className="h-4 w-4" />
-        </Link>
+      <td className="pr-c-amt" style={{ color: 'var(--pr-ink-3)' }}>
+        {fmtQty(row.min_stock_level)}
+      </td>
+      <td
+        className="pr-c-amt"
+        style={{ color: need > 0 ? '#b45309' : 'var(--pr-ink-4)', fontWeight: need > 0 ? 700 : 400 }}
+      >
+        {need > 0 ? fmtQty(need) : '—'}
+      </td>
+      <td className="pr-c-amt">
+        {suggestion > 0 ? (
+          <span
+            style={{
+              display: 'inline-block',
+              padding: '3px 8px',
+              borderRadius: 6,
+              fontSize: 13.5,
+              fontWeight: 700,
+              background: 'var(--primary-soft)',
+              color: 'var(--primary-strong)',
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            +{fmtQty(suggestion)} {row.unit_code}
+          </span>
+        ) : (
+          <span style={{ color: 'var(--pr-ink-4)', fontSize: 11.5 }}>—</span>
+        )}
+      </td>
+      <td className="pr-c-title" style={{ color: 'var(--pr-ink-4)' }}>
+        <span title={`Tahmini tutar: ₺${fmtNum(row.estimated_line_value_try, 2)}`}>—</span>
       </td>
     </tr>
   );

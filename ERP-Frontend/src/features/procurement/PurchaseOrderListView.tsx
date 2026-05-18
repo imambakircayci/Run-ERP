@@ -23,6 +23,7 @@ import {
   PROCUREMENT_TALEP_YENI_HREF,
   sasStatusLabel,
   sasStatusPillClass,
+  procurementCreatorDisplayCell,
 } from '@/features/procurement/procurementUi';
 import {
   procurementDefaultDateRange,
@@ -427,6 +428,7 @@ export default function PurchaseOrderListView({
         'Tedarikçi',
         'Bağlı talep belge no',
         'Şube kodu',
+        'Kaydı oluşturan',
         'Kalem sayısı',
         'Tutar (satır toplamı)',
         'PB',
@@ -444,6 +446,7 @@ export default function PurchaseOrderListView({
             o.partner_id) ?? '',
           talepBelgeCsvCell(o),
           o.branch_id ? branchById.get(o.branch_id)?.code ?? '' : '',
+          procurementCreatorDisplayCell(o),
           String(o.lines?.length ?? 0),
           String(poHeaderGrandTotal(o)),
           o.currency_code,
@@ -670,10 +673,14 @@ export default function PurchaseOrderListView({
                 <th className="pr-c-title pr-th-wrap">Tedarikçi</th>
                 <th className="pr-c-no pr-th-wrap">Bağlı talep</th>
                 <th className="pr-c-branch">Şube</th>
+                <th className="pr-c-title pr-th-wrap min-w-[7rem]" title="Kaydı oluşturan kullanıcı">
+                  Kaydı oluşturan
+                </th>
                 <th className="pr-c-lines">#</th>
                 <th className="pr-c-amt pr-amt-col-total">Tutar</th>
                 <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
-                <th className="pr-c-date" title="Belgenin efektif tarihi (eskiden 'Sipariş tarihi')">Belge tarihi</th>
+                <th className="pr-c-date" title="Siparişin verildiği tarih">Sipariş tarihi</th>
+                <th className="pr-c-date" title="Beklenen teslim / termin tarihi">Teslim tarihi</th>
                 <th className="pr-c-stat">Durum</th>
                 <th className="pr-c-act text-[10px] font-semibold uppercase tracking-wide text-[var(--pr-ink-3)]">
                   İşlem
@@ -683,7 +690,7 @@ export default function PurchaseOrderListView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={12}>
                     <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                       Veriler yüklenmektedir…
@@ -692,7 +699,7 @@ export default function PurchaseOrderListView({
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={12}>
                     <div className="pr-empty">
                       <p className="mb-1 font-semibold text-[var(--pr-ink)]">
                         {orders.length === 0 ? 'Kayıt bulunmuyor' : 'Eşleşen sipariş yok'}
@@ -769,10 +776,16 @@ export default function PurchaseOrderListView({
                       )}
                     </td>
                     <td className="pr-c-branch text-[var(--pr-ink-2)]">{br ? br.code : '—'}</td>
+                    <td className="pr-c-title max-w-[10rem] truncate text-[var(--pr-ink-2)]" title={procurementCreatorDisplayCell(o)}>
+                      {procurementCreatorDisplayCell(o)}
+                    </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{o.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt pr-amt-col-total">{formatPoGrandTotal(total, o.currency_code)}</td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(o.created_at)}</td>
                     <td className="pr-c-date text-[var(--pr-ink-3)]">{formatDateShort(o.order_date)}</td>
+                    <td className="pr-c-date text-[var(--pr-ink-3)]">
+                      {o.delivery_date ? formatDateShort(o.delivery_date) : '—'}
+                    </td>
                     <td className="pr-c-stat">
                       <span className={cn('pr-pill', sasStatusPillClass(o.status))}>
                         <span className="pr-pill-dot" aria-hidden />

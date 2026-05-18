@@ -85,6 +85,7 @@ export type PurchaseReceiptHeaderResponse = {
   status: string;
   currency_code: string;
   created_by: string | null;
+  created_by_name?: string | null;
   posted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -118,6 +119,8 @@ export type PurchaseOrderLineInput = {
 export type PurchaseOrderCreatePayload = {
   partner_id: string;
   order_date: string;
+  /** Beklenen teslim / termin tarihi (opsiyonel). */
+  delivery_date?: string | null;
   document_no?: string | null;
   reference_no?: string | null;
   currency_code?: string;
@@ -150,6 +153,7 @@ export type PurchaseOrderHeaderResponse = {
   id: string;
   partner_id: string;
   order_date: string;
+  delivery_date?: string | null;
   document_no: string | null;
   reference_no: string | null;
   purchase_requisition_id: string | null;
@@ -167,6 +171,7 @@ export type PurchaseOrderHeaderResponse = {
   /** Tedarikçi alış faturası kesilmiş; silinemez. */
   has_supplier_purchase_invoice?: boolean;
   created_by: string | null;
+  created_by_name?: string | null;
   created_at: string;
   updated_at: string;
   lines: PurchaseOrderLineResponse[];
@@ -405,8 +410,11 @@ export type PurchaseRequisitionLineInput = {
   warehouse_id: string;
 };
 
+export type PurchaseRequisitionPriority = 'yuksek' | 'normal' | 'dusuk';
+
 export type PurchaseRequisitionCreatePayload = {
   request_date: string;
+  priority: PurchaseRequisitionPriority;
   notes?: string | null;
   branch_id: string;
   partner_id?: string | null;
@@ -429,6 +437,7 @@ export type PurchaseRequisitionHeaderResponse = {
   id: string;
   document_no: string | null;
   request_date: string;
+  priority: PurchaseRequisitionPriority;
   status: string;
   notes: string | null;
   branch_id?: string | null;
@@ -464,6 +473,8 @@ export async function listPurchaseRequisitions(params?: {
   request_date_to?: string;
   /** Yalnızca siparişe konu kalan miktarı olan onaylı talepler (status=approved ile) */
   eligible_for_po?: boolean;
+  /** true: yalnızca siparişe dönüşen (bağlı SAS) talepler; false: dönüşmemiş */
+  has_linked_purchase_order?: boolean;
   /** Başlıktaki talep personeli (iş ortağı id) */
   partner_id?: string;
 }): Promise<PurchaseRequisitionListResult> {

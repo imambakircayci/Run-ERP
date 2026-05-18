@@ -6,7 +6,7 @@ Monorepo: **ERP-Backend** (FastAPI + PostgreSQL + Redis + Nginx) ve **ERP-Fronte
 
 ### Tüm yığın (önerilen — kök dizin)
 
-PostgreSQL 15, Redis 8, backend, Next.js ve Nginx (`http://localhost` → API + arayüz); `ERP-Backend/docker-compose.yml` ile aynı DB/Redis hatları (mevcut Docker volume uyumu):
+PostgreSQL 15, Redis 8, backend, Next.js ve Nginx (Nginx varsayılan **8080**, ortam değişkenleriyle değişir):
 
 ```bash
 cd "/path/to/Run ERP"
@@ -30,13 +30,15 @@ docker compose up -d --build
 
 **Dikkat:** `docker compose down -v` veya volume’ları elle silmek **tüm kalıcı veriyi** (DB + Redis) yok eder. Bunu yalnızca kasıtlı “sıfırdan kurulum” istediğinizde kullanın; normal güncellemede **`-v` kullanmayın**.
 
-### Sadece backend veya frontend
+### Yerel frontend geliştirme
+
+API için kök dizindeki yığından backend çalışırken örneğin:
 
 ```bash
-cd ERP-Backend && docker compose up -d --build
-# veya
-cd ERP-Frontend && docker compose up -d --build
+cd ERP-Frontend && docker compose -f docker-compose.dev.yml up
 ```
+
+Üretim yığından yükseltme: yalnızca kök dizinde `docker compose up -d --build`.
 
 Frontend build argümanı: `NEXT_PUBLIC_API_URL` (Nginx arkasında genelde boş / göreli).
 

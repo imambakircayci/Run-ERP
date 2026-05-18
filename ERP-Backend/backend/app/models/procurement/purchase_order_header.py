@@ -27,6 +27,7 @@ class PurchaseOrderHeader(TenantBase):
         index=True,
     )
     order_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     document_no: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
     purchase_requisition_id: Mapped[uuid.UUID | None] = mapped_column(

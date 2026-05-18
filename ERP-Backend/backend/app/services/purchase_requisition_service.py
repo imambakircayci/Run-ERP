@@ -124,6 +124,7 @@ class PurchaseRequisitionService:
 
         header = PurchaseRequisitionHeader(
             request_date=data.request_date,
+            priority=data.priority,
             status=PR_STATUS_DRAFT,
             notes=data.notes.strip() if data.notes else None,
             branch_id=br_id,
@@ -186,6 +187,7 @@ class PurchaseRequisitionService:
         request_date_to: date | None = None,
         eligible_for_po: bool = False,
         partner_id: uuid.UUID | None = None,
+        has_linked_purchase_order: bool | None = None,
     ) -> tuple[list[PurchaseRequisitionHeader], int]:
         eff_status = status
         if eligible_for_po:
@@ -197,6 +199,7 @@ class PurchaseRequisitionService:
             request_date_to=request_date_to,
             eligible_for_po=eligible_for_po,
             partner_id=partner_id,
+            has_linked_purchase_order=has_linked_purchase_order,
         )
         rows = await self._repo.list_recent(
             skip=skip,
@@ -207,6 +210,7 @@ class PurchaseRequisitionService:
             request_date_to=request_date_to,
             eligible_for_po=eligible_for_po,
             partner_id=partner_id,
+            has_linked_purchase_order=has_linked_purchase_order,
         )
         for h in rows:
             if not (h.document_no or "").strip():
@@ -238,6 +242,7 @@ class PurchaseRequisitionService:
         br_id, pr_id, contact = await self._resolve_branch_partner(data)
 
         row.request_date = data.request_date
+        row.priority = data.priority
         row.notes = data.notes.strip() if data.notes else None
         row.branch_id = br_id
         row.partner_id = pr_id

@@ -75,6 +75,22 @@ const TYPE_META: Record<CariVoucherType, {
   },
 };
 
+/** Fiş açıklaması — sistem içi marker / boş header_text yerine okunabilir metin. */
+function voucherDisplayDesc(voucherType: string, headerText: string | null | undefined): string {
+  const ht = (headerText || '').trim();
+  if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:')) return 'Satınalma faturası';
+  if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_RETURN_INVOICE:')) return 'Satınalma iade faturası';
+  if (ht) return ht;
+  const map: Record<string, string> = {
+    PARTNER_DEBIT: 'Cari borç fişi',
+    PARTNER_CREDIT: 'Cari alacak fişi',
+    PARTNER_VIRMAN: 'Cari virman',
+    SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
+    SUPPLIER_PURCHASE_RETURN_INVOICE: 'Satınalma iade faturası',
+  };
+  return map[voucherType] || voucherType;
+}
+
 function num(v: string | null | undefined): number {
   if (!v) return 0;
   const n = Number(v);
@@ -182,13 +198,21 @@ function TypeBadge({ type }: { type: CariVoucherType | string }) {
     );
   }
   // ACILIS / SUPPLIER_PURCHASE_INVOICE vb. — fallback
+  const fallbackLabel =
+    type === 'OPENING' || type === 'ACILIS'
+      ? 'Açılış'
+      : type === 'SUPPLIER_PURCHASE_INVOICE'
+        ? 'Satınalma Faturası'
+        : type === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+          ? 'Satınalma İadesi'
+          : type;
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
       style={{ background: '#e0e7ff', color: '#4338ca' }}
     >
       <Flag className="h-2.5 w-2.5" strokeWidth={2.4} />
-      {type === 'OPENING' || type === 'ACILIS' ? 'Açılış' : type}
+      {fallbackLabel}
     </span>
   );
 }
@@ -225,7 +249,9 @@ function CariFisleriPageInner() {
       const cariOnly = vlistAll.filter((v) =>
         v.voucher_type === 'PARTNER_DEBIT' ||
         v.voucher_type === 'PARTNER_CREDIT' ||
-        v.voucher_type === 'PARTNER_VIRMAN',
+        v.voucher_type === 'PARTNER_VIRMAN' ||
+        v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' ||
+        v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
       );
       setVouchers(cariOnly);
       setPartners(pls);
@@ -473,8 +499,9 @@ function CariFisleriPageInner() {
                   const docNo = v.document_number_10 ? `${v.series_code}-${v.document_number_10}` : v.series_code;
                   const p1 = v.partner_id ? partnerMap.get(v.partner_id) : null;
                   const p2 = v.counterparty_partner_id ? partnerMap.get(v.counterparty_partner_id) : null;
-                  const desc = v.header_text?.trim() || '—';
-                  const isCredit = v.voucher_type === 'PARTNER_CREDIT';
+                  const desc = voucherDisplayDesc(v.voucher_type, v.header_text);
+                  const isCredit =
+                    v.voucher_type === 'PARTNER_CREDIT' || v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE';
                   return (
                     <tr
                       key={v.id}

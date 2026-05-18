@@ -128,6 +128,7 @@ class PurchaseOrderService:
         header = PurchaseOrderHeader(
             partner_id=data.partner_id,
             order_date=data.order_date,
+            delivery_date=data.delivery_date,
             document_no=doc_no,
             reference_no=ref_no,
             purchase_requisition_id=data.purchase_requisition_id,

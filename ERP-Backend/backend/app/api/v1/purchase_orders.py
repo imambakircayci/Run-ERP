@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session
+from app.api.v1.procurement_creator_display import creator_display_map
 from app.core.exceptions import ERPException
 from app.models.procurement.purchase_order_header import PurchaseOrderHeader
 from app.models.procurement.purchase_requisition_header import PurchaseRequisitionHeader
@@ -29,8 +30,12 @@ def _header_to_response(
     has_purchase_receipt: bool = False,
     pr_document_no: str | None = None,
     linked_purchase_requisitions: list[PurchaseOrderLinkedRequisitionRef] | None = None,
+    creator_names: dict[uuid.UUID, str] | None = None,
 ) -> dict:
     lines = sorted(h.lines, key=lambda x: x.line_no)
+    created_by_name = None
+    if h.created_by and creator_names:
+        created_by_name = creator_names.get(h.created_by)
     payload = PurchaseOrderHeaderResponse(
         id=h.id,
         partner_id=h.partner_id,
@@ -43,6 +48,7 @@ def _header_to_response(
         status=h.status,
         currency_code=h.currency_code,
         created_by=h.created_by,
+        created_by_name=created_by_name,
         created_at=h.created_at,
         updated_at=h.updated_at,
         lines=[PurchaseOrderLineResponse.model_validate(x) for x in lines],
@@ -143,6 +149,7 @@ async def list_purchase_orders(
     linked_refs_by_po = await _build_po_linked_requisition_refs(session, rows)
     header_ids = [r.id for r in rows]
     linked = await service.header_ids_with_purchase_receipt_links(header_ids)
+    creator_names = await creator_display_map(session, (r.created_by for r in rows))
     return APIResponse(
         data=[
             _header_to_response(
@@ -150,6 +157,7 @@ async def list_purchase_orders(
                 has_purchase_receipt=(r.id in linked),
                 pr_document_no=pr_map.get(r.purchase_requisition_id) if r.purchase_requisition_id else None,
                 linked_purchase_requisitions=linked_refs_by_po.get(r.id, []),
+                creator_names=creator_names,
             )
             for r in rows
         ],
@@ -170,12 +178,14 @@ async def get_purchase_order_by_line(
     pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
     linked_refs_by_po = await _build_po_linked_requisition_refs(session, [row])
     linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    creator_names = await creator_display_map(session, [row.created_by])
     return APIResponse(
         data=_header_to_response(
             row,
             has_purchase_receipt=(row.id in linked),
             pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
             linked_purchase_requisitions=linked_refs_by_po.get(row.id, []),
+            creator_names=creator_names,
         ),
     )
 
@@ -193,12 +203,14 @@ async def get_purchase_order(
     pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
     linked_refs_by_po = await _build_po_linked_requisition_refs(session, [row])
     linked = await service.header_ids_with_purchase_receipt_links([row.id])
+    creator_names = await creator_display_map(session, [row.created_by])
     return APIResponse(
         data=_header_to_response(
             row,
             has_purchase_receipt=(row.id in linked),
             pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
             linked_purchase_requisitions=linked_refs_by_po.get(row.id, []),
+            creator_names=creator_names,
         ),
     )
 
@@ -213,12 +225,14 @@ async def create_purchase_order(
     row = await service.create(body, user_id=current_user.id)
     pr_map = await _requisition_doc_map(session, [row.purchase_requisition_id])
     linked_refs_by_po = await _build_po_linked_requisition_refs(session, [row])
+    creator_names = await creator_display_map(session, [row.created_by])
     return APIResponse(
         message="Satınalma siparişi oluşturuldu.",
         data=_header_to_response(
             row,
             pr_document_no=pr_map.get(row.purchase_requisition_id) if row.purchase_requisition_id else None,
             linked_purchase_requisitions=linked_refs_by_po.get(row.id, []),
+            creator_names=creator_names,
         ),
     )
 

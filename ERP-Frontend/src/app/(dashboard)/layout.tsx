@@ -4,10 +4,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Image from 'next/image';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import AppChatbot from '@/components/ai/AppChatbot';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 import RunErpSidebar from '@/components/dashboard-shell/RunErpSidebar';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
+import axios from 'axios';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { getMe } from '@/features/auth/services/userApi';
 import {
@@ -41,20 +41,14 @@ function contextFromHref(href: string): string | null {
   return new URLSearchParams(href.slice(i + 1)).get('context')?.trim().toLowerCase() ?? null;
 }
 
-type QueryReader = {
-  get(name: string): string | null;
-};
-
 /** `context` query: fiş sayfası hem Finans hem Cari akışında kullanılır; menü vurgusu buna göre ayrılır. */
 function navItemActive(
   pathname: string,
   href: string,
   fisContext: string | null,
-  currentQuery?: QueryReader,
 ): boolean {
   const hrefPath = hrefPathOnly(href);
   const ctxInHref = contextFromHref(href);
-  const hrefQuery = href.includes('?') ? new URLSearchParams(href.slice(href.indexOf('?') + 1)) : null;
   const onFisPage = pathname === '/dashboard/fis-giris' || pathname.startsWith('/dashboard/fis-giris/');
   const isCariFis = fisContext === 'cari';
 
@@ -93,11 +87,9 @@ function navItemActive(
   if (hrefPath === '/dashboard/materials/paket-ve-recete') {
     return pathname === hrefPath;
   }
+  /** Belge listesi tek ekran; sekme (tur) değişse de menü öğesi aktif kalır. */
   if (hrefPath === '/dashboard/procurement/listeler') {
-    if (pathname !== hrefPath) return false;
-    const hrefTur = hrefQuery?.get('tur')?.trim().toLowerCase();
-    if (!hrefTur) return true;
-    return currentQuery?.get('tur')?.trim().toLowerCase() === hrefTur;
+    return pathname === hrefPath;
   }
   if (hrefPath === '/dashboard/procurement') {
     return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
@@ -231,10 +223,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     [catalog?.routes],
   );
   const visibleNavItems = useMemo(() => getSidebarRoutes(effectiveRoutes), [effectiveRoutes]);
-  const primaryNavItems = useMemo(
-    () => visibleNavItems.filter((item) => item.href !== '/dashboard/settings'),
-    [visibleNavItems],
-  );
+  /** Ayarlar dahil tüm sidebar ekranları; Ayarlar normal bir sidebar grubu olarak görünür. */
+  const primaryNavItems = visibleNavItems;
   const settingsRouteEntry = useMemo(
     () => visibleNavItems.find((i) => i.href === '/dashboard/settings'),
     [visibleNavItems],
@@ -348,9 +338,11 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           void snap.loadCatalog().catch(() => undefined);
         }
       }
-    } catch {
-      logout();
-      router.replace('/login');
+    } catch (e: unknown) {
+      if (axios.isAxiosError(e) && e.response?.status === 401) {
+        logout();
+        router.replace('/login');
+      }
     }
   }, [token, user, setUser, logout, router, loadCatalog]);
 
@@ -601,8 +593,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   }
 
   /** Yeni RunErpSidebar için aktiflik fonksiyonu — eski navItemActive'i sarar. */
-  const isActiveHref = (href: string) =>
-    navItemActive(pathname, href, fisContext, searchParams);
+  const isActiveHref = (href: string) => navItemActive(pathname, href, fisContext);
   /** Settings hub'ı sidebar item olarak primaryNavItems'a katmadık (settings ana sidebar'da değil); ihtiyaç olursa eklenir. */
   void settingsHubActive;
   void settingsRouteEntry;
@@ -674,7 +665,6 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         onConfirm={confirmLogout}
         onClose={() => setLogoutConfirmOpen(false)}
       />
-      <AppChatbot />
     </div>
   );
 }

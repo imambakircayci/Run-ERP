@@ -20,7 +20,7 @@ const inpReadonly = cn(
   'focus:ring-0 read-only:opacity-100',
 );
 
-const microLabel = 'mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--pr-ink-4)]';
+const microLabel = 'mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--pr-ink-3)]';
 
 type BelgeReadonlyFieldProps = {
   id: string;
@@ -69,7 +69,7 @@ function BlockHeader({ layout }: { layout: 'sidebar' | 'page' }) {
             </span>
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-[var(--pr-ink-3)]">
-            Sistem atadığı numara ve mali yıl; kayıt anında netleşir.
+            Belge numarası ve mali yıl sistem tarafından atanır.
           </p>
         </div>
       </div>
@@ -82,7 +82,7 @@ function BlockHeader({ layout }: { layout: 'sidebar' | 'page' }) {
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[0.7rem] font-semibold leading-tight text-[var(--pr-ink)]">Belge & mali yıl</p>
-        <p className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[var(--pr-ink-3)]">Sistem numarası · mali dönem</p>
+        <p className="mt-0.5 line-clamp-1 text-[10px] font-medium text-[var(--pr-ink-3)]">Numara · mali yıl</p>
       </div>
       <span className="hidden rounded-full border border-sky-200/90 bg-sky-50/95 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-sky-900 sm:inline-block">
         Özet
