@@ -17,8 +17,17 @@ from app.schemas.sales import (
 )
 from app.services.sales_order_service import SalesOrderService
 from app.services.sales_return_order_service import SalesReturnOrderService
+from app.services.sales_requirement_plan_service import SalesRequirementPlanService
+from app.schemas.sales_requirement_plan import SalesRequirementPlanLinesPatch
 
 router = APIRouter()
+
+
+def get_sales_requirement_plan_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> SalesRequirementPlanService:
+    return SalesRequirementPlanService(session, tenant_id=get_tenant_uuid(request))
 
 
 def get_sales_order_service(
@@ -55,6 +64,8 @@ async def list_sales_orders(
     partner_id: uuid.UUID | None = None,
     order_date_from: date | None = None,
     order_date_to: date | None = None,
+    created_at_from: date | None = Query(None, description="Sistem kayıt tarihi (başlangıç, UTC gün başı)"),
+    created_at_to: date | None = Query(None, description="Sistem kayıt tarihi (bitiş, UTC gün sonu)"),
     document_no: str | None = None,
     currency_code: str | None = None,
     svc: SalesOrderService = Depends(get_sales_order_service),
@@ -70,6 +81,8 @@ async def list_sales_orders(
         partner_id=partner_id,
         order_date_from=order_date_from,
         order_date_to=order_date_to,
+        created_at_from=created_at_from,
+        created_at_to=created_at_to,
         document_no=document_no,
         currency_code=currency_code,
     )
@@ -129,6 +142,38 @@ async def get_sales_order_return_credit_context(
 ) -> APIResponse:
     payload = await svc.get_return_credit_context(order_id, exclude_credit_note_id=credit_note_id)
     return APIResponse(data=payload.model_dump(mode="json"))
+
+
+@router.get("/{order_id}/requirement-plan", response_model=APIResponse)
+async def get_sales_order_requirement_plan(
+    order_id: uuid.UUID,
+    refresh: bool = Query(default=False, description="Taslak planı BOM/stok yeniden hesaplar."),
+    svc: SalesRequirementPlanService = Depends(get_sales_requirement_plan_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    data = await svc.detail(order_id, refresh=refresh)
+    return APIResponse(data=data.model_dump(mode="json"))
+
+
+@router.put("/{order_id}/requirement-plan/lines", response_model=APIResponse)
+async def patch_sales_order_requirement_plan_lines(
+    order_id: uuid.UUID,
+    body: SalesRequirementPlanLinesPatch,
+    svc: SalesRequirementPlanService = Depends(get_sales_requirement_plan_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    data = await svc.patch_lines(order_id, body)
+    return APIResponse(message="Plan satırı güncellendi.", data=data.model_dump(mode="json"))
+
+
+@router.post("/{order_id}/requirement-plan/approve", response_model=APIResponse)
+async def approve_sales_order_requirement_plan(
+    order_id: uuid.UUID,
+    svc: SalesRequirementPlanService = Depends(get_sales_requirement_plan_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    data = await svc.approve(order_id, user_id=current_user.id)
+    return APIResponse(message="İhtiyaç planı onaylandı.", data=data.model_dump(mode="json"))
 
 
 @router.get("/{order_id}", response_model=APIResponse)
@@ -191,17 +236,27 @@ async def confirm_sales_order(
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     row = await svc.confirm(order_id, user_id=current_user.id)
-    return APIResponse(message="Sipariş onaylandı; stok rezervasyonu yapıldı.", data=await _order_api_dict(svc, row))
+    return APIResponse(
+        message="Sipariş onaylandı; stok rezervasyonu, SAT ve planlı üretim emirleri otomatik işlendi.",
+        data=await _order_api_dict(svc, row),
+    )
 
 
 @router.post("/{order_id}/cancel", response_model=APIResponse)
 async def cancel_sales_order(
     order_id: uuid.UUID,
     svc: SalesOrderService = Depends(get_sales_order_service),
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> APIResponse:
-    row = await svc.cancel_confirmed(order_id)
-    return APIResponse(message="Sipariş iptal edildi; rezervasyonlar serbest bırakıldı.", data=await _order_api_dict(svc, row))
+    row = await svc.revoke_confirmation(order_id, user_id=current_user.id)
+    return APIResponse(
+        message=(
+            "Onay iptal edildi; sipariş taslak durumuna döndü. "
+            "Satın alma talepleri (SAS bağlantısı olmayanlar), planlı üretim emirleri ve ihtiyaç planı taslağı sıfırlandı; "
+            "rezervasyonlar güncellendi."
+        ),
+        data=await _order_api_dict(svc, row),
+    )
 
 
 @router.delete("/{order_id}", response_model=APIResponse)
@@ -211,4 +266,6 @@ async def delete_sales_order(
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     await svc.delete_uninvoiced(order_id)
-    return APIResponse(message="Satış siparişi silindi.")
+    return APIResponse(
+        message="Satış siparişi silindi. Bağlı SAT (SAS dönüşmemiş olanlar), planlı üretim ve rezervasyonlar temizlenmiş olabilir.",
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -83,6 +84,8 @@ class ProductionOrderResponse(BaseModel):
     production_level: int = 0
     sales_order_document_no_snapshot: str | None = None
     sales_order_line_no_snapshot: int | None = None
+    sales_order_partner_code: str | None = None
+    sales_order_partner_name: str | None = None
     components: list[ProductionOrderComponentResponse] = Field(default_factory=list)
     confirmations: list[ProductionConfirmationResponse] = Field(default_factory=list)
     units: list[ProductionOrderUnitResponse] = Field(default_factory=list)
@@ -109,6 +112,10 @@ class ProductionOrderCreateManual(BaseModel):
     warehouse_id: uuid.UUID | None = None
     priority: int = 0
     notes: str | None = Field(None, max_length=2000)
+    source_sales_order_line_id: uuid.UUID | None = Field(
+        default=None,
+        description="Satış siparişi satırı (SH); verilirse emir SATIŞ siparişi kaynaklı ve belge/satır snapshot alınır.",
+    )
 
 
 class ProductionOrderConfirm(BaseModel):
@@ -129,3 +136,38 @@ class ProductionBulkConfirm(BaseModel):
 class PlanFromSalesOrderResponse(BaseModel):
     created_order_ids: list[uuid.UUID]
     skipped_lines: list[str] = Field(default_factory=list)
+
+
+class PlannedSalesProductionOrdersReleaseBody(BaseModel):
+    order_ids: list[uuid.UUID] = Field(..., min_length=1)
+
+
+class PlannedSalesProductionOrderReleaseFailure(BaseModel):
+    order_id: uuid.UUID
+    detail: str
+
+
+class ComponentRequirementDetail(BaseModel):
+    """Serbest bırakma sırasında BOM bileşeni için ihtiyaç ve yapılan aksiyon özeti."""
+
+    component_material_id: uuid.UUID
+    material_number: str | None = None
+    material_name: str | None = None
+    required_portion: Decimal
+    available_stock: Decimal
+    shortfall: Decimal
+    action: Literal["child_production_order", "purchase_requisition", "covered", "skipped"] = "skipped"
+    note: str | None = None
+
+
+class ProductionOrderReleaseResult(BaseModel):
+    released_order: ProductionOrderResponse
+    created_production_order_ids: list[uuid.UUID] = Field(default_factory=list)
+    created_purchase_requisition_ids: list[uuid.UUID] = Field(default_factory=list)
+    skipped_lines: list[str] = Field(default_factory=list)
+    requirements: list[ComponentRequirementDetail] = Field(default_factory=list)
+
+
+class PlannedSalesProductionOrdersReleaseResponse(BaseModel):
+    released: list[ProductionOrderReleaseResult] = Field(default_factory=list)
+    failed: list[PlannedSalesProductionOrderReleaseFailure] = Field(default_factory=list)

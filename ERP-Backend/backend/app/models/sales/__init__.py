@@ -7,6 +7,8 @@ from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_settings import SalesSettings
 from app.models.sales.sales_stock_reservation import SalesStockReservation
+from app.models.sales.sales_requirement_plan_header import SalesRequirementPlanHeader
+from app.models.sales.sales_requirement_plan_line import SalesRequirementPlanLine
 
 __all__ = [
     "SalesDeliveryHeader",
@@ -16,6 +18,8 @@ __all__ = [
     "SalesInvoiceLine",
     "SalesOrderHeader",
     "SalesOrderLine",
+    "SalesRequirementPlanHeader",
+    "SalesRequirementPlanLine",
     "SalesSettings",
     "SalesStockReservation",
 ]

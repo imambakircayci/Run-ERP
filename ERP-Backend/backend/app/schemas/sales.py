@@ -445,6 +445,8 @@ class SalesInvoiceLineResponse(BaseModel):
     otv_rate: Decimal
     description_snapshot: str | None = None
     source_invoice_line_id: uuid.UUID | None = None
+    # Malzeme tedarik tipi (`material_master.procurement_type`, küçük harf snapshot).
+    material_procurement_type: str | None = None
     created_at: datetime
     updated_at: datetime
 

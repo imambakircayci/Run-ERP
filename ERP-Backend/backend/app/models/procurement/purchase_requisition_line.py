@@ -50,6 +50,25 @@ class PurchaseRequisitionLine(TenantBase):
         index=True,
     )
 
+    sales_order_header_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_order_headers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    sales_order_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sales_order_lines.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    supplier_partner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("partners.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

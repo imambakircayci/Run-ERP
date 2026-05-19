@@ -1,6 +1,7 @@
 """Üretim emirleri API."""
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, Query
 
@@ -9,6 +10,7 @@ from app.core.exceptions import ERPException
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.production import (
+    PlannedSalesProductionOrdersReleaseBody,
     ProductionBulkConfirm,
     ProductionConfirmUnitBody,
     ProductionOrderConfirm,
@@ -22,12 +24,16 @@ router = APIRouter()
 @router.get("", response_model=APIResponse)
 async def list_production_orders(
     status: str | None = Query(None, description="PLANNED, RELEASED, PARTIALLY_CONFIRMED, COMPLETED, CANCELLED"),
+    sales_order_id: uuid.UUID | None = Query(
+        None,
+        description="Kaynak siparişe göre süzüm (siparişten planlanmış üretim emirleri).",
+    ),
     skip: int = 0,
     limit: int = 200,
     service: ProductionService = Depends(get_production_service),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
-    rows = await service.list_orders(status=status, skip=skip, limit=limit)
+    rows = await service.list_orders(status=status, sales_order_id=sales_order_id, skip=skip, limit=limit)
     return APIResponse(data=[r.model_dump(mode="json") for r in rows])
 
 
@@ -50,6 +56,18 @@ async def get_production_order_by_barcode(
     res = await service.get_by_barcode(token)
     if not res:
         raise ERPException(status_code=404, detail="Barkod ile emir bulunamadı.")
+    return APIResponse(data=res.model_dump(mode="json"))
+
+
+@router.get("/by-order-no/{order_no}", response_model=APIResponse)
+async def get_production_order_by_order_no(
+    order_no: str,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.get_order_by_order_no(order_no)
+    if not res:
+        raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
     return APIResponse(data=res.model_dump(mode="json"))
 
 
@@ -106,6 +124,48 @@ async def bulk_confirm_production_remaining(
     )
 
 
+@router.get("/planned-sales-orders", response_model=APIResponse)
+async def list_planned_sales_production_orders(
+    status: str | None = Query(
+        None,
+        description="Öntanımlı: PLANNED. Tüm durumlar için ALL veya * gönderin.",
+    ),
+    sales_order_id: uuid.UUID | None = Query(None, description="Kaynak satış siparişi UUID"),
+    document_no: str | None = Query(None, description="Satış belge numarasında arama (içerir)"),
+    material: str | None = Query(None, description="Mamul kod veya adında arama (içerir)"),
+    target_date_from: date | None = Query(None),
+    target_date_to: date | None = Query(None),
+    skip: int = 0,
+    limit: int = 200,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    rows = await service.list_planned_sales_production_orders(
+        status_param=status,
+        sales_order_id=sales_order_id,
+        document_no=document_no,
+        material=material,
+        target_date_from=target_date_from,
+        target_date_to=target_date_to,
+        skip=skip,
+        limit=limit,
+    )
+    return APIResponse(data=[r.model_dump(mode="json") for r in rows])
+
+
+@router.post("/planned-sales-orders/release", response_model=APIResponse)
+async def release_planned_sales_production_orders_bulk(
+    body: PlannedSalesProductionOrdersReleaseBody,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    res = await service.bulk_release_planned_sales_orders(body.order_ids, user_id=current_user.id)
+    return APIResponse(
+        message="Toplu serbest bırakma tamamlandı.",
+        data=res.model_dump(mode="json"),
+    )
+
+
 @router.get("/{order_id}", response_model=APIResponse)
 async def get_production_order(
     order_id: uuid.UUID,
@@ -125,7 +185,10 @@ async def release_production_order(
     current_user: User = Depends(get_current_user),
 ) -> APIResponse:
     res = await service.release_order(order_id, user_id=current_user.id)
-    return APIResponse(message="Emir serbest bırakıldı.", data=res.model_dump(mode="json"))
+    return APIResponse(
+        message="Emir serbest bırakıldı; alt üretim ve satınalma ihtiyaçları işlendi.",
+        data=res.model_dump(mode="json"),
+    )
 
 
 @router.post("/{order_id}/confirm", response_model=APIResponse)

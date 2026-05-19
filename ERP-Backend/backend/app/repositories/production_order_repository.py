@@ -1,13 +1,19 @@
 """Üretim emri veritabanı erişimi."""
 
+import logging
 import uuid
+from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.inventory.material_master import MaterialMaster
 from app.models.production import ProductionOrder, ProductionOrderUnit
+from app.models.sales.sales_order_header import SalesOrderHeader
 from app.repositories.base import BaseRepository
+
+logger = logging.getLogger(__name__)
 
 
 class ProductionOrderRepository(BaseRepository[ProductionOrder]):
@@ -44,7 +50,18 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
         return result.scalar_one_or_none()
 
     async def get_by_order_no(self, order_no: str) -> ProductionOrder | None:
-        stmt = select(ProductionOrder).where(ProductionOrder.order_no == order_no.strip())
+        on = (order_no or "").strip()
+        if not on:
+            return None
+        stmt = (
+            select(ProductionOrder)
+            .options(
+                selectinload(ProductionOrder.components),
+                selectinload(ProductionOrder.confirmations),
+                selectinload(ProductionOrder.units),
+            )
+            .where(ProductionOrder.order_no == on)
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -120,6 +137,7 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
         self,
         *,
         status: str | None = None,
+        sales_order_id: uuid.UUID | None = None,
         skip: int = 0,
         limit: int = 200,
     ) -> list[ProductionOrder]:
@@ -136,6 +154,74 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
         )
         if status and status.strip():
             stmt = stmt.where(ProductionOrder.status == status.strip().upper())
+        if sales_order_id is not None:
+            stmt = stmt.where(ProductionOrder.source_sales_order_id == sales_order_id)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_sales_sourced_production_orders(
+        self,
+        *,
+        status: str | None,
+        sales_order_id: uuid.UUID | None = None,
+        document_no_contains: str | None = None,
+        material_search: str | None = None,
+        target_date_from: date | None = None,
+        target_date_to: date | None = None,
+        skip: int = 0,
+        limit: int = 200,
+    ) -> list[ProductionOrder]:
+        """Satış siparişi kaynaklı üretim emirleri (source_type=SALES_ORDER)."""
+        stmt = select(ProductionOrder).options(
+            selectinload(ProductionOrder.components),
+            selectinload(ProductionOrder.confirmations),
+            selectinload(ProductionOrder.units),
+        )
+        conditions = [ProductionOrder.source_type == "SALES_ORDER"]
+
+        if status and status.strip():
+            conditions.append(ProductionOrder.status == status.strip().upper())
+
+        if sales_order_id is not None:
+            conditions.append(ProductionOrder.source_sales_order_id == sales_order_id)
+
+        if document_no_contains and document_no_contains.strip():
+            term = f"%{document_no_contains.strip()}%"
+            stmt = stmt.outerjoin(SalesOrderHeader, SalesOrderHeader.id == ProductionOrder.source_sales_order_id)
+            conditions.append(
+                or_(
+                    ProductionOrder.sales_order_document_no_snapshot.ilike(term),
+                    SalesOrderHeader.document_no.ilike(term),
+                ),
+            )
+
+        if material_search and material_search.strip():
+            term = f"%{material_search.strip()}%"
+            stmt = stmt.join(MaterialMaster, MaterialMaster.id == ProductionOrder.material_id)
+            conditions.append(or_(MaterialMaster.material_number.ilike(term), MaterialMaster.name.ilike(term)))
+
+        if target_date_from is not None:
+            conditions.append(
+                and_(
+                    ProductionOrder.target_date.is_not(None),
+                    ProductionOrder.target_date >= target_date_from,
+                ),
+            )
+        if target_date_to is not None:
+            conditions.append(
+                and_(
+                    ProductionOrder.target_date.is_not(None),
+                    ProductionOrder.target_date <= target_date_to,
+                ),
+            )
+
+        stmt = (
+            stmt.where(and_(*conditions))
+            .distinct()
+            .order_by(ProductionOrder.target_date.nulls_last(), ProductionOrder.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -167,7 +253,17 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
         stmt = select(ProductionOrder.source_sales_order_id, ProductionOrder.status).where(
             ProductionOrder.source_sales_order_id.in_(sales_order_ids),
         )
-        result = await self._session.execute(stmt)
+        try:
+            result = await self._session.execute(stmt)
+        except Exception as exc:
+            # Tablo yok, driver/SQLAlchemy sınıfı farklı veya beklenmeyen DB hataları —
+            # sipariş/fatura liste ekranı tamamen düşmesin (üretim özeti sıfırlanır).
+            logger.warning(
+                "list_production_status_for_sales_orders skipped: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            return {}
         rows = list(result.all())
         acc: dict[uuid.UUID, list[str]] = {}
         for sid, st in rows:

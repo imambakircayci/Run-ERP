@@ -18,7 +18,6 @@ import {
   RotateCcw,
   Sparkles,
   Truck,
-  Waypoints,
   Zap,
   Loader2,
 } from 'lucide-react';
@@ -72,7 +71,6 @@ import { SalesHubFilterGrid } from '@/features/sales/components/hub/SalesHubFilt
 import { SalesHubRowCardShell } from '@/features/sales/components/hub/SalesHubRowCardShell';
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
 import { SalesFlowStepsRowModalTrigger } from '@/features/sales/components/SalesFlowStepsRow';
-import { SalesDocumentFlowReportTab } from '@/features/sales/components/SalesDocumentFlowReportTab';
 import type { MaterialResponse, PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
@@ -286,7 +284,7 @@ function invoiceDocStatusTone(status: string): 'default' | 'info' | 'success' | 
   return 'info';
 }
 
-type HubTab = 'quote' | 'order' | 'delivery' | 'invoice' | 'return' | 'flow-report';
+type HubTab = 'quote' | 'order' | 'delivery' | 'invoice' | 'return';
 
 export function TeklifSiparisHubScreen() {
   const router = useRouter();
@@ -299,8 +297,7 @@ export function TeklifSiparisHubScreen() {
       initialTab === 'order' ||
       initialTab === 'invoice' ||
       initialTab === 'delivery' ||
-      initialTab === 'return' ||
-      initialTab === 'flow-report'
+      initialTab === 'return'
     ) {
       return initialTab as HubTab;
     }
@@ -319,10 +316,9 @@ export function TeklifSiparisHubScreen() {
       urlTab === 'order' ||
       urlTab === 'invoice' ||
       urlTab === 'delivery' ||
-      urlTab === 'return' ||
-      urlTab === 'flow-report'
+      urlTab === 'return'
     ) {
-      setTab(urlTab);
+      setTab(urlTab as HubTab);
     }
   }, [urlTab]);
 
@@ -1553,25 +1549,9 @@ export function TeklifSiparisHubScreen() {
                 {kpiReturnOpen}
               </span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'flow-report'}
-              onClick={() => setTab('flow-report')}
-              className={cn(
-                'flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 border-b-[2.5px] px-2 py-3 text-[12.5px] font-semibold transition sm:gap-2 sm:px-3',
-                tab === 'flow-report'
-                  ? 'border-[var(--brand)] bg-[var(--brand-lt)] text-[var(--brand)]'
-                  : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text-body)]',
-              )}
-            >
-              <Waypoints className="h-4 w-4 shrink-0" />
-              <span className="hidden truncate sm:inline">Belge akışı</span>
-              <span className="truncate sm:hidden">Akış</span>
-            </button>
           </div>
 
-          {tab !== 'order' && tab !== 'flow-report' ? (
+          {tab !== 'order' ? (
           <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[var(--border)] bg-white px-3 py-2.5 sm:px-4">
           {tab === 'invoice' ? (
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -2546,15 +2526,6 @@ export function TeklifSiparisHubScreen() {
             </table>
           </div>
         </Card>
-      ) : tab === 'flow-report' ? (
-        <div className="space-y-5 p-3 sm:p-4">
-          <SalesDocumentFlowReportTab
-            hubLinkBase={hubLinkBase}
-            customers={customers}
-            partnerById={partnerById}
-            partnerDisplayLabel={partnerDisplayLabel}
-          />
-        </div>
       ) : tab === 'order' ? (
         <SalesOrderHubOrderTab
           filteredOrders={filteredOrders}

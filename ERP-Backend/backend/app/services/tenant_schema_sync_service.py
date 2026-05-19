@@ -937,6 +937,50 @@ class TenantSchemaSyncService:
         )
         await connection.execute(
             text(
+                f'ALTER TABLE "{sn}".purchase_requisition_lines '
+                f'ADD COLUMN IF NOT EXISTS sales_order_header_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD COLUMN IF NOT EXISTS sales_order_line_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD COLUMN IF NOT EXISTS supplier_partner_id UUID',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD CONSTRAINT '
+                f'fk_pr_lines_sales_order_header_id FOREIGN KEY (sales_order_header_id) '
+                f'REFERENCES "{sn}".sales_order_headers(id) ON DELETE SET NULL; '
+                f'EXCEPTION WHEN duplicate_object THEN NULL; END $f$;',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD CONSTRAINT '
+                f'fk_pr_lines_sales_order_line_id FOREIGN KEY (sales_order_line_id) '
+                f'REFERENCES "{sn}".sales_order_lines(id) ON DELETE SET NULL; '
+                f'EXCEPTION WHEN duplicate_object THEN NULL; END $f$;',
+            ),
+        )
+        await connection.execute(
+            text(
+                f'DO $f$ BEGIN '
+                f'ALTER TABLE "{sn}".purchase_requisition_lines ADD CONSTRAINT '
+                f'fk_pr_lines_supplier_partner_id FOREIGN KEY (supplier_partner_id) '
+                f'REFERENCES "{sn}".partners(id) ON DELETE SET NULL; '
+                f'EXCEPTION WHEN duplicate_object THEN NULL; END $f$;',
+            ),
+        )
+
+        await connection.execute(
+            text(
                 f'DO $f$ BEGIN '
                 f'ALTER TABLE "{sn}".purchase_requisition_headers ADD CONSTRAINT '
                 f'fk_purchase_requisition_headers_branch_id '

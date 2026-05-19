@@ -69,6 +69,9 @@ export interface ProductionOrderDTO {
   production_level?: number;
   sales_order_document_no_snapshot?: string | null;
   sales_order_line_no_snapshot?: number | null;
+  /** Satış siparişi carisi — liste/detay için. */
+  sales_order_partner_code?: string | null;
+  sales_order_partner_name?: string | null;
   components: ProductionOrderComponentDTO[];
   confirmations: ProductionConfirmationDTO[];
   units?: ProductionOrderUnitDTO[];
@@ -91,18 +94,81 @@ export interface PlanFromSalesResultDTO {
   skipped_lines: string[];
 }
 
+export interface PlannedSalesProductionReleaseFailureDTO {
+  order_id: string;
+  detail: string;
+}
+
+export interface ComponentRequirementDetailDTO {
+  component_material_id: string;
+  material_number: string | null;
+  material_name: string | null;
+  required_portion: string;
+  available_stock: string;
+  shortfall: string;
+  action: 'child_production_order' | 'purchase_requisition' | 'covered' | 'skipped';
+  note: string | null;
+}
+
+export interface ProductionOrderReleaseResultDTO {
+  released_order: ProductionOrderDTO;
+  created_production_order_ids: string[];
+  created_purchase_requisition_ids: string[];
+  skipped_lines: string[];
+  requirements: ComponentRequirementDetailDTO[];
+}
+
+export interface PlannedSalesProductionReleaseResultDTO {
+  released: ProductionOrderReleaseResultDTO[];
+  failed: PlannedSalesProductionReleaseFailureDTO[];
+}
+
 export async function listProductionOrders(params?: {
   status?: string;
   skip?: number;
   limit?: number;
+  sales_order_id?: string;
 }): Promise<ProductionOrderDTO[]> {
   const res = await api.get<APIResponse<ProductionOrderDTO[]>>(BASE, { params });
   return (res.data.data ?? []) as ProductionOrderDTO[];
 }
 
+/** Satış siparişinden oluşan üretim emirleri; API öntanımlı durumu PLANNED kullanır. */
+export async function listSalesPlannedProductionOrders(params?: {
+  status?: string;
+  sales_order_id?: string;
+  document_no?: string;
+  material?: string;
+  target_date_from?: string;
+  target_date_to?: string;
+  skip?: number;
+  limit?: number;
+}): Promise<ProductionOrderDTO[]> {
+  const res = await api.get<APIResponse<ProductionOrderDTO[]>>(`${BASE}/planned-sales-orders`, { params });
+  return (res.data.data ?? []) as ProductionOrderDTO[];
+}
+
+export async function releaseSalesPlannedProductionOrders(
+  orderIds: string[],
+): Promise<PlannedSalesProductionReleaseResultDTO> {
+  const res = await api.post<APIResponse<PlannedSalesProductionReleaseResultDTO>>(`${BASE}/planned-sales-orders/release`, {
+    order_ids: orderIds,
+  });
+  if (!res.data.data) throw new Error(res.data.message ?? 'Toplu serbest bırakma tamamlanamadı.');
+  return res.data.data;
+}
+
 export async function getProductionOrder(id: string): Promise<ProductionOrderDTO> {
   const res = await api.get<APIResponse<ProductionOrderDTO>>(`${BASE}/${id}`);
   if (!res.data.data) throw new Error(res.data.message || 'Kayıt bulunamadı.');
+  return res.data.data;
+}
+
+/** Emir numarası (URE-…) ile tam detay — barkod / teyit listesi dahil. */
+export async function getProductionOrderByOrderNo(orderNo: string): Promise<ProductionOrderDTO> {
+  const on = orderNo.trim();
+  const res = await api.get<APIResponse<ProductionOrderDTO>>(`${BASE}/by-order-no/${encodeURIComponent(on)}`);
+  if (!res.data.data) throw new Error(res.data.message || 'Üretim emri bulunamadı.');
   return res.data.data;
 }
 
@@ -119,6 +185,7 @@ export async function createProductionOrderManual(body: {
   warehouse_id?: string | null;
   priority?: number;
   notes?: string | null;
+  source_sales_order_line_id?: string | null;
 }): Promise<ProductionOrderDTO> {
   const res = await api.post<APIResponse<ProductionOrderDTO>>(BASE, body);
   if (!res.data.data) throw new Error(res.data.message || 'Oluşturulamadı.');
@@ -148,8 +215,8 @@ export async function planProductionFromSalesOrder(salesOrderId: string): Promis
   return res.data.data;
 }
 
-export async function releaseProductionOrder(orderId: string): Promise<ProductionOrderDTO> {
-  const res = await api.post<APIResponse<ProductionOrderDTO>>(`${BASE}/${orderId}/release`, {});
+export async function releaseProductionOrder(orderId: string): Promise<ProductionOrderReleaseResultDTO> {
+  const res = await api.post<APIResponse<ProductionOrderReleaseResultDTO>>(`${BASE}/${orderId}/release`, {});
   if (!res.data.data) throw new Error(res.data.message || 'Serbest bırakılamadı.');
   return res.data.data;
 }

@@ -165,6 +165,9 @@ class PurchaseRequisitionService:
                 quantity=qty,
                 unit_price=up,
                 warehouse_id=line_in.warehouse_id,
+                sales_order_header_id=line_in.sales_order_header_id,
+                sales_order_line_id=line_in.sales_order_line_id,
+                supplier_partner_id=line_in.supplier_partner_id,
             )
             self._session.add(line)
 
@@ -279,6 +282,9 @@ class PurchaseRequisitionService:
                 quantity=qty,
                 unit_price=up,
                 warehouse_id=line_in.warehouse_id,
+                sales_order_header_id=line_in.sales_order_header_id,
+                sales_order_line_id=line_in.sales_order_line_id,
+                supplier_partner_id=line_in.supplier_partner_id,
             )
             self._session.add(line)
 

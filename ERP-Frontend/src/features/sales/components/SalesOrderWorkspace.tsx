@@ -9,6 +9,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
+  Copy,
   Loader2,
   Pencil,
   Plus,
@@ -65,6 +67,7 @@ import {
   type SalesOrderLineInput,
 } from '@/features/sales/services/salesApi';
 import { findFlowSummaryByOrderId, findLocalQuoteForOrder } from '@/features/sales/utils/salesFlowDocumentResolve';
+import { ORDER_STATUS_LOGISTICS_ALLOWED } from '@/features/sales/utils/salesHubOrderConstants';
 import { buildSalesOrderFromQuotePayload, normalizeSalesCurrencyCode } from '@/features/sales/utils/salesOrderFromQuotePayload';
 import {
   applyQuoteSnapshot,
@@ -109,6 +112,7 @@ import {
 import { SalesFlowLinks, type SalesFlowNavMode } from '@/features/sales/components/workspace/SalesFlowLinks';
 import { SalesWorkspaceFlowModalTrigger } from '@/features/sales/components/workspace/SalesWorkspaceFlowModalTrigger';
 import { SalesViewBannerStack } from '@/features/sales/components/workspace/SalesViewBannerStack';
+import { SalesRequirementPlanView } from '@/features/sales/components/SalesRequirementPlanView';
 import {
   SalesFlowActionPopup,
   type SalesFlowPopupAction,
@@ -287,6 +291,8 @@ type Props = {
   initialOrderId?: string | null;
   /** URL ?quoteId= ile tekliften yeni sipariş taslağı aç */
   initialQuoteId?: string | null;
+  /** URL ?copyFrom=<sipariş id> ile mevcut sipariş içeriğini teklifsiz taslağa kopyala */
+  initialCopyFromOrderId?: string | null;
   /** ?mode=view salt okunur */
   mode?: 'edit' | 'view';
   /** Sipariş listesi "Düzenle" aksiyonundan gelince formu düzenleme kipinde aç */
@@ -294,6 +300,9 @@ type Props = {
   /** ?newReturn=1 — iade siparişi taslağı için kaynak fatura seçim akışı */
   initialNewReturn?: boolean;
 };
+
+const ORDER_FETCH_FAIL_MSG = 'Sipariş bulunamadı veya yüklenemedi.';
+const ORDER_COPY_FAIL_MSG = 'Kopyalanacak sipariş yüklenemedi.';
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Taslak',
@@ -329,6 +338,7 @@ export function SalesOrderWorkspace({
   warehouses,
   initialOrderId = null,
   initialQuoteId = null,
+  initialCopyFromOrderId = null,
   mode = 'edit',
   initialEditing = false,
   initialNewReturn = false,
@@ -400,6 +410,7 @@ export function SalesOrderWorkspace({
   const materialShLineRef = useRef<string | null>(null);
   const runSaveAfterOrderCreateConfirmRef = useRef(false);
   const [orderCreateConfirmOpen, setOrderCreateConfirmOpen] = useState(false);
+  const [orderCancelConfirmOpen, setOrderCancelConfirmOpen] = useState(false);
   const returnPackageChildRatioRef = useRef<Record<string, Record<string, number>>>({});
   const [expandedLineKeys, setExpandedLineKeys] = useState<Record<string, boolean>>({});
   const [bomByLineKey, setBomByLineKey] = useState<Record<string, LineBomState>>({});
@@ -410,6 +421,7 @@ export function SalesOrderWorkspace({
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [flowPopup, setFlowPopup] = useState<{ message: string; actions: SalesFlowPopupAction[] } | null>(null);
+  const [requirementPlanPopupOrderId, setRequirementPlanPopupOrderId] = useState<string | null>(null);
   const [showProfitability, setShowProfitability] = useState(false);
   const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
   const [, setGeneralRatesLoading] = useState(false);
@@ -458,8 +470,8 @@ export function SalesOrderWorkspace({
     return orderFlowRow.teslimat_step === 'done' || orderFlowRow.delivery_ratio >= 0.999;
   }, [orderFlowRow]);
 
-  /** İrsaliye politikasında teslimat linki: açık miktar varken veya kayıtlı teslimat görüntülenecekse. */
-  const showTeslimatPolicyNavLink = useMemo(() => {
+  /** İrsaliye politikasında teslimat: politika/posta uygun mu (onay ayrı). */
+  const teslimatPolicyHookEligible = useMemo(() => {
     if (!loadedOrderId) return false;
     if (resolvedOrderDeliveryPolicy !== 'REQUIRED') return false;
     if (hasPostedInvoice) return false;
@@ -474,6 +486,8 @@ export function SalesOrderWorkspace({
     orderFullyDeliveredFromFlow,
     orderFlowRow?.posted_delivery_count,
   ]);
+
+  const logisticsNavEligible = ORDER_STATUS_LOGISTICS_ALLOWED.has(orderStatus);
 
   /** Son iade (CREDIT_NOTE) «en son fatura» olabilir; iade başlatmak için ilk standart POSTED fatura. */
   const standardPostedInvoiceIdForReturn = useMemo(() => {
@@ -806,7 +820,6 @@ export function SalesOrderWorkspace({
         { label: 'Siparişi aç', href: `/dashboard/sales/siparis?id=${encodeURIComponent(ord.id)}&mode=view` },
       ];
       const isReturn = (ord.order_kind ?? 'NORMAL').trim().toUpperCase() === 'RETURN';
-      const policy = (ord.delivery_note_policy ?? deliveryPolicy).trim().toUpperCase();
       if (isReturn) {
         const q = new URLSearchParams({ orderId: ord.id, creditFlow: '1', entry: 'credit' });
         const src = (ord.source_invoice_id ?? '').trim();
@@ -814,14 +827,17 @@ export function SalesOrderWorkspace({
         actions.push({ label: 'İade faturasına aktar', href: `/dashboard/sales/fatura?${q.toString()}`, variant: 'primary' });
         return actions;
       }
-      if (policy === 'NOT_USED') {
-        actions.push({ label: 'Faturaya aktar', href: `/dashboard/sales/fatura?orderId=${encodeURIComponent(ord.id)}`, variant: 'primary' });
-      } else {
-        actions.push({ label: 'Teslimata aktar', href: `/dashboard/sales/teslimat?orderId=${encodeURIComponent(ord.id)}`, variant: 'primary' });
-      }
+      actions.push({
+        label: 'İhtiyaç planlaması',
+        variant: 'secondary',
+        onClick: () => {
+          setFlowPopup(null);
+          setRequirementPlanPopupOrderId(ord.id);
+        },
+      });
       return actions;
     },
-    [deliveryPolicy],
+    [],
   );
 
   const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
@@ -1210,6 +1226,7 @@ export function SalesOrderWorkspace({
   }, []);
 
   useEffect(() => {
+    if (initialCopyFromOrderId?.trim()) return;
     const id = initialOrderId?.trim() || null;
     let cancelled = false;
     if (!id) {
@@ -1219,6 +1236,9 @@ export function SalesOrderWorkspace({
       }
       urlIdPrevRef.current = undefined;
       setOrderLoadError('');
+      setFormError((prev) =>
+        prev === ORDER_FETCH_FAIL_MSG || prev === ORDER_COPY_FAIL_MSG ? '' : prev,
+      );
       return;
     }
     setOrderLoadError('');
@@ -1231,19 +1251,66 @@ export function SalesOrderWorkspace({
       })
       .catch(() => {
         if (!cancelled) {
-          setOrderLoadError('Sipariş bulunamadı veya yüklenemedi.');
-          setFormError('Sipariş bulunamadı veya yüklenemedi.');
+          setOrderLoadError(ORDER_FETCH_FAIL_MSG);
         }
       });
     urlIdPrevRef.current = id;
     return () => {
       cancelled = true;
     };
-  }, [initialOrderId, resetToNewDraft, applyOrderHeader]);
+  }, [initialCopyFromOrderId, initialOrderId, resetToNewDraft, applyOrderHeader]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const copyId = initialCopyFromOrderId?.trim() || null;
+    if (!copyId) {
+      return;
+    }
+    setOrderLoadError('');
+    void getSalesOrder(copyId)
+      .then((o) => {
+        if (cancelled) return;
+        applyOrderHeader(o);
+        setLoadedOrderId(null);
+        setLoadedOrderHeader(null);
+        setHardDeleteAllowed(false);
+        setPersistedQuoteRef('');
+        setPersistedQuoteDate('');
+        setQuoteValidUntilShadow('');
+        setLinkedQuoteSource(null);
+        setDocumentNo('');
+        setOrderStatus('DRAFT');
+        setHasPostedInvoice(false);
+        setEditingExistingOrder(false);
+        setOrderFlowRow(null);
+        setOrderFlowFirstDeliveryId(null);
+        setLines((prev) =>
+          prev.map((ln) => ({
+            ...ln,
+            delivered_quantity: '',
+            invoiced_quantity: '',
+          })),
+        );
+        urlIdPrevRef.current = undefined;
+        setSuccess('İçerik kopyalandı; teklif bilgisi kaldırıldı. Kaydederek yeni sipariş oluşturabilirsiniz.');
+        setFormError('');
+        router.replace('/dashboard/sales/siparis?editing=1');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOrderLoadError(ORDER_COPY_FAIL_MSG);
+          setSuccess('');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialCopyFromOrderId, applyOrderHeader, router]);
 
   useEffect(() => {
     if (initialOrderId?.trim()) return;
     if (initialNewReturn) return;
+    if (initialCopyFromOrderId?.trim()) return;
     const qid = initialQuoteId?.trim() || null;
     if (!qid) {
       quoteIdPrevRef.current = undefined;
@@ -1259,7 +1326,7 @@ export function SalesOrderWorkspace({
     }
     applyLinkedQuoteRecord(rec);
     quoteIdPrevRef.current = qid;
-  }, [initialOrderId, initialQuoteId, initialNewReturn, applyLinkedQuoteRecord]);
+  }, [initialOrderId, initialQuoteId, initialNewReturn, initialCopyFromOrderId, applyLinkedQuoteRecord]);
 
   const saveOrder = async () => {
     if (loadedOrderId && !canEditLoadedOrder) {
@@ -1510,7 +1577,7 @@ export function SalesOrderWorkspace({
     try {
       const o = await confirmSalesOrder(loadedOrderId);
       applyOrderHeader(o);
-      setSuccess('Sipariş onaylandı.');
+      setSuccess('Sipariş onaylandı. SAT ve planlı üretim emirleri otomatik işlendi.');
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -1520,13 +1587,13 @@ export function SalesOrderWorkspace({
 
   const cancelOrder = async () => {
     if (!loadedOrderId) return;
-    if (!window.confirm('Onaylı sipariş iptali yalnızca teslimat/fatura yoksa yapılabilir. Devam?')) return;
     setOrderActionLoading(true);
     setFormError('');
     try {
       const o = await cancelSalesOrder(loadedOrderId);
       applyOrderHeader(o);
-      setSuccess('Sipariş iptal edildi.');
+      setOrderCancelConfirmOpen(false);
+      setSuccess('Onay iptal edildi; sipariş taslak durumunda. SAT/planlı üretim sıfırlandı.');
     } catch (err) {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
@@ -1831,7 +1898,9 @@ export function SalesOrderWorkspace({
               : 'Salt okunur görünüm.',
       });
     }
-    if (orderLoadError) items.push({ id: 'loadError', tone: 'error', content: orderLoadError });
+    if (orderLoadError && orderLoadError !== formError) {
+      items.push({ id: 'loadError', tone: 'error', content: orderLoadError });
+    }
     return items;
   }, [formError, success, formLocked, loadedOrderId, orderEditableEligible, orderLoadError]);
   const filledLineCount = useMemo(
@@ -1907,7 +1976,7 @@ export function SalesOrderWorkspace({
     let deliveryStep: SalesFlowNavMode;
     if (!loadedOrderId) {
       deliveryStep = { kind: 'disabled', title: 'Önce siparişi kaydedin' };
-    } else if (showTeslimatPolicyNavLink) {
+    } else if (teslimatPolicyHookEligible && logisticsNavEligible) {
       deliveryStep = {
         kind: 'href',
         href:
@@ -1916,12 +1985,20 @@ export function SalesOrderWorkspace({
             : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(rt)}`,
         label: (orderFlowRow?.posted_delivery_count ?? 0) > 0 ? 'Teslimat (görüntüle)' : 'Teslimat',
       };
+    } else if (teslimatPolicyHookEligible && !logisticsNavEligible) {
+      deliveryStep = { kind: 'disabled', title: 'Önce siparişi onaylayın (teslimat için)' };
     } else {
       deliveryStep = {
         kind: 'disabled',
         title: 'Bu sipariş için teslimat politikası uygun değil veya sipariş iptal',
       };
     }
+
+    const directInvoiceNavEligible =
+      resolvedOrderDeliveryPolicy === 'NOT_USED' &&
+      !hasPostedInvoice &&
+      orderStatus !== 'CANCELLED' &&
+      (loadedOrderHeader?.order_kind ?? 'NORMAL').toUpperCase() !== 'RETURN';
 
     let invoiceStep: SalesFlowNavMode;
     if (!loadedOrderId || orderStatus === 'CANCELLED') {
@@ -1946,16 +2023,13 @@ export function SalesOrderWorkspace({
               : ''
           }&returnTo=${encodeURIComponent(rt)}`,
       };
-    } else if (
-      resolvedOrderDeliveryPolicy === 'NOT_USED' &&
-      !hasPostedInvoice &&
-      orderStatus !== 'CANCELLED' &&
-      loadedOrderHeader?.order_kind?.toUpperCase() !== 'RETURN'
-    ) {
+    } else if (directInvoiceNavEligible && logisticsNavEligible) {
       invoiceStep = {
         kind: 'href',
         href: `/dashboard/sales/fatura?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(rt)}`,
       };
+    } else if (directInvoiceNavEligible && !logisticsNavEligible) {
+      invoiceStep = { kind: 'disabled', title: 'Önce siparişi onaylayın (faturalama için)' };
     } else {
       invoiceStep = {
         kind: 'disabled',
@@ -1965,7 +2039,7 @@ export function SalesOrderWorkspace({
 
     let creditStep: SalesFlowNavMode;
     if (orderStatus === 'CANCELLED') {
-      creditStep = { kind: 'disabled', title: 'Sipariş iptal' };
+      creditStep = { kind: 'disabled', title: 'Onay iptal' };
     } else if (!loadedOrderId) {
       creditStep = {
         kind: 'href',
@@ -2005,7 +2079,8 @@ export function SalesOrderWorkspace({
     returnToCurrentSiparis,
     linkedQuoteRecordNav,
     loadedOrderId,
-    showTeslimatPolicyNavLink,
+    teslimatPolicyHookEligible,
+    logisticsNavEligible,
     orderFlowFirstDeliveryId,
     orderFlowRow?.posted_delivery_count,
     orderFlowRow?.latest_posted_invoice_id,
@@ -2038,6 +2113,18 @@ export function SalesOrderWorkspace({
           </>
         }
         flowLinks={orderFlowLinksRow}
+        utilityActions={
+          loadedOrderId && (loadedOrderHeader?.order_kind ?? 'NORMAL').toUpperCase() !== 'RETURN' ? (
+            <button
+              type="button"
+              onClick={() => setRequirementPlanPopupOrderId(loadedOrderId)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/70"
+            >
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden />
+              İhtiyaç planlaması
+            </button>
+          ) : undefined
+        }
         className="mb-4"
       />
       {loadedOrderId && loadedOrderHeader?.order_kind?.toUpperCase() === 'RETURN' && loadedOrderHeader.source_invoice_id ? (
@@ -3213,6 +3300,30 @@ export function SalesOrderWorkspace({
             <>
               <SalesFooterPrintPdfButton onClick={handlePrintOrder} disabled={dis || filledLineCount === 0} />
               <SalesFooterListLink href="/dashboard/sales/teklif-listesi?tab=order" label="Sipariş listesi" />
+              {loadedOrderId && (loadedOrderHeader?.order_kind ?? 'NORMAL').toUpperCase() !== 'RETURN' ? (
+                <button
+                  type="button"
+                  onClick={() => setRequirementPlanPopupOrderId(loadedOrderId)}
+                  className={SALES_FOOTER_LIST_LINK}
+                >
+                  <ClipboardList className="h-4 w-4" />
+                  İhtiyaç planlaması
+                </button>
+              ) : null}
+              {loadedOrderId && (loadedOrderHeader?.order_kind ?? 'NORMAL').toUpperCase() !== 'RETURN' ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(
+                      `/dashboard/sales/siparis?copyFrom=${encodeURIComponent(loadedOrderId)}&editing=1`,
+                    )
+                  }
+                  className={SALES_FOOTER_LIST_LINK}
+                >
+                  <Copy className="h-4 w-4" />
+                  Siparişi kopyala
+                </button>
+              ) : null}
               {teslimatFromOrderEligible && loadedOrderId ? (
                 <Link
                   href={`/dashboard/sales/teslimat?orderId=${encodeURIComponent(loadedOrderId)}&returnTo=${encodeURIComponent(returnToCurrentSiparis)}`}
@@ -3258,9 +3369,9 @@ export function SalesOrderWorkspace({
                 </Button>
               ) : null}
               {loadedOrderId && orderStatus === 'CONFIRMED' ? (
-                <Button type="button" variant="secondary" size="sm" disabled={orderActionLoading} onClick={() => void cancelOrder()}>
+                <Button type="button" variant="secondary" size="sm" disabled={orderActionLoading} onClick={() => setOrderCancelConfirmOpen(true)}>
                   <Ban className="h-4 w-4" />
-                  Siparişi iptal et
+                  Onay iptali
                 </Button>
               ) : null}
               {loadedOrderId && hardDeleteAllowed ? (
@@ -3512,7 +3623,7 @@ export function SalesOrderWorkspace({
         open={orderCreateConfirmOpen}
         title="Siparişi oluştur"
         description="Sipariş kaydı oluşturulacak. Bilgileri kontrol ettiniz mi?"
-        confirmLabel="Onayla ve kaydet"
+        confirmLabel="Kaydet"
         cancelLabel="Vazgeç"
         tone="primary"
         onClose={() => setOrderCreateConfirmOpen(false)}
@@ -3523,12 +3634,64 @@ export function SalesOrderWorkspace({
         }}
       />
 
+      <ConfirmDialog
+        open={orderCancelConfirmOpen}
+        title="Onay iptal edilsin mi?"
+        description="Sipariş tekrar taslak durumuna alınır. Teslimat veya fatura oluşmuşsa işlem yapılmaz. Bağlı SAS'a dönüşmemiş satın alma talepleri ve bekleyen planlı üretim emirleri sıfırlanır."
+        confirmLabel="Onay iptal et"
+        cancelLabel="Vazgeç"
+        tone="danger"
+        loading={orderActionLoading}
+        onConfirm={() => void cancelOrder()}
+        onClose={() => {
+          if (orderActionLoading) return;
+          setOrderCancelConfirmOpen(false);
+        }}
+      />
+
       <SalesFlowActionPopup
         open={flowPopup != null}
         message={flowPopup?.message ?? ''}
         actions={flowPopup?.actions ?? []}
         onClose={() => setFlowPopup(null)}
       />
+
+      {requirementPlanPopupOrderId ? (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[1px]"
+          role="presentation"
+          onClick={() => setRequirementPlanPopupOrderId(null)}
+        >
+          <Card
+            noPadding
+            className="flex max-h-[92vh] w-full max-w-[min(96vw,1420px)] flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-[0_30px_80px_rgba(2,8,23,0.35)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="req-plan-popup-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border bg-gradient-to-r from-primary-soft/60 to-white px-4 py-3">
+              <div>
+                <h2 id="req-plan-popup-title" className="text-sm font-semibold text-text-heading">
+                  Satınalma / üretim ihtiyaç popup
+                </h2>
+                <p className="text-[11px] text-text-muted">Sipariş onayında SAT ve planlı üretim emirleri otomatik oluşturulur.</p>
+              </div>
+              <button
+                type="button"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white text-text-muted hover:bg-slate-50 hover:text-text-heading"
+                onClick={() => setRequirementPlanPopupOrderId(null)}
+                aria-label="Kapat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <SalesRequirementPlanView orderId={requirementPlanPopupOrderId} embedded />
+            </div>
+          </Card>
+        </div>
+      ) : null}
 
       <ConfirmDialog
         open={orderHardDeleteOpen}

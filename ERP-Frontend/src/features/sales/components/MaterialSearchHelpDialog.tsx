@@ -13,9 +13,20 @@ type Props = {
   materials: MaterialResponse[];
   onClose: () => void;
   onSelect: (material: MaterialResponse) => void;
+  /** Varsa liste üstündeki açıklama metnini özelleştirir. */
+  description?: string;
+  /** Varsa iletişim kutusu başlığı. */
+  title?: string;
 };
 
-export function MaterialSearchHelpDialog({ open, materials, onClose, onSelect }: Props) {
+export function MaterialSearchHelpDialog({
+  open,
+  materials,
+  onClose,
+  onSelect,
+  description,
+  title,
+}: Props) {
   const [q, setQ] = useState('');
 
   useEffect(() => {
@@ -67,10 +78,11 @@ export function MaterialSearchHelpDialog({ open, materials, onClose, onSelect }:
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 id="material-search-help-title" className="text-lg font-semibold text-text-heading">
-              Malzeme seç (search help)
+              {title ?? 'Malzeme seç (search help)'}
             </h2>
             <p className="mt-0.5 text-xs text-text-muted">
-              Kod, ad veya GTIN ile arayın; satıra tıklayınca seçilir. İsterseniz satırdaki alana da yazarak eşleştirebilirsiniz.
+              {description ??
+                'Kod, ad veya GTIN ile arayın; satıra tıklayınca seçilir. İsterseniz satırdaki alana da yazarak eşleştirebilirsiniz.'}
             </p>
           </div>
           <button

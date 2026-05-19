@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, datetime, time, timezone
 from typing import Literal
 
 from sqlalchemy import and_, exists, select
@@ -55,6 +55,8 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         partner_id: uuid.UUID | None = None,
         order_date_from: date | None = None,
         order_date_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
         document_no: str | None = None,
         currency_code: str | None = None,
     ) -> list[SalesOrderHeader]:
@@ -68,6 +70,12 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             conds.append(SalesOrderHeader.order_date >= order_date_from)
         if order_date_to is not None:
             conds.append(SalesOrderHeader.order_date <= order_date_to)
+        if created_at_from is not None:
+            start = datetime.combine(created_at_from, time.min, tzinfo=timezone.utc)
+            conds.append(SalesOrderHeader.created_at >= start)
+        if created_at_to is not None:
+            end = datetime.combine(created_at_to, time(23, 59, 59, 999999), tzinfo=timezone.utc)
+            conds.append(SalesOrderHeader.created_at <= end)
         if document_no and document_no.strip():
             conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
         if currency_code and currency_code.strip():
