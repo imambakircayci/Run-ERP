@@ -1,10 +1,7 @@
 """sales_invoice_order_links tablosu — fatura/sipariş çoklu bağlantı
 
-Revision ID: 20260520_02
-Revises: 20260520_01, 20260519_04
-
-Not: 20260520_01 ve 20260519_04 ayrı dal başlarıydı; bu revizyon ikisini
-birleştirir (merge) ki `alembic upgrade head` tek baş üzerinden ilerlesin.
+Revision ID: 20260521_02
+Revises: 20260521_01
 """
 
 from collections.abc import Sequence
@@ -12,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260520_02"
-down_revision: str | tuple[str, ...] | None = ("20260520_01", "20260519_04")
+revision: str = "20260521_02"
+down_revision: str | None = "20260521_01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
