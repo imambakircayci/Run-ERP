@@ -182,6 +182,7 @@ export default function ProcurementReportsView() {
   }, []);
 
   const start = useMemo(() => periodStart(period), [period]);
+  const periodLabel = useMemo(() => PERIODS.find((p) => p.id === period)?.label ?? '', [period]);
 
   const periodReceipts = useMemo(
     () => receipts.filter((r) => r.receipt_date && new Date(r.receipt_date) >= start),
@@ -383,8 +384,11 @@ export default function ProcurementReportsView() {
       {tab === 'tedarikci' && (
         <TabTedarikci
           periodReceipts={periodReceipts}
+          receipts={receipts}
           supplierName={supplierName}
+          materialLabel={materialLabel}
           orderById={orderById}
+          periodLabel={periodLabel}
         />
       )}
       {tab === 'harcama' && (
@@ -1650,70 +1654,336 @@ function TalepDetayPanel({ row }: { row: TalepRow }) {
 
 /* ---------- Sekme: Tedarikçi ---------- */
 
+type SupplierMaterial = { id: string; label: string; amount: number; qty: number };
+
+type SupplierAgg = {
+  pid: string;
+  name: string;
+  hacim: number;
+  belge: number;
+  evaluated: number;
+  onTimePct: number | null;
+  avgDelay: number;
+  avgBelge: number;
+  lifetime: number;
+  lifetimeBelge: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  months: { label: string; value: number }[];
+  topMaterials: SupplierMaterial[];
+};
+
+function MiniStat({
+  label,
+  value,
+  note,
+  accent,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  accent?: boolean;
+}) {
+  return (
+    <div
+      className="rounded-[10px] px-3 py-2.5"
+      style={{
+        background: accent ? C.primarySoft : 'rgba(248,251,255,.7)',
+        border: `1px solid ${C.borderSoft}`,
+      }}
+    >
+      <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+        {label}
+      </div>
+      <div
+        className="mt-0.5 font-mono text-[15px] font-semibold"
+        style={{ color: accent ? C.primaryStrong : C.ink }}
+      >
+        {value}
+      </div>
+      <div className="text-[10.5px]" style={{ color: C.ink4 }}>
+        {note}
+      </div>
+    </div>
+  );
+}
+
+/* Tek tedarikçinin son 6 ay mal kabul harcaması — dikey çubuk grafik. */
+function SupplierTrend({ months }: { months: { label: string; value: number }[] }) {
+  const max = Math.max(1, ...months.map((m) => m.value));
+  return (
+    <div>
+      <div className="flex items-end gap-2" style={{ height: 96 }}>
+        {months.map((m, i) => (
+          <div key={i} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+            <span className="font-mono text-[9.5px] font-semibold" style={{ color: C.ink3 }}>
+              {m.value > 0 ? fmtMoneyShort(m.value) : ''}
+            </span>
+            <div
+              className="w-full rounded-t"
+              style={{
+                height: Math.max(3, (m.value / max) * 68),
+                background: `linear-gradient(180deg, ${C.primaryGlow}, ${C.primary})`,
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 flex gap-2">
+        {months.map((m, i) => (
+          <span key={i} className="flex-1 text-center text-[10px]" style={{ color: C.ink4 }}>
+            {m.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* Genişletilen tedarikçi satırı — profil: tüm zamanlar, trend, en çok alınan malzemeler. */
+function SupplierDetailPanel({ row, periodLabel }: { row: SupplierAgg; periodLabel: string }) {
+  const topMatMax = Math.max(1, ...row.topMaterials.map((m) => m.amount));
+  const periodLow = periodLabel.toLocaleLowerCase('tr-TR');
+  return (
+    <div className="px-[18px] py-4">
+      <div className="mb-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <MiniStat
+          label="Tüm zamanlar harcama"
+          value={fmtMoneyShort(row.lifetime)}
+          note={`${row.lifetimeBelge} mal kabul belgesi`}
+          accent
+        />
+        <MiniStat label="İlk işlem" value={fmtTalepDate(row.firstDate)} note="ilk mal kabul" />
+        <MiniStat label="Son işlem" value={fmtTalepDate(row.lastDate)} note="en güncel mal kabul" />
+        <MiniStat label="Ort. belge tutarı" value={fmtMoneyShort(row.avgBelge)} note={periodLow} />
+      </div>
+      <div className="grid gap-3.5 lg:grid-cols-2">
+        <div
+          className="rounded-[10px] border p-3.5"
+          style={{ borderColor: C.borderSoft, background: '#fff' }}
+        >
+          <div
+            className="mb-2 text-[11px] font-semibold uppercase tracking-wide"
+            style={{ color: C.ink3 }}
+          >
+            Son 6 ay harcama
+          </div>
+          <SupplierTrend months={row.months} />
+        </div>
+        <div
+          className="rounded-[10px] border p-3.5"
+          style={{ borderColor: C.borderSoft, background: '#fff' }}
+        >
+          <div
+            className="mb-3 text-[11px] font-semibold uppercase tracking-wide"
+            style={{ color: C.ink3 }}
+          >
+            En çok alınan malzemeler · {periodLow}
+          </div>
+          {row.topMaterials.length === 0 ? (
+            <EmptyNote text="Seçili dönemde malzeme kalemi yok." />
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {row.topMaterials.map((m, i) => (
+                <BarRow
+                  key={m.id}
+                  label={`${i + 1}. ${m.label}`}
+                  value={`${fmtMoneyShort(m.amount)} · ${m.qty.toLocaleString('tr-TR', {
+                    maximumFractionDigits: 2,
+                  })} adet`}
+                  pct={(m.amount / topMatMax) * 100}
+                  color={i === 0 ? C.primary : i < 3 ? C.primaryGlow : C.ink4}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TabTedarikci({
   periodReceipts,
+  receipts,
   supplierName,
+  materialLabel,
   orderById,
+  periodLabel,
 }: {
   periodReceipts: PurchaseReceiptHeaderResponse[];
+  receipts: PurchaseReceiptHeaderResponse[];
   supplierName: Map<string, string>;
+  materialLabel: Map<string, string>;
   orderById: Map<string, PurchaseOrderHeaderResponse>;
+  periodLabel: string;
 }) {
-  const allRows = useMemo(() => {
-    const byPartner = new Map<
-      string,
-      { hacim: number; sip: number; evaluated: number; onTime: number; lateDaysSum: number }
-    >();
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const allRows = useMemo<SupplierAgg[]>(() => {
+    const now = new Date();
+    const monthDefs = Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+      return { label: MONTHS_TR[d.getMonth()] };
+    });
+    const monthIdx = (y: number, m: number) =>
+      (y - now.getFullYear()) * 12 + (m - now.getMonth()) + 5;
+
+    type Acc = {
+      hacim: number;
+      belge: number;
+      evaluated: number;
+      onTime: number;
+      lateDaysSum: number;
+      lifetime: number;
+      lifetimeBelge: number;
+      firstDate: string | null;
+      lastDate: string | null;
+      months: number[];
+      mats: Map<string, { amount: number; qty: number }>;
+    };
+    const acc = new Map<string, Acc>();
+    const ensure = (pid: string): Acc => {
+      let a = acc.get(pid);
+      if (!a) {
+        a = {
+          hacim: 0, belge: 0, evaluated: 0, onTime: 0, lateDaysSum: 0,
+          lifetime: 0, lifetimeBelge: 0, firstDate: null, lastDate: null,
+          months: Array(6).fill(0), mats: new Map(),
+        };
+        acc.set(pid, a);
+      }
+      return a;
+    };
+
+    /* Tüm zamanlar: lifetime tutar, ilk/son işlem, son 6 ay trendi. */
+    for (const r of receipts) {
+      const pid = r.partner_id;
+      if (!pid) continue;
+      const a = ensure(pid);
+      const g = receiptGross(r);
+      a.lifetime += g;
+      a.lifetimeBelge += 1;
+      const dt = r.receipt_date ?? null;
+      if (dt) {
+        if (!a.firstDate || dt < a.firstDate) a.firstDate = dt;
+        if (!a.lastDate || dt > a.lastDate) a.lastDate = dt;
+        const d = new Date(dt);
+        const idx = monthIdx(d.getFullYear(), d.getMonth());
+        if (idx >= 0 && idx < 6) a.months[idx] += g;
+      }
+    }
+
+    /* Seçili dönem: hacim, belge adedi, termin performansı, malzeme kırılımı. */
     for (const r of periodReceipts) {
       const pid = r.partner_id;
       if (!pid) continue;
-      const cur =
-        byPartner.get(pid) ?? { hacim: 0, sip: 0, evaluated: 0, onTime: 0, lateDaysSum: 0 };
-      cur.hacim += receiptGross(r);
-      cur.sip += 1;
+      const a = ensure(pid);
+      a.hacim += receiptGross(r);
+      a.belge += 1;
       const delay = receiptDelayDays(r, orderById);
       if (delay != null) {
-        cur.evaluated += 1;
-        if (delay <= 0) cur.onTime += 1;
-        else cur.lateDaysSum += delay;
+        a.evaluated += 1;
+        if (delay <= 0) a.onTime += 1;
+        else a.lateDaysSum += delay;
       }
-      byPartner.set(pid, cur);
+      for (const ln of r.lines ?? []) {
+        const q = Number(ln.quantity) || 0;
+        const up = Number(ln.unit_price) || 0;
+        const cur = a.mats.get(ln.material_id) ?? { amount: 0, qty: 0 };
+        cur.amount += q * up;
+        cur.qty += q;
+        a.mats.set(ln.material_id, cur);
+      }
     }
-    return Array.from(byPartner.entries())
-      .map(([pid, v]) => ({
-        name: supplierName.get(pid) || 'Tedarikçi',
-        hacim: v.hacim,
-        sip: v.sip,
-        evaluated: v.evaluated,
-        onTimePct: v.evaluated ? Math.round((v.onTime / v.evaluated) * 100) : null,
-        avgDelay: v.evaluated - v.onTime > 0 ? v.lateDaysSum / (v.evaluated - v.onTime) : 0,
-      }))
-      .sort((a, b) => b.hacim - a.hacim);
-  }, [periodReceipts, supplierName, orderById]);
 
-  const rows = allRows.slice(0, 8);
+    return Array.from(acc.entries())
+      .map(([pid, a]) => ({
+        pid,
+        name: supplierName.get(pid) || 'Tedarikçi',
+        hacim: a.hacim,
+        belge: a.belge,
+        evaluated: a.evaluated,
+        onTimePct: a.evaluated ? Math.round((a.onTime / a.evaluated) * 100) : null,
+        avgDelay: a.evaluated - a.onTime > 0 ? a.lateDaysSum / (a.evaluated - a.onTime) : 0,
+        avgBelge: a.belge ? a.hacim / a.belge : 0,
+        lifetime: a.lifetime,
+        lifetimeBelge: a.lifetimeBelge,
+        firstDate: a.firstDate,
+        lastDate: a.lastDate,
+        months: monthDefs.map((m, i) => ({ label: m.label, value: a.months[i] })),
+        topMaterials: Array.from(a.mats.entries())
+          .map(([id, v]) => ({
+            id,
+            label: materialLabel.get(id) || id.slice(0, 8),
+            amount: v.amount,
+            qty: v.qty,
+          }))
+          .filter((m) => m.amount > 0)
+          .sort((x, y) => y.amount - x.amount)
+          .slice(0, 6),
+      }))
+      .filter((r) => r.belge > 0)
+      .sort((a, b) => b.hacim - a.hacim);
+  }, [periodReceipts, receipts, supplierName, materialLabel, orderById]);
+
   const totalVol = Math.max(1, allRows.reduce((s, r) => s + r.hacim, 0));
+  const avgPer = allRows.length
+    ? allRows.reduce((s, r) => s + r.hacim, 0) / allRows.length
+    : 0;
+  const bestPerf = allRows
+    .filter((r) => r.onTimePct != null)
+    .sort((a, b) => (b.onTimePct as number) - (a.onTimePct as number))[0];
   const donutColors = [C.primary, C.primaryGlow, C.success, '#fbbf24', C.ink4];
-  const donutSegs = rows.slice(0, 5).map((r, i) => ({
+  const top5 = allRows.slice(0, 5);
+  const donutSegs = top5.map((r, i) => ({
     value: Math.round((r.hacim / totalVol) * 100),
     color: donutColors[i] ?? C.ink4,
   }));
-  const topShare = rows.length ? Math.round((rows[0].hacim / totalVol) * 100) : 0;
+  const topShare = allRows.length ? Math.round((allRows[0].hacim / totalVol) * 100) : 0;
 
   return (
     <div className="flex flex-col gap-3.5">
+      <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <KpiCard
+          tone="accent"
+          label="Aktif tedarikçi"
+          value={String(allRows.length)}
+          sub="Dönemde mal kabul yapılan"
+        />
+        <KpiCard
+          tone="info"
+          label="Toplam mal kabul hacmi"
+          value={allRows.length ? fmtMoneyShort(totalVol) : '₺0'}
+          sub="Seçili dönem · brüt tutar"
+        />
+        <KpiCard
+          tone="info"
+          label="Tedarikçi başına ortalama"
+          value={fmtMoneyShort(avgPer)}
+          sub="Dönem hacmi / tedarikçi"
+        />
+        <KpiCard
+          tone="info"
+          label="En iyi termin uyumu"
+          value={bestPerf?.onTimePct != null ? `%${bestPerf.onTimePct}` : '—'}
+          sub={bestPerf ? `${bestPerf.name} · zamanında teslim` : 'Termin tarihli sipariş yok'}
+        />
+      </section>
+
       <ReportCard
         title="Tedarikçi Karneleri"
-        subtitle="Mal kabul hacmi, belge adedi ve termin performansı (dönem)"
+        subtitle="Satıra tıklayın — harcama trendi, en çok alınan malzemeler ve tüm zamanlar toplamı açılır"
         icon={<Users className="h-[15px] w-[15px]" />}
       >
-        {rows.length === 0 ? (
+        {allRows.length === 0 ? (
           <EmptyNote text="Seçili dönemde mal kabul kaydı bulunmuyor." />
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
               <thead>
                 <tr>
+                  <th style={{ ...thSt, width: 34 }} aria-hidden />
                   {['Tedarikçi', 'Mal Kabul Hacmi', 'Belge', 'Hacim Payı', 'Termin Uyumu', 'Ort. Gecikme'].map(
                     (h, i) => (
                       <th key={h} style={{ ...thSt, textAlign: i >= 1 ? 'right' : 'left' }}>
@@ -1724,7 +1994,7 @@ function TabTedarikci({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((s, i) => {
+                {allRows.map((s, i) => {
                   const share = Math.round((s.hacim / totalVol) * 100);
                   const perfTone =
                     s.onTimePct == null
@@ -1734,43 +2004,71 @@ function TabTedarikci({
                         : s.onTimePct >= 50
                           ? 'warning'
                           : 'danger';
+                  const open = openId === s.pid;
+                  const rowBg = i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff';
                   return (
-                    <tr key={s.name + i} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
-                      <td style={cellSt}>
-                        <div className="flex items-center gap-2.5">
-                          <Avatar title={s.name} />
-                          <span style={{ fontWeight: 500, color: C.ink }}>{s.name}</span>
-                        </div>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono font-semibold">{fmtMoney(s.hacim)}</span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono">{s.sip}</span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono font-semibold">%{share}</span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        {s.onTimePct == null ? (
-                          <span className="text-[12px]" style={{ color: C.ink4 }}>
-                            Termin yok
+                    <Fragment key={s.pid}>
+                      <tr
+                        onClick={() => setOpenId(open ? null : s.pid)}
+                        style={{ background: open ? C.primarySoft : rowBg, cursor: 'pointer' }}
+                      >
+                        <td style={{ ...cellSt, textAlign: 'center', color: C.ink3 }}>
+                          {open ? (
+                            <ChevronDown className="inline h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="inline h-4 w-4" />
+                          )}
+                        </td>
+                        <td style={cellSt}>
+                          <div className="flex items-center gap-2.5">
+                            <Avatar title={s.name} />
+                            <span style={{ fontWeight: 500, color: C.ink }}>{s.name}</span>
+                          </div>
+                        </td>
+                        <td style={{ ...cellSt, textAlign: 'right' }}>
+                          <span className="font-mono font-semibold">{fmtMoney(s.hacim)}</span>
+                        </td>
+                        <td style={{ ...cellSt, textAlign: 'right' }}>
+                          <span className="font-mono">{s.belge}</span>
+                        </td>
+                        <td style={{ ...cellSt, textAlign: 'right' }}>
+                          <span className="font-mono font-semibold">%{share}</span>
+                        </td>
+                        <td style={{ ...cellSt, textAlign: 'right' }}>
+                          {s.onTimePct == null ? (
+                            <span className="text-[12px]" style={{ color: C.ink4 }}>
+                              Termin yok
+                            </span>
+                          ) : (
+                            <span className="inline-flex justify-end">
+                              <Tag tone={perfTone}>%{s.onTimePct} zamanında</Tag>
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ ...cellSt, textAlign: 'right' }}>
+                          <span
+                            className="font-mono font-semibold"
+                            style={{ color: s.avgDelay > 0 ? C.error : C.success }}
+                          >
+                            {s.onTimePct == null ? '—' : s.avgDelay > 0 ? `+${s.avgDelay.toFixed(1)} gün` : '0 gün'}
                           </span>
-                        ) : (
-                          <span className="inline-flex justify-end">
-                            <Tag tone={perfTone}>%{s.onTimePct} zamanında</Tag>
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span
-                          className="font-mono font-semibold"
-                          style={{ color: s.avgDelay > 0 ? C.error : C.success }}
-                        >
-                          {s.onTimePct == null ? '—' : s.avgDelay > 0 ? `+${s.avgDelay.toFixed(1)} gün` : '0 gün'}
-                        </span>
-                      </td>
-                    </tr>
+                        </td>
+                      </tr>
+                      {open ? (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            style={{
+                              padding: 0,
+                              background: 'rgba(248,251,255,0.65)',
+                              borderBottom: `1px solid ${C.borderSoft}`,
+                            }}
+                          >
+                            <SupplierDetailPanel row={s} periodLabel={periodLabel} />
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1784,15 +2082,15 @@ function TabTedarikci({
         subtitle="Tedarikçi hacim payı dağılımı"
         icon={<AlertTriangle className="h-[15px] w-[15px]" />}
       >
-        {rows.length === 0 ? (
+        {allRows.length === 0 ? (
           <EmptyNote text="Konsantrasyon hesaplamak için mal kabul kaydı gerekir." />
         ) : (
           <div className="py-1.5">
             <div className="flex flex-wrap items-center justify-center gap-[26px]">
               <Donut segments={donutSegs} size={150} />
               <div className="flex flex-col gap-1.5 text-[12.5px]">
-                {rows.slice(0, 5).map((r, i) => (
-                  <div key={r.name + i} className="flex items-center gap-2">
+                {top5.map((r, i) => (
+                  <div key={r.pid} className="flex items-center gap-2">
                     <span style={{ width: 10, height: 10, borderRadius: 3, background: donutColors[i] ?? C.ink4 }} />
                     {r.name} · %{Math.round((r.hacim / totalVol) * 100)}
                   </div>
@@ -1805,7 +2103,7 @@ function TabTedarikci({
                 style={{ background: C.warningSoft, color: '#92400e' }}
               >
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {rows[0].name} %{topShare} hacim payına sahip. Alternatif tedarikçi araştırması önerilir.
+                {allRows[0].name} %{topShare} hacim payına sahip. Alternatif tedarikçi araştırması önerilir.
               </div>
             ) : null}
           </div>
