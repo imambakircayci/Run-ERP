@@ -157,7 +157,7 @@ export default function BankaHesaplariPage() {
       </div>
 
       {/* ============ KPI cards ============ */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           tone="accent"
           label="TL Hesaplar"
@@ -233,7 +233,7 @@ export default function BankaHesaplariPage() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
           {filtered.map((a) => {
             const balance = balances[a.id] ?? 0;
             const cur = (a.currency_code ?? 'TRY').toUpperCase();

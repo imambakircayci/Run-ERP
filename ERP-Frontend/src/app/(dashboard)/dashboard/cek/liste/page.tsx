@@ -10,6 +10,7 @@
  */
 
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -443,10 +444,11 @@ function DetailDrawer({ check, partners, onClose, onAction }: {
   const stepLabel: Record<string, string> = { portfoy: 'Portföy', ibrazda: 'İbraz', tahsil: 'Tahsil', karsiliksiz: 'Karşılıksız', ciro: 'Ciro' };
   const ci = pipelineSteps.indexOf(check.status);
 
-  return (
-    <div className="fixed inset-0 z-40 flex" role="dialog" aria-labelledby="drawer-title">
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex" role="dialog" aria-labelledby="drawer-title">
       <div className="flex-1 bg-black/35 backdrop-blur-sm" onClick={onClose} aria-hidden />
-      <div className="w-full max-w-[480px] overflow-y-auto bg-white shadow-[0_24px_60px_rgba(8,31,72,0.14)]">
+      <div className="flex h-screen w-full max-w-[min(640px,95vw)] flex-col overflow-y-auto bg-white shadow-[0_24px_60px_rgba(8,31,72,0.14)]">
         <div className="flex items-start justify-between gap-4 border-b border-border-soft px-5 py-4">
           <div className="min-w-0">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
@@ -603,7 +605,8 @@ function DetailDrawer({ check, partners, onClose, onAction }: {
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -37,6 +37,7 @@ import {
   type CommissionType,
   type PosTerminalRow,
 } from '@/features/pos/services/posApi';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
 
 /* ------------------------- helpers ------------------------- */
 
@@ -579,15 +580,11 @@ function PosTerminalModal({
           </Field>
 
           <Field label="Para Birimi">
-            <select
+            <CurrencySelect
               value={form.currency_code}
-              onChange={(e) => setF('currency_code', e.target.value)}
+              onChange={(code) => setF('currency_code', code)}
               className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
-            >
-              <option value="TRY">TRY</option>
-              <option value="USD">USD</option>
-              <option value="EUR">EUR</option>
-            </select>
+            />
           </Field>
           <div className="col-span-2">
             <Field label="Not">

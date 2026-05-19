@@ -957,10 +957,8 @@ export function SalesOrderWorkspace({
     }
     if (manualExchangeRate) return;
     if (!canAutoUseGeneralRate || selectedCurrencyGeneralRate == null) return;
-    const formattedRate = selectedCurrencyGeneralRate.toLocaleString('tr-TR', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 6,
-    });
+    /** Input nokta ondalık ister; virgül HTML number tipinde geçersiz. */
+    const formattedRate = (Math.round(selectedCurrencyGeneralRate * 1_000_000) / 1_000_000).toFixed(4);
     setExchangeRateToTry((prev) => (prev === formattedRate ? prev : formattedRate));
     const nextNote = generalRatesData
       ? `Genel kur (${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ', fallback' : ''})`
@@ -1071,7 +1069,8 @@ export function SalesOrderWorkspace({
     setCurrency(o.currency_code || 'TRY');
     setHasPostedInvoice(anyInvoiced);
     const xr = o.exchange_rate != null && o.exchange_rate !== '' ? Number.parseFloat(String(o.exchange_rate)) : NaN;
-    setExchangeRateToTry(Number.isFinite(xr) && xr > 0 ? xr.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '');
+    /** Input nokta ondalık ister; virgül HTML number tipinde geçersiz. */
+    setExchangeRateToTry(Number.isFinite(xr) && xr > 0 ? (Math.round(xr * 1_000_000) / 1_000_000).toFixed(4) : '');
     setManualExchangeRate(Number.isFinite(xr) && xr > 0);
     setReferenceNo(o.reference_no?.trim() ?? '');
     const wid = o.warehouse_id ?? '';

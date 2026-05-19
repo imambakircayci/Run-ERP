@@ -19,20 +19,17 @@ import {
   ChevronDown,
   Coins,
   FileText,
-  List,
   MinusCircle,
   Pencil,
-  Plus,
   PlusCircle,
+  RefreshCw,
   Shuffle,
-  Trash2,
   User,
   X,
 } from 'lucide-react';
 import {
   createVoucherEntry,
   type VoucherEntryCreatePayload,
-  type VoucherLineIn,
   type VoucherType,
 } from '@/features/finance/services/voucherEntryApi';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
@@ -40,21 +37,18 @@ import {
   getPartners,
   getPartnerVoucherBalanceSummary,
 } from '@/features/partners/services/partnerApi';
-import type { PartnerResponse } from '@/types';
+import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
+import type { ExchangeRateDatePayload, PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { ALL_CURRENCIES, currencySymbol } from '@/utils/currencies';
+
+const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
 
 /* ------------------------------------------------------------------ */
 /* Types                                                              */
 /* ------------------------------------------------------------------ */
 
 type CariVoucherType = Extract<VoucherType, 'PARTNER_DEBIT' | 'PARTNER_CREDIT' | 'PARTNER_VIRMAN'>;
-
-type LineState = {
-  description: string;
-  vat_rate: string;
-  amount_local: string;
-  maturity_date: string;
-};
 
 type FormState = {
   voucher_type: CariVoucherType;
@@ -67,10 +61,12 @@ type FormState = {
   dc_indicator: 'B' | 'A';
   partner_id: string;
   counterparty_partner_id: string;
-  currency_code: 'TRY' | 'USD' | 'EUR' | 'GBP';
+  currency_code: string;
   fx_rate: string;
   amount_local: string;
   header_text: string;
+  /** Vade tarihi (header). Carinin term_days'inden otomatik hesap; manuel override mümkün. */
+  due_date: string;
 };
 
 /* ------------------------------------------------------------------ */
@@ -84,7 +80,7 @@ function num(v: string | null | undefined): number {
 }
 
 function fmtMoney(value: number, currency = 'TRY'): string {
-  const sym = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '₺';
+  const sym = currencySymbol(currency);
   const n = Math.abs(value).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `${value < 0 ? '-' : ''}${sym}${n}`;
 }
@@ -354,15 +350,22 @@ function YeniCariFisPageInner() {
     fx_rate: '1.0000',
     amount_local: '',
     header_text: '',
+    due_date: '',
   });
-  const [lines, setLines] = useState<LineState[]>([
-    { description: '', vat_rate: '20', amount_local: '', maturity_date: '' },
-  ]);
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [balanceMap, setBalanceMap] = useState<Map<string, number>>(new Map());
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+
+  /** TCMB / admin paneli üzerinden çekilen kur tablosu (belge tarihine göre). */
+  const [ratesData, setRatesData] = useState<ExchangeRateDatePayload | null>(null);
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesError, setRatesError] = useState('');
+  /** Kullanıcı kur alanına dokunduysa otomatik yenileme yapma. */
+  const [fxRateTouched, setFxRateTouched] = useState(false);
+  /** Kullanıcı vade tarihine dokunduysa partner term_days'den otomatik hesap yapma. */
+  const [dueDateTouched, setDueDateTouched] = useState(false);
 
   const setF = useCallback(<K extends keyof FormState>(k: K, v: FormState[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
@@ -387,6 +390,100 @@ function YeniCariFisPageInner() {
     return () => { cancelled = true; };
   }, []);
 
+  /** Belge tarihine göre kur tablosunu admin paneli endpoint'inden çek. */
+  useEffect(() => {
+    if (!form.document_date?.trim()) return;
+    let cancelled = false;
+    setRatesLoading(true);
+    setRatesError('');
+    void getGeneralExchangeRatesByDate({
+      date: form.document_date,
+      max_fallback_days: MAX_EXCHANGE_RATE_FALLBACK_DAYS,
+    })
+      .then((payload) => {
+        if (!cancelled) setRatesData(payload);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRatesData(null);
+          setRatesError('Kur tablosu yüklenemedi (admin / TCMB).');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRatesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.document_date]);
+
+  /** Belge tarihi değişince kullanıcı dokunuş bayrağı sıfırlanır → yeni kur otomatik gelir. */
+  useEffect(() => {
+    setFxRateTouched(false);
+  }, [form.document_date]);
+
+  /** Kur tablosu → currency_code map'i (birim ile bölünmüş, "1 birim TRY karşılığı"). */
+  const ratesMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of ratesData?.rates ?? []) {
+      const unit = Number(row.unit) > 0 ? Number(row.unit) : 1;
+      const val = Number(row.value);
+      if (!Number.isFinite(val) || val <= 0) continue;
+      const r = val / unit;
+      if (Number.isFinite(r) && r > 0) {
+        map.set(row.currency_code.toUpperCase(), r);
+      }
+    }
+    return map;
+  }, [ratesData]);
+
+  /** Para birimi / kur tablosu değişince fx_rate'i otomatik doldur. Kullanıcı dokunduysa yenileme. */
+  useEffect(() => {
+    if (form.currency_code === 'TRY') {
+      setForm((f) => (f.fx_rate === '1.0000' ? f : { ...f, fx_rate: '1.0000' }));
+      return;
+    }
+    if (fxRateTouched) return;
+    const r = ratesMap.get(form.currency_code.toUpperCase());
+    if (r == null || !(r > 0)) return;
+    /** `type="number"` input nokta ondalık ister; virgül kabul etmez. */
+    const formatted = (Math.round(r * 1_000_000) / 1_000_000).toFixed(4);
+    setForm((f) => (f.fx_rate === formatted ? f : { ...f, fx_rate: formatted }));
+  }, [form.currency_code, ratesMap, fxRateTouched]);
+
+  /** Vade tarihi otomatik hesap:
+   *  - PARTNER_DEBIT  → tedarikçi `purchase_term_days` (cari tedarikçiyse), yoksa müşteri `sales_term_days`
+   *  - PARTNER_CREDIT → müşteri `sales_term_days`, yoksa tedarikçi `purchase_term_days`
+   *  - PARTNER_VIRMAN → vade tarihi yok (UI'da gizli, payload'da null)
+   *  Belge tarihi + term_days günü.
+   */
+  useEffect(() => {
+    if (form.voucher_type === 'PARTNER_VIRMAN') {
+      setForm((f) => (f.due_date === '' ? f : { ...f, due_date: '' }));
+      return;
+    }
+    if (dueDateTouched) return;
+    if (!form.partner_id || !form.document_date) return;
+    const p = partners.find((x) => x.id === form.partner_id);
+    if (!p) return;
+    const sales = p.customer?.sales_term_days ?? null;
+    const purchase = p.supplier?.purchase_term_days ?? null;
+    const days = form.voucher_type === 'PARTNER_CREDIT'
+      ? (sales ?? purchase)
+      : (purchase ?? sales);
+    if (days == null || !Number.isFinite(Number(days))) return;
+    const base = new Date(form.document_date);
+    if (Number.isNaN(base.getTime())) return;
+    base.setDate(base.getDate() + Number(days));
+    const next = base.toISOString().slice(0, 10);
+    setForm((f) => (f.due_date === next ? f : { ...f, due_date: next }));
+  }, [form.voucher_type, form.partner_id, form.document_date, partners, dueDateTouched]);
+
+  /** Partner / belge tarihi / fiş tipi değişince → vade dokunma bayrağı sıfırlanır → yeni hesap yapılır. */
+  useEffect(() => {
+    setDueDateTouched(false);
+  }, [form.partner_id, form.voucher_type, form.document_date]);
+
   /** voucher_type değiştirilirken series + dc_indicator de güncellenir (effect değil, setter wrapper). */
   function changeType(t: CariVoucherType) {
     setForm((f) => ({
@@ -403,10 +500,7 @@ function YeniCariFisPageInner() {
   const partner = partners.find((p) => p.id === form.partner_id);
   const partner2 = isVirman ? partners.find((p) => p.id === form.counterparty_partner_id) : undefined;
 
-  const linesTotal = useMemo(() => lines.reduce((s, l) => s + num(l.amount_local), 0), [lines]);
-  const linesVat = useMemo(() => lines.reduce((s, l) => s + (num(l.amount_local) * num(l.vat_rate) / 100), 0), [lines]);
-  const headerAmount = num(form.amount_local);
-  const effectiveAmount = headerAmount > 0 ? headerAmount : linesTotal;
+  const effectiveAmount = num(form.amount_local);
 
   const valid = Boolean(
     form.branch_id &&
@@ -415,34 +509,11 @@ function YeniCariFisPageInner() {
     (!isVirman || (form.counterparty_partner_id && form.counterparty_partner_id !== form.partner_id)),
   );
 
-  function addLine() {
-    setLines((ls) => [...ls, { description: '', vat_rate: '20', amount_local: '', maturity_date: '' }]);
-  }
-
-  function updateLine(idx: number, k: keyof LineState, v: string) {
-    setLines((ls) => ls.map((l, i) => (i === idx ? { ...l, [k]: v } : l)));
-  }
-
-  function removeLine(idx: number) {
-    if (lines.length <= 1) return;
-    setLines((ls) => ls.filter((_, i) => i !== idx));
-  }
-
   async function handleSubmit(e?: FormEvent) {
     if (e) e.preventDefault();
     if (!valid) return;
     setSaving(true);
     setErr('');
-
-    const linesIn: VoucherLineIn[] = lines
-      .filter((l) => num(l.amount_local) > 0)
-      .map((l, i) => ({
-        line_no: i + 1,
-        description: l.description.trim() || null,
-        vat_rate: l.vat_rate || null,
-        amount_local: l.amount_local,
-        maturity_date: l.maturity_date || null,
-      }));
 
     const payload: VoucherEntryCreatePayload = {
       branch_id: form.branch_id,
@@ -460,7 +531,7 @@ function YeniCariFisPageInner() {
       counterparty_partner_id: isVirman ? form.counterparty_partner_id : null,
       header_text: form.header_text.trim() || null,
       dc_indicator: form.dc_indicator,
-      lines: linesIn.length > 0 ? linesIn : undefined,
+      due_date: !isVirman && form.due_date ? form.due_date : null,
     };
 
     try {
@@ -603,6 +674,49 @@ function YeniCariFisPageInner() {
               <Field label="Belge Tarihi" required>
                 <input type="date" className={inputCls} value={form.document_date} onChange={(e) => setF('document_date', e.target.value)} />
               </Field>
+              {!isVirman && (
+                <Field
+                  label="Vade Tarihi"
+                  hint={
+                    dueDateTouched
+                      ? 'Manuel'
+                      : partner
+                        ? (() => {
+                            const sales = partner.customer?.sales_term_days ?? null;
+                            const purchase = partner.supplier?.purchase_term_days ?? null;
+                            const days = form.voucher_type === 'PARTNER_CREDIT'
+                              ? (sales ?? purchase)
+                              : (purchase ?? sales);
+                            return days != null
+                              ? `Otomatik: belge tarihi + ${days} gün`
+                              : 'Cari için vade günü tanımlı değil';
+                          })()
+                        : 'Cari seçilince otomatik hesap'
+                  }
+                >
+                  <div className="flex gap-1.5">
+                    <input
+                      type="date"
+                      className={inputCls}
+                      value={form.due_date}
+                      onChange={(e) => {
+                        setF('due_date', e.target.value);
+                        setDueDateTouched(true);
+                      }}
+                    />
+                    {dueDateTouched && (
+                      <button
+                        type="button"
+                        onClick={() => setDueDateTouched(false)}
+                        title="Otomatik hesapla"
+                        className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[10px] border border-border-soft bg-white text-[color:var(--ink-3)] transition hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:text-primary"
+                      >
+                        <RefreshCw size={13} />
+                      </button>
+                    )}
+                  </div>
+                </Field>
+              )}
               <Field label="Belge Saati">
                 <input type="time" className={inputCls} value={form.document_time} onChange={(e) => setF('document_time', e.target.value)} />
               </Field>
@@ -656,20 +770,37 @@ function YeniCariFisPageInner() {
           <FormCard title="Tutar ve Para Birimi" subtitle="Fiş başlık tutarı; satırlardan da hesaplanabilir" Icon={Coins}>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Field label="Para Birimi" required>
-                <select className={inputCls} value={form.currency_code} onChange={(e) => setF('currency_code', e.target.value as FormState['currency_code'])}>
-                  <option value="TRY">TRY — Türk Lirası</option>
-                  <option value="USD">USD — ABD Doları</option>
-                  <option value="EUR">EUR — Euro</option>
-                  <option value="GBP">GBP — Sterlin</option>
+                <select className={inputCls} value={form.currency_code} onChange={(e) => setF('currency_code', e.target.value)}>
+                  {ALL_CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>{c.code} — {c.name}</option>
+                  ))}
                 </select>
               </Field>
-              <Field label="Kur (FX Rate)" hint={form.currency_code === 'TRY' ? 'TRY için 1,0000' : 'Güncel kur'}>
+              <Field
+                label="Kur (FX Rate)"
+                hint={
+                  form.currency_code === 'TRY'
+                    ? 'TRY için 1,0000'
+                    : ratesLoading
+                      ? 'Admin panelinden çekiliyor…'
+                      : ratesError
+                        ? ratesError
+                        : ratesData?.resolved_date && ratesData.resolved_date !== form.document_date
+                          ? `TCMB ${ratesData.resolved_date} (geri tarih)`
+                          : ratesMap.get(form.currency_code.toUpperCase())
+                            ? `Otomatik (TCMB ${ratesData?.resolved_date ?? form.document_date})`
+                            : 'Manuel giriş'
+                }
+              >
                 <input
                   type="number"
                   step="0.0001"
                   className={monoInputCls}
                   value={form.fx_rate}
-                  onChange={(e) => setF('fx_rate', e.target.value)}
+                  onChange={(e) => {
+                    setF('fx_rate', e.target.value);
+                    setFxRateTouched(true);
+                  }}
                   disabled={form.currency_code === 'TRY'}
                 />
               </Field>
@@ -690,114 +821,6 @@ function YeniCariFisPageInner() {
                   {fmtMoney(effectiveAmount * (num(form.fx_rate) || 1), 'TRY')}
                 </div>
               </Field>
-            </div>
-          </FormCard>
-
-          {/* Lines */}
-          <FormCard
-            title="Fiş Satırları"
-            subtitle="Fişi alt kalemlere bölmek için satır ekleyin (opsiyonel)"
-            Icon={List}
-            right={
-              <button
-                type="button"
-                onClick={addLine}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-white px-2.5 text-[12px] font-medium text-[color:var(--ink-2)] hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:text-primary"
-              >
-                <Plus size={13} /> Satır Ekle
-              </button>
-            }
-          >
-            <div className="overflow-hidden rounded-[10px] border border-border-soft">
-              <table className="w-full border-separate border-spacing-0 text-[12.5px]">
-                <thead>
-                  <tr>
-                    {['#', 'Açıklama', 'KDV %', 'Tutar', 'Vade', ''].map((h, i) => (
-                      <th
-                        key={i}
-                        className="border-b border-border-soft px-2.5 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[color:var(--ink-3)]"
-                        style={{
-                          background: 'rgba(248,251,255,0.7)',
-                          textAlign: i >= 2 && i <= 4 ? 'right' : 'left',
-                        }}
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((l, idx) => (
-                    <tr key={idx} style={{ background: idx % 2 === 1 ? 'rgba(248,251,255,0.4)' : '#fff' }}>
-                      <td className="border-b border-border-soft px-2 py-1.5 align-middle">
-                        <span className="font-mono text-[12px] text-[color:var(--ink-3)]">{idx + 1}</span>
-                      </td>
-                      <td className="border-b border-border-soft px-2 py-1.5 align-middle">
-                        <input
-                          className={`${inputCls} h-8 text-[12.5px]`}
-                          value={l.description}
-                          onChange={(e) => updateLine(idx, 'description', e.target.value)}
-                          placeholder="Satır açıklaması"
-                        />
-                      </td>
-                      <td className="w-[90px] border-b border-border-soft px-2 py-1.5 align-middle">
-                        <select
-                          className={`${inputCls} h-8 text-[12.5px]`}
-                          value={l.vat_rate}
-                          onChange={(e) => updateLine(idx, 'vat_rate', e.target.value)}
-                        >
-                          <option value="0">%0</option>
-                          <option value="1">%1</option>
-                          <option value="10">%10</option>
-                          <option value="20">%20</option>
-                        </select>
-                      </td>
-                      <td className="w-[140px] border-b border-border-soft px-2 py-1.5 align-middle">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          className={`${monoInputCls} h-8 text-right text-[12.5px]`}
-                          value={l.amount_local}
-                          onChange={(e) => updateLine(idx, 'amount_local', e.target.value)}
-                          placeholder="0,00"
-                        />
-                      </td>
-                      <td className="w-[140px] border-b border-border-soft px-2 py-1.5 align-middle">
-                        <input
-                          type="date"
-                          className={`${inputCls} h-8 text-[12.5px]`}
-                          value={l.maturity_date}
-                          onChange={(e) => updateLine(idx, 'maturity_date', e.target.value)}
-                        />
-                      </td>
-                      <td className="w-[36px] border-b border-border-soft px-2 py-1.5 align-middle">
-                        <button
-                          type="button"
-                          onClick={() => removeLine(idx)}
-                          disabled={lines.length <= 1}
-                          title="Sil"
-                          className="grid h-8 w-8 place-items-center rounded-[7px] border border-border-soft bg-white text-[color:var(--ink-3)] hover:text-[color:var(--error)] disabled:opacity-40"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  <tr style={{ background: 'rgba(232,244,255,0.4)', borderTop: '2px solid var(--border)' }}>
-                    <td colSpan={3} className="border-b border-border-soft px-2 py-2 text-right text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[color:var(--ink-3)]">
-                      Satır Toplamı
-                    </td>
-                    <td className="border-b border-border-soft px-2 py-2 text-right font-mono text-[13.5px] font-bold tabular-nums">
-                      {fmtMoney(linesTotal, form.currency_code)}
-                    </td>
-                    <td className="border-b border-border-soft px-2 py-2 text-right font-mono text-[11px] tabular-nums text-[color:var(--ink-3)]">
-                      KDV: {fmtMoney(linesVat, form.currency_code)}
-                    </td>
-                    <td className="border-b border-border-soft" />
-                  </tr>
-                </tbody>
-              </table>
             </div>
           </FormCard>
 
