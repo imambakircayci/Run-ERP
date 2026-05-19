@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
-from sqlalchemy import Table, func, or_, select, text, update
+from sqlalchemy import Table, delete, false, func, insert, or_, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -178,7 +178,7 @@ COLUMN_LABELS_TR: dict[str, str] = {
     "created_by": "Oluşturan",
     "updated_by": "Güncelleyen",
     "confirmed_by": "Onaylayan",
-    "header_id": "Başlık kimliği",
+    "header_id": "Belge",
     "line_no": "Satır no",
     "line_number": "Satır no",
     "line_index": "Satır sırası",
@@ -692,6 +692,12 @@ def _col_priority(name: str) -> int:
     if name in ("document_no", "document_number_10", "order_no", "code", "no",
                 "bom_code", "name", "reference_no"):
         return 10
+    # Satır tablolarında belgeye bağlantı: başlık FK'sı ve satır no öne çıkar
+    # (header_id okunabilir belge numarasına çözümlenir).
+    if name == "header_id":
+        return 12
+    if name in ("line_no", "line_number", "line_index"):
+        return 14
     if name in ("status", "movement_type", "kind", "type", "voucher_type",
                 "dc_indicator", "source", "entry_kind", "e_invoice_status",
                 "line_kind", "order_kind", "invoice_kind", "source_type",
@@ -711,8 +717,6 @@ def _col_priority(name: str) -> int:
         return 95
     if name in ("created_by", "updated_by", "confirmed_by"):
         return 90
-    if name in ("header_id", "line_no", "line_number", "line_index"):
-        return 70
     if name.endswith("_id"):
         return 80
     return 60
@@ -929,6 +933,42 @@ async def _kind_filter(
 
 
 # ── Uçlar ────────────────────────────────────────────────────────────────────
+async def _resolve_fk_filter_ids(
+    session: AsyncSession, ref_table_name: str, term: str,
+) -> list[uuid.UUID]:
+    """FK filtre değeri UUID değilse referans tabloda isimle eşleşen id'ler.
+
+    Örn. satır tablosunda `header_id` alanına 'MAK-2026-000002' yazılınca
+    başlık tablosundaki belge numarasından id'ye çözümlenir.
+    """
+    ref = _ALL_TABLES.get(ref_table_name)
+    if ref is None:
+        return []
+    search_cols = list(dict.fromkeys([
+        *_label_columns(ref),
+        *(c for c in ("first_name", "last_name") if c in ref.columns),
+    ]))
+    needle = f"%{term.strip().lower()}%"
+    conds = []
+    for name in search_cols:
+        col = ref.columns[name]
+        try:
+            if col.type.python_type is str:
+                conds.append(func.lower(col).like(needle))
+        except (NotImplementedError, AttributeError):
+            continue
+    if not conds:
+        return []
+    try:
+        result = await session.execute(
+            select(ref.columns["id"]).where(or_(*conds)).limit(1000),
+        )
+        return [row[0] for row in result.all()]
+    except Exception:  # noqa: BLE001 — eski şemada kolon eksik olabilir
+        await session.rollback()
+        return []
+
+
 @router.get("/catalog", dependencies=[Depends(verify_system_api_key)])
 async def get_catalog() -> APIResponse:
     """İş süreçleri (FK'dan türetilmiş) + belgeler + kapsanmayan tablolar."""
@@ -974,6 +1014,21 @@ async def get_catalog() -> APIResponse:
         "orphan_tables": orphan_tables,
         "all_tables": all_tables,
         "modules": modules,
+    })
+
+
+@router.get("/tables/{table_key}/columns", dependencies=[Depends(verify_system_api_key)])
+async def get_table_columns(table_key: str) -> APIResponse:
+    """SE16N seçim ekranı için tablo sütun meta verisi (veri çekmeden)."""
+    table = _get_table(table_key)
+    return APIResponse(data={
+        "table": {
+            "key": table_key,
+            "label": _table_label(table_key),
+            "module": _table_module(table_key),
+        },
+        "primary_key": list(table.primary_key.columns)[0].name,
+        "columns": _column_meta(table),
     })
 
 
@@ -1024,9 +1079,19 @@ async def list_documents(
                     is_str = fcol.type.python_type is str
                 except (NotImplementedError, AttributeError):
                     is_str = False
+                ref_table = _first_fk_target(fcol)
                 if is_str:
                     term = f"%{str(raw_val).strip().lower()}%"
                     conditions.append(func.lower(fcol).like(term))
+                elif ref_table is not None:
+                    # FK alanı: değer UUID ise doğrudan; değilse referans
+                    # tablodan (belge no / kod / isim) çözümle.
+                    text_val = str(raw_val).strip()
+                    try:
+                        conditions.append(fcol == uuid.UUID(text_val))
+                    except ValueError:
+                        ids = await _resolve_fk_filter_ids(session, ref_table, text_val)
+                        conditions.append(fcol.in_(ids) if ids else false())
                 else:
                     conditions.append(fcol == _coerce(raw_val, fcol))
 
@@ -1243,3 +1308,85 @@ async def update_table_row(
         message="Kayıt güncellendi.",
         data={k: _serialize(v) for k, v in dict(updated).items()},
     )
+
+
+@router.post(
+    "/tenants/{tenant_id}/tables/{table_key}/rows",
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def insert_table_row(
+    tenant_id: str,
+    table_key: str,
+    values: dict[str, Any] = Body(..., embed=False),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Bir tabloya yeni satır ekler — sistem alanları (id, tarih damgaları) otomatik."""
+    table = _get_table(table_key)
+    await _resolve_schema(session, tenant_id)
+
+    if not isinstance(values, dict):
+        raise ERPException(status_code=400, detail="Geçersiz kayıt verisi.")
+
+    clean: dict[str, Any] = {}
+    for name, raw in values.items():
+        if name not in table.columns:
+            raise ERPException(status_code=400, detail=f"Bilinmeyen alan: {name}")
+        if name in LOCKED_COLUMNS:
+            continue  # otomatik üretilir
+        clean[name] = _coerce(raw, table.columns[name])
+
+    try:
+        result = await session.execute(
+            insert(table).values(**clean).returning(*table.columns),
+        )
+        created = result.mappings().one()
+        await session.commit()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        detail = str(getattr(exc, "orig", exc)).strip().splitlines()[0][:300]
+        raise ERPException(
+            status_code=400,
+            detail=f"Veritabanı bu kaydı reddetti: {detail}",
+        ) from exc
+    return APIResponse(
+        message="Kayıt eklendi.",
+        data={k: _serialize(v) for k, v in dict(created).items()},
+    )
+
+
+@router.delete(
+    "/tenants/{tenant_id}/tables/{table_key}/rows/{row_id}",
+    dependencies=[Depends(verify_system_api_key)],
+)
+async def delete_table_row(
+    tenant_id: str,
+    table_key: str,
+    row_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Bir tablodan tek satır siler."""
+    table = _get_table(table_key)
+    await _resolve_schema(session, tenant_id)
+
+    pk_col = list(table.primary_key.columns)[0]
+    try:
+        pk_value = _coerce(row_id, pk_col)
+    except ERPException:
+        raise ERPException(status_code=400, detail="Geçersiz kayıt kimliği.")
+
+    try:
+        result = await session.execute(delete(table).where(pk_col == pk_value))
+        if result.rowcount == 0:
+            raise ERPException(status_code=404, detail="Kayıt bulunamadı.")
+        await session.commit()
+    except ERPException:
+        await session.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        detail = str(getattr(exc, "orig", exc)).strip().splitlines()[0][:300]
+        raise ERPException(
+            status_code=400,
+            detail=f"Kayıt silinemedi: {detail}",
+        ) from exc
+    return APIResponse(message="Kayıt silindi.")

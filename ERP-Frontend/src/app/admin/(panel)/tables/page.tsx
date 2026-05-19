@@ -3,37 +3,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowLeft,
   Building2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Columns3,
+  Copy,
+  CopyPlus,
   Database,
-  Filter,
-  Layers,
   Loader2,
   Lock,
+  Pencil,
+  Play,
+  Plus,
   RefreshCw,
   Save,
   Search,
   Table2,
+  Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import {
   getAdminCatalog,
-  getAdminDocumentDetail,
+  getAdminTableColumns,
   listAdminDocuments,
   getTenants,
   searchAdminLookup,
   updateAdminTableRow,
+  insertAdminTableRow,
+  deleteAdminTableRow,
   type AdminCatalog,
-  type AdminDocumentDetail,
   type AdminDocumentList,
   type AdminLookups,
   type AdminLookupOption,
-  type AdminTableBlock,
   type AdminTableColumn,
   type AdminTableRef,
 } from '@/features/admin/services/adminApi';
@@ -43,10 +47,12 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 import { AdminAvatar, AdminHero, ADMIN_SURFACE, C } from '@/features/admin/adminUi';
 
 const PAGE_SIZE = 50;
-const DEBOUNCE_MS = 400;
-const SYSTEM_COLUMNS = ['id', 'created_at', 'updated_at', 'created_by', 'updated_by', 'confirmed_by'];
 
 /* ── Yardımcılar ─────────────────────────────────────────────────────────── */
+
+function toStr(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value);
+}
 
 function shortId(value: unknown): string {
   const s = String(value ?? '');
@@ -85,11 +91,33 @@ const TONE_STYLES: Record<Tone, { bg: string; fg: string }> = {
   neutral: { bg: C.neutralSoft, fg: C.ink3 },
 };
 
-function isSystemColumn(name: string): boolean {
-  return SYSTEM_COLUMNS.includes(name);
+function isNumericColumn(c: AdminTableColumn): boolean {
+  return (
+    !c.ref &&
+    !c.primary_key &&
+    c.name !== 'status' &&
+    !c.name.endsWith('_status') &&
+    (c.type === 'Decimal' || c.type === 'int' || c.type === 'float')
+  );
 }
 
-/* ── Ana sayfa ───────────────────────────────────────────────────────────── */
+/** Bir hücrenin panoya/dışa aktarılacak düz metin karşılığı (çözümlenmiş etiket). */
+function cellText(
+  c: AdminTableColumn,
+  value: unknown,
+  lookups: AdminLookups,
+  valueLabels: AdminLookups,
+): string {
+  if (value === null || value === undefined) return '';
+  if (c.ref) return lookups[c.name]?.[String(value)] ?? String(value);
+  const codeLabel = valueLabels[c.name]?.[String(value)];
+  if (codeLabel) return codeLabel;
+  if (c.type === 'bool') return value === true || value === 'true' ? 'Evet' : 'Hayır';
+  if (c.type === 'datetime' || c.type === 'date') {
+    return fmtDateValue(value, c.type === 'datetime');
+  }
+  return String(value);
+}
 
 const EMPTY_CATALOG: AdminCatalog = {
   processes: [],
@@ -99,35 +127,54 @@ const EMPTY_CATALOG: AdminCatalog = {
   modules: [],
 };
 
+/** Düzenleme modunda eklenmek üzere bekleyen yeni satır. */
+type NewRow = {
+  tempId: string;
+  values: Record<string, string>;
+  labels: Record<string, string | null>;
+};
+
+/* ── Ana sayfa ───────────────────────────────────────────────────────────── */
+
 export default function AdminTablesPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
 
   const [tenants, setTenants] = useState<TenantAdminListItem[]>([]);
   const [catalog, setCatalog] = useState<AdminCatalog>(EMPTY_CATALOG);
   const [tenantId, setTenantId] = useState('');
-  const [tableKey, setTableKey] = useState('');
 
+  const [phase, setPhase] = useState<'select' | 'result'>('select');
+
+  const [tableKey, setTableKey] = useState('');
+  const [columns, setColumns] = useState<AdminTableColumn[]>([]);
+  const [primaryKey, setPrimaryKey] = useState('id');
+  const [loadingCols, setLoadingCols] = useState(false);
+
+  const [criteria, setCriteria] = useState<Record<string, string>>({});
+  const [output, setOutput] = useState<Record<string, boolean>>({});
+
+  const [runId, setRunId] = useState(0);
   const [list, setList] = useState<AdminDocumentList | null>(null);
   const [loadingList, setLoadingList] = useState(false);
+  const [page, setPage] = useState(0);
+
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  // Tablo listesi (sol panel) araması.
-  const [tableQuery, setTableQuery] = useState('');
+  // Düzenleme modu.
+  const [editMode, setEditMode] = useState(false);
+  const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
+  const [editLabels, setEditLabels] = useState<Record<string, Record<string, string | null>>>({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Grid: metin araması.
-  const [searchInput, setSearchInput] = useState('');
-  const [q, setQ] = useState('');
+  // Seçili satırlar (kopyalama için).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  // Grid: sütun filtreleri.
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [filterInput, setFilterInput] = useState<Record<string, string>>({});
-  const [filters, setFilters] = useState<Record<string, string>>({});
-
-  const [kindValue, setKindValue] = useState('');
-  const [page, setPage] = useState(0);
-  const [showAll, setShowAll] = useState(false);
-  const [openRowId, setOpenRowId] = useState<string | null>(null);
+  // Düzenleme modunda bekleyen satır işlemleri.
+  const [deleted, setDeleted] = useState<Set<string>>(new Set());
+  const [newRows, setNewRows] = useState<NewRow[]>([]);
+  const newRowSeq = useRef(0);
 
   useEffect(() => {
     if (!systemKey) return;
@@ -139,32 +186,29 @@ export default function AdminTablesPage() {
       .catch((e) => setError(getAxiosErrorMessage(e, 'Başlangıç verileri yüklenemedi.')));
   }, [systemKey]);
 
+  // Tablo değişince düzenleme/sonuç durumunu sıfırla.
   useEffect(() => {
-    const t = window.setTimeout(() => setQ(searchInput.trim()), DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
-  }, [searchInput]);
+    setEditMode(false);
+    setEdits({});
+    setEditLabels({});
+    setDeleted(new Set());
+    setNewRows([]);
+  }, [tableKey, runId]);
 
+  // Yeni sorgu / sayfa değişince satır seçimini sıfırla.
   useEffect(() => {
-    const t = window.setTimeout(() => setFilters(filterInput), DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
-  }, [filterInput]);
-
-  useEffect(() => {
-    setPage(0);
-  }, [q, filters, kindValue, tenantId, tableKey]);
+    setSelected(new Set());
+  }, [tableKey, runId, page]);
 
   const loadList = useCallback(async () => {
-    if (!systemKey || !tenantId || !tableKey) {
-      setList(null);
+    if (!systemKey || !tenantId || !tableKey || phase !== 'result') {
       return;
     }
     setLoadingList(true);
     setError('');
     try {
       const res = await listAdminDocuments(systemKey, tenantId, tableKey, {
-        q: q || undefined,
-        kind: kindValue || undefined,
-        filters,
+        filters: criteria,
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       });
@@ -175,7 +219,8 @@ export default function AdminTablesPage() {
     } finally {
       setLoadingList(false);
     }
-  }, [systemKey, tenantId, tableKey, q, kindValue, filters, page]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [systemKey, tenantId, tableKey, phase, page, runId]);
 
   useEffect(() => {
     void loadList();
@@ -187,68 +232,294 @@ export default function AdminTablesPage() {
   );
 
   const tenantName = tenants.find((t) => t.id === tenantId)?.name ?? '';
-  const selectedTable = useMemo(
+  const tableRef = useMemo(
     () => catalog.all_tables.find((t) => t.key === tableKey) ?? null,
     [catalog.all_tables, tableKey],
   );
 
-  const tablesByModule = useMemo(() => {
-    const map = new Map<string, AdminTableRef[]>();
-    for (const t of catalog.all_tables) {
-      const arr = map.get(t.module) ?? [];
-      arr.push(t);
-      map.set(t.module, arr);
+  const visibleColumns = useMemo(() => {
+    const checked = columns.filter((c) => output[c.name]);
+    return checked.length ? checked : columns;
+  }, [columns, output]);
+
+  const activeCriteriaCount = useMemo(
+    () => Object.values(criteria).filter((v) => v.trim()).length,
+    [criteria],
+  );
+
+  // Değişen hücreler ({pk: {kolon: yeniDeğer}}).
+  const changedRows = useMemo(() => {
+    const out: Record<string, Record<string, string>> = {};
+    if (!list) return out;
+    const byPk = new Map(list.rows.map((r) => [String(r[primaryKey]), r]));
+    for (const [pk, cols] of Object.entries(edits)) {
+      const row = byPk.get(pk);
+      if (!row) continue;
+      const diff: Record<string, string> = {};
+      for (const [col, val] of Object.entries(cols)) {
+        if (val !== toStr(row[col])) diff[col] = val;
+      }
+      if (Object.keys(diff).length) out[pk] = diff;
     }
-    return catalog.modules
-      .map((m) => [m, map.get(m) ?? []] as const)
-      .filter(([, v]) => v.length);
-  }, [catalog]);
+    return out;
+  }, [edits, list, primaryKey]);
 
-  const filteredTablesByModule = useMemo(() => {
-    const term = tableQuery.trim().toLocaleLowerCase('tr');
-    if (!term) return tablesByModule;
-    return tablesByModule
-      .map(
-        ([m, ts]) =>
-          [
-            m,
-            ts.filter(
-              (t) =>
-                t.label.toLocaleLowerCase('tr').includes(term) ||
-                t.key.toLowerCase().includes(term),
-            ),
-          ] as const,
-      )
-      .filter(([, v]) => v.length);
-  }, [tablesByModule, tableQuery]);
+  // Silinmek üzere işaretlenmemiş satırların bekleyen güncellemeleri.
+  const pendingUpdates = useMemo(() => {
+    const out: Record<string, Record<string, string>> = {};
+    for (const [pk, cols] of Object.entries(changedRows)) {
+      if (!deleted.has(pk)) out[pk] = cols;
+    }
+    return out;
+  }, [changedRows, deleted]);
 
-  const tableMatchCount = useMemo(
-    () => filteredTablesByModule.reduce((sum, [, ts]) => sum + ts.length, 0),
-    [filteredTablesByModule],
+  const editFieldCount = Object.values(pendingUpdates).reduce(
+    (n, cols) => n + Object.keys(cols).length,
+    0,
   );
+  const newCount = newRows.length;
+  const deleteCount = deleted.size;
+  const dirty = newCount + deleteCount + editFieldCount > 0;
 
-  const activeFilterCount = useMemo(
-    () => Object.values(filterInput).filter((v) => v.trim()).length,
-    [filterInput],
-  );
-
-  function pickTable(key: string) {
+  async function pickTable(key: string) {
+    if (!systemKey) return;
     setTableKey(key);
-    setSearchInput('');
-    setQ('');
-    setFilterInput({});
-    setFilters({});
-    setKindValue('');
+    setCriteria({});
+    setColumns([]);
+    setOutput({});
+    setList(null);
+    setError('');
+    setLoadingCols(true);
+    try {
+      const res = await getAdminTableColumns(systemKey, key);
+      setColumns(res.columns);
+      setPrimaryKey(res.primary_key);
+      const initOutput: Record<string, boolean> = {};
+      for (const c of res.columns) initOutput[c.name] = c.primary;
+      setOutput(initOutput);
+    } catch (e) {
+      setError(getAxiosErrorMessage(e, 'Tablo sütunları yüklenemedi.'));
+      setTableKey('');
+    } finally {
+      setLoadingCols(false);
+    }
+  }
+
+  function execute() {
+    if (!tenantId) {
+      setError('Önce bir şirket seçin.');
+      return;
+    }
+    if (!tableKey) {
+      setError('Önce bir tablo seçin.');
+      return;
+    }
+    setError('');
     setPage(0);
-    setOpenRowId(null);
+    setPhase('result');
+    setRunId((n) => n + 1);
+  }
+
+  function setOutputAll(mode: 'primary' | 'all' | 'none') {
+    const next: Record<string, boolean> = {};
+    for (const c of columns) {
+      next[c.name] = mode === 'all' ? true : mode === 'none' ? false : c.primary;
+    }
+    setOutput(next);
+  }
+
+  function setCell(pk: string, col: string, value: string, label?: string | null) {
+    setEdits((prev) => ({ ...prev, [pk]: { ...prev[pk], [col]: value } }));
+    if (label !== undefined) {
+      setEditLabels((prev) => ({ ...prev, [pk]: { ...prev[pk], [col]: label } }));
+    }
+  }
+
+  function cancelEdit() {
+    setEditMode(false);
+    setEdits({});
+    setEditLabels({});
+    setDeleted(new Set());
+    setNewRows([]);
+  }
+
+  function addBlankRow() {
+    newRowSeq.current += 1;
+    setNewRows((p) => [...p, { tempId: `new-${newRowSeq.current}`, values: {}, labels: {} }]);
+  }
+
+  function duplicateExistingRow(row: Record<string, unknown>) {
+    const values: Record<string, string> = {};
+    const labels: Record<string, string | null> = {};
+    for (const c of columns) {
+      if (!c.editable) continue;
+      values[c.name] = toStr(row[c.name]);
+      if (c.ref) labels[c.name] = list?.lookups?.[c.name]?.[toStr(row[c.name])] ?? null;
+    }
+    newRowSeq.current += 1;
+    setNewRows((p) => [...p, { tempId: `new-${newRowSeq.current}`, values, labels }]);
+  }
+
+  function duplicateNewRow(nr: NewRow) {
+    newRowSeq.current += 1;
+    setNewRows((p) => [
+      ...p,
+      { tempId: `new-${newRowSeq.current}`, values: { ...nr.values }, labels: { ...nr.labels } },
+    ]);
+  }
+
+  function removeNewRow(tempId: string) {
+    setNewRows((p) => p.filter((r) => r.tempId !== tempId));
+  }
+
+  function newCellChange(tempId: string, col: string, value: string, label?: string | null) {
+    setNewRows((p) =>
+      p.map((r) =>
+        r.tempId === tempId
+          ? {
+              ...r,
+              values: { ...r.values, [col]: value },
+              labels: label !== undefined ? { ...r.labels, [col]: label } : r.labels,
+            }
+          : r,
+      ),
+    );
+  }
+
+  function toggleDelete(pk: string) {
+    setDeleted((prev) => {
+      const next = new Set(prev);
+      if (next.has(pk)) next.delete(pk);
+      else next.add(pk);
+      return next;
+    });
+  }
+
+  async function doSave() {
+    if (!systemKey) return;
+    setSaving(true);
+    setError('');
+    const errors: string[] = [];
+    let inserted = 0;
+    let removed = 0;
+
+    // 1. Yeni kayıtlar
+    for (const nr of newRows) {
+      const payload: Record<string, unknown> = {};
+      for (const c of columns) {
+        if (!c.editable) continue;
+        const v = nr.values[c.name];
+        if (v !== undefined && v !== '') payload[c.name] = v;
+      }
+      try {
+        await insertAdminTableRow(systemKey, tenantId, tableKey, payload);
+        inserted += 1;
+      } catch (e) {
+        errors.push(getAxiosErrorMessage(e, 'Yeni kayıt eklenemedi.'));
+      }
+    }
+
+    // 2. Güncellemeler
+    for (const [pk, diff] of Object.entries(pendingUpdates)) {
+      const payload: Record<string, unknown> = {};
+      for (const [col, val] of Object.entries(diff)) payload[col] = val === '' ? null : val;
+      try {
+        await updateAdminTableRow(systemKey, tenantId, tableKey, pk, payload);
+      } catch (e) {
+        errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} güncellenemedi.`));
+      }
+    }
+
+    // 3. Silmeler
+    for (const pk of deleted) {
+      try {
+        await deleteAdminTableRow(systemKey, tenantId, tableKey, pk);
+        removed += 1;
+      } catch (e) {
+        errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} silinemedi.`));
+      }
+    }
+
+    setSaving(false);
+    setConfirmOpen(false);
+    if (errors.length) {
+      setError(errors.join(' · '));
+    } else {
+      const parts: string[] = [];
+      if (inserted) parts.push(`${inserted} kayıt eklendi`);
+      if (editFieldCount) parts.push(`${editFieldCount} alan güncellendi`);
+      if (removed) parts.push(`${removed} kayıt silindi`);
+      setSuccess(parts.join(' · ') || 'Kaydedildi.');
+      window.setTimeout(() => setSuccess(''), 4000);
+    }
+    setEditMode(false);
+    setEdits({});
+    setEditLabels({});
+    setDeleted(new Set());
+    setNewRows([]);
+    await loadList();
+  }
+
+  const resultRows = list?.rows ?? [];
+  const allSelected =
+    resultRows.length > 0 && resultRows.every((r) => selected.has(String(r[primaryKey])));
+
+  function toggleRow(pk: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(pk)) next.delete(pk);
+      else next.add(pk);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected((prev) => {
+      if (resultRows.length && resultRows.every((r) => prev.has(String(r[primaryKey])))) {
+        return new Set();
+      }
+      return new Set(resultRows.map((r) => String(r[primaryKey])));
+    });
+  }
+
+  async function copyText(text: string, okMessage: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSuccess(okMessage);
+      window.setTimeout(() => setSuccess(''), 2500);
+    } catch {
+      setError('Kopyalama başarısız oldu — tarayıcı pano izni gerekebilir.');
+    }
+  }
+
+  function copyCell(text: string) {
+    void copyText(text, 'Hücre değeri panoya kopyalandı.');
+  }
+
+  function copyRows() {
+    const target = selected.size
+      ? resultRows.filter((r) => selected.has(String(r[primaryKey])))
+      : resultRows;
+    if (!target.length) return;
+    const lk = list?.lookups ?? {};
+    const vl = list?.value_labels ?? {};
+    const clean = (s: string) => s.replace(/[\t\r\n]+/g, ' ');
+    const header = visibleColumns.map((c) => clean(c.label)).join('\t');
+    const body = target.map((r) =>
+      visibleColumns.map((c) => clean(cellText(c, r[c.name], lk, vl))).join('\t'),
+    );
+    void copyText(
+      [header, ...body].join('\n'),
+      `${target.length} satır panoya kopyalandı (Excel'e yapıştırılabilir).`,
+    );
   }
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-3">
       <AdminHero
         eyebrow="Sistem Yönetimi · Veri Tabanı Aracı"
-        title="SE16N · Tablo tarayıcı"
-        description="Bir şirket ve tablo seçin — o tablonun kayıtları doğrudan ızgarada listelenir. Metinle arayın, sütun bazında filtreleyin, bir satıra tıklayıp inceleyin veya düzeltin."
+        title="SE16N · Genel Tablo Görüntüleme"
+        description="Bir tablo seçin, seçim kriterlerini girin ve ‘Çalıştır’a basın. Sonuç ızgarasında ‘Düzenle’ ile hücreler doğrudan düzenlenip topluca kaydedilir."
       />
 
       <div
@@ -271,30 +542,6 @@ export default function AdminTablesPage() {
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-[14px] px-4 py-3" style={ADMIN_SURFACE}>
-        <span className="text-[12px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
-          Şirket
-        </span>
-        <CompanySearchHelp tenants={tenants} value={tenantId} onChange={setTenantId} />
-        {tenantId && !tableKey ? (
-          <span className="text-[12px]" style={{ color: C.ink4 }}>
-            Soldan bir tablo seçin.
-          </span>
-        ) : null}
-        {list ? (
-          <button
-            type="button"
-            onClick={() => void loadList()}
-            disabled={loadingList}
-            className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12.5px] font-semibold transition disabled:opacity-50"
-            style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} aria-hidden />
-            Yenile
-          </button>
-        ) : null}
-      </div>
-
       {error ? (
         <div
           className="rounded-[12px] px-4 py-3 text-[13px]"
@@ -312,455 +559,767 @@ export default function AdminTablesPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-[320px_1fr]">
-        {/* Sol panel — tablo dizini */}
-        <TableDirectory
-          groups={filteredTablesByModule}
-          totalTables={catalog.all_tables.length}
-          matchCount={tableMatchCount}
-          query={tableQuery}
-          onQueryChange={setTableQuery}
-          activeKey={tableKey}
-          onPick={pickTable}
+      {phase === 'select' ? (
+        <SelectionScreen
+          tenants={tenants}
+          tenantId={tenantId}
+          onTenantChange={setTenantId}
+          tables={catalog.all_tables}
+          tableKey={tableKey}
+          tableLabel={tableRef?.label ?? ''}
+          onPickTable={(k) => void pickTable(k)}
+          loadingCols={loadingCols}
+          columns={columns}
+          criteria={criteria}
+          onCriteriaChange={setCriteria}
+          output={output}
+          onToggleOutput={(name) => setOutput((p) => ({ ...p, [name]: !p[name] }))}
+          onOutputAll={setOutputAll}
+          activeCriteriaCount={activeCriteriaCount}
+          canRun={Boolean(tenantId && tableKey && columns.length)}
+          onRun={execute}
         />
-
-        {/* Sağ içerik — grid */}
-        <div className="min-w-0 space-y-3">
-          {!tenantId ? (
-            <EmptyState icon={<Building2 />} text="Önce yukarıdan bir şirket seçin." />
-          ) : !tableKey ? (
-            <EmptyState
-              icon={<Table2 />}
-              text="Soldaki dizinden bir tablo seçin — kayıtları burada listelenecek."
-            />
-          ) : (
-            <div className="overflow-hidden rounded-[16px]" style={ADMIN_SURFACE}>
-              <div
-                className="flex flex-wrap items-center gap-3 px-3.5 py-3"
-                style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.55)' }}
-              >
-                <span
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]"
-                  style={{ background: C.primarySoft, color: C.primary }}
-                >
-                  <Table2 className="h-4 w-4" aria-hidden />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-[13.5px] font-semibold leading-tight" style={{ color: C.ink }}>
-                    {list?.document.label ?? selectedTable?.label ?? tableKey}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: C.ink4 }}>
-                    <span>{tenantName}</span>
-                    <span aria-hidden>·</span>
-                    <span
-                      className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
-                      style={{ background: C.neutralSoft, color: C.ink3 }}
-                    >
-                      {list ? `${list.total} kayıt` : '…'}
-                    </span>
-                    {list ? (
-                      <span
-                        className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
-                        style={{ background: C.neutralSoft, color: C.ink3 }}
-                      >
-                        {list.columns.length} sütun
-                      </span>
-                    ) : null}
-                    <span
-                      className="rounded-[5px] px-1.5 py-px font-mono text-[10px]"
-                      style={{ background: C.neutralSoft, color: C.ink3 }}
-                    >
-                      {tableKey}
-                    </span>
-                  </div>
-                </div>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFilterOpen((v) => !v)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-3 text-[12px] font-semibold transition"
-                    style={{
-                      borderColor: filterOpen || activeFilterCount ? C.primary : 'rgba(15,45,98,0.14)',
-                      color: filterOpen || activeFilterCount ? C.primary : C.ink3,
-                      background: filterOpen || activeFilterCount ? C.primarySoft : '#fff',
-                    }}
-                  >
-                    <Filter className="h-3.5 w-3.5" />
-                    Filtre
-                    {activeFilterCount ? (
-                      <span
-                        className="grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold text-white"
-                        style={{ background: C.primary }}
-                      >
-                        {activeFilterCount}
-                      </span>
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowAll((v) => !v)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-3 text-[12px] font-semibold transition"
-                    style={{
-                      borderColor: showAll ? C.primary : 'rgba(15,45,98,0.14)',
-                      color: showAll ? C.primary : C.ink3,
-                      background: showAll ? C.primarySoft : '#fff',
-                    }}
-                  >
-                    <Columns3 className="h-3.5 w-3.5" />
-                    {showAll ? 'Tüm alanlar' : 'Önemli alanlar'}
-                  </button>
-                  <div className="relative w-[16rem]">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
-                      style={{ color: C.ink4 }}
-                      aria-hidden
-                    />
-                    <input
-                      type="search"
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="Metin alanlarında ara…"
-                      className="h-9 w-full rounded-[10px] border bg-white pl-9 pr-3 text-[13px] outline-none transition focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15"
-                      style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
-                    />
-                  </div>
-                </div>
+      ) : (
+        <div className="overflow-hidden rounded-[16px]" style={ADMIN_SURFACE}>
+          {/* Üst bar */}
+          <div
+            className="flex flex-wrap items-center gap-3 px-3.5 py-3"
+            style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.55)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setPhase('select')}
+              disabled={editMode}
+              title={editMode ? 'Önce kaydedin veya iptal edin.' : 'Seçim ekranına dön'}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12.5px] font-semibold transition disabled:opacity-40"
+              style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+              Seçim ekranı
+            </button>
+            <span
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]"
+              style={{ background: C.primarySoft, color: C.primary }}
+            >
+              <Table2 className="h-4 w-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-[13.5px] font-semibold leading-tight" style={{ color: C.ink }}>
+                {list?.document.label ?? tableRef?.label ?? tableKey}
               </div>
-
-              {filterOpen ? (
-                <FilterPanel
-                  columns={list?.columns ?? []}
-                  showAll={showAll}
-                  values={filterInput}
-                  onChange={setFilterInput}
-                />
-              ) : null}
-
-              {list?.kind_filter ? (
-                <div
-                  className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5"
-                  style={{ borderBottom: `1px solid ${C.borderSoft}` }}
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: C.ink4 }}>
+                <span>{tenantName}</span>
+                <span aria-hidden>·</span>
+                <span
+                  className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
+                  style={{ background: C.neutralSoft, color: C.ink3 }}
                 >
-                  <span
-                    className="mr-1 text-[10.5px] font-bold uppercase tracking-[0.06em]"
-                    style={{ color: C.ink4 }}
-                  >
-                    Tür
-                  </span>
-                  <KindChip label="Tümü" active={!kindValue} onClick={() => setKindValue('')} />
-                  {list.kind_filter.variants.map((v) => (
-                    <KindChip
-                      key={v.value}
-                      label={v.label}
-                      active={kindValue === v.value}
-                      onClick={() => setKindValue(v.value)}
-                    />
-                  ))}
-                </div>
-              ) : null}
-
-              <DataGrid
-                columns={list?.columns ?? []}
-                rows={list?.rows ?? []}
-                primaryKey={list?.primary_key ?? 'id'}
-                lookups={list?.lookups ?? {}}
-                valueLabels={list?.value_labels ?? {}}
-                loading={loadingList}
-                showAll={showAll}
-                onRowClick={(row) => setOpenRowId(String(row[list?.primary_key ?? 'id']))}
-              />
-
-              <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-[12px]"
-                style={{ borderTop: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.6)', color: C.ink3 }}
-              >
-                <span className="font-semibold" style={{ color: C.ink2 }}>
-                  {list && list.total > 0
-                    ? `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, list.total)} / ${list.total}`
-                    : '0 kayıt'}
+                  {list ? `${list.total} kayıt` : '…'}
                 </span>
-                <span className="hidden sm:inline" style={{ color: C.ink4 }}>
-                  Bir satıra tıklayarak kaydı açın.
+                <span
+                  className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
+                  style={{ background: C.neutralSoft, color: C.ink3 }}
+                >
+                  {visibleColumns.length} / {columns.length} sütun
                 </span>
-                <div className="ml-auto flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border bg-white transition hover:bg-[#eef5ff] disabled:opacity-35 disabled:hover:bg-white"
-                    style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
-                    disabled={page <= 0 || loadingList}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    aria-label="Önceki sayfa"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
+                {activeCriteriaCount ? (
                   <span
-                    className="inline-flex h-8 items-center rounded-[8px] px-2.5 font-mono text-[11.5px] font-semibold"
-                    style={{ background: '#fff', border: '1px solid rgba(15,45,98,0.14)', color: C.ink2 }}
+                    className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
+                    style={{ background: C.primarySoft, color: C.primaryStrong }}
                   >
-                    {page + 1} / {totalPages}
+                    {activeCriteriaCount} filtre
                   </span>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border bg-white transition hover:bg-[#eef5ff] disabled:opacity-35 disabled:hover:bg-white"
-                    style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
-                    disabled={page >= totalPages - 1 || loadingList}
-                    onClick={() => setPage((p) => p + 1)}
-                    aria-label="Sonraki sayfa"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
+                ) : null}
+                <span
+                  className="rounded-[5px] px-1.5 py-px font-mono text-[10px]"
+                  style={{ background: C.neutralSoft, color: C.ink3 }}
+                >
+                  {tableKey}
+                </span>
               </div>
             </div>
-          )}
-        </div>
-      </div>
 
-      {openRowId && systemKey && tenantId && tableKey ? (
-        <RecordDrawer
-          systemKey={systemKey}
-          tenantId={tenantId}
-          tenantName={tenantName}
-          tableKey={tableKey}
-          rowId={openRowId}
-          onClose={() => setOpenRowId(null)}
-          onChanged={() => {
-            setSuccess('Kayıt güncellendi.');
-            void loadList();
-            window.setTimeout(() => setSuccess(''), 4000);
-          }}
-        />
-      ) : null}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {editMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={addBlankRow}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12px] font-semibold transition hover:bg-[#eefcf3]"
+                    style={{ borderColor: 'rgba(22,163,74,0.35)', color: '#15803d' }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Yeni satır
+                  </button>
+                  <span
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[11.5px] font-semibold"
+                    style={{ background: C.primarySoft, color: C.primaryStrong }}
+                  >
+                    <span style={{ width: 6, height: 6, borderRadius: 999, background: C.primary }} />
+                    {dirty
+                      ? [
+                          newCount ? `${newCount} yeni` : '',
+                          editFieldCount ? `${editFieldCount} alan` : '',
+                          deleteCount ? `${deleteCount} silinecek` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : 'Satır ekleyin, düzenleyin veya silin'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={cancelEdit}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12px] font-semibold transition"
+                    style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    İptal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmOpen(true)}
+                    disabled={!dirty}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-4 text-[12.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-40"
+                    style={{
+                      background: 'linear-gradient(135deg,#0066cc,#00a8e8)',
+                      boxShadow: dirty ? '0 6px 16px rgba(0,102,204,0.28)' : 'none',
+                    }}
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Kaydet
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={copyRows}
+                    disabled={loadingList || resultRows.length === 0}
+                    title={
+                      selected.size
+                        ? `${selected.size} seçili satırı kopyala`
+                        : 'Tüm sonucu kopyala'
+                    }
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12px] font-semibold transition hover:bg-[#eef5ff] disabled:opacity-50"
+                    style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Kopyala{selected.size ? ` (${selected.size})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadList()}
+                    disabled={loadingList}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12px] font-semibold transition disabled:opacity-50"
+                    style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+                    Yenile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditMode(true)}
+                    disabled={loadingList || !list}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-4 text-[12.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-40"
+                    style={{
+                      background: 'linear-gradient(135deg,#0066cc,#00a8e8)',
+                      boxShadow: '0 6px 16px rgba(0,102,204,0.26)',
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Düzenle
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {editMode ? (
+            <div
+              className="flex items-center gap-2 px-3.5 py-2 text-[11.5px]"
+              style={{ borderBottom: `1px solid ${C.borderSoft}`, background: C.primarySoft, color: C.primaryStrong }}
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+              Düzenleme modu — hücreleri düzenleyin, satır sonundaki düğmelerle çoğaltın/silin,
+              ‘Yeni satır’ ekleyin. Hiçbiri ‘Kaydet’e basana kadar yazılmaz.
+            </div>
+          ) : null}
+
+          <Se16Grid
+            columns={visibleColumns}
+            rows={list?.rows ?? []}
+            primaryKey={primaryKey}
+            lookups={list?.lookups ?? {}}
+            valueLabels={list?.value_labels ?? {}}
+            loading={loadingList}
+            editMode={editMode}
+            edits={edits}
+            editLabels={editLabels}
+            onCellChange={setCell}
+            systemKey={systemKey ?? ''}
+            tenantId={tenantId}
+            selected={selected}
+            allSelected={allSelected}
+            onToggleRow={toggleRow}
+            onToggleAll={toggleAll}
+            onCopyCell={copyCell}
+            newRows={newRows}
+            deleted={deleted}
+            onNewCellChange={newCellChange}
+            onDuplicateExisting={duplicateExistingRow}
+            onDuplicateNew={duplicateNewRow}
+            onToggleDelete={toggleDelete}
+            onRemoveNew={removeNewRow}
+          />
+
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-[12px]"
+            style={{ borderTop: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.6)', color: C.ink3 }}
+          >
+            <span className="font-semibold" style={{ color: C.ink2 }}>
+              {list && list.total > 0
+                ? `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, list.total)} / ${list.total}`
+                : '0 kayıt'}
+            </span>
+            <div className="ml-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border bg-white transition hover:bg-[#eef5ff] disabled:opacity-35 disabled:hover:bg-white"
+                style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                disabled={page <= 0 || loadingList || editMode}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                aria-label="Önceki sayfa"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span
+                className="inline-flex h-8 items-center rounded-[8px] px-2.5 font-mono text-[11.5px] font-semibold"
+                style={{ background: '#fff', border: '1px solid rgba(15,45,98,0.14)', color: C.ink2 }}
+              >
+                {page + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border bg-white transition hover:bg-[#eef5ff] disabled:opacity-35 disabled:hover:bg-white"
+                style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                disabled={page >= totalPages - 1 || loadingList || editMode}
+                onClick={() => setPage((p) => p + 1)}
+                aria-label="Sonraki sayfa"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Değişiklikler kaydedilsin mi?"
+        description={`${tenantName} şirketinin "${
+          list?.document.label ?? tableKey
+        }" tablosunda ${[
+          newCount ? `${newCount} yeni kayıt eklenecek` : '',
+          editFieldCount ? `${editFieldCount} alan güncellenecek` : '',
+          deleteCount ? `${deleteCount} kayıt silinecek` : '',
+        ]
+          .filter(Boolean)
+          .join(', ')}. Bu işlem doğrudan canlı veritabanına yazılır ve geri alınamaz.`}
+        confirmLabel="Evet, kaydet"
+        cancelLabel="Vazgeç"
+        tone="danger"
+        loading={saving}
+        onConfirm={() => void doSave()}
+        onClose={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }
 
-/* ── Sol panel: tablo dizini ─────────────────────────────────────────────── */
+/* ── Seçim ekranı ────────────────────────────────────────────────────────── */
 
-function TableDirectory({
-  groups,
-  totalTables,
-  matchCount,
-  query,
-  onQueryChange,
-  activeKey,
-  onPick,
+function SelectionScreen({
+  tenants,
+  tenantId,
+  onTenantChange,
+  tables,
+  tableKey,
+  tableLabel,
+  onPickTable,
+  loadingCols,
+  columns,
+  criteria,
+  onCriteriaChange,
+  output,
+  onToggleOutput,
+  onOutputAll,
+  activeCriteriaCount,
+  canRun,
+  onRun,
 }: {
-  groups: readonly (readonly [string, AdminTableRef[]])[];
-  totalTables: number;
-  matchCount: number;
-  query: string;
-  onQueryChange: (v: string) => void;
-  activeKey: string;
-  onPick: (key: string) => void;
+  tenants: TenantAdminListItem[];
+  tenantId: string;
+  onTenantChange: (id: string) => void;
+  tables: AdminTableRef[];
+  tableKey: string;
+  tableLabel: string;
+  onPickTable: (key: string) => void;
+  loadingCols: boolean;
+  columns: AdminTableColumn[];
+  criteria: Record<string, string>;
+  onCriteriaChange: (next: Record<string, string>) => void;
+  output: Record<string, boolean>;
+  onToggleOutput: (name: string) => void;
+  onOutputAll: (mode: 'primary' | 'all' | 'none') => void;
+  activeCriteriaCount: number;
+  canRun: boolean;
+  onRun: () => void;
 }) {
+  const outputCount = columns.filter((c) => output[c.name]).length;
+
   return (
-    <div className="flex max-h-[calc(100vh-220px)] flex-col overflow-hidden rounded-[14px]" style={ADMIN_SURFACE}>
+    <div className="overflow-hidden rounded-[16px]" style={ADMIN_SURFACE}>
       <div
-        className="flex items-center gap-2 px-3.5 py-2.5"
-        style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,.6)' }}
+        className="flex items-center gap-3 px-5 py-4"
+        style={{
+          borderBottom: `1px solid ${C.borderSoft}`,
+          background: 'linear-gradient(180deg,rgba(232,244,255,0.7),rgba(248,251,255,0.25))',
+        }}
       >
-        <Database className="h-4 w-4 shrink-0" style={{ color: C.primary }} aria-hidden />
-        <span className="text-[12px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink2 }}>
-          Tablolar
-        </span>
         <span
-          className="ml-auto rounded-full px-2 py-px text-[10.5px] font-semibold"
-          style={{ background: C.neutralSoft, color: C.ink3 }}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px]"
+          style={{
+            background: 'linear-gradient(135deg,#0066cc,#00a8e8)',
+            color: '#fff',
+            boxShadow: '0 8px 18px rgba(0,102,204,0.30)',
+          }}
         >
-          {query.trim() ? `${matchCount} / ${totalTables}` : totalTables}
+          <Database className="h-[18px] w-[18px]" aria-hidden />
         </span>
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold leading-tight" style={{ color: C.ink }}>
+            Genel Tablo Görüntüleme
+          </div>
+          <div className="mt-0.5 text-[11.5px]" style={{ color: C.ink4 }}>
+            Şirket ve tablo seçin · seçim kriterlerini girin · çalıştırın
+          </div>
+        </div>
       </div>
 
-      <div className="p-2.5" style={{ borderBottom: `1px solid ${C.borderSoft}` }}>
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
-            style={{ color: C.ink4 }}
-            aria-hidden
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Tablo adı veya anahtarı…"
-            className="h-9 w-full rounded-[9px] border bg-white pl-8 pr-3 text-[12.5px] outline-none transition focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/15"
-            style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+      {/* Tablo + şirket */}
+      <div className="grid gap-5 px-5 py-5 sm:grid-cols-2">
+        <div>
+          <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink3 }}>
+            <Building2 className="h-3.5 w-3.5" aria-hidden />
+            Şirket
+          </label>
+          <CompanySearchHelp tenants={tenants} value={tenantId} onChange={onTenantChange} />
+        </div>
+        <div>
+          <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink3 }}>
+            <Table2 className="h-3.5 w-3.5" aria-hidden />
+            Tablo
+          </label>
+          <TableSearchHelp
+            tables={tables}
+            valueKey={tableKey}
+            valueLabel={tableLabel}
+            onPick={onPickTable}
           />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {groups.length === 0 ? (
-          <div className="px-2.5 py-10 text-center text-[12px]" style={{ color: C.ink4 }}>
-            Eşleşen tablo yok.
+      {/* Seçim kriterleri */}
+      {loadingCols ? (
+        <div className="flex items-center justify-center gap-2 py-16" style={{ color: C.ink3 }}>
+          <Loader2 className="h-5 w-5 animate-spin" style={{ color: C.primary }} />
+          Tablo alanları yükleniyor…
+        </div>
+      ) : columns.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 py-16 text-center">
+          <span
+            className="grid h-12 w-12 place-items-center rounded-2xl"
+            style={{ background: C.neutralSoft, color: C.ink4 }}
+          >
+            <Table2 className="h-5 w-5" aria-hidden />
+          </span>
+          <div className="text-[13px]" style={{ color: C.ink3 }}>
+            Seçim kriterlerini görmek için yukarıdan bir tablo seçin.
           </div>
-        ) : (
-          groups.map(([module, tables]) => (
-            <div key={module} className="mb-1.5">
-              <div
-                className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-[0.07em]"
-                style={{ color: C.ink4 }}
-              >
-                {module}
-              </div>
-              <div className="flex flex-col gap-px">
-                {tables.map((t) => {
-                  const active = t.key === activeKey;
-                  return (
-                    <button
-                      key={t.key}
-                      type="button"
-                      onClick={() => onPick(t.key)}
-                      className={`group flex w-full items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left transition-colors ${
-                        active ? '' : 'hover:bg-[#f1f6fd]'
-                      }`}
-                      style={
-                        active
-                          ? { background: C.primarySoft, boxShadow: 'inset 0 0 0 1px rgba(0,102,204,0.18)' }
-                          : undefined
-                      }
+        </div>
+      ) : (
+        <>
+          <div
+            className="flex flex-wrap items-center gap-2 px-4 py-2.5"
+            style={{ borderTop: `1px solid ${C.borderSoft}`, borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.4)' }}
+          >
+            <span className="text-[11px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink3 }}>
+              Seçim kriterleri
+            </span>
+            <span className="text-[11px]" style={{ color: C.ink4 }}>
+              {activeCriteriaCount} alanda filtre · {outputCount} sütun çıktıda
+            </span>
+            <span className="ml-auto flex items-center gap-1">
+              <span className="mr-1 text-[10.5px] font-semibold uppercase" style={{ color: C.ink4 }}>
+                Çıktı:
+              </span>
+              {(['primary', 'all', 'none'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onOutputAll(m)}
+                  className="inline-flex h-7 items-center rounded-[8px] border px-2.5 text-[11px] font-semibold transition"
+                  style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2, background: '#fff' }}
+                >
+                  {m === 'primary' ? 'Önemli' : m === 'all' ? 'Tümü' : 'Hiçbiri'}
+                </button>
+              ))}
+            </span>
+          </div>
+
+          <div style={{ overflow: 'auto', maxHeight: '46vh' }}>
+            <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '100%', fontSize: 12.5 }}>
+              <thead>
+                <tr>
+                  {['Çıktı', 'Alan', 'Seçim değeri'].map((h, i) => (
+                    <th
+                      key={h}
+                      style={{
+                        position: 'sticky',
+                        top: 0,
+                        zIndex: 2,
+                        padding: '8px 14px',
+                        textAlign: i === 0 ? 'center' : 'left',
+                        background: 'linear-gradient(180deg,#f6f9ff,#e8f1fd)',
+                        borderBottom: `1px solid ${C.borderSoft}`,
+                        whiteSpace: 'nowrap',
+                        width: i === 0 ? 64 : i === 1 ? '40%' : undefined,
+                      }}
                     >
-                      <Table2
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: active ? C.primary : C.ink4 }}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span
-                          className="block truncate text-[12.5px] font-semibold leading-snug"
-                          style={{ color: active ? C.primaryStrong : C.ink }}
-                        >
-                          {t.label}
-                        </span>
-                        <span
-                          className="block truncate font-mono text-[10px] leading-snug"
-                          style={{ color: C.ink4 }}
-                        >
-                          {t.key}
-                        </span>
+                      <span
+                        className="text-[10.5px] font-bold uppercase tracking-[0.055em]"
+                        style={{ color: C.ink3 }}
+                      >
+                        {h}
                       </span>
-                      <ChevronRight
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          active ? '' : 'opacity-0 transition-opacity group-hover:opacity-60'
-                        }`}
-                        style={{ color: active ? C.primary : C.ink4 }}
-                        aria-hidden
-                      />
-                    </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {columns.map((c, i) => {
+                  const val = criteria[c.name] ?? '';
+                  const filled = val.trim().length > 0;
+                  return (
+                    <tr
+                      key={c.name}
+                      className="transition-colors hover:bg-[#eef5ff]"
+                      style={{
+                        background: filled
+                          ? 'rgba(0,102,204,0.06)'
+                          : i % 2
+                            ? 'rgba(248,251,255,0.5)'
+                            : '#fff',
+                      }}
+                    >
+                      <td
+                        style={{
+                          padding: '8px 14px',
+                          textAlign: 'center',
+                          borderBottom: `1px solid ${C.borderSoft}`,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(output[c.name])}
+                          onChange={() => onToggleOutput(c.name)}
+                          style={{ width: 15, height: 15, accentColor: C.primary, cursor: 'pointer' }}
+                          aria-label={`${c.label} sütununu çıktıya ekle`}
+                        />
+                      </td>
+                      <td style={{ padding: '8px 14px', borderBottom: `1px solid ${C.borderSoft}` }}>
+                        <span className="flex flex-wrap items-baseline gap-x-1.5">
+                          <span className="font-semibold" style={{ color: C.ink }}>
+                            {c.label}
+                          </span>
+                          <span className="font-mono text-[10px]" style={{ color: C.ink4 }}>
+                            {c.name}
+                          </span>
+                          {!c.editable ? (
+                            <Lock className="h-2.5 w-2.5" style={{ color: C.ink4 }} aria-hidden />
+                          ) : null}
+                        </span>
+                      </td>
+                      <td style={{ padding: '6px 14px', borderBottom: `1px solid ${C.borderSoft}` }}>
+                        <input
+                          value={val}
+                          onChange={(e) => onCriteriaChange({ ...criteria, [c.name]: e.target.value })}
+                          placeholder={c.type === 'str' ? 'içeren değer…' : 'değer…'}
+                          className="h-9 w-full max-w-[340px] rounded-[9px] border bg-white px-2.5 text-[12.5px] outline-none transition focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/12"
+                          style={{
+                            borderColor: val.trim() ? C.primary : 'rgba(15,45,98,0.14)',
+                            background: val.trim() ? C.primarySoft : '#fff',
+                            color: C.ink2,
+                          }}
+                        />
+                      </td>
+                    </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-3 px-4 py-3"
+            style={{ borderTop: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.5)' }}
+          >
+            {activeCriteriaCount ? (
+              <button
+                type="button"
+                onClick={() => onCriteriaChange({})}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[12px] font-semibold transition"
+                style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink3 }}
+              >
+                <X className="h-3.5 w-3.5" />
+                Kriterleri temizle
+              </button>
+            ) : null}
+            <span className="text-[11.5px]" style={{ color: C.ink4 }}>
+              Metin alanları kısmi (içeren), diğer alanlar tam eşleşme uygular.
+            </span>
+            <button
+              type="button"
+              onClick={onRun}
+              disabled={!canRun}
+              className="ml-auto inline-flex h-11 items-center gap-2 rounded-[12px] px-7 text-[13px] font-bold text-white transition hover:brightness-105 disabled:opacity-40"
+              style={{
+                background: 'linear-gradient(135deg,#0066cc,#00a8e8)',
+                boxShadow: '0 10px 26px rgba(0,102,204,0.34)',
+              }}
+            >
+              <Play className="h-4 w-4" aria-hidden />
+              Çalıştır
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Tablo arama yardımı (F4 benzeri diyalog) ────────────────────────────── */
+
+function TableSearchHelp({
+  tables,
+  valueKey,
+  valueLabel,
+  onPick,
+}: {
+  tables: AdminTableRef[];
+  valueKey: string;
+  valueLabel: string;
+  onPick: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+
+  const filtered = useMemo(() => {
+    const term = q.trim().toLocaleLowerCase('tr');
+    if (!term) return tables;
+    return tables.filter(
+      (t) =>
+        t.label.toLocaleLowerCase('tr').includes(term) ||
+        t.key.toLowerCase().includes(term) ||
+        t.module.toLocaleLowerCase('tr').includes(term),
+    );
+  }, [tables, q]);
+
+  function pick(key: string) {
+    onPick(key);
+    setOpen(false);
+    setQ('');
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex h-11 w-full items-center gap-2.5 rounded-[12px] border bg-white px-3.5 text-left text-[13px] font-medium transition hover:border-[#0066cc] hover:shadow-[0_4px_12px_rgba(0,102,204,0.08)]"
+        style={{ borderColor: valueKey ? C.primary : 'rgba(15,45,98,0.14)', color: valueLabel ? C.ink : C.ink4 }}
+      >
+        <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color: C.ink4 }} aria-hidden />
+        <span className="flex-1 truncate">{valueLabel || 'Tablo seçin…'}</span>
+        {valueKey ? (
+          <span className="font-mono text-[10px]" style={{ color: C.ink4 }}>
+            {valueKey}
+          </span>
+        ) : null}
+        <Search className="h-3.5 w-3.5 shrink-0" style={{ color: C.ink3 }} aria-hidden />
+      </button>
+
+      {open ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/45 p-4 pt-[8vh] backdrop-blur-sm"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="flex max-h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-[16px] bg-white shadow-[0_30px_80px_rgba(8,31,72,0.35)]"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="flex items-center gap-3 px-4 py-3"
+              style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,.6)' }}
+            >
+              <span
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px]"
+                style={{ background: 'linear-gradient(135deg,#0066cc,#00a8e8)', color: '#fff' }}
+              >
+                <Table2 className="h-4 w-4" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13.5px] font-semibold" style={{ color: C.ink }}>
+                  Tablo arama yardımı
+                </div>
+                <div className="text-[11px]" style={{ color: C.ink4 }}>
+                  Görüntülemek istediğiniz tabloyu seçin.
+                </div>
+              </div>
+              <span
+                className="rounded-full px-2 py-px text-[10.5px] font-semibold"
+                style={{ background: C.neutralSoft, color: C.ink3 }}
+              >
+                {filtered.length} tablo
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-md"
+                style={{ color: C.ink3, background: C.neutralSoft }}
+                aria-label="Kapat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-3" style={{ borderBottom: `1px solid ${C.borderSoft}` }}>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+                  style={{ color: C.ink4 }}
+                  aria-hidden
+                />
+                <input
+                  autoFocus
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Tablo adı, teknik anahtar veya modül ara…"
+                  className="h-10 w-full rounded-[11px] border bg-white pl-9 pr-3 text-[13px] outline-none transition focus:border-[#0066cc] focus:ring-2 focus:ring-[#0066cc]/12"
+                  style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+                />
               </div>
             </div>
-          ))
-        )}
-      </div>
-    </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '100%', fontSize: 12.5 }}>
+                <thead>
+                  <tr>
+                    {['Açıklama', 'Teknik tablo adı', 'Modül'].map((h, i) => (
+                      <th
+                        key={h}
+                        style={{
+                          position: 'sticky',
+                          top: 0,
+                          zIndex: 2,
+                          padding: '8px 16px',
+                          textAlign: 'left',
+                          background: 'linear-gradient(180deg,#f6f9ff,#e8f1fd)',
+                          borderBottom: `1px solid ${C.borderSoft}`,
+                          whiteSpace: 'nowrap',
+                          width: i === 2 ? 130 : undefined,
+                        }}
+                      >
+                        <span
+                          className="text-[10.5px] font-bold uppercase tracking-[0.055em]"
+                          style={{ color: C.ink3 }}
+                        >
+                          {h}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={3}>
+                        <div className="py-14 text-center text-[13px]" style={{ color: C.ink4 }}>
+                          Eşleşen tablo bulunamadı.
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.map((t, i) => {
+                      const active = t.key === valueKey;
+                      return (
+                        <tr
+                          key={t.key}
+                          onClick={() => pick(t.key)}
+                          className="cursor-pointer transition-colors hover:bg-[#eef5ff]"
+                          style={{
+                            background: active
+                              ? C.primarySoft
+                              : i % 2
+                                ? 'rgba(248,251,255,0.5)'
+                                : '#fff',
+                          }}
+                        >
+                          <td style={{ padding: '9px 16px', borderBottom: `1px solid ${C.borderSoft}` }}>
+                            <span className="inline-flex items-center gap-2">
+                              <Table2
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: active ? C.primary : C.ink4 }}
+                                aria-hidden
+                              />
+                              <span
+                                className="font-semibold"
+                                style={{ color: active ? C.primaryStrong : C.ink }}
+                              >
+                                {t.label}
+                              </span>
+                            </span>
+                          </td>
+                          <td style={{ padding: '9px 16px', borderBottom: `1px solid ${C.borderSoft}` }}>
+                            <span className="font-mono text-[11.5px]" style={{ color: C.ink3 }}>
+                              {t.key}
+                            </span>
+                          </td>
+                          <td style={{ padding: '9px 16px', borderBottom: `1px solid ${C.borderSoft}` }}>
+                            <span
+                              className="rounded-full px-2 py-[2px] text-[11px] font-semibold"
+                              style={{ background: C.neutralSoft, color: C.ink3 }}
+                            >
+                              {t.module}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
-function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
-  return (
-    <div className="flex flex-col items-center gap-3.5 rounded-[16px] py-24 text-center" style={ADMIN_SURFACE}>
-      <span
-        className="grid h-14 w-14 place-items-center rounded-2xl"
-        style={{ background: C.primarySoft, color: C.primary, boxShadow: '0 0 0 8px rgba(0,102,204,0.05)' }}
-      >
-        {icon}
-      </span>
-      <div className="max-w-sm text-[13px] leading-relaxed" style={{ color: C.ink3 }}>
-        {text}
-      </div>
-    </div>
-  );
-}
-
-function KindChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex h-7 items-center rounded-full border px-3 text-[11.5px] font-semibold transition"
-      style={{
-        borderColor: active ? C.primary : 'rgba(15,45,98,0.14)',
-        background: active ? C.primary : '#fff',
-        color: active ? '#fff' : C.ink3,
-      }}
-    >
-      {label}
-    </button>
-  );
-}
-
-/* ── Sütun filtre paneli ─────────────────────────────────────────────────── */
-
-function FilterPanel({
-  columns,
-  showAll,
-  values,
-  onChange,
-}: {
-  columns: AdminTableColumn[];
-  showAll: boolean;
-  values: Record<string, string>;
-  onChange: (next: Record<string, string>) => void;
-}) {
-  const cols = useMemo(() => {
-    const base = showAll ? columns : columns.filter((c) => c.primary);
-    return (base.length ? base : columns).filter((c) => !c.primary_key);
-  }, [columns, showAll]);
-
-  const activeCount = Object.values(values).filter((v) => v.trim()).length;
-
-  return (
-    <div
-      className="px-3.5 py-3"
-      style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,0.45)' }}
-    >
-      <div className="mb-2 flex items-center gap-2">
-        <span className="text-[10.5px] font-bold uppercase tracking-[0.06em]" style={{ color: C.ink4 }}>
-          Sütun filtreleri
-        </span>
-        {activeCount ? (
-          <button
-            type="button"
-            onClick={() => onChange({})}
-            className="inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[10.5px] font-semibold transition"
-            style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink3, background: '#fff' }}
-          >
-            <X className="h-3 w-3" />
-            Temizle ({activeCount})
-          </button>
-        ) : null}
-      </div>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {cols.map((c) => {
-          const v = values[c.name] ?? '';
-          return (
-            <label key={c.name} className="block">
-              <span className="mb-0.5 block truncate text-[10.5px] font-semibold" style={{ color: C.ink3 }}>
-                {c.label}
-              </span>
-              <input
-                value={v}
-                onChange={(e) => onChange({ ...values, [c.name]: e.target.value })}
-                placeholder="filtre…"
-                className="h-8 w-full rounded-[8px] border bg-white px-2 text-[12px] outline-none transition focus:border-[#0066cc]"
-                style={{
-                  borderColor: v.trim() ? C.primary : 'rgba(15,45,98,0.14)',
-                  background: v.trim() ? C.primarySoft : '#fff',
-                  color: C.ink2,
-                }}
-              />
-            </label>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-/* ── Hücre değeri ────────────────────────────────────────────────────────── */
+/* ── Hücre değeri (salt-okunur görünüm) ──────────────────────────────────── */
 
 function CellValue({
   column,
@@ -835,48 +1394,156 @@ function CellValue({
   return <span style={{ color: C.ink2 }}>{String(value)}</span>;
 }
 
-/* ── Veri ızgarası ───────────────────────────────────────────────────────── */
+/* ── Hücre düzenleyici (düzenleme modu) ──────────────────────────────────── */
 
-function isNumericColumn(c: AdminTableColumn): boolean {
+function CellEditor({
+  column,
+  value,
+  fkLabel,
+  changed,
+  systemKey,
+  tenantId,
+  onChange,
+}: {
+  column: AdminTableColumn;
+  value: string;
+  fkLabel: string | null;
+  changed: boolean;
+  systemKey: string;
+  tenantId: string;
+  onChange: (value: string, label?: string | null) => void;
+}) {
+  const accent = changed ? C.primary : 'rgba(15,45,98,0.18)';
+  const bg = changed ? C.primarySoft : '#fff';
+
+  if (column.ref) {
+    return (
+      <LookupPicker
+        systemKey={systemKey}
+        tenantId={tenantId}
+        refTable={column.ref}
+        valueId={value}
+        valueLabel={fkLabel}
+        changed={changed}
+        onChange={(id, label) => onChange(id, label)}
+      />
+    );
+  }
+  if (column.type === 'bool') {
+    return (
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-8 w-full rounded-[7px] border px-2 text-[12px] outline-none transition"
+        style={{ borderColor: accent, background: bg, color: C.ink2 }}
+      >
+        <option value="">(boş)</option>
+        <option value="true">Evet</option>
+        <option value="false">Hayır</option>
+      </select>
+    );
+  }
   return (
-    !c.ref &&
-    !c.primary_key &&
-    c.name !== 'status' &&
-    !c.name.endsWith('_status') &&
-    (c.type === 'Decimal' || c.type === 'int' || c.type === 'float')
+    <input
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={column.nullable ? '(boş)' : ''}
+      className="h-8 w-full rounded-[7px] border px-2 font-mono text-[11.5px] outline-none transition focus:border-[#0066cc]"
+      style={{ borderColor: accent, background: bg, color: C.ink2, minWidth: 120 }}
+    />
   );
 }
 
-function DataGrid({
+/* ── Satır işlem düğmesi ─────────────────────────────────────────────────── */
+
+function RowActionButton({
+  icon,
+  title,
+  tone,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  tone: 'neutral' | 'danger' | 'success';
+  onClick: () => void;
+}) {
+  const color = tone === 'danger' ? '#dc2626' : tone === 'success' ? '#15803d' : C.ink3;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] border bg-white transition hover:brightness-95"
+      style={{ borderColor: 'rgba(15,45,98,0.16)', color }}
+    >
+      {icon}
+    </button>
+  );
+}
+
+/* ── ALV ızgarası ────────────────────────────────────────────────────────── */
+
+function Se16Grid({
   columns,
   rows,
   primaryKey,
   lookups,
   valueLabels,
   loading,
-  showAll,
-  onRowClick,
-  compact,
+  editMode,
+  edits,
+  editLabels,
+  onCellChange,
+  systemKey,
+  tenantId,
+  selected,
+  allSelected,
+  onToggleRow,
+  onToggleAll,
+  onCopyCell,
+  newRows,
+  deleted,
+  onNewCellChange,
+  onDuplicateExisting,
+  onDuplicateNew,
+  onToggleDelete,
+  onRemoveNew,
 }: {
   columns: AdminTableColumn[];
   rows: Record<string, unknown>[];
   primaryKey: string;
   lookups: AdminLookups;
   valueLabels: AdminLookups;
-  loading?: boolean;
-  showAll: boolean;
-  onRowClick: (row: Record<string, unknown>) => void;
-  compact?: boolean;
+  loading: boolean;
+  editMode: boolean;
+  edits: Record<string, Record<string, string>>;
+  editLabels: Record<string, Record<string, string | null>>;
+  onCellChange: (pk: string, col: string, value: string, label?: string | null) => void;
+  systemKey: string;
+  tenantId: string;
+  selected: Set<string>;
+  allSelected: boolean;
+  onToggleRow: (pk: string) => void;
+  onToggleAll: () => void;
+  onCopyCell: (text: string) => void;
+  newRows: NewRow[];
+  deleted: Set<string>;
+  onNewCellChange: (tempId: string, col: string, value: string, label?: string | null) => void;
+  onDuplicateExisting: (row: Record<string, unknown>) => void;
+  onDuplicateNew: (nr: NewRow) => void;
+  onToggleDelete: (pk: string) => void;
+  onRemoveNew: (tempId: string) => void;
 }) {
-  const visibleColumns = useMemo(() => {
-    const cols = showAll ? columns : columns.filter((c) => c.primary);
-    return cols.length ? cols : columns;
-  }, [columns, showAll]);
-
-  const colCount = visibleColumns.length || 1;
+  const colCount = columns.length || 1;
+  const line = `1px solid ${C.borderSoft}`;
+  const lead = editMode ? 116 : 56;
+  const isEmpty = !loading && rows.length === 0 && newRows.length === 0;
+  const frozenBorder = '1px solid rgba(15,45,98,0.20)';
+  const frozenShadow = '4px 0 8px -3px rgba(15,45,98,0.18)';
 
   return (
-    <div style={{ overflow: 'auto', maxHeight: compact ? '38vh' : '62vh' }}>
+    <div style={{ overflow: 'auto', maxHeight: '62vh', paddingBottom: 16, scrollbarGutter: 'stable' }}>
       <table
         style={{
           borderCollapse: 'separate',
@@ -888,24 +1555,55 @@ function DataGrid({
       >
         <thead>
           <tr>
-            {visibleColumns.map((c) => (
+            <th
+              style={{
+                position: 'sticky',
+                top: 0,
+                left: 0,
+                zIndex: 6,
+                width: lead,
+                minWidth: lead,
+                padding: '8px',
+                textAlign: 'center',
+                background: 'linear-gradient(180deg,#eef4ff,#e1ebfa)',
+                borderBottom: line,
+                borderRight: line,
+              }}
+            >
+              {editMode ? (
+                <span className="text-[10px] font-bold uppercase" style={{ color: C.ink4 }}>
+                  İşlem
+                </span>
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={onToggleAll}
+                  style={{ width: 15, height: 15, accentColor: C.primary, cursor: 'pointer' }}
+                  aria-label="Tümünü seç"
+                />
+              )}
+            </th>
+            {columns.map((c, ci) => (
               <th
                 key={c.name}
                 style={{
                   position: 'sticky',
                   top: 0,
-                  zIndex: 3,
+                  ...(ci === 0 ? { left: lead, zIndex: 5 } : { zIndex: 3 }),
                   padding: '9px 14px',
-                  textAlign: isNumericColumn(c) ? 'right' : 'left',
-                  background: '#f4f8ff',
-                  borderBottom: `1px solid ${C.borderSoft}`,
-                  boxShadow: '0 1px 0 rgba(15,45,98,0.05)',
+                  textAlign: editMode ? 'left' : isNumericColumn(c) ? 'right' : 'left',
+                  background: 'linear-gradient(180deg,#f6f9ff,#e8f1fd)',
+                  borderBottom: line,
+                  borderRight: ci === 0 ? frozenBorder : line,
+                  boxShadow: ci === 0 ? frozenShadow : '0 1px 0 rgba(15,45,98,0.05)',
                   whiteSpace: 'nowrap',
                 }}
               >
                 <span
                   className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.055em]"
                   style={{ color: C.ink3 }}
+                  title={c.name}
                 >
                   {c.label}
                   {!c.editable ? <Lock className="h-2.5 w-2.5 opacity-55" aria-hidden /> : null}
@@ -916,27 +1614,22 @@ function DataGrid({
         </thead>
         <tbody>
           {loading ? (
-            Array.from({ length: 7 }).map((_, r) => (
+            Array.from({ length: 8 }).map((_, r) => (
               <tr key={r}>
-                {visibleColumns.map((c, ci) => (
-                  <td
-                    key={c.name}
-                    style={{ padding: '11px 14px', borderBottom: `1px solid ${C.borderSoft}` }}
-                  >
+                <td style={{ padding: '11px 8px', borderBottom: line, borderRight: line }} />
+                {columns.map((c, ci) => (
+                  <td key={c.name} style={{ padding: '11px 14px', borderBottom: line, borderRight: line }}>
                     <div
                       className="h-2.5 animate-pulse rounded-full"
-                      style={{
-                        background: C.neutralSoft,
-                        width: `${42 + ((r * 7 + ci * 13) % 6) * 9}%`,
-                      }}
+                      style={{ background: C.neutralSoft, width: `${42 + ((r * 7 + ci * 13) % 6) * 9}%` }}
                     />
                   </td>
                 ))}
               </tr>
             ))
-          ) : rows.length === 0 ? (
+          ) : isEmpty ? (
             <tr>
-              <td colSpan={colCount}>
+              <td colSpan={colCount + 1}>
                 <div className="flex flex-col items-center gap-2.5 py-16 text-center">
                   <span
                     className="grid h-12 w-12 place-items-center rounded-2xl"
@@ -948,56 +1641,230 @@ function DataGrid({
                     Kayıt bulunamadı
                   </div>
                   <div className="max-w-xs text-[12px]" style={{ color: C.ink4 }}>
-                    Arama terimini veya sütun filtrelerini değiştirmeyi deneyin.
+                    Seçim kriterlerini değiştirip yeniden çalıştırmayı deneyin.
                   </div>
                 </div>
               </td>
             </tr>
           ) : (
-            rows.map((row, i) => (
-              <tr
-                key={String(row[primaryKey] ?? i)}
-                onClick={() => onRowClick(row)}
-                className="group cursor-pointer transition-colors hover:bg-[#eef5ff]"
-              >
-                {visibleColumns.map((c, ci) => {
-                  const numeric = isNumericColumn(c);
-                  return (
+            <>
+              {/* Eklenmeyi bekleyen yeni satırlar */}
+              {newRows.map((nr) => (
+                <tr key={nr.tempId} style={{ background: '#eafaf1' }}>
+                  <td
+                    style={{
+                      position: 'sticky',
+                      left: 0,
+                      zIndex: 3,
+                      padding: '4px 6px',
+                      background: '#eafaf1',
+                      borderBottom: line,
+                      borderRight: line,
+                    }}
+                  >
+                    <span className="flex items-center justify-center gap-1">
+                      <span
+                        className="rounded-[5px] px-1 py-px text-[9px] font-bold uppercase"
+                        style={{ background: '#16a34a', color: '#fff' }}
+                      >
+                        Yeni
+                      </span>
+                      <RowActionButton
+                        icon={<CopyPlus className="h-3.5 w-3.5" />}
+                        title="Bu satırı çoğalt"
+                        tone="neutral"
+                        onClick={() => onDuplicateNew(nr)}
+                      />
+                      <RowActionButton
+                        icon={<X className="h-3.5 w-3.5" />}
+                        title="Yeni satırı kaldır"
+                        tone="danger"
+                        onClick={() => onRemoveNew(nr.tempId)}
+                      />
+                    </span>
+                  </td>
+                  {columns.map((c, ci) => {
+                    const frozen = ci === 0;
+                    return (
+                      <td
+                        key={c.name}
+                        style={{
+                          padding: c.editable ? '5px 10px' : '9px 14px',
+                          borderBottom: line,
+                          borderRight: frozen ? frozenBorder : line,
+                          maxWidth: 340,
+                          whiteSpace: 'nowrap',
+                          background: '#eafaf1',
+                          ...(frozen
+                            ? { position: 'sticky', left: lead, zIndex: 2, boxShadow: frozenShadow }
+                            : null),
+                        }}
+                      >
+                        {c.editable ? (
+                          <CellEditor
+                            column={c}
+                            value={nr.values[c.name] ?? ''}
+                            fkLabel={nr.labels[c.name] ?? null}
+                            changed={false}
+                            systemKey={systemKey}
+                            tenantId={tenantId}
+                            onChange={(v, label) => onNewCellChange(nr.tempId, c.name, v, label)}
+                          />
+                        ) : (
+                          <span className="text-[11px] italic" style={{ color: C.ink4 }}>
+                            (otomatik)
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+
+              {/* Mevcut satırlar */}
+              {rows.map((row, i) => {
+                const pk = String(row[primaryKey]);
+                const rowEdits = edits[pk] ?? {};
+                const rowLabels = editLabels[pk] ?? {};
+                const isSel = selected.has(pk);
+                const isDel = deleted.has(pk);
+                const rowBg = isDel
+                  ? '#fdecee'
+                  : isSel
+                    ? '#e3f0ff'
+                    : i % 2 === 1
+                      ? '#f3f7fd'
+                      : '#fff';
+                return (
+                  <tr
+                    key={pk || i}
+                    style={{ background: rowBg, opacity: isDel ? 0.75 : 1 }}
+                    className="transition-colors hover:bg-[#eef5ff]"
+                  >
                     <td
-                      key={c.name}
                       style={{
-                        padding: '10px 14px',
-                        borderBottom: `1px solid ${C.borderSoft}`,
-                        maxWidth: 340,
-                        whiteSpace: 'nowrap',
-                        textAlign: numeric ? 'right' : 'left',
-                        ...(ci === 0
-                          ? {
-                              position: 'sticky',
-                              left: 0,
-                              zIndex: 1,
-                              background: 'inherit',
-                              boxShadow: '1px 0 0 rgba(15,45,98,0.05)',
-                            }
-                          : null),
+                        position: 'sticky',
+                        left: 0,
+                        zIndex: 3,
+                        padding: '4px 6px',
+                        background: rowBg,
+                        borderBottom: line,
+                        borderRight: line,
                       }}
                     >
-                      <div
-                        className="truncate"
-                        style={ci === 0 ? { fontWeight: 600, color: C.ink } : undefined}
-                      >
-                        <CellValue
-                          column={c}
-                          value={row[c.name]}
-                          lookups={lookups}
-                          valueLabels={valueLabels}
-                        />
-                      </div>
+                      <span className="flex items-center justify-center gap-1">
+                        {!editMode ? (
+                          <input
+                            type="checkbox"
+                            checked={isSel}
+                            onChange={() => onToggleRow(pk)}
+                            style={{ width: 14, height: 14, accentColor: C.primary, cursor: 'pointer' }}
+                            aria-label={`Satır ${i + 1} seç`}
+                          />
+                        ) : null}
+                        <span style={{ color: C.ink4, fontSize: 10.5, fontFamily: 'monospace' }}>
+                          {i + 1}
+                        </span>
+                        {editMode && isDel ? (
+                          <RowActionButton
+                            icon={<Undo2 className="h-3.5 w-3.5" />}
+                            title="Silmeyi geri al"
+                            tone="success"
+                            onClick={() => onToggleDelete(pk)}
+                          />
+                        ) : editMode ? (
+                          <>
+                            <RowActionButton
+                              icon={<CopyPlus className="h-3.5 w-3.5" />}
+                              title="Bu satırı çoğalt"
+                              tone="neutral"
+                              onClick={() => onDuplicateExisting(row)}
+                            />
+                            <RowActionButton
+                              icon={<Trash2 className="h-3.5 w-3.5" />}
+                              title="Bu satırı sil"
+                              tone="danger"
+                              onClick={() => onToggleDelete(pk)}
+                            />
+                          </>
+                        ) : null}
+                      </span>
                     </td>
-                  );
-                })}
-              </tr>
-            ))
+                    {columns.map((c, ci) => {
+                      const numeric = isNumericColumn(c);
+                      const editable = editMode && c.editable && !isDel;
+                      const hasEdit = c.name in rowEdits;
+                      const editedValue = hasEdit ? rowEdits[c.name] : toStr(row[c.name]);
+                      const changed = hasEdit && rowEdits[c.name] !== toStr(row[c.name]);
+                      const frozen = ci === 0;
+                      return (
+                        <td
+                          key={c.name}
+                          onDoubleClick={
+                            editMode
+                              ? undefined
+                              : () => onCopyCell(cellText(c, row[c.name], lookups, valueLabels))
+                          }
+                          title={editMode ? undefined : 'Çift tıklayarak kopyalayın'}
+                          style={{
+                            padding: editable ? '5px 10px' : '9px 14px',
+                            borderBottom: line,
+                            borderRight: frozen ? frozenBorder : line,
+                            maxWidth: 340,
+                            whiteSpace: 'nowrap',
+                            textAlign: editable ? 'left' : numeric ? 'right' : 'left',
+                            background: frozen
+                              ? changed
+                                ? '#d6e6fb'
+                                : rowBg
+                              : changed
+                                ? 'rgba(0,102,204,0.10)'
+                                : undefined,
+                            ...(frozen
+                              ? {
+                                  position: 'sticky',
+                                  left: lead,
+                                  zIndex: 2,
+                                  fontWeight: 600,
+                                  boxShadow: frozenShadow,
+                                }
+                              : null),
+                          }}
+                        >
+                          {editable ? (
+                            <CellEditor
+                              column={c}
+                              value={editedValue}
+                              fkLabel={
+                                c.name in rowLabels
+                                  ? rowLabels[c.name]
+                                  : lookups[c.name]?.[toStr(row[c.name])] ?? null
+                              }
+                              changed={changed}
+                              systemKey={systemKey}
+                              tenantId={tenantId}
+                              onChange={(v, label) => onCellChange(pk, c.name, v, label)}
+                            />
+                          ) : (
+                            <div
+                              className="truncate"
+                              style={isDel ? { textDecoration: 'line-through' } : undefined}
+                            >
+                              <CellValue
+                                column={c}
+                                value={row[c.name]}
+                                lookups={lookups}
+                                valueLabels={valueLabels}
+                              />
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </>
           )}
         </tbody>
       </table>
@@ -1013,6 +1880,7 @@ function LookupPicker({
   refTable,
   valueId,
   valueLabel,
+  changed,
   onChange,
 }: {
   systemKey: string;
@@ -1020,6 +1888,7 @@ function LookupPicker({
   refTable: string;
   valueId: string;
   valueLabel: string | null;
+  changed?: boolean;
   onChange: (id: string, label: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -1031,9 +1900,7 @@ function LookupPicker({
   useEffect(() => {
     if (!open) return;
     function onDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     }
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
@@ -1055,21 +1922,28 @@ function LookupPicker({
     };
   }, [open, q, systemKey, tenantId, refTable]);
 
+  const accent = changed ? C.primary : 'rgba(15,45,98,0.18)';
+
   return (
     <div className="relative" ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-9 w-full items-center gap-2 rounded-[9px] border bg-white px-2.5 text-left text-[12.5px] transition"
-        style={{ borderColor: 'rgba(15,45,98,0.14)', color: valueLabel || valueId ? C.ink2 : C.ink4 }}
+        className="flex h-8 w-full items-center gap-1.5 rounded-[7px] border px-2 text-left text-[11.5px] transition"
+        style={{
+          borderColor: accent,
+          background: changed ? C.primarySoft : '#fff',
+          color: valueLabel || valueId ? C.ink2 : C.ink4,
+          minWidth: 150,
+        }}
       >
-        <Search className="h-3.5 w-3.5 shrink-0" style={{ color: C.ink4 }} aria-hidden />
+        <Search className="h-3 w-3 shrink-0" style={{ color: C.ink4 }} aria-hidden />
         <span className="flex-1 truncate">{valueLabel || valueId || '(boş)'}</span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: C.ink4 }} aria-hidden />
+        <ChevronDown className="h-3 w-3 shrink-0" style={{ color: C.ink4 }} aria-hidden />
       </button>
       {open ? (
         <div
-          className="absolute left-0 right-0 z-[91] mt-1 overflow-hidden rounded-[10px] border bg-white shadow-[0_20px_50px_rgba(8,31,72,0.25)]"
+          className="absolute left-0 z-[91] mt-1 w-[18rem] overflow-hidden rounded-[10px] border bg-white shadow-[0_20px_50px_rgba(8,31,72,0.25)]"
           style={{ borderColor: C.borderSoft }}
         >
           <div className="p-2">
@@ -1125,496 +1999,6 @@ function LookupPicker({
   );
 }
 
-/* ── Tek kayıt düzenleyici ───────────────────────────────────────────────── */
-
-type EditorContext = {
-  systemKey: string;
-  tenantId: string;
-  tenantName: string;
-};
-
-function RecordEditor({
-  ctx,
-  tableKey,
-  recordLabel,
-  columns,
-  primaryKey,
-  row,
-  lookups,
-  onSaved,
-}: {
-  ctx: EditorContext;
-  tableKey: string;
-  recordLabel: string;
-  columns: AdminTableColumn[];
-  primaryKey: string;
-  row: Record<string, unknown>;
-  lookups: AdminLookups;
-  onSaved: () => void;
-}) {
-  const initial = useMemo(() => {
-    const v: Record<string, string> = {};
-    for (const c of columns) {
-      const raw = row[c.name];
-      v[c.name] = raw === null || raw === undefined ? '' : String(raw);
-    }
-    return v;
-  }, [columns, row]);
-
-  const initialLabels = useMemo(() => {
-    const v: Record<string, string | null> = {};
-    for (const c of columns) {
-      if (c.ref) v[c.name] = lookups[c.name]?.[String(row[c.name])] ?? null;
-    }
-    return v;
-  }, [columns, row, lookups]);
-
-  const [values, setValues] = useState<Record<string, string>>(initial);
-  const [labels, setLabels] = useState<Record<string, string | null>>(initialLabels);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    setValues(initial);
-    setLabels(initialLabels);
-  }, [initial, initialLabels]);
-
-  const changes = useMemo(() => {
-    const diff: Record<string, string> = {};
-    for (const c of columns) {
-      if (!c.editable) continue;
-      if (values[c.name] !== initial[c.name]) diff[c.name] = values[c.name];
-    }
-    return diff;
-  }, [columns, values, initial]);
-  const changedNames = Object.keys(changes);
-
-  const groups = useMemo(() => {
-    const primary = columns.filter((c) => c.primary && !isSystemColumn(c.name));
-    const other = columns.filter((c) => !c.primary && !isSystemColumn(c.name));
-    const system = columns.filter((c) => isSystemColumn(c.name));
-    return [
-      { title: 'Öne çıkan alanlar', cols: primary },
-      { title: 'Referanslar & diğer alanlar', cols: other },
-      { title: 'Sistem alanları', cols: system },
-    ].filter((g) => g.cols.length);
-  }, [columns]);
-
-  function labelFor(name: string): string {
-    return columns.find((c) => c.name === name)?.label ?? name;
-  }
-
-  async function doSave() {
-    setSaving(true);
-    setErr('');
-    try {
-      const payload: Record<string, unknown> = {};
-      for (const name of changedNames) payload[name] = changes[name] === '' ? null : changes[name];
-      await updateAdminTableRow(ctx.systemKey, ctx.tenantId, tableKey, String(row[primaryKey]), payload);
-      setConfirmOpen(false);
-      onSaved();
-    } catch (e) {
-      setErr(getAxiosErrorMessage(e, 'Kayıt güncellenemedi.'));
-      setConfirmOpen(false);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div>
-      <div className="flex flex-col gap-5">
-        {groups.map((g) => (
-          <div key={g.title}>
-            <div className="mb-2.5 flex items-center gap-2.5">
-              <span
-                className="text-[10.5px] font-bold uppercase tracking-[0.06em]"
-                style={{ color: C.ink3 }}
-              >
-                {g.title}
-              </span>
-              <span className="h-px flex-1" style={{ background: C.borderSoft }} aria-hidden />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {g.cols.map((c) => {
-                const locked = !c.editable;
-                const changed = c.editable && values[c.name] !== initial[c.name];
-                return (
-                  <label key={c.name} className="block">
-                    <span className="mb-1 flex flex-wrap items-center gap-x-1.5">
-                      <span className="text-[12px] font-semibold" style={{ color: C.ink }}>
-                        {c.label}
-                      </span>
-                      <span className="font-mono text-[10px]" style={{ color: C.ink4 }}>
-                        {c.name}
-                        {c.nullable ? ' · boş olabilir' : ''}
-                      </span>
-                      {locked ? <Lock className="h-3 w-3" style={{ color: C.ink4 }} aria-hidden /> : null}
-                      {changed ? (
-                        <span
-                          className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold"
-                          style={{ color: C.primary }}
-                        >
-                          <span style={{ width: 5, height: 5, borderRadius: 999, background: C.primary }} />
-                          değişti
-                        </span>
-                      ) : null}
-                    </span>
-                    {c.ref && !locked ? (
-                      <LookupPicker
-                        systemKey={ctx.systemKey}
-                        tenantId={ctx.tenantId}
-                        refTable={c.ref}
-                        valueId={values[c.name]}
-                        valueLabel={labels[c.name] ?? null}
-                        onChange={(id, label) => {
-                          setValues((p) => ({ ...p, [c.name]: id }));
-                          setLabels((p) => ({ ...p, [c.name]: label }));
-                        }}
-                      />
-                    ) : c.type === 'bool' && !locked ? (
-                      <select
-                        value={values[c.name]}
-                        onChange={(e) => setValues((p) => ({ ...p, [c.name]: e.target.value }))}
-                        className="h-9 w-full rounded-[9px] border px-2.5 text-[13px] outline-none transition"
-                        style={{
-                          borderColor: changed ? C.primary : 'rgba(15,45,98,0.14)',
-                          color: C.ink2,
-                          background: changed ? C.primarySoft : '#fff',
-                        }}
-                      >
-                        <option value="">(boş)</option>
-                        <option value="true">Evet (true)</option>
-                        <option value="false">Hayır (false)</option>
-                      </select>
-                    ) : (
-                      <input
-                        value={values[c.name]}
-                        onChange={(e) => setValues((p) => ({ ...p, [c.name]: e.target.value }))}
-                        disabled={locked}
-                        placeholder={c.nullable ? '(boş)' : ''}
-                        className="h-9 w-full rounded-[9px] border px-2.5 font-mono text-[12.5px] outline-none transition disabled:cursor-not-allowed"
-                        style={{
-                          borderColor: changed ? C.primary : 'rgba(15,45,98,0.14)',
-                          color: locked ? C.ink4 : C.ink2,
-                          background: locked ? C.neutralSoft : changed ? C.primarySoft : '#fff',
-                        }}
-                      />
-                    )}
-                    {c.ref && locked ? (
-                      <span className="mt-1 block text-[11px]" style={{ color: C.ink4 }}>
-                        {labels[c.name] ?? '—'}
-                      </span>
-                    ) : null}
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {err ? (
-        <div className="mt-3 rounded-[9px] px-3 py-2 text-[12px]" style={{ background: C.dangerSoft, color: '#b91c1c' }}>
-          {err}
-        </div>
-      ) : null}
-      <div
-        className="mt-4 flex items-center gap-2.5 rounded-[10px] px-3 py-2.5"
-        style={{ background: 'rgba(248,251,255,0.7)', border: `1px solid ${C.borderSoft}` }}
-      >
-        {changedNames.length > 0 ? (
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-            style={{ background: C.primarySoft, color: C.primaryStrong }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: 999, background: C.primary }} />
-            {changedNames.length} alan değişti
-          </span>
-        ) : (
-          <span className="text-[11.5px]" style={{ color: C.ink4 }}>
-            Henüz değişiklik yok
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => setConfirmOpen(true)}
-          disabled={changedNames.length === 0}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-[9px] px-4 text-[12.5px] font-semibold text-white transition disabled:opacity-40"
-          style={{
-            background: C.primary,
-            boxShadow: changedNames.length ? '0 6px 16px rgba(0,102,204,0.25)' : 'none',
-          }}
-        >
-          <Save className="h-3.5 w-3.5" aria-hidden />
-          Kaydet
-        </button>
-      </div>
-
-      <ConfirmDialog
-        open={confirmOpen}
-        title="Değişiklik kaydedilsin mi?"
-        description={`${ctx.tenantName} şirketinin "${recordLabel}" kaydında ${changedNames.length} alan güncellenecek. Bu işlem doğrudan canlı veritabanına yazılır ve geri alınamaz.`}
-        confirmLabel="Evet, kaydet"
-        cancelLabel="Vazgeç"
-        tone="danger"
-        loading={saving}
-        onConfirm={() => void doSave()}
-        onClose={() => setConfirmOpen(false)}
-      >
-        <div className="rounded-[9px] px-3 py-2 text-[12px]" style={{ background: C.neutralSoft, color: C.ink2 }}>
-          {changedNames.map((n) => (
-            <div key={n} className="flex flex-wrap items-center gap-1">
-              <span className="font-semibold">{labelFor(n)}:</span>
-              <span style={{ color: C.error }}>{initial[n] || '(boş)'}</span>
-              <ArrowRight className="h-3 w-3" style={{ color: C.ink4 }} />
-              <span style={{ color: C.success }}>{changes[n] || '(boş)'}</span>
-            </div>
-          ))}
-        </div>
-      </ConfirmDialog>
-    </div>
-  );
-}
-
-/* ── Kayıt çekmecesi: seçilen satırın tüm alanları + varsa alt tablolar ──── */
-
-function RecordDrawer({
-  systemKey,
-  tenantId,
-  tenantName,
-  tableKey,
-  rowId,
-  onClose,
-  onChanged,
-}: {
-  systemKey: string;
-  tenantId: string;
-  tenantName: string;
-  tableKey: string;
-  rowId: string;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const [detail, setDetail] = useState<AdminDocumentDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState('');
-  const [editLine, setEditLine] = useState<{ block: AdminTableBlock; row: Record<string, unknown> } | null>(null);
-
-  const ctx: EditorContext = { systemKey, tenantId, tenantName };
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setErr('');
-    try {
-      setDetail(await getAdminDocumentDetail(systemKey, tenantId, tableKey, rowId));
-    } catch (e) {
-      setErr(getAxiosErrorMessage(e, 'Kayıt yüklenemedi.'));
-      setDetail(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [systemKey, tenantId, tableKey, rowId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  return (
-    <>
-      <div className="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-[2px]" onClick={onClose} aria-hidden />
-      <aside
-        className="fixed inset-y-0 right-0 z-[61] flex w-full max-w-[860px] flex-col bg-white shadow-[0_0_60px_rgba(8,31,72,0.3)]"
-        aria-label="Kayıt detayı"
-      >
-        <div
-          className="flex items-center gap-3 px-5 py-4"
-          style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,.6)' }}
-        >
-          <span
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-[11px]"
-            style={{ background: C.primarySoft, color: C.primary }}
-          >
-            <Table2 className="h-4 w-4" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
-              {tenantName} · {detail?.document.label ?? tableKey}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-[12px]" style={{ color: C.ink2 }}>
-              {rowId}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] transition hover:brightness-95"
-            style={{ color: C.ink3, background: C.neutralSoft }}
-            aria-label="Kapat"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 py-24" style={{ color: C.ink3 }}>
-              <Loader2 className="h-5 w-5 animate-spin" style={{ color: C.primary }} />
-              Kayıt yükleniyor…
-            </div>
-          ) : err ? (
-            <div className="rounded-[9px] px-3 py-2 text-[12px]" style={{ background: C.dangerSoft, color: '#b91c1c' }}>
-              {err}
-            </div>
-          ) : detail ? (
-            <div className="space-y-5">
-              <section className="overflow-hidden rounded-[14px] border" style={{ borderColor: C.borderSoft }}>
-                <div
-                  className="flex items-center gap-2.5 px-4 py-3"
-                  style={{ background: 'rgba(248,251,255,.7)', borderBottom: `1px solid ${C.borderSoft}` }}
-                >
-                  <span
-                    className="grid h-7 w-7 place-items-center rounded-lg"
-                    style={{ background: C.primarySoft, color: C.primary }}
-                  >
-                    <Table2 className="h-3.5 w-3.5" aria-hidden />
-                  </span>
-                  <span className="text-[12px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink2 }}>
-                    Kayıt
-                  </span>
-                </div>
-                <div className="px-4 py-4">
-                  <RecordEditor
-                    ctx={ctx}
-                    tableKey={detail.header.table_key}
-                    recordLabel={detail.document.label}
-                    columns={detail.header.columns}
-                    primaryKey={detail.header.primary_key}
-                    row={detail.header.row}
-                    lookups={detail.header.lookups}
-                    onSaved={() => {
-                      void load();
-                      onChanged();
-                    }}
-                  />
-                </div>
-              </section>
-
-              {detail.lines.map((block) => (
-                <section
-                  key={block.table_key}
-                  className="overflow-hidden rounded-[14px] border"
-                  style={{ borderColor: C.borderSoft }}
-                >
-                  <div
-                    className="flex items-center gap-2.5 px-4 py-3"
-                    style={{ background: 'rgba(248,251,255,.7)', borderBottom: `1px solid ${C.borderSoft}` }}
-                  >
-                    <span
-                      className="grid h-7 w-7 place-items-center rounded-lg"
-                      style={{ background: C.primarySoft, color: C.primary }}
-                    >
-                      <Layers className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <span className="text-[12px] font-bold uppercase tracking-[0.05em]" style={{ color: C.ink2 }}>
-                      {block.label}
-                    </span>
-                    <span
-                      className="rounded-full px-2 py-px text-[10.5px] font-semibold"
-                      style={{ background: C.neutralSoft, color: C.ink3 }}
-                    >
-                      {block.rows.length} satır
-                    </span>
-                  </div>
-                  <DataGrid
-                    columns={block.columns}
-                    rows={block.rows}
-                    primaryKey={block.primary_key}
-                    lookups={block.lookups}
-                    valueLabels={block.value_labels}
-                    showAll={false}
-                    compact
-                    onRowClick={(row) => setEditLine({ block, row })}
-                  />
-                </section>
-              ))}
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          className="flex items-center gap-2 px-5 py-3 text-[11.5px]"
-          style={{ borderTop: `1px solid ${C.borderSoft}`, color: C.ink4 }}
-        >
-          Alanları yukarıda düzenleyin; varsa bir alt satırı düzenlemek için satıra tıklayın.
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto inline-flex h-9 items-center rounded-[9px] border px-3.5 text-[12.5px] font-semibold"
-            style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
-          >
-            Kapat
-          </button>
-        </div>
-      </aside>
-
-      {editLine ? (
-        <div
-          className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/45 p-4 pt-[6vh] backdrop-blur-sm"
-          onClick={() => setEditLine(null)}
-        >
-          <div
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-[16px] bg-white shadow-[0_30px_80px_rgba(8,31,72,0.35)]"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div
-              className="flex items-center justify-between gap-3 px-5 py-3"
-              style={{ borderBottom: `1px solid ${C.borderSoft}`, background: 'rgba(248,251,255,.6)' }}
-            >
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold" style={{ color: C.ink }}>
-                  {editLine.block.label} · satır düzenle
-                </div>
-                <div className="truncate font-mono text-[11px]" style={{ color: C.ink3 }}>
-                  {String(editLine.row[editLine.block.primary_key])}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditLine(null)}
-                className="grid h-7 w-7 place-items-center rounded-md"
-                style={{ color: C.ink3, background: C.neutralSoft }}
-                aria-label="Kapat"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <RecordEditor
-                ctx={ctx}
-                tableKey={editLine.block.table_key}
-                recordLabel={editLine.block.label}
-                columns={editLine.block.columns}
-                primaryKey={editLine.block.primary_key}
-                row={editLine.row}
-                lookups={editLine.block.lookups}
-                onSaved={() => {
-                  setEditLine(null);
-                  void load();
-                  onChanged();
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
 /* ── Şirket arama yardımı ────────────────────────────────────────────────── */
 
 function CompanySearchHelp({
@@ -1651,8 +2035,8 @@ function CompanySearchHelp({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex h-9 min-w-[18rem] items-center gap-2 rounded-[10px] border bg-white px-3 text-left text-[13px] transition hover:border-[#0066cc]"
-        style={{ borderColor: 'rgba(15,45,98,0.14)', color: selected ? C.ink : C.ink4 }}
+        className="inline-flex h-11 w-full items-center gap-2.5 rounded-[12px] border bg-white px-3.5 text-left text-[13px] font-medium transition hover:border-[#0066cc] hover:shadow-[0_4px_12px_rgba(0,102,204,0.08)]"
+        style={{ borderColor: value ? C.primary : 'rgba(15,45,98,0.14)', color: selected ? C.ink : C.ink4 }}
       >
         <Building2 className="h-3.5 w-3.5 shrink-0" style={{ color: C.ink4 }} aria-hidden />
         <span className="flex-1 truncate">{selected ? selected.name : 'Şirket seçin…'}</span>

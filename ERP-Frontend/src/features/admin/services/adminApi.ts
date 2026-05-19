@@ -218,6 +218,23 @@ const EMPTY_CATALOG: AdminCatalog = {
   modules: [],
 };
 
+export type AdminTableColumnsResponse = {
+  table: { key: string; label: string; module: string };
+  primary_key: string;
+  columns: AdminTableColumn[];
+};
+
+export async function getAdminTableColumns(
+  token: string,
+  tableKey: string,
+): Promise<AdminTableColumnsResponse> {
+  const { data } = await api.get<APIResponse<AdminTableColumnsResponse>>(
+    `/api/v1/admin/tables/${tableKey}/columns`,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
 export async function getAdminCatalog(token: string): Promise<AdminCatalog> {
   const { data } = await api.get<APIResponse<AdminCatalog>>('/api/v1/admin/catalog', {
     headers: { 'X-System-API-Key': token },
@@ -292,4 +309,30 @@ export async function updateAdminTableRow(
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data ?? {};
+}
+
+export async function insertAdminTableRow(
+  token: string,
+  tenantId: string,
+  tableKey: string,
+  values: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const { data } = await api.post<APIResponse<Record<string, unknown>>>(
+    `/api/v1/admin/tenants/${tenantId}/tables/${tableKey}/rows`,
+    values,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? {};
+}
+
+export async function deleteAdminTableRow(
+  token: string,
+  tenantId: string,
+  tableKey: string,
+  rowId: string,
+): Promise<void> {
+  await api.delete<APIResponse<unknown>>(
+    `/api/v1/admin/tenants/${tenantId}/tables/${tableKey}/rows/${rowId}`,
+    { headers: { 'X-System-API-Key': token } },
+  );
 }
