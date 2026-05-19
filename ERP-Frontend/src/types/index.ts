@@ -30,6 +30,12 @@ export interface SignupRequest {
   contact_email: string;
   contact_phone?: string;
   password: string;
+  /** Üyelik Sözleşmesi ve Gizlilik Politikası onayı (zorunlu). */
+  accepted_terms: boolean;
+  /** KVKK Aydınlatma Metni'nin okunduğu onayı (zorunlu). */
+  accepted_kvkk_notice: boolean;
+  /** Ticari elektronik ileti izni (isteğe bağlı). */
+  accepted_marketing: boolean;
 }
 
 export interface SignupTenantInfo {

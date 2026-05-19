@@ -46,6 +46,7 @@ from app.models.production import ProductionConfirmation, ProductionOrder, Produ
 from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
 from app.models.registration import RegistrationRequest
+from app.models.registration_consent import RegistrationConsent
 from app.models.sales import (
     SalesDeliveryHeader,
     SalesDeliveryLine,
@@ -100,6 +101,7 @@ __all__ = [
     "PurchaseReceiptLine",
     "PurchaseRequisitionHeader",
     "PurchaseRequisitionLine",
+    "RegistrationConsent",
     "RegistrationRequest",
     "SalesDeliveryHeader",
     "SalesDeliveryLine",

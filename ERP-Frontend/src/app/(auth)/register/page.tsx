@@ -18,6 +18,9 @@ export default function RegisterPage() {
   const [contactPhone, setContactPhone] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acceptedKvkk, setAcceptedKvkk] = useState(false);
+  const [acceptedMarketing, setAcceptedMarketing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -33,6 +36,12 @@ export default function RegisterPage() {
       setError('Şifreler eşleşmiyor.');
       return;
     }
+    if (!acceptedTerms || !acceptedKvkk) {
+      setError(
+        'Devam etmek için Üyelik Sözleşmesi, Gizlilik Politikası ve KVKK Aydınlatma Metni onaylarını işaretleyin.',
+      );
+      return;
+    }
 
     setLoading(true);
     try {
@@ -42,6 +51,9 @@ export default function RegisterPage() {
         contact_email: contactEmail.trim(),
         contact_phone: contactPhone.trim() || undefined,
         password,
+        accepted_terms: acceptedTerms,
+        accepted_kvkk_notice: acceptedKvkk,
+        accepted_marketing: acceptedMarketing,
       });
       router.push('/login?registered=1');
     } catch (err) {
@@ -135,7 +147,71 @@ export default function RegisterPage() {
             En az 8 karakter; küçük harf, büyük harf, rakam ve özel karakter içermelidir.
           </p>
 
-          <Button type="submit" className="w-full" disabled={loading}>
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-700">
+              <input
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+              />
+              <span>
+                <Link
+                  href="/legal/uyelik-sozlesmesi"
+                  target="_blank"
+                  className="font-semibold text-primary hover:underline"
+                >
+                  Üyelik Sözleşmesi
+                </Link>{' '}
+                ve{' '}
+                <Link
+                  href="/legal/gizlilik-politikasi"
+                  target="_blank"
+                  className="font-semibold text-primary hover:underline"
+                >
+                  Gizlilik Politikası
+                </Link>
+                ’nı okudum, kabul ediyorum. <span className="text-error">*</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-700">
+              <input
+                type="checkbox"
+                checked={acceptedKvkk}
+                onChange={(e) => setAcceptedKvkk(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+              />
+              <span>
+                <Link
+                  href="/legal/kvkk-aydinlatma-metni"
+                  target="_blank"
+                  className="font-semibold text-primary hover:underline"
+                >
+                  KVKK Aydınlatma Metni
+                </Link>
+                ’ni okudum; kişisel verilerimin işlenmesi hakkında bilgilendirildim.{' '}
+                <span className="text-error">*</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-600">
+              <input
+                type="checkbox"
+                checked={acceptedMarketing}
+                onChange={(e) => setAcceptedMarketing(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+              />
+              <span>
+                Kampanya, duyuru ve bilgilendirmelerden haberdar olmak için ticari elektronik ileti
+                almak istiyorum. <span className="text-slate-400">(isteğe bağlı)</span>
+              </span>
+            </label>
+          </div>
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={loading || !acceptedTerms || !acceptedKvkk}
+          >
             {loading ? 'Kaydediliyor…' : 'Kayıt ol'}
             <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
