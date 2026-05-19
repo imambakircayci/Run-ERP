@@ -1,15 +1,14 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
-    accounting_postings,
     accounting_setup,
     admin,
+    admin_tables,
     auth,
     authorization,
     bom,
     checks,
     exchange_rates,
-    fi_documents,
     gl_accounts,
     health,
     material_groups,
@@ -44,6 +43,7 @@ api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health.router, tags=["Health"])
 api_v1_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
 api_v1_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
+api_v1_router.include_router(admin_tables.router, prefix="/admin", tags=["Admin tables"])
 api_v1_router.include_router(registrations.router, prefix="/registrations", tags=["Registrations"])
 api_v1_router.include_router(tenants.router, prefix="/tenants", tags=["Tenants"])
 api_v1_router.include_router(users.router, prefix="/users", tags=["Users"])
@@ -92,12 +92,8 @@ api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],
 )
 api_v1_router.include_router(gl_accounts.router, prefix="/gl-accounts", tags=["GL accounts"])
-api_v1_router.include_router(fi_documents.router, prefix="/fi-documents", tags=["FI documents"])
 api_v1_router.include_router(
     voucher_entries.router, prefix="/voucher-entries", tags=["Voucher entries"],
-)
-api_v1_router.include_router(
-    accounting_postings.router, prefix="/accounting/postings", tags=["Accounting postings"],
 )
 api_v1_router.include_router(vat_rates.router, prefix="/vat-rates", tags=["VAT rates"])
 api_v1_router.include_router(

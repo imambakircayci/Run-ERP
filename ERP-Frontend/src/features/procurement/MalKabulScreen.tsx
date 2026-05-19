@@ -67,6 +67,7 @@ import {
   materialMatchesProcurementLocation,
   onLoneZeroDigitKeyDown,
   parseNum,
+  procurementLineLocationError,
   sanitizeTrDecimalInput,
   selectAllIfNumericZero,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
@@ -891,6 +892,8 @@ export default function MalKabulScreen({
     [materials],
   );
 
+  const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
+
   const unitById = useMemo(() => {
     const m = new Map<string, UnitOfMeasureResponse>();
     for (const u of units) m.set(u.id, u);
@@ -1342,6 +1345,23 @@ export default function MalKabulScreen({
     return byKey;
   }, [materialsForReceipt, materials, lines, receiptBranchId]);
 
+  /** Satır bazlı malzeme–şube/depo uyumsuzlukları — anlık hata için. */
+  const lineLocationErrorByKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const line of lines) {
+      const err = procurementLineLocationError(
+        line.material_id,
+        line.material_id ? materialById.get(line.material_id) : undefined,
+        receiptBranchId,
+        line.warehouse_id,
+      );
+      if (err) m.set(line.key, err);
+    }
+    return m;
+  }, [lines, materialById, receiptBranchId]);
+
+  const hasLocationError = lineLocationErrorByKey.size > 0;
+
   const applySasHeaderPick = useCallback(
     (orderId: string) => {
       const id = orderId.trim();
@@ -1703,6 +1723,9 @@ export default function MalKabulScreen({
     if (branchCatalog.length > 0 && !receiptBranchId.trim()) {
       return 'Şube seçimi zorunludur.';
     }
+    if (hasLocationError) {
+      return 'Bazı satırlarda malzeme, seçili şube/depo ile uyumlu değil. Kırmızı işaretli satırları düzeltin.';
+    }
     const materialLines = lines.filter((l) => l.material_id && l.unit_of_measure_id);
     if (warehouses.length > 0) {
       for (const l of materialLines) {
@@ -1907,7 +1930,7 @@ export default function MalKabulScreen({
     ? 'Bu mal kabul belgesi salt okunur olarak görüntülenmektedir. Kesinleşmiş stok giriş kaydının alanları değiştirilemez.'
     : 'Tedarikçiden gelen malzemeleri stok girişi olarak kaydedin. Siparişe bağlı modda belge satırları açık satınalma siparişi kalemleriyle otomatik eşlenir.';
 
-  const primaryDisabled = submitting || loadingRefs || !canDirectPost;
+  const primaryDisabled = submitting || loadingRefs || !canDirectPost || hasLocationError;
 
   const renderActions = (placement: 'banner' | 'panel'): ReactNode[] => {
     const onBanner = placement === 'banner';
@@ -2159,7 +2182,6 @@ export default function MalKabulScreen({
                         Tedarikçi cari
                       </span>
                     }
-                    gridColumn="1 / -1"
                     hint={receiptMode === 'sas' ? 'Siparişe bağlı modda tedarikçi otomatik eşlenir.' : undefined}
                   >
                     <ProcurementSearchableSelect
@@ -2180,24 +2202,6 @@ export default function MalKabulScreen({
                     />
                     <SupplierVoucherBalancePanel partnerId={partnerId} procShell />
                   </PrmField>
-
-                  <PrmField
-                    label="Mal kabul tarihi"
-                    required
-                    gridColumn="1 / -1"
-                    hint="Malların teslim alındığı tarih."
-                  >
-                    <input
-                      type="date"
-                      value={receiptDate}
-                      onChange={(e) => setReceiptDate(e.target.value)}
-                      required
-                      readOnly={postedViewReadOnly}
-                      disabled={postedViewReadOnly}
-                      style={{ ...prmInput, opacity: postedViewReadOnly ? 0.6 : 1 }}
-                    />
-                  </PrmField>
-
 
                   <PrmField
                     label="Para birimi"
@@ -2225,6 +2229,23 @@ export default function MalKabulScreen({
                     />
                   </PrmField>
 
+                  <PrmField label="Mal kabul tarihi" required hint="Malların teslim alındığı tarih.">
+                    {(() => {
+                      const sasGateLocked = receiptMode === 'sas' && !headerPurchaseOrderId.trim();
+                      return (
+                        <input
+                          type="date"
+                          value={receiptDate}
+                          onChange={(e) => setReceiptDate(e.target.value)}
+                          required
+                          readOnly={postedViewReadOnly || sasGateLocked}
+                          disabled={postedViewReadOnly || sasGateLocked}
+                          style={{ ...prmInput, opacity: postedViewReadOnly || sasGateLocked ? 0.6 : 1 }}
+                        />
+                      );
+                    })()}
+                  </PrmField>
+
                   <PrmField
                     label={
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -2233,9 +2254,11 @@ export default function MalKabulScreen({
                       </span>
                     }
                     hint={
-                      warehouses.length > 0 && warehousesForBranch.length > 0
-                        ? 'Giriş deposu satır bazındadır; SAS bağlı satırlarda teslimat deposu varsayılan gelir.'
-                        : undefined
+                      receiptMode === 'sas'
+                        ? 'Siparişe bağlı modda şube siparişten gelir.'
+                        : warehouses.length > 0 && warehousesForBranch.length > 0
+                          ? 'Giriş deposu satır bazındadır.'
+                          : undefined
                     }
                   >
                     {loadingRefs ? (
@@ -2254,7 +2277,12 @@ export default function MalKabulScreen({
                           options={branchProcurementOptions}
                           placeholder={branchCatalog.length === 0 ? 'Şube tanımı bulunmuyor' : 'Şube seçiniz'}
                           searchPlaceholder="Şube kodu veya adı…"
-                          disabled={loadingRefs || branchCatalog.length === 0 || postedViewReadOnly}
+                          disabled={
+                            loadingRefs ||
+                            branchCatalog.length === 0 ||
+                            postedViewReadOnly ||
+                            receiptMode === 'sas'
+                          }
                           debounceMs={120}
                           searchHelp="Şube kodu veya adı."
                           presentation="modal"
@@ -2465,6 +2493,7 @@ export default function MalKabulScreen({
                             sasHintPill,
                           } = deriveMakLineRowState(line, makLineDeriveCtx);
 
+                          const locErr = lineLocationErrorByKey.get(line.key) ?? '';
                           const rowHighlight = rowSapmaSas && !invalid;
                           const cellTd: CSSProperties = {
                             padding: '6px 8px',
@@ -2492,29 +2521,53 @@ export default function MalKabulScreen({
                                 </span>
                               </td>
                               <td style={{ ...cellTd, minWidth: 200 }}>
-                                <ProcurementSearchableSelect
-                                  key={`mak-mat-${receiptBranchId}-${line.warehouse_id}-${line.key}`}
-                                  value={line.material_id}
-                                  onChange={(v) => updateLine(line.key, { material_id: v })}
-                                  options={materialMakOptionsByLineKey.get(line.key) ?? []}
-                                  placeholder="Malzeme seçiniz"
-                                  searchPlaceholder="Malzeme numarası, adı veya türü…"
-                                  disabled={
-                                    loadingRefs ||
-                                    postedViewReadOnly ||
-                                    (receiptMode === 'sas' && Boolean(line.purchase_order_line_id?.trim()))
+                                <div
+                                  style={
+                                    locErr
+                                      ? { borderRadius: 9, boxShadow: '0 0 0 1.5px #dc2626' }
+                                      : undefined
                                   }
-                                  allowEmpty
-                                  emptyLabel="Malzeme atanmadı"
-                                  debounceMs={120}
-                                  presentation="modal"
-                                  modalTitle="Mal kabul satırı malzeme"
-                                  modalSubtitle={makMaterialModalSubtitle}
-                                  triggerAppearance="picker"
-                                  aria-label={`Satır ${idx + 1} malzeme`}
-                                  className="w-full min-w-0 max-w-full"
-                                  compact
-                                />
+                                >
+                                  <ProcurementSearchableSelect
+                                    key={`mak-mat-${receiptBranchId}-${line.warehouse_id}-${line.key}`}
+                                    value={line.material_id}
+                                    onChange={(v) => updateLine(line.key, { material_id: v })}
+                                    options={materialMakOptionsByLineKey.get(line.key) ?? []}
+                                    placeholder="Malzeme seçiniz"
+                                    searchPlaceholder="Malzeme numarası, adı veya türü…"
+                                    disabled={
+                                      loadingRefs ||
+                                      postedViewReadOnly ||
+                                      (receiptMode === 'sas' && Boolean(line.purchase_order_line_id?.trim()))
+                                    }
+                                    allowEmpty
+                                    emptyLabel="Malzeme atanmadı"
+                                    debounceMs={120}
+                                    presentation="modal"
+                                    modalTitle="Mal kabul satırı malzeme"
+                                    modalSubtitle={makMaterialModalSubtitle}
+                                    triggerAppearance="picker"
+                                    aria-label={`Satır ${idx + 1} malzeme`}
+                                    className="w-full min-w-0 max-w-full"
+                                    compact
+                                  />
+                                </div>
+                                {locErr ? (
+                                  <div
+                                    style={{
+                                      marginTop: 4,
+                                      display: 'flex',
+                                      alignItems: 'flex-start',
+                                      gap: 4,
+                                      fontSize: 11,
+                                      lineHeight: 1.35,
+                                      color: '#dc2626',
+                                    }}
+                                  >
+                                    <AlertTriangle style={{ width: 12, height: 12, flexShrink: 0, marginTop: 1 }} aria-hidden />
+                                    <span>{locErr}</span>
+                                  </div>
+                                ) : null}
                               </td>
                               <td style={{ ...cellTd, minWidth: 160 }}>
                                 {warehousesForBranch.length === 0 ? (
@@ -2985,6 +3038,7 @@ export default function MalKabulScreen({
                     : []),
                   { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
                   { ok: validationChecks.hasBranch, label: 'Şube seçili' },
+                  { ok: !hasLocationError, label: 'Kalemler şube/depo ile uyumlu' },
                   { ok: validationChecks.lineWarehousesOk, label: 'Tüm satırlarda giriş deposu' },
                   { ok: validationChecks.hasReceiptDate, label: 'Belge tarihi geçerli' },
                   { ok: validationChecks.currencyOk, label: 'Para birimi geçerli' },

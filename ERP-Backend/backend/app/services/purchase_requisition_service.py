@@ -140,6 +140,11 @@ class PurchaseRequisitionService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
+            if not await self._mat_repo.is_material_in_branch(mat, br_id):
+                raise ERPException(
+                    status_code=400,
+                    detail=f"Satır {i}: malzeme, seçilen şubede tanımlı değil.",
+                )
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail=f"Satır {i}: ölçü birimi geçersiz.")
@@ -172,9 +177,6 @@ class PurchaseRequisitionService:
         if row is not None:
             await self.ensure_header_document_number(row)
         return row
-
-    async def list_recent(self, *, skip: int = 0, limit: int = 100) -> list[PurchaseRequisitionHeader]:
-        return await self._repo.list_recent(skip=skip, limit=limit)
 
     async def list_paged(
         self,
@@ -252,6 +254,11 @@ class PurchaseRequisitionService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
+            if not await self._mat_repo.is_material_in_branch(mat, br_id):
+                raise ERPException(
+                    status_code=400,
+                    detail=f"Satır {i}: malzeme, seçilen şubede tanımlı değil.",
+                )
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail=f"Satır {i}: ölçü birimi geçersiz.")

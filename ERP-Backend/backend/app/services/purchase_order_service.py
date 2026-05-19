@@ -146,6 +146,11 @@ class PurchaseOrderService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail="Malzeme bulunamadı.")
+            if not await self._mat_repo.is_material_in_branch(mat, data.branch_id):
+                raise ERPException(
+                    status_code=400,
+                    detail=f"Satır {i}: malzeme, seçilen sipariş şubesinde tanımlı değil.",
+                )
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")

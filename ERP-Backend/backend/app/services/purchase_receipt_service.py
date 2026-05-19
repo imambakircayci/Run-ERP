@@ -225,6 +225,13 @@ class PurchaseReceiptService:
                     status_code=400,
                     detail=f"Dinamik paket malzemesine mal kabul satırı eklenemez: {mat_line.material_number}",
                 )
+            if line_branch_id is not None and not await self._mat_repo.is_material_in_branch(
+                mat_line, line_branch_id
+            ):
+                raise ERPException(
+                    status_code=400,
+                    detail=f"Satır {i}: malzeme, mal kabul deposunun şubesinde tanımlı değil.",
+                )
 
             qty = line_in.quantity
             if qty <= 0:

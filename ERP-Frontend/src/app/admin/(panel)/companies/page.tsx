@@ -1,14 +1,22 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Building2, Power, RefreshCw, Sparkles } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Building2, CheckCircle2, Loader2, Power, RefreshCw, Search, Users, XCircle } from 'lucide-react';
 import { getTenants, updateTenantStatus } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { TenantAdminListItem } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
-import { cn } from '@/utils/cn';
+import {
+  AdminAvatar,
+  AdminHero,
+  AdminHeroButton,
+  AdminKpiCard,
+  AdminStatusPill,
+  ADMIN_SURFACE,
+  C,
+  adminTd,
+  adminTh,
+} from '@/features/admin/adminUi';
 
 export default function AdminCompaniesPage() {
   const systemKey = useAdminStore((s) => s.systemKey);
@@ -16,6 +24,7 @@ export default function AdminCompaniesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionId, setActionId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     if (!systemKey) return;
@@ -48,91 +57,214 @@ export default function AdminCompaniesPage() {
     }
   }
 
+  const stats = useMemo(() => {
+    const active = rows.filter((r) => r.is_active).length;
+    const users = rows.reduce((s, r) => s + (r.total_user_count ?? 0), 0);
+    return { total: rows.length, active, passive: rows.length - active, users };
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase('tr');
+    if (!q) return rows;
+    return rows.filter((r) =>
+      [r.name, r.slug, r.registration_contact_email, r.primary_user?.full_name, r.primary_user?.email]
+        .filter(Boolean)
+        .some((v) => String(v).toLocaleLowerCase('tr').includes(q)),
+    );
+  }, [rows, query]);
+
   return (
-    <div className="mx-auto max-w-6xl space-y-8">
-      <div className="page-banner rounded-[1.75rem] p-6 text-white">
-        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
-              <Sparkles className="h-3.5 w-3.5" />
-              Şirketler
-            </span>
-            <h1 className="text-2xl font-semibold tracking-tight">Tenant listesi</h1>
-            <p className="max-w-xl text-sm text-white/90">Kayıtlı şirket (tenant) özetleri.</p>
-          </div>
-          <Button
-            type="button"
-            variant="secondary"
-            className="border-white/25 bg-white/90 text-primary hover:bg-white"
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+    <div className="mx-auto max-w-6xl space-y-3">
+      <AdminHero
+        eyebrow="Sistem Yönetimi · Şirketler"
+        title="Tenant şirket listesi"
+        description="Run ERP üzerinde kayıtlı tüm müşteri şirketlerini, birincil kullanıcılarını ve erişim durumlarını buradan yönetin."
+        trailing={
+          <AdminHeroButton onClick={() => void load()} disabled={loading}>
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            )}
             Yenile
-          </Button>
+          </AdminHeroButton>
+        }
+      />
+
+      <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <AdminKpiCard
+          tone="info"
+          icon={<Building2 className="h-[18px] w-[18px]" />}
+          label="Toplam şirket"
+          value={loading ? '…' : String(stats.total)}
+          sub="Kayıtlı tenant firma"
+        />
+        <AdminKpiCard
+          tone="success"
+          icon={<CheckCircle2 className="h-[18px] w-[18px]" />}
+          label="Aktif şirket"
+          value={loading ? '…' : String(stats.active)}
+          sub="Erişimi açık"
+        />
+        <AdminKpiCard
+          tone="danger"
+          icon={<XCircle className="h-[18px] w-[18px]" />}
+          label="Pasif şirket"
+          value={loading ? '…' : String(stats.passive)}
+          sub="Erişimi kapalı"
+        />
+        <AdminKpiCard
+          tone="warning"
+          icon={<Users className="h-[18px] w-[18px]" />}
+          label="Toplam kullanıcı"
+          value={loading ? '…' : String(stats.users)}
+          sub="Tüm şirketlerde"
+        />
+      </section>
+
+      <div className="flex flex-wrap items-center gap-2.5 rounded-[14px] px-3 py-2.5" style={ADMIN_SURFACE}>
+        <div className="relative w-full sm:max-w-[22rem]">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+            style={{ color: C.ink4 }}
+            strokeWidth={2}
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Şirket, slug veya kullanıcı ara…"
+            aria-label="Şirket araması"
+            className="h-9 w-full rounded-[10px] border bg-white pl-9 pr-3 text-[13px] outline-none"
+            style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+          />
         </div>
+        <span className="text-[12px]" style={{ color: C.ink3 }}>
+          {filtered.length} / {rows.length} şirket
+        </span>
       </div>
 
-      {error ? <p className="text-sm text-error">{error}</p> : null}
+      {error ? (
+        <div
+          className="rounded-[12px] px-4 py-3 text-[13px]"
+          style={{ background: C.dangerSoft, color: '#b91c1c', border: `1px solid ${C.borderSoft}` }}
+        >
+          {error}
+        </div>
+      ) : null}
 
-      <Card className="overflow-hidden rounded-2xl border-slate-200/90">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-text-muted">
-            <tr>
-              <th className="px-4 py-3 font-medium">Şirket</th>
-              <th className="px-4 py-3 font-medium">İletişim</th>
-              <th className="px-4 py-3 font-medium">Kullanıcı</th>
-              <th className="px-4 py-3 font-medium">Durum</th>
-              <th className="px-4 py-3 w-32" />
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
+      <div className="overflow-hidden rounded-[16px]" style={ADMIN_SURFACE}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
+            <thead>
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-text-muted">
-                  Yükleniyor…
-                </td>
+                <th style={{ ...adminTh, minWidth: 220 }}>Şirket</th>
+                <th style={{ ...adminTh, minWidth: 200 }}>Birincil kullanıcı</th>
+                <th style={adminTh}>Paket</th>
+                <th style={{ ...adminTh, textAlign: 'right' }}>Kullanıcılar</th>
+                <th style={{ ...adminTh, textAlign: 'center' }}>Durum</th>
+                <th style={{ ...adminTh, textAlign: 'right' }}>İşlem</th>
               </tr>
-            ) : rows.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-text-muted">
-                  Kayıt yok.
-                </td>
-              </tr>
-            ) : (
-              rows.map((t) => (
-                <tr key={t.id} className="border-t border-slate-100">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2 font-medium text-text-heading">
-                      <Building2 className="h-4 w-4 text-primary shrink-0" />
-                      {t.name}
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="flex items-center justify-center gap-2 py-16 text-[13px]" style={{ color: C.ink3 }}>
+                      <Loader2 className="h-5 w-5 animate-spin" style={{ color: C.primary }} />
+                      Şirketler yükleniyor…
                     </div>
-                    <p className="text-xs text-text-muted">{t.slug}</p>
-                  </td>
-                  <td className="px-4 py-3 text-text-body">
-                    {t.registration_contact_email ?? '—'}
-                  </td>
-                  <td className="px-4 py-3 tabular-nums">
-                    {t.total_user_count ?? 0} <span className="text-text-muted">toplam</span>
-                  </td>
-                  <td className="px-4 py-3">{t.is_active ? 'Aktif' : 'Pasif'}</td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline disabled:opacity-50"
-                      onClick={() => void toggleActive(t)}
-                      disabled={actionId === t.id}
-                    >
-                      <Power className="h-3.5 w-3.5" />
-                      {t.is_active ? 'Pasifleştir' : 'Aktifleştir'}
-                    </button>
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </Card>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="py-16 text-center text-[13px]" style={{ color: C.ink4 }}>
+                      {rows.length === 0 ? 'Henüz kayıtlı şirket yok.' : 'Aramaya uyan şirket bulunamadı.'}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((t, i) => {
+                  const busy = actionId === t.id;
+                  return (
+                    <tr key={t.id} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
+                      <td style={adminTd}>
+                        <div className="flex items-center gap-3">
+                          <AdminAvatar name={t.name} />
+                          <div className="min-w-0">
+                            <div className="font-semibold leading-tight" style={{ color: C.ink }}>
+                              {t.name}
+                            </div>
+                            <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                              {t.slug}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td style={adminTd}>
+                        {t.primary_user ? (
+                          <div className="min-w-0">
+                            <div className="text-[12.5px]" style={{ color: C.ink2 }}>
+                              {t.primary_user.full_name}
+                            </div>
+                            <div className="truncate text-[11px]" style={{ color: C.ink3 }}>
+                              {t.primary_user.email}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[12px]" style={{ color: C.ink4 }}>
+                            {t.registration_contact_email ?? '—'}
+                          </span>
+                        )}
+                      </td>
+                      <td style={adminTd}>
+                        <span className="text-[12.5px]" style={{ color: C.ink2 }}>
+                          {t.registration_package_name ?? '—'}
+                        </span>
+                      </td>
+                      <td style={{ ...adminTd, textAlign: 'right' }}>
+                        <span className="font-mono text-[13px] font-semibold" style={{ color: C.ink }}>
+                          {t.total_user_count ?? 0}
+                        </span>
+                        <span className="ml-1.5 font-mono text-[11px]" style={{ color: C.ink3 }}>
+                          ({t.active_user_count ?? 0} aktif)
+                        </span>
+                      </td>
+                      <td style={{ ...adminTd, textAlign: 'center' }}>
+                        <AdminStatusPill tone={t.is_active ? 'success' : 'danger'}>
+                          {t.is_active ? 'Aktif' : 'Pasif'}
+                        </AdminStatusPill>
+                      </td>
+                      <td style={{ ...adminTd, textAlign: 'right' }}>
+                        <button
+                          type="button"
+                          onClick={() => void toggleActive(t)}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-[12px] font-semibold transition disabled:opacity-50"
+                          style={{
+                            borderColor: t.is_active ? C.borderSoft : C.primary,
+                            background: t.is_active ? '#fff' : C.primarySoft,
+                            color: t.is_active ? C.ink2 : C.primaryStrong,
+                          }}
+                        >
+                          {busy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                          ) : (
+                            <Power className="h-3.5 w-3.5" aria-hidden />
+                          )}
+                          {t.is_active ? 'Pasifleştir' : 'Aktifleştir'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

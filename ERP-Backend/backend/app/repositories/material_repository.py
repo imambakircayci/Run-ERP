@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.stock_movement import StockMovement
 from app.repositories.base import BaseRepository
@@ -13,6 +14,24 @@ from app.repositories.base import BaseRepository
 class MaterialRepository(BaseRepository[MaterialMaster]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(MaterialMaster, session)
+
+    async def is_material_in_branch(self, material: MaterialMaster, branch_id: uuid.UUID) -> bool:
+        """Malzeme, verilen şubede stok bağlamına sahip mi?
+
+        `all_branches` işaretliyse tüm şubelerde geçerli; aksi halde `material_branches`
+        bağ tablosunda (malzeme, şube) satırı bulunmalı.
+        """
+        if getattr(material, "all_branches", False):
+            return True
+        row = await self._session.scalar(
+            select(MaterialBranch.id)
+            .where(
+                MaterialBranch.material_id == material.id,
+                MaterialBranch.branch_id == branch_id,
+            )
+            .limit(1)
+        )
+        return row is not None
 
     async def get_by_material_number(self, material_number: str) -> MaterialMaster | None:
         stmt = select(MaterialMaster).where(MaterialMaster.material_number == material_number)

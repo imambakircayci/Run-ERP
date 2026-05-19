@@ -676,6 +676,8 @@ export default function ProcurementInvoiceEntryScreen() {
 
   const partnerId = selectedReceipt?.partner_id?.trim() ?? '';
   const alreadyRegistered = selectedReceipts.some((r) => Boolean((r.supplier_purchase_invoice_no ?? '').trim()));
+  /* Mal kabul (MAK) seçilmeden fatura başlık alanları kapalı kalır. */
+  const makGateLocked = selectedMakIds.length === 0;
 
   useEffect(() => {
     if (!selectedReceipt || !alreadyRegistered) return;
@@ -1489,9 +1491,9 @@ export default function ProcurementInvoiceEntryScreen() {
                         value={invoiceNo}
                         onChange={(e) => setInvoiceNo(e.target.value)}
                         placeholder="Seri / sıra no"
-                        readOnly={alreadyRegistered}
-                        disabled={alreadyRegistered}
-                        style={{ ...prmInput, opacity: alreadyRegistered ? 0.6 : 1 }}
+                        readOnly={alreadyRegistered || makGateLocked}
+                        disabled={alreadyRegistered || makGateLocked}
+                        style={{ ...prmInput, opacity: alreadyRegistered || makGateLocked ? 0.6 : 1 }}
                       />
                     </PrmField>
 
@@ -1515,7 +1517,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         modalSubtitle="e-Fatura, e-Arşiv veya kağıt belge türü."
                         aria-label="Fatura belge türü"
                         className="w-full min-w-0"
-                        disabled={alreadyRegistered}
+                        disabled={alreadyRegistered || makGateLocked}
                       />
                     </PrmField>
 
@@ -1525,9 +1527,9 @@ export default function ProcurementInvoiceEntryScreen() {
                         type="date"
                         value={invoiceDate}
                         onChange={(e) => setInvoiceDate(e.target.value)}
-                        readOnly={alreadyRegistered}
-                        disabled={alreadyRegistered}
-                        style={{ ...prmInput, opacity: alreadyRegistered ? 0.6 : 1 }}
+                        readOnly={alreadyRegistered || makGateLocked}
+                        disabled={alreadyRegistered || makGateLocked}
+                        style={{ ...prmInput, opacity: alreadyRegistered || makGateLocked ? 0.6 : 1 }}
                       />
                     </PrmField>
 
@@ -1540,9 +1542,9 @@ export default function ProcurementInvoiceEntryScreen() {
                         type="date"
                         value={dueDate}
                         onChange={(e) => setDueDate(e.target.value)}
-                        readOnly={alreadyRegistered}
-                        disabled={alreadyRegistered}
-                        style={{ ...prmInput, opacity: alreadyRegistered ? 0.6 : 1 }}
+                        readOnly={alreadyRegistered || makGateLocked}
+                        disabled={alreadyRegistered || makGateLocked}
+                        style={{ ...prmInput, opacity: alreadyRegistered || makGateLocked ? 0.6 : 1 }}
                       />
                     </PrmField>
 
@@ -1554,7 +1556,7 @@ export default function ProcurementInvoiceEntryScreen() {
                         placeholder="Para…"
                         searchPlaceholder="Para birimi ara…"
                         aria-label="Para birimi"
-                        disabled={Boolean(makRef && selectedReceipt) || alreadyRegistered}
+                        disabled={Boolean(makRef && selectedReceipt) || alreadyRegistered || makGateLocked}
                         searchHelp={
                           makRef && selectedReceipt
                             ? 'MAK para birimi (salt süzme).'
@@ -1588,8 +1590,8 @@ export default function ProcurementInvoiceEntryScreen() {
                         onChange={(e) => setPaymentTerms(e.target.value.replace(/\D/g, ''))}
                         placeholder="Örn. 30"
                         aria-label="Ödeme koşulu gün sayısı"
-                        disabled={alreadyRegistered}
-                        style={{ ...prmInput, opacity: alreadyRegistered ? 0.6 : 1 }}
+                        disabled={alreadyRegistered || makGateLocked}
+                        style={{ ...prmInput, opacity: alreadyRegistered || makGateLocked ? 0.6 : 1 }}
                       />
                     </PrmField>
                   </div>

@@ -1,60 +1,60 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ComponentType, type CSSProperties } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { FileText, LogOut, Menu, Settings2, Shield, Users, ChevronDown, X } from 'lucide-react';
+import {
+  Building2,
+  ChevronDown,
+  CircleDollarSign,
+  Database,
+  LayoutDashboard,
+  LogOut,
+  Settings2,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import { cn } from '@/utils/cn';
-import BrandLogo from '@/components/BrandLogo';
+import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 
-const navItems = [
-  { href: '/admin', label: 'Özet', icon: FileText },
+type IconType = ComponentType<{ className?: string; strokeWidth?: number; style?: CSSProperties }>;
+type AdminNavRoute = { href: string; label: string; icon: IconType };
+type AdminNavGroup = { key: string; label: string; routes: AdminNavRoute[] };
+
+/** Müşteri sidebar'ıyla aynı yapı: her grup başlık + altında ekran rotaları. */
+const ADMIN_GROUPS: AdminNavGroup[] = [
   {
-    href: '/admin/companies',
-    label: 'Şirketler',
-    icon: Users,
-    children: [{ href: '/admin/companies', label: 'Liste' }],
+    key: 'ozet',
+    label: 'Özet',
+    routes: [{ href: '/admin', label: 'Özet', icon: LayoutDashboard }],
   },
   {
-    href: '/admin/settings',
+    key: 'sirketler',
+    label: 'Şirketler',
+    routes: [{ href: '/admin/companies', label: 'Şirket listesi', icon: Building2 }],
+  },
+  {
+    key: 'tablolar',
+    label: 'Tablolar',
+    routes: [{ href: '/admin/tables', label: 'SE16N · Tablo tarayıcı', icon: Database }],
+  },
+  {
+    key: 'uyarlamalar',
     label: 'Uyarlamalar',
-    icon: Settings2,
-    children: [
-      { href: '/admin/settings/partner-code', label: 'Partner kodları' },
-      { href: '/admin/settings/bank-general', label: 'Banka tanımları' },
-      { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar' },
+    routes: [
+      { href: '/admin/settings', label: 'Genel bakış', icon: SlidersHorizontal },
+      { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar', icon: CircleDollarSign },
     ],
   },
 ];
 
-/** Alt sayfa varken üst menü öğesinin yanlışlıkla seçili görünmesini önler. */
-const ADMIN_INDEX_EXACT = new Set(['/admin/companies']);
-
-function pathMatches(pathname: string, href: string): boolean {
+function isRouteActive(pathname: string, href: string): boolean {
   const p = pathname.replace(/\/$/, '') || '/';
   const h = href.replace(/\/$/, '') || '/';
-  if (h === '/admin') {
-    return p === '/admin';
-  }
-  if (p === h) {
-    return true;
-  }
-  if (ADMIN_INDEX_EXACT.has(h)) {
-    return false;
-  }
-  return p.startsWith(`${h}/`);
-}
-
-function getMatchScore(pathname: string, href: string): number {
-  if (!pathMatches(pathname, href)) {
-    return -1;
-  }
-  if (pathname === href) {
-    return href.length + 1000;
-  }
-  return href.length;
+  if (h === '/admin') return p === '/admin';
+  if (h === '/admin/settings') return p === '/admin/settings';
+  return p === h || p.startsWith(`${h}/`);
 }
 
 export default function AdminPanelLayout({ children }: { children: React.ReactNode }) {
@@ -63,21 +63,6 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
   const { token, logout, hydrate } = useAdminStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [ready, setReady] = useState(false);
-
-  const activeSectionHref = navItems.reduce<string | null>((best, item) => {
-    const candidates = [item.href, ...(item.children?.map((child) => child.href) ?? [])];
-    const itemBestScore = Math.max(...candidates.map((href) => getMatchScore(pathname, href)));
-    if (itemBestScore < 0) {
-      return best;
-    }
-    if (!best) {
-      return item.href;
-    }
-    const bestItem = navItems.find((navItem) => navItem.href === best);
-    const bestCandidates = [best, ...(bestItem?.children?.map((child) => child.href) ?? [])];
-    const bestScore = Math.max(...bestCandidates.map((href) => getMatchScore(pathname, href)));
-    return itemBestScore > bestScore ? item.href : best;
-  }, null);
 
   useEffect(() => {
     hydrate();
@@ -91,12 +76,30 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
     }
   }, [ready, token, router]);
 
+  const activeGroupKey = useMemo(() => {
+    for (const g of ADMIN_GROUPS) {
+      if (g.routes.some((r) => isRouteActive(pathname, r.href))) return g.key;
+    }
+    return ADMIN_GROUPS[0].key;
+  }, [pathname]);
+
+  const activeRouteLabel = useMemo(() => {
+    for (const g of ADMIN_GROUPS) {
+      const hit = g.routes.find((r) => isRouteActive(pathname, r.href));
+      if (hit) return hit.label;
+    }
+    return 'Özet';
+  }, [pathname]);
+
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const isGroupOpen = (key: string) => (key in overrides ? overrides[key] : key === activeGroupKey);
+  const toggleGroup = (key: string) =>
+    setOverrides((prev) => ({ ...prev, [key]: !(key in prev ? prev[key] : key === activeGroupKey) }));
+
   if (!ready || !token) return null;
 
   function handleLogout() {
-    if (!window.confirm('Çıkış yapmak istediğinize emin misiniz?')) {
-      return;
-    }
+    if (!window.confirm('Çıkış yapmak istediğinize emin misiniz?')) return;
     logout();
     router.replace('/admin/login');
   }
@@ -105,131 +108,163 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
     <div className="flex h-screen overflow-hidden bg-background text-text-heading">
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[2px] lg:hidden"
           onClick={() => setSidebarOpen(false)}
+          aria-hidden
         />
       )}
+
+      {/* Sidebar — müşteri RunErpSidebar ile aynı yapı */}
       <aside
-        className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-border bg-slate-50 transition-transform lg:static lg:translate-x-0',
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full',
-        )}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[248px] shrink-0 flex-col border-r border-border-soft px-3.5 py-4 transition-transform lg:static lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+        style={{ background: 'linear-gradient(180deg, #ffffff, rgba(248,251,255,0.86))' }}
+        aria-label="Admin menü"
       >
-        <div className="m-3 flex min-h-28 flex-col justify-between rounded-[var(--radius-lg)] border border-border bg-white p-4 shadow-sm">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-3">
-              <BrandLogo showSubtitle subtitle="Admin paneli" />
-              <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
-                <Shield className="h-3.5 w-3.5 shrink-0" />
-                Sistem yönetimi
-              </div>
-            </div>
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className="shrink-0 rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 lg:hidden"
-              aria-label="Menüyü kapat"
-            >
-              <X className="h-5 w-5" />
-            </button>
+        {/* Brand */}
+        <div className="flex items-center gap-2.5 px-1.5 pb-2 pt-1">
+          <div
+            className="grid h-[38px] w-[38px] place-items-center rounded-[10px] text-[13px] font-bold text-white"
+            style={{
+              background: 'linear-gradient(135deg,#002d62,#0066cc 70%,#00a8e8)',
+              letterSpacing: '0.5px',
+              boxShadow: '0 8px 22px rgba(0,102,204,0.30)',
+            }}
+          >
+            R
           </div>
-          <p className="mt-4 text-sm font-medium leading-relaxed text-slate-600">
-            Şirketler ve sistem uyarlamalarını buradan yönetin.
-          </p>
+          <div className="min-w-0 flex-1 leading-[1.1]">
+            <div className="text-[13.5px] font-bold tracking-[0.24em] text-[color:var(--ink)]">RUN ERP</div>
+            <div className="text-[11px] text-[color:var(--ink-3)]">Admin paneli</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="-mr-1 p-1 text-[color:var(--ink-3)] lg:hidden"
+            aria-label="Menüyü kapat"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        <div className="px-3 pt-2">
-          <p className="px-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-text-muted">Admin menü</p>
-        </div>
-
-        <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-3" aria-label="Admin menü">
-          {navItems.map((item) => {
-            const childItems = item.children ?? [];
-            const itemActive = activeSectionHref === item.href;
-            const sectionExpanded = itemActive;
-
-            return (
-              <div key={item.href} className="space-y-1.5">
-                <Link
-                  href={item.href}
-                  className={cn(
-                    'flex items-center justify-between gap-3 rounded-[var(--radius-md)] border-l-[3px] px-3 py-2.5 text-sm font-medium transition-all',
-                    itemActive
-                      ? 'border-primary bg-primary-soft text-primary'
-                      : 'border-transparent text-text-body hover:bg-slate-100 hover:text-text-heading',
-                  )}
-                  onClick={() => setSidebarOpen(false)}
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <item.icon className="h-5 w-5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {childItems.length > 0 && (
+        {/* Scrollable nav */}
+        <nav className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          <div className="flex flex-col gap-1">
+            {ADMIN_GROUPS.map((group) => {
+              const open = isGroupOpen(group.key);
+              const groupHasActive = group.routes.some((r) => isRouteActive(pathname, r.href));
+              return (
+                <div key={group.key}>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.07em] transition hover:bg-[rgba(15,45,98,0.04)]"
+                    style={{ color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)' }}
+                  >
+                    <span className="flex-1">{group.label}</span>
+                    <span
+                      className="rounded-full px-1.5 py-px font-mono text-[9.5px]"
+                      style={{
+                        background: groupHasActive ? 'var(--primary-soft)' : 'var(--neutral-soft, #f1f5f9)',
+                        color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+                      }}
+                    >
+                      {group.routes.length}
+                    </span>
                     <ChevronDown
-                      className={cn('h-4 w-4 shrink-0 transition-transform', sectionExpanded && 'rotate-180')}
+                      className="h-3 w-3 transition-transform"
+                      style={{ transform: open ? 'rotate(0deg)' : 'rotate(-90deg)', color: 'var(--ink-4)' }}
                     />
-                  )}
-                </Link>
+                  </button>
 
-                {childItems.length > 0 && sectionExpanded && (
-                  <div className="ml-4 space-y-1 border-l border-slate-200/80 pl-3">
-                    {childItems.map((child) => {
-                      const childActive = pathMatches(pathname, child.href);
-                      return (
-                        <Link
-                          key={child.href}
-                          href={child.href}
-                          className={cn(
-                            'flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
-                            childActive
-                              ? 'bg-primary-soft text-primary font-semibold'
-                              : 'text-text-body hover:bg-slate-50 hover:text-primary',
-                          )}
-                          onClick={() => setSidebarOpen(false)}
-                        >
-                          <span className="truncate">{child.label}</span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                  {open && (
+                    <div className="mb-1.5 mt-0.5 flex flex-col gap-px">
+                      {group.routes.map((r) => {
+                        const Icon = r.icon;
+                        const active = isRouteActive(pathname, r.href);
+                        return (
+                          <Link
+                            key={r.href}
+                            href={r.href}
+                            onClick={() => setSidebarOpen(false)}
+                            className="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
+                            style={{
+                              background: active ? 'var(--primary-soft)' : 'transparent',
+                              color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
+                              fontWeight: active ? 600 : 500,
+                            }}
+                            onMouseEnter={(e) => {
+                              if (!active) e.currentTarget.style.background = 'rgba(15,45,98,0.05)';
+                            }}
+                            onMouseLeave={(e) => {
+                              if (!active) e.currentTarget.style.background = 'transparent';
+                            }}
+                          >
+                            {active && (
+                              <span
+                                aria-hidden
+                                className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
+                                style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
+                              />
+                            )}
+                            <Icon
+                              className="h-[15px] w-[15px] shrink-0"
+                              strokeWidth={1.75}
+                              style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </nav>
 
-        <div className="border-t border-border p-3">
-          <button
-            onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-[var(--radius-md)] border border-border bg-white px-4 py-3 text-sm font-medium text-text-body shadow-sm transition-colors hover:bg-red-50 hover:text-error cursor-pointer"
-          >
-            <LogOut className="h-5 w-5" />
-            Çıkış Yap
-          </button>
+        {/* Footer — sistem yöneticisi kartı */}
+        <div className="mt-1 border-t border-border-soft pt-2.5">
+          <div className="flex items-center gap-2.5 px-1.5 py-1.5">
+            <div
+              className="grid h-[30px] w-[30px] place-items-center rounded-full text-[11px] font-bold"
+              style={{ background: 'linear-gradient(135deg,#dbeafe,#bfdbfe)', color: 'var(--primary-strong)' }}
+            >
+              <Settings2 className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1 leading-[1.15]">
+              <div className="truncate text-[12.5px] font-semibold text-[color:var(--ink)]">Sistem yöneticisi</div>
+              <div className="truncate text-[11px] text-[color:var(--ink-3)]">Admin oturumu</div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="grid h-7 w-7 place-items-center rounded-lg text-[color:var(--ink-3)] transition hover:bg-red-50 hover:text-[color:var(--error)]"
+              aria-label="Çıkış yap"
+              title="Çıkış yap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </aside>
 
+      {/* İçerik — müşteri shell ile aynı: TopBar + main */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-[60px] items-center justify-between gap-4 border-b border-border bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setSidebarOpen(true)} className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Menüyü aç">
-              <Menu className="h-5 w-5" />
-            </button>
-            <BrandLogo compact showSubtitle subtitle="Admin" className="min-w-0 lg:hidden" />
-            <div className="hidden lg:block">
-              <p className="text-sm font-semibold text-text-heading">Yönetim</p>
-              <p className="text-xs text-text-muted">Tenant ve genel ayarlar</p>
-            </div>
-          </div>
-        </header>
-
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <RunErpTopBar
+          crumbs={['RUN ERP', 'Admin', activeRouteLabel]}
+          onRefresh={() => window.location.reload()}
+          onOpenMobileMenu={() => setSidebarOpen(true)}
+        />
+        <main className="page-enter min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="mb-4">
             <DashboardBackButton hideOnExact={['/admin']} />
           </div>
           {children}
         </main>
       </div>
-
     </div>
   );
 }

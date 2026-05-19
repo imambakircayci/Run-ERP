@@ -8,12 +8,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DcIndicator = Literal["B", "A"]
-FiDocumentStatus = Literal["draft", "posted", "reversed"]
-CashBankKind = Literal["receipt", "payment"]
-PartnerPostingKind = Literal["receipt_from_customer", "payment_to_vendor"]
 
 
 class GlAccountCreate(BaseModel):
@@ -88,140 +85,6 @@ class GlAccountMappingResponse(BaseModel):
     priority: int
     is_active: bool
     note: str | None
-
-
-class FiManualLineCreate(BaseModel):
-    line_no: int = Field(..., ge=1)
-    gl_account_id: uuid.UUID
-    dc_indicator: DcIndicator
-    amount_doc: Decimal = Field(..., gt=0)
-    document_currency_code: str = Field(..., min_length=3, max_length=3)
-    fx_rate: Decimal = Field(default=Decimal("1"), gt=0)
-    amount_local: Decimal = Field(..., gt=0)
-    local_currency_code: str = Field(..., min_length=3, max_length=3)
-    line_text: str = Field(..., max_length=1024)
-    reference_no: str | None = Field(None, max_length=128)
-    posting_date: date | None = None
-    ledger: str = Field(default="0L", max_length=8)
-    partner_id: uuid.UUID | None = None
-    partner_role: str | None = Field(None, max_length=20)
-    bank_account_id: uuid.UUID | None = None
-    cash_journal_id: uuid.UUID | None = None
-    cost_center_id: uuid.UUID | None = None
-    special_code_id: uuid.UUID | None = None
-    source_module: str | None = Field(None, max_length=40)
-    source_document_id: uuid.UUID | None = None
-    source_line_id: uuid.UUID | None = None
-    open_item_managed: bool = False
-    tax_code: str | None = Field(None, max_length=32)
-    tax_base_amount: Decimal | None = None
-    withholding_code: str | None = Field(None, max_length=32)
-
-
-class FiManualDocumentCreate(BaseModel):
-    document_type: str = Field(..., max_length=40)
-    branch_id: uuid.UUID
-    posting_date: date
-    document_date: date | None = None
-    currency_code: str = Field(..., min_length=3, max_length=3)
-    local_currency_code: str = Field(default="TRY", min_length=3, max_length=3)
-    header_text: str | None = Field(None, max_length=1024)
-    reference_no: str | None = Field(None, max_length=128)
-    source_module: str | None = Field(None, max_length=40)
-    source_document_id: uuid.UUID | None = None
-    lines: list[FiManualLineCreate] = Field(..., min_length=2)
-
-    @field_validator("lines")
-    @classmethod
-    def sort_lines(cls, v: list[FiManualLineCreate]) -> list[FiManualLineCreate]:
-        return sorted(v, key=lambda x: x.line_no)
-
-
-class FiUniversalJournalLineResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    fi_document_id: uuid.UUID
-    line_no: int
-    branch_id: uuid.UUID
-    gl_account_id: uuid.UUID
-    gl_account_code: str
-    dc_indicator: str
-    amount_doc: Decimal
-    document_currency_code: str
-    fx_rate: Decimal
-    amount_local: Decimal
-    local_currency_code: str
-    line_text: str
-    reference_no: str | None
-    posting_date: date
-    ledger: str
-    partner_id: uuid.UUID | None
-    partner_role: str | None
-    bank_account_id: uuid.UUID | None
-    cash_journal_id: uuid.UUID | None
-    cost_center_id: uuid.UUID | None
-    special_code_id: uuid.UUID | None
-
-
-class FiDocumentResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    document_no: str | None
-    document_type: str
-    source_module: str | None
-    source_document_id: uuid.UUID | None
-    branch_id: uuid.UUID
-    posting_date: date
-    document_date: date | None
-    fiscal_year: int
-    posting_period: int
-    currency_code: str
-    local_currency_code: str
-    header_text: str | None
-    reference_no: str | None
-    status: str
-    reversal_of_id: uuid.UUID | None
-    created_by: uuid.UUID | None
-    created_at: object
-    lines: list[FiUniversalJournalLineResponse] = Field(default_factory=list)
-
-
-class CashPostingRequest(BaseModel):
-    branch_id: uuid.UUID
-    cash_journal_id: uuid.UUID
-    kind: CashBankKind
-    amount_doc: Decimal = Field(..., gt=0)
-    document_currency_code: str = Field(..., min_length=3, max_length=3)
-    fx_rate: Decimal = Field(default=Decimal("1"), gt=0)
-    local_currency_code: str = Field(default="TRY", min_length=3, max_length=3)
-    posting_date: date
-    reference_no: str | None = Field(None, max_length=128)
-    header_text: str | None = Field(None, max_length=1024)
-    partner_id: uuid.UUID | None = None
-    partner_role: str | None = Field(None, max_length=20)
-    counterparty_gl_account_id: uuid.UUID
-    line_text_cash: str | None = Field(None, max_length=1024)
-    line_text_counterparty: str | None = Field(None, max_length=1024)
-
-
-class BankPostingRequest(BaseModel):
-    branch_id: uuid.UUID
-    bank_account_id: uuid.UUID
-    kind: CashBankKind
-    amount_doc: Decimal = Field(..., gt=0)
-    document_currency_code: str = Field(..., min_length=3, max_length=3)
-    fx_rate: Decimal = Field(default=Decimal("1"), gt=0)
-    local_currency_code: str = Field(default="TRY", min_length=3, max_length=3)
-    posting_date: date
-    reference_no: str | None = Field(None, max_length=128)
-    header_text: str | None = Field(None, max_length=1024)
-    partner_id: uuid.UUID | None = None
-    partner_role: str | None = Field(None, max_length=20)
-    counterparty_gl_account_id: uuid.UUID
-    line_text_bank: str | None = Field(None, max_length=1024)
-    line_text_counterparty: str | None = Field(None, max_length=1024)
 
 
 class BranchCreate(BaseModel):
@@ -379,36 +242,3 @@ class CashJournalResponse(BaseModel):
     gl_account_code: str | None = None
     gl_account_name: str | None = None
     is_active: bool
-
-
-class FiReverseRequest(BaseModel):
-    posting_date: date | None = None
-
-
-class PartnerSubledgerPostingRequest(BaseModel):
-    """Cari tahsilat/ödeme: kasa veya banka ile karşı hesap (ör. 120/320)."""
-
-    branch_id: uuid.UUID
-    kind: PartnerPostingKind
-    amount_doc: Decimal = Field(..., gt=0)
-    document_currency_code: str = Field(..., min_length=3, max_length=3)
-    fx_rate: Decimal = Field(default=Decimal("1"), gt=0)
-    local_currency_code: str = Field(default="TRY", min_length=3, max_length=3)
-    posting_date: date
-    partner_id: uuid.UUID
-    partner_role: Literal["customer", "vendor"]
-    counterparty_gl_account_id: uuid.UUID
-    cash_journal_id: uuid.UUID | None = None
-    bank_account_id: uuid.UUID | None = None
-    reference_no: str | None = Field(None, max_length=128)
-    header_text: str | None = Field(None, max_length=1024)
-
-    @model_validator(mode="after")
-    def cash_xor_bank(self) -> PartnerSubledgerPostingRequest:
-        cash = self.cash_journal_id
-        bank = self.bank_account_id
-        if (cash is None) == (bank is None):
-            raise ValueError(
-                "cash_journal_id veya bank_account_id alanlarından tam olarak biri dolu olmalı.",
-            )
-        return self

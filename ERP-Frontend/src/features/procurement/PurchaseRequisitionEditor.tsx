@@ -45,6 +45,7 @@ import {
   isProcurementMaterialSelectable,
   materialMatchesProcurementBranchOnly,
   materialMatchesProcurementLocation,
+  procurementLineLocationError,
   lineTotal,
   linesFromServerHeader,
   onLoneZeroDigitKeyDown,
@@ -646,6 +647,23 @@ function EditorInner() {
     [lines],
   );
 
+  /** Satır bazlı malzeme–şube/depo uyumsuzlukları — anlık hata için. */
+  const lineLocationErrorByKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const line of lines) {
+      const err = procurementLineLocationError(
+        line.material_id,
+        line.material_id ? materialById.get(line.material_id) : undefined,
+        branchId,
+        line.warehouse_id,
+      );
+      if (err) m.set(line.key, err);
+    }
+    return m;
+  }, [lines, materialById, branchId]);
+
+  const hasLocationError = lineLocationErrorByKey.size > 0;
+
   const requestDateOk = useMemo(
     () => Boolean(requestDate?.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(requestDate.trim()),
     [requestDate],
@@ -670,6 +688,13 @@ function EditorInner() {
       setReqNotice({ ok: false, text: 'Şube seçilmelidir.' });
       return null;
     }
+    if (hasLocationError) {
+      setReqNotice({
+        ok: false,
+        text: 'Bazı satırlarda malzeme, seçili şube/depo ile uyumlu değil. Kırmızı işaretli satırları düzeltin.',
+      });
+      return null;
+    }
     const payload = buildPayload(lines, requestDate, notes, headerContext);
     if (!payload) {
       setReqNotice({
@@ -683,7 +708,7 @@ function EditorInner() {
       return updatePurchaseRequisition(requisitionId, payload);
     }
     return createPurchaseRequisition(payload);
-  }, [lines, notes, requisitionId, requestDate, headerContext, branchId]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, hasLocationError]);
 
   /** Taslak / onay sürecindeki kayıtta içerik güncellemesi (onaya göndermeden). */
   const saveDraft = useCallback(async () => {
@@ -730,6 +755,13 @@ function EditorInner() {
       setReqNotice({ ok: false, text: 'Şube seçilmelidir.' });
       return;
     }
+    if (hasLocationError) {
+      setReqNotice({
+        ok: false,
+        text: 'Bazı satırlarda malzeme, seçili şube/depo ile uyumlu değil. Kırmızı işaretli satırları düzeltin.',
+      });
+      return;
+    }
     const payload = buildPayload(lines, requestDate, notes, headerContext);
     if (!payload) {
       setReqNotice({
@@ -768,7 +800,7 @@ function EditorInner() {
     } finally {
       setSubmittingReq(false);
     }
-  }, [lines, notes, requisitionId, requestDate, headerContext, branchId]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, hasLocationError]);
 
   const executeDeleteRequisition = useCallback(async () => {
     if (!requisitionId) return;
@@ -815,7 +847,12 @@ function EditorInner() {
   const activePriority = PRIORITY_OPTIONS.find((o) => o.id === priority) ?? PRIORITY_OPTIONS[1];
 
   const primaryDisabled =
-    submittingReq || loading || !branchId.trim() || !requestDateOk || validLineCount === 0;
+    submittingReq ||
+    loading ||
+    !branchId.trim() ||
+    !requestDateOk ||
+    validLineCount === 0 ||
+    hasLocationError;
 
   const bannerTitle = !requisitionId
     ? 'Yeni satınalma talebi'
@@ -1107,6 +1144,7 @@ function EditorInner() {
                         const amt = lineTotal(line.quantity, line.unit_price);
                         const matOpts = materialSelectOptionsByLineKey.get(line.key) ?? [];
                         const whOpts = lineWarehouseOptsByKey.get(line.key) ?? [];
+                        const locErr = lineLocationErrorByKey.get(line.key) ?? '';
                         return (
                           <tr key={line.key} style={{ background: idx % 2 === 1 ? 'rgba(248,251,255,0.4)' : '#fff' }}>
                             <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)' }}>
@@ -1114,27 +1152,58 @@ function EditorInner() {
                                 {idx + 1}
                               </span>
                             </td>
-                            <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)', minWidth: 220 }}>
-                              <ProcurementSearchableSelect
-                                key={`prm-mat-${branchId}-${line.warehouse_id}-${line.key}`}
-                                value={line.material_id}
-                                onChange={(v) => updateLine(line.key, { material_id: v })}
-                                options={matOpts}
-                                placeholder="Malzeme seçiniz"
-                                searchPlaceholder="Malzeme no, ad veya tür…"
-                                disabled={isReadOnly}
-                                allowEmpty
-                                emptyLabel="Malzeme seçilmedi"
-                                debounceMs={120}
-                                searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
-                                presentation="modal"
-                                modalTitle="Talep satırı malzeme"
-                                modalSubtitle="Talep satırında kullanılacak malzeme veya hizmeti arayın."
-                                triggerAppearance="picker"
-                                aria-label={`Satır ${idx + 1} malzeme`}
-                                className="w-full min-w-0 max-w-full"
-                                compact
-                              />
+                            <td
+                              style={{
+                                padding: '6px 8px',
+                                borderBottom: '1px solid var(--pm-border-soft)',
+                                minWidth: 220,
+                                verticalAlign: 'top',
+                              }}
+                            >
+                              <div
+                                style={
+                                  locErr
+                                    ? { borderRadius: 9, boxShadow: '0 0 0 1.5px #dc2626' }
+                                    : undefined
+                                }
+                              >
+                                <ProcurementSearchableSelect
+                                  key={`prm-mat-${branchId}-${line.warehouse_id}-${line.key}`}
+                                  value={line.material_id}
+                                  onChange={(v) => updateLine(line.key, { material_id: v })}
+                                  options={matOpts}
+                                  placeholder="Malzeme seçiniz"
+                                  searchPlaceholder="Malzeme no, ad veya tür…"
+                                  disabled={isReadOnly}
+                                  allowEmpty
+                                  emptyLabel="Malzeme seçilmedi"
+                                  debounceMs={120}
+                                  searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
+                                  presentation="modal"
+                                  modalTitle="Talep satırı malzeme"
+                                  modalSubtitle="Talep satırında kullanılacak malzeme veya hizmeti arayın."
+                                  triggerAppearance="picker"
+                                  aria-label={`Satır ${idx + 1} malzeme`}
+                                  className="w-full min-w-0 max-w-full"
+                                  compact
+                                />
+                              </div>
+                              {locErr ? (
+                                <div
+                                  style={{
+                                    marginTop: 4,
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: 4,
+                                    fontSize: 11,
+                                    lineHeight: 1.35,
+                                    color: '#dc2626',
+                                  }}
+                                >
+                                  <AlertTriangle style={{ width: 12, height: 12, flexShrink: 0, marginTop: 1 }} aria-hidden />
+                                  <span>{locErr}</span>
+                                </div>
+                              ) : null}
                             </td>
                             <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)', minWidth: 170 }}>
                               <ProcurementSearchableSelect
@@ -1397,6 +1466,7 @@ function EditorInner() {
                 <PrmCheckItem ok={Boolean(branchId.trim())} label="Şube seçildi" />
                 <PrmCheckItem ok={requestDateOk} label="Talep tarihi geçerli" />
                 <PrmCheckItem ok={validLineCount > 0} label="En az bir geçerli kalem eklendi" />
+                <PrmCheckItem ok={!hasLocationError} label="Kalemler şube/depo ile uyumlu" />
                 <PrmCheckItem ok={grandTotal > 0} label="Tutar hesaplandı" />
               </div>
             </PrmSidePanelCard>

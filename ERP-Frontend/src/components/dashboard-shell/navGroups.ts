@@ -6,7 +6,7 @@
  *
  * Gruplar (mock'a göre):
  *   ANA SAYFA  · CARİ YÖNETİMİ · ÇEK YÖNETİMİ · FİNANS YÖNETİMİ ·
- *   YAPILANDIRMA · SATINALMA · SATIŞ · ÜRETİM · MALZEME & BOM · MUHASEBE · SİSTEM
+ *   YAPILANDIRMA · SATINALMA · SATIŞ · ÜRETİM · MALZEME & BOM · SİSTEM
  */
 
 import type { AppRouteDefinition } from '@/features/authorization/navigationCatalog';
@@ -21,7 +21,6 @@ export type NavGroupKey =
   | 'satis'
   | 'uretim'
   | 'malzeme'
-  | 'muhasebe'
   | 'sistem'
   | 'diger';
 
@@ -42,7 +41,6 @@ const GROUP_DEFS: Record<NavGroupKey, { label: string; order: number }> = {
   satis:     { label: 'Satış',             order: 6 },
   uretim:    { label: 'Üretim',            order: 7 },
   malzeme:   { label: 'Malzeme & BOM',     order: 8 },
-  muhasebe:  { label: 'Muhasebe',          order: 9 },
   sistem:    { label: 'Sistem',            order: 10 },
   diger:     { label: 'Diğer',             order: 99 },
 };
@@ -61,7 +59,6 @@ export function classifyHref(href: string): NavGroupKey {
     href.startsWith('/dashboard/bom') ||
     href.startsWith('/dashboard/stock')
   ) return 'malzeme';
-  if (href.startsWith('/dashboard/accounting')) return 'muhasebe';
   if (href.startsWith('/dashboard/settings') || href.startsWith('/dashboard/security')) return 'sistem';
   return 'diger';
 }

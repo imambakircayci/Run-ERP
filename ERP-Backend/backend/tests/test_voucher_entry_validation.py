@@ -1,4 +1,4 @@
-"""KOBİ fiş girişi doğrulama kuralları (fi_documents dışı)."""
+"""KOBİ fiş girişi doğrulama kuralları."""
 
 import uuid
 

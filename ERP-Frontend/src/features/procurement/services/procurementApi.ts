@@ -258,13 +258,6 @@ export async function createAndPostPurchaseReceipt(
   return data.data!;
 }
 
-export async function postPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {
-  const { data } = await api.post<APIResponse<PurchaseReceiptHeaderResponse>>(
-    `/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}/post`,
-  );
-  return data.data!;
-}
-
 /** Taslak: yalnız belge kalkar. Post: stok 102, SAS ve fiyat geçerliği (tedarikçi faturası yoksa). */
 export async function deletePurchaseReceipt(receiptId: string): Promise<void> {
   await api.delete(`/api/v1/purchase-receipts/${encodeURIComponent(receiptId)}`);
@@ -519,13 +512,6 @@ export async function deletePurchaseRequisition(reqId: string): Promise<void> {
 export async function submitPurchaseRequisition(reqId: string): Promise<PurchaseRequisitionHeaderResponse> {
   const { data } = await api.post<APIResponse<PurchaseRequisitionHeaderResponse>>(
     `/api/v1/purchase-requisitions/${reqId}/submit`,
-  );
-  return data.data!;
-}
-
-export async function approvePurchaseRequisition(reqId: string): Promise<PurchaseRequisitionHeaderResponse> {
-  const { data } = await api.post<APIResponse<PurchaseRequisitionHeaderResponse>>(
-    `/api/v1/purchase-requisitions/${reqId}/approve`,
   );
   return data.data!;
 }

@@ -1,5 +1,4 @@
 import uuid
-from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,24 +42,6 @@ class PurchaseOrderRepository(BaseRepository[PurchaseOrderHeader]):
         stmt = stmt.order_by(PurchaseOrderHeader.created_at.desc()).offset(skip).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().unique().all())
-
-    async def sum_ordered_for_requisition_line(self, pr_line_id: uuid.UUID) -> Decimal:
-        stmt = select(func.coalesce(func.sum(PurchaseOrderLine.ordered_quantity), 0)).where(
-            PurchaseOrderLine.purchase_requisition_line_id == pr_line_id,
-        )
-        result = await self._session.execute(stmt)
-        raw = result.scalar_one()
-        return Decimal(str(raw or 0))
-
-    async def sum_line_amount_for_requisition_line(self, pr_line_id: uuid.UUID) -> Decimal:
-        """Talep satırına bağlı tüm sipariş satırlarında toplam (miktar × birim fiyat); birim fiyat null ise 0 sayılır."""
-        line_amt = PurchaseOrderLine.ordered_quantity * func.coalesce(PurchaseOrderLine.unit_price, 0)
-        stmt = select(func.coalesce(func.sum(line_amt), 0)).where(
-            PurchaseOrderLine.purchase_requisition_line_id == pr_line_id,
-        )
-        result = await self._session.execute(stmt)
-        raw = result.scalar_one()
-        return Decimal(str(raw or 0))
 
     async def count_open_pipeline(self) -> int:
         """Açık veya kısmi teslim (Kapalı ve İptal dışı) SAS sayısı."""

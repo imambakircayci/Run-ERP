@@ -1,13 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Calendar,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   Coins,
   Download,
   FileText,
+  Layers,
+  Package,
   Shuffle,
   TrendingUp,
   Truck,
@@ -23,8 +29,10 @@ import {
   type PurchaseReceiptHeaderResponse,
   type PurchaseRequisitionHeaderResponse,
 } from '@/features/procurement/services/procurementApi';
+import { materialTypeLabel } from '@/features/materials/materialLabels';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
-import type { PartnerResponse } from '@/types';
+import { listMaterials } from '@/features/materials/services/materialApi';
+import type { MaterialResponse, PartnerResponse } from '@/types';
 
 /* HTML mockup paleti — birebir görsel için sabit hex değerleri. */
 const C = {
@@ -83,6 +91,32 @@ function orderGross(o: PurchaseOrderHeaderResponse): number {
   }, 0);
 }
 
+const DAY_MS = 86_400_000;
+
+/** İki tarih arasındaki tam gün farkı (a - b); biri yoksa null. */
+function dayDiff(a?: string | null, b?: string | null): number | null {
+  if (!a || !b) return null;
+  const da = new Date(a).getTime();
+  const db = new Date(b).getTime();
+  if (Number.isNaN(da) || Number.isNaN(db)) return null;
+  return Math.round((da - db) / DAY_MS);
+}
+
+/** Mal kabulün bağlı siparişin termin tarihine göre gecikmesi (+ geç, ≤0 zamanında). */
+function receiptDelayDays(
+  r: PurchaseReceiptHeaderResponse,
+  orderById: Map<string, PurchaseOrderHeaderResponse>,
+): number | null {
+  if (!r.purchase_order_id) return null;
+  const o = orderById.get(r.purchase_order_id);
+  if (!o?.delivery_date) return null;
+  return dayDiff(r.receipt_date, o.delivery_date);
+}
+
+function fmtDays(n: number): string {
+  return `${n.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} gün`;
+}
+
 type PeriodId = 'week' | 'month' | 'q' | 'ytd' | 'y';
 type TabId = 'genel' | 'talep' | 'tedarikci' | 'harcama';
 
@@ -117,6 +151,7 @@ export default function ProcurementReportsView() {
   const [orders, setOrders] = useState<PurchaseOrderHeaderResponse[]>([]);
   const [requisitions, setRequisitions] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
+  const [materials, setMaterials] = useState<MaterialResponse[]>([]);
   const [workspace, setWorkspace] = useState<ProcurementWorkspaceSummary | null>(null);
 
   useEffect(() => {
@@ -130,13 +165,15 @@ export default function ProcurementReportsView() {
       listPurchaseRequisitions({ limit: 500 })
         .then((r) => r.items)
         .catch(() => [] as PurchaseRequisitionHeaderResponse[]),
-    ]).then(([rc, od, sp, ws, rq]) => {
+      listMaterials({ limit: 1000 }).catch(() => [] as MaterialResponse[]),
+    ]).then(([rc, od, sp, ws, rq, mt]) => {
       if (cancelled) return;
       setReceipts(rc);
       setOrders(od);
       setSuppliers(sp);
       setWorkspace(ws);
       setRequisitions(rq);
+      setMaterials(mt);
       setLoading(false);
     });
     return () => {
@@ -166,6 +203,34 @@ export default function ProcurementReportsView() {
     for (const s of suppliers) m.set(s.id, (s.legal_name || s.search_name || s.code || '').trim());
     return m;
   }, [suppliers]);
+
+  const materialLabel = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const mt of materials) {
+      const num = (mt.material_number || '').trim();
+      const nm = (mt.name || '').trim();
+      m.set(mt.id, num && nm ? `${num} — ${nm}` : nm || num || mt.id.slice(0, 8));
+    }
+    return m;
+  }, [materials]);
+
+  const materialType = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const mt of materials) m.set(mt.id, mt.material_type || '');
+    return m;
+  }, [materials]);
+
+  const orderById = useMemo(() => {
+    const m = new Map<string, PurchaseOrderHeaderResponse>();
+    for (const o of orders) m.set(o.id, o);
+    return m;
+  }, [orders]);
+
+  const reqById = useMemo(() => {
+    const m = new Map<string, PurchaseRequisitionHeaderResponse>();
+    for (const r of requisitions) m.set(r.id, r);
+    return m;
+  }, [requisitions]);
 
   return (
     <div className="pr-page pr-listeler-compact pr-listeler-modern max-w-full min-w-0 space-y-3 pb-6">
@@ -296,13 +361,42 @@ export default function ProcurementReportsView() {
       </div>
 
       {tab === 'genel' && (
-        <TabGenel receipts={receipts} periodOrders={periodOrders} workspace={workspace} />
+        <TabGenel
+          receipts={receipts}
+          periodOrders={periodOrders}
+          workspace={workspace}
+          orders={orders}
+          reqById={reqById}
+          orderById={orderById}
+        />
       )}
       {tab === 'talep' && (
-        <TabTalepIzleme requisitions={requisitions} orders={orders} receipts={receipts} loading={loading} />
+        <TabTalepIzleme
+          requisitions={requisitions}
+          orders={orders}
+          receipts={receipts}
+          supplierName={supplierName}
+          materialLabel={materialLabel}
+          loading={loading}
+        />
       )}
-      {tab === 'tedarikci' && <TabTedarikci periodReceipts={periodReceipts} supplierName={supplierName} />}
-      {tab === 'harcama' && <TabHarcama periodOrders={periodOrders} totalSpend={totalSpend} />}
+      {tab === 'tedarikci' && (
+        <TabTedarikci
+          periodReceipts={periodReceipts}
+          supplierName={supplierName}
+          orderById={orderById}
+        />
+      )}
+      {tab === 'harcama' && (
+        <TabHarcama
+          periodOrders={periodOrders}
+          periodReceipts={periodReceipts}
+          receipts={receipts}
+          totalSpend={totalSpend}
+          materialLabel={materialLabel}
+          materialType={materialType}
+        />
+      )}
     </div>
   );
 }
@@ -504,10 +598,16 @@ function TabGenel({
   receipts,
   periodOrders,
   workspace,
+  orders,
+  reqById,
+  orderById,
 }: {
   receipts: PurchaseReceiptHeaderResponse[];
   periodOrders: PurchaseOrderHeaderResponse[];
   workspace: ProcurementWorkspaceSummary | null;
+  orders: PurchaseOrderHeaderResponse[];
+  reqById: Map<string, PurchaseRequisitionHeaderResponse>;
+  orderById: Map<string, PurchaseOrderHeaderResponse>;
 }) {
   /* Son 9 ay harcama trendi — mal kabul belgelerinden hesaplanır. */
   const monthly = useMemo(() => {
@@ -582,6 +682,50 @@ function TabGenel({
       { label: 'Fatura', val: fatura, color: C.warning },
     ];
   }, [workspace, periodOrders, receipts]);
+
+  /* Tedarik döngü süreleri + termin performansı — talep/sipariş/mal kabul tarihlerinden. */
+  const cycle = useMemo(() => {
+    const reqToOrder: number[] = [];
+    const orderToReceipt: number[] = [];
+    let onTime = 0;
+    let evaluated = 0;
+    let lateDaysSum = 0;
+
+    for (const o of orders) {
+      if (!o.purchase_requisition_id) continue;
+      const req = reqById.get(o.purchase_requisition_id);
+      const d = dayDiff(o.order_date, req?.request_date);
+      if (d != null && d >= 0) reqToOrder.push(d);
+    }
+    for (const r of receipts) {
+      if (!r.purchase_order_id) continue;
+      const o = orderById.get(r.purchase_order_id);
+      const d = dayDiff(r.receipt_date, o?.order_date);
+      if (d != null && d >= 0) orderToReceipt.push(d);
+
+      const delay = receiptDelayDays(r, orderById);
+      if (delay != null) {
+        evaluated += 1;
+        if (delay <= 0) onTime += 1;
+        else lateDaysSum += delay;
+      }
+    }
+    const avg = (arr: number[]) => (arr.length ? arr.reduce((s, n) => s + n, 0) / arr.length : null);
+    return {
+      reqToOrder: avg(reqToOrder),
+      orderToReceipt: avg(orderToReceipt),
+      reqToOrderN: reqToOrder.length,
+      orderToReceiptN: orderToReceipt.length,
+      onTimePct: evaluated ? Math.round((onTime / evaluated) * 100) : null,
+      evaluated,
+      avgLate: evaluated - onTime > 0 ? lateDaysSum / (evaluated - onTime) : 0,
+    };
+  }, [orders, receipts, reqById, orderById]);
+
+  const leadEnd2End =
+    cycle.reqToOrder != null && cycle.orderToReceipt != null
+      ? cycle.reqToOrder + cycle.orderToReceipt
+      : null;
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -729,18 +873,123 @@ function TabGenel({
           </p>
         </ReportCard>
       </div>
+
+      <ReportCard
+        title="Tedarik Döngüsü ve Termin Performansı"
+        subtitle="Talep, sipariş ve mal kabul tarihlerinden hesaplanan süreçler"
+        icon={<Clock className="h-[15px] w-[15px]" />}
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <CycleStat
+            label="Talep → Sipariş"
+            value={cycle.reqToOrder == null ? '—' : fmtDays(cycle.reqToOrder)}
+            note={cycle.reqToOrderN ? `${cycle.reqToOrderN} talep-sipariş eşleşmesi` : 'Eşleşme yok'}
+            color={C.primary}
+          />
+          <CycleStat
+            label="Sipariş → Mal Kabul"
+            value={cycle.orderToReceipt == null ? '—' : fmtDays(cycle.orderToReceipt)}
+            note={cycle.orderToReceiptN ? `${cycle.orderToReceiptN} sipariş-mal kabul eşleşmesi` : 'Eşleşme yok'}
+            color={C.primaryGlow}
+          />
+          <CycleStat
+            label="Uçtan Uca Tedarik"
+            value={leadEnd2End == null ? '—' : fmtDays(leadEnd2End)}
+            note="Talepten mal kabule toplam süre"
+            color={C.success}
+          />
+          <CycleStat
+            label="Termin Uyumu"
+            value={cycle.onTimePct == null ? '—' : `%${cycle.onTimePct}`}
+            note={
+              cycle.evaluated
+                ? `${cycle.evaluated} belge · ort. gecikme ${cycle.avgLate.toFixed(1)} gün`
+                : 'Termin tarihli sipariş yok'
+            }
+            color={
+              cycle.onTimePct == null
+                ? C.ink4
+                : cycle.onTimePct >= 80
+                  ? C.success
+                  : cycle.onTimePct >= 50
+                    ? C.warning
+                    : C.error
+            }
+          />
+        </div>
+        <p
+          className="mt-3 pt-3 text-[12px] leading-relaxed"
+          style={{ borderTop: `1px solid ${C.borderSoft}`, color: C.ink3 }}
+        >
+          Termin uyumu, beklenen teslim tarihi girilmiş siparişlere bağlı mal kabullerin zamanında
+          (termin tarihinde veya öncesinde) gerçekleşme oranıdır. Döngü süreleri yalnızca belge
+          zinciri eşleşen kayıtlardan hesaplanır.
+        </p>
+      </ReportCard>
+    </div>
+  );
+}
+
+function CycleStat({
+  label,
+  value,
+  note,
+  color,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  color: string;
+}) {
+  return (
+    <div
+      className="flex flex-col gap-1 rounded-[10px] px-3.5 py-3"
+      style={{ background: 'rgba(248,251,255,.6)', borderLeft: `3px solid ${color}` }}
+    >
+      <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+        {label}
+      </span>
+      <span className="font-mono text-[19px] font-semibold" style={{ color: C.ink }}>
+        {value}
+      </span>
+      <span className="text-[11px]" style={{ color: C.ink4 }}>
+        {note}
+      </span>
     </div>
   );
 }
 
 /* ---------- Sekme: Talep İzleme ---------- */
 
-const STAGE_META: Record<string, { label: string; bg: string; fg: string }> = {
-  talep: { label: 'Talep', bg: C.neutralSoft, fg: '#475569' },
-  siparis: { label: 'Sipariş açıldı', bg: C.infoSoft, fg: '#1d4ed8' },
-  malkabul: { label: 'Mal kabul', bg: C.warningSoft, fg: '#a16207' },
-  fatura: { label: 'Faturalandı', bg: C.successSoft, fg: '#15803d' },
+const TALEP_STAGES = [
+  { key: 'talep', label: 'Talep', color: '#64748b' },
+  { key: 'siparis', label: 'Sipariş', color: C.primary },
+  { key: 'malkabul', label: 'Mal kabul', color: C.warning },
+  { key: 'fatura', label: 'Fatura', color: C.success },
+] as const;
+
+const STAGE_INDEX: Record<string, number> = { talep: 0, siparis: 1, malkabul: 2, fatura: 3 };
+
+const PRIO_META: Record<string, { label: string; color: string }> = {
+  yuksek: { label: 'Yüksek', color: C.error },
+  normal: { label: 'Normal', color: C.primary },
+  dusuk: { label: 'Düşük', color: '#94a3b8' },
 };
+
+type LineDetail = {
+  material: string;
+  unit: string;
+  talepQty: number;
+  talepPrice: number;
+  siparisQty: number;
+  siparisPrice: number;
+  malKabulQty: number;
+  faturaQty: number;
+  faturaPrice: number;
+  farkPct: number | null;
+};
+
+type ChainStep = { label: string; no: string; date: string; color: string; reached: boolean };
 
 type TalepRow = {
   r: PurchaseRequisitionHeaderResponse;
@@ -750,80 +999,259 @@ type TalepRow = {
   stage: 'talep' | 'siparis' | 'malkabul' | 'fatura';
   farkPct: number | null;
   orderCount: number;
+  lineCount: number;
+  supplier: string;
+  lines: LineDetail[];
+  chain: ChainStep[];
 };
+
+/* Satır içi süreç adımı göstergesi — talepten faturaya görsel zincir. */
+function StageStepper({ stage }: { stage: string }) {
+  const idx = STAGE_INDEX[stage] ?? 0;
+  return (
+    <div className="flex items-center" style={{ minWidth: 152 }}>
+      {TALEP_STAGES.map((s, i) => {
+        const reached = i <= idx;
+        return (
+          <div
+            key={s.key}
+            className={`flex items-center${i < TALEP_STAGES.length - 1 ? ' flex-1' : ''}`}
+          >
+            <div
+              className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition"
+              style={{
+                background: reached ? s.color : '#fff',
+                border: `2px solid ${reached ? s.color : '#e2e8f0'}`,
+                boxShadow: i === idx ? `0 0 0 3px ${s.color}26` : undefined,
+              }}
+              title={s.label}
+            >
+              {reached ? (
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              ) : null}
+            </div>
+            {i < TALEP_STAGES.length - 1 ? (
+              <div
+                className="h-[3px] flex-1 rounded-full"
+                style={{ background: i < idx ? TALEP_STAGES[i + 1].color : '#e2e8f0' }}
+              />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function fmtTalepDate(iso: string | null | undefined): string {
+  const k = (iso || '').slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : k || '—';
+}
+
+function fmtQty(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+}
 
 function TabTalepIzleme({
   requisitions,
   orders,
   receipts,
+  supplierName,
+  materialLabel,
   loading,
 }: {
   requisitions: PurchaseRequisitionHeaderResponse[];
   orders: PurchaseOrderHeaderResponse[];
   receipts: PurchaseReceiptHeaderResponse[];
+  supplierName: Map<string, string>;
+  materialLabel: Map<string, string>;
   loading: boolean;
 }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [page, setPage] = useState(0);
+  const TALEP_PAGE_SIZE = 12;
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   const rows = useMemo<TalepRow[]>(() => {
-    /* Mal kabul satırları → bağlı sipariş satırı id'sine göre indekslenir. */
-    const recByOrderLine = new Map<string, { net: number; invAmt: number; invoiced: boolean }[]>();
+    /* Sipariş satırı id → mal kabul satırları (fatura bilgisi ve başlık id'siyle). */
+    const recByOrderLine = new Map<
+      string,
+      { qty: number; invoiced: boolean; invUnitPrice: number; invAmt: number; headerId: string }[]
+    >();
+    const receiptById = new Map<string, PurchaseReceiptHeaderResponse>();
     for (const rc of receipts) {
+      receiptById.set(rc.id, rc);
       for (const l of rc.lines ?? []) {
         const pol = l.purchase_order_line_id;
         if (!pol) continue;
-        const qty = Number(l.quantity) || 0;
-        const up = Number(l.unit_price) || 0;
         const invRaw = l.supplier_invoice_line_amount;
         const invoiced = invRaw != null && String(invRaw).trim() !== '';
         const arr = recByOrderLine.get(pol) ?? [];
-        arr.push({ net: qty * up, invAmt: invoiced ? Number(invRaw) : 0, invoiced });
+        arr.push({
+          qty: Number(l.quantity) || 0,
+          invoiced,
+          invUnitPrice: Number(l.supplier_invoice_unit_price) || 0,
+          invAmt: invoiced ? Number(invRaw) : 0,
+          headerId: rc.id,
+        });
         recByOrderLine.set(pol, arr);
       }
     }
+    /* Talep satırı id → sipariş satırları; sipariş başlıkları talebe göre. */
     const ordersByReq = new Map<string, PurchaseOrderHeaderResponse[]>();
+    const orderLinesByReqLine = new Map<string, { id: string; qty: number; price: number }[]>();
     for (const o of orders) {
       const rid = o.purchase_requisition_id;
-      if (!rid) continue;
-      const arr = ordersByReq.get(rid) ?? [];
-      arr.push(o);
-      ordersByReq.set(rid, arr);
+      if (rid) {
+        const arr = ordersByReq.get(rid) ?? [];
+        arr.push(o);
+        ordersByReq.set(rid, arr);
+      }
+      for (const ol of o.lines ?? []) {
+        const rl = ol.purchase_requisition_line_id;
+        if (!rl) continue;
+        const arr = orderLinesByReqLine.get(rl) ?? [];
+        arr.push({ id: ol.id, qty: Number(ol.ordered_quantity) || 0, price: Number(ol.unit_price) || 0 });
+        orderLinesByReqLine.set(rl, arr);
+      }
     }
     return requisitions
       .map((r) => {
-        const talepTutar = (r.lines ?? []).reduce(
-          (s, ln) => s + (Number(ln.quantity) || 0) * (Number(ln.unit_price) || 0),
-          0,
-        );
-        const linked = ordersByReq.get(r.id) ?? [];
-        const siparisTutar = linked.reduce((s, o) => s + orderGross(o), 0);
+        let talepTutar = 0;
+        let siparisTutar = 0;
         let faturaTutar = 0;
-        let hasReceipt = false;
-        let hasInvoice = false;
-        for (const o of linked) {
-          for (const ol of o.lines ?? []) {
-            const recs = recByOrderLine.get(ol.id);
-            if (!recs) continue;
-            for (const x of recs) {
-              hasReceipt = true;
+        let anySiparis = false;
+        let anyMalKabul = false;
+        let anyFatura = false;
+        const linkedReceiptIds = new Set<string>();
+        const lines: LineDetail[] = [];
+        for (const rl of r.lines ?? []) {
+          const tQty = Number(rl.quantity) || 0;
+          const tPrice = Number(rl.unit_price) || 0;
+          talepTutar += tQty * tPrice;
+          const oLines = orderLinesByReqLine.get(rl.id) ?? [];
+          let sQty = 0;
+          let sAmt = 0;
+          let mkQty = 0;
+          let fQty = 0;
+          let fAmt = 0;
+          let fPriceW = 0;
+          for (const ol of oLines) {
+            sQty += ol.qty;
+            sAmt += ol.qty * ol.price;
+            for (const x of recByOrderLine.get(ol.id) ?? []) {
+              mkQty += x.qty;
+              linkedReceiptIds.add(x.headerId);
               if (x.invoiced) {
-                hasInvoice = true;
-                faturaTutar += x.invAmt;
+                fQty += x.qty;
+                fAmt += x.invAmt;
+                fPriceW += x.invUnitPrice * x.qty;
               }
             }
           }
+          if (oLines.length) anySiparis = true;
+          if (mkQty > 0) anyMalKabul = true;
+          if (fQty > 0) anyFatura = true;
+          siparisTutar += sAmt;
+          faturaTutar += fAmt;
+          const sPrice = sQty > 0 ? sAmt / sQty : 0;
+          const fPrice = fQty > 0 ? fPriceW / fQty : 0;
+          lines.push({
+            material: materialLabel.get(rl.material_id) || rl.material_id.slice(0, 8).toUpperCase(),
+            unit: '',
+            talepQty: tQty,
+            talepPrice: tPrice,
+            siparisQty: sQty,
+            siparisPrice: sPrice,
+            malKabulQty: mkQty,
+            faturaQty: fQty,
+            faturaPrice: fPrice,
+            farkPct: fPrice > 0 && tPrice > 0 ? ((fPrice - tPrice) / tPrice) * 100 : null,
+          });
         }
-        const stage: TalepRow['stage'] = hasInvoice
+        const linked = ordersByReq.get(r.id) ?? [];
+        const stage: TalepRow['stage'] = anyFatura
           ? 'fatura'
-          : hasReceipt
+          : anyMalKabul
             ? 'malkabul'
-            : linked.length
+            : anySiparis || linked.length
               ? 'siparis'
               : 'talep';
         const farkPct =
-          hasInvoice && talepTutar > 0 ? ((faturaTutar - talepTutar) / talepTutar) * 100 : null;
-        return { r, talepTutar, siparisTutar, faturaTutar, stage, farkPct, orderCount: linked.length };
+          anyFatura && talepTutar > 0 ? ((faturaTutar - talepTutar) / talepTutar) * 100 : null;
+        const supplierId = linked.find((o) => o.partner_id)?.partner_id ?? '';
+        const linkedReceipts = [...linkedReceiptIds]
+          .map((id) => receiptById.get(id))
+          .filter((rc): rc is PurchaseReceiptHeaderResponse => Boolean(rc));
+        const chain: ChainStep[] = [
+          {
+            label: 'Talep',
+            no: r.document_no || r.id.slice(0, 8).toUpperCase(),
+            date: r.request_date,
+            color: TALEP_STAGES[0].color,
+            reached: true,
+          },
+        ];
+        for (const o of linked) {
+          chain.push({
+            label: 'Sipariş',
+            no: o.document_no || o.id.slice(0, 8).toUpperCase(),
+            date: o.order_date,
+            color: TALEP_STAGES[1].color,
+            reached: true,
+          });
+        }
+        for (const rc of linkedReceipts) {
+          chain.push({
+            label: 'Mal kabul',
+            no: rc.document_no || rc.id.slice(0, 8).toUpperCase(),
+            date: rc.receipt_date,
+            color: TALEP_STAGES[2].color,
+            reached: true,
+          });
+        }
+        for (const rc of linkedReceipts) {
+          const invNo = (rc.purchase_invoice_document_no || rc.supplier_purchase_invoice_no || '').trim();
+          if (invNo) {
+            chain.push({
+              label: 'Fatura',
+              no: invNo,
+              date: rc.supplier_invoice_date || rc.receipt_date,
+              color: TALEP_STAGES[3].color,
+              reached: true,
+            });
+          }
+        }
+        return {
+          r,
+          talepTutar,
+          siparisTutar,
+          faturaTutar,
+          stage,
+          farkPct,
+          orderCount: linked.length,
+          lineCount: r.lines?.length ?? 0,
+          supplier: supplierId ? supplierName.get(supplierId) || 'Tedarikçi' : '',
+          lines,
+          chain,
+        };
       })
-      .sort((a, b) => (b.r.request_date > a.r.request_date ? 1 : b.r.request_date < a.r.request_date ? -1 : 0));
-  }, [requisitions, orders, receipts]);
+      .sort((a, b) => {
+        const da = a.r.document_no || a.r.id;
+        const db = b.r.document_no || b.r.id;
+        return db.localeCompare(da, undefined, { numeric: true });
+      });
+  }, [requisitions, orders, receipts, supplierName, materialLabel]);
 
   const total = rows.length;
   const withOrder = rows.filter((x) => x.orderCount > 0).length;
@@ -832,12 +1260,20 @@ function TabTalepIzleme({
   const avgVar = varRows.length
     ? varRows.reduce((s, x) => s + (x.farkPct as number), 0) / varRows.length
     : null;
+  const talepHacim = rows.reduce((s, x) => s + x.talepTutar, 0);
 
-  const fmtDate = (iso: string) => {
-    const k = (iso || '').slice(0, 10);
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
-    return m ? `${m[3]}.${m[2]}.${m[1]}` : k || '—';
-  };
+  /* Süreç dağılımı — her aşamada bekleyen talep sayısı. */
+  const stageCounts = TALEP_STAGES.map((s) => ({
+    ...s,
+    count: rows.filter((x) => x.stage === s.key).length,
+  }));
+  const stageTotal = Math.max(1, total);
+
+  const fmtDate = fmtTalepDate;
+
+  const totalPages = Math.max(1, Math.ceil(total / TALEP_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageRows = rows.slice(safePage * TALEP_PAGE_SIZE, (safePage + 1) * TALEP_PAGE_SIZE);
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -852,20 +1288,20 @@ function TabTalepIzleme({
         <KpiCard
           tone="info"
           label="Faturalanan"
-          value={loading ? '…' : String(withInvoice)}
+          value={loading ? '…' : `${withInvoice}${total ? ` · %${Math.round((withInvoice / total) * 100)}` : ''}`}
           sub="Tedarikçi faturasına ulaşan"
         />
         <KpiCard
           tone={avgVar != null && avgVar > 0 ? 'accent' : 'info'}
           label="Ortalama fiyat sapması"
           value={loading ? '…' : avgVar == null ? '—' : `${avgVar > 0 ? '+' : ''}%${avgVar.toFixed(1)}`}
-          sub="Talep → fatura tutar farkı"
+          sub={loading ? 'Talep → fatura' : `Talep hacmi ${fmtMoneyShort(talepHacim)}`}
         />
       </section>
 
       <ReportCard
         title="Talep İzleme — Talebe Ne Oldu?"
-        subtitle="Her talebin sipariş, mal kabul ve fatura zincirindeki durumu; talep ve fatura tutarı karşılaştırması"
+        subtitle="Her talebin sipariş → mal kabul → fatura zincirindeki yolculuğu ve talep ↔ fatura tutar farkı"
         icon={<FileText className="h-[15px] w-[15px]" />}
       >
         {loading ? (
@@ -873,83 +1309,341 @@ function TabTalepIzleme({
         ) : rows.length === 0 ? (
           <EmptyNote text="Henüz satınalma talebi bulunmuyor." />
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
-              <thead>
-                <tr>
-                  {['Talep No', 'Tarih', 'Aşama', 'Talep Tutarı', 'Sipariş Tutarı', 'Fatura Tutarı', 'Fark'].map(
-                    (h, i) => (
-                      <th key={h} style={{ ...thSt, textAlign: i >= 3 ? 'right' : 'left' }}>
-                        {h}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((x, i) => {
-                  const sm = STAGE_META[x.stage];
-                  const pct = x.farkPct;
-                  return (
-                    <tr key={x.r.id} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
-                      <td style={cellSt}>
-                        <span className="font-mono text-[12px]" style={{ color: C.ink2 }}>
-                          {x.r.document_no || x.r.id.slice(0, 8).toUpperCase()}
-                        </span>
-                      </td>
-                      <td style={{ ...cellSt, color: C.ink3 }}>
-                        <span className="font-mono text-[12.5px]">{fmtDate(x.r.request_date)}</span>
-                      </td>
-                      <td style={cellSt}>
-                        <span
-                          className="inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[10.5px] font-semibold"
-                          style={{ background: sm.bg, color: sm.fg, letterSpacing: '.3px', whiteSpace: 'nowrap' }}
+          <>
+            {/* Süreç dağılımı — segmentli çubuk */}
+            <div className="mb-4">
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+                Süreç dağılımı
+              </div>
+              <div className="flex h-2.5 overflow-hidden rounded-full" style={{ background: C.neutralSoft }}>
+                {stageCounts.map((s) =>
+                  s.count > 0 ? (
+                    <div
+                      key={s.key}
+                      style={{ width: `${(s.count / stageTotal) * 100}%`, background: s.color }}
+                      title={`${s.label}: ${s.count}`}
+                    />
+                  ) : null,
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                {stageCounts.map((s) => (
+                  <div key={s.key} className="flex items-center gap-1.5 text-[12px]" style={{ color: C.ink2 }}>
+                    <span style={{ width: 9, height: 9, borderRadius: 3, background: s.color }} />
+                    {s.label}
+                    <span className="font-mono font-semibold" style={{ color: C.ink }}>
+                      {s.count}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
+                <thead>
+                  <tr>
+                    <th style={{ ...thSt, width: 34 }} aria-hidden />
+                    {['Talep', 'Tedarikçi', 'Süreç', 'Kalem', 'Talep Tutarı', 'Sipariş Tutarı', 'Fatura Tutarı', 'Fark'].map(
+                      (h, i) => (
+                        <th key={h} style={{ ...thSt, textAlign: i >= 4 ? 'right' : 'left' }}>
+                          {h}
+                        </th>
+                      ),
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((x, i) => {
+                    const pct = x.farkPct;
+                    const prio = PRIO_META[String(x.r.priority || 'normal')] ?? PRIO_META.normal;
+                    const stageLabel = TALEP_STAGES[STAGE_INDEX[x.stage] ?? 0].label;
+                    const open = expanded.has(x.r.id);
+                    const rowBg = i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff';
+                    return (
+                      <Fragment key={x.r.id}>
+                        <tr
+                          onClick={() => toggle(x.r.id)}
+                          style={{ background: open ? C.primarySoft : rowBg, cursor: 'pointer' }}
                         >
-                          <span style={{ width: 6, height: 6, borderRadius: 999, background: sm.fg }} />
-                          {sm.label}
-                        </span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono font-semibold">{fmtMoney(x.talepTutar)}</span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono" style={{ color: x.siparisTutar > 0 ? C.ink : C.ink4 }}>
-                          {x.siparisTutar > 0 ? fmtMoney(x.siparisTutar) : '—'}
-                        </span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        <span className="font-mono" style={{ color: x.faturaTutar > 0 ? C.ink : C.ink4 }}>
-                          {x.faturaTutar > 0 ? fmtMoney(x.faturaTutar) : '—'}
-                        </span>
-                      </td>
-                      <td style={{ ...cellSt, textAlign: 'right' }}>
-                        {pct == null ? (
-                          <span style={{ color: C.ink4 }}>—</span>
-                        ) : (
-                          <span
-                            className="font-mono font-semibold text-[12.5px]"
-                            style={{ color: pct > 0.5 ? C.error : pct < -0.5 ? C.success : C.ink3 }}
-                          >
-                            {pct > 0 ? '+' : ''}
-                            {pct.toFixed(1)}%
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          <td style={{ ...cellSt, textAlign: 'center', color: C.ink3 }}>
+                            {open ? (
+                              <ChevronDown className="inline h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="inline h-4 w-4" />
+                            )}
+                          </td>
+                          <td style={cellSt}>
+                            <div className="flex items-center gap-2">
+                              <span
+                                style={{ width: 7, height: 7, borderRadius: 999, background: prio.color, flexShrink: 0 }}
+                                title={`Öncelik: ${prio.label}`}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-mono text-[12.5px] font-semibold" style={{ color: C.ink }}>
+                                  {x.r.document_no || x.r.id.slice(0, 8).toUpperCase()}
+                                </div>
+                                <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                                  {fmtDate(x.r.request_date)}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={cellSt}>
+                            {x.supplier ? (
+                              <div className="flex items-center gap-2">
+                                <Avatar title={x.supplier} size={24} />
+                                <span className="text-[12.5px]" style={{ color: C.ink2 }}>
+                                  {x.supplier}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-[12px]" style={{ color: C.ink4 }}>
+                                Sipariş bekliyor
+                              </span>
+                            )}
+                          </td>
+                          <td style={cellSt}>
+                            <div className="flex flex-col gap-1">
+                              <StageStepper stage={x.stage} />
+                              <span className="text-[10.5px] font-medium" style={{ color: C.ink3 }}>
+                                {stageLabel} aşamasında
+                              </span>
+                            </div>
+                          </td>
+                          <td style={cellSt}>
+                            <span
+                              className="inline-flex min-w-[1.6rem] justify-center rounded-md px-1.5 py-0.5 font-mono text-[12px] font-semibold"
+                              style={{ background: C.neutralSoft, color: C.ink2 }}
+                            >
+                              {x.lineCount}
+                            </span>
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'right' }}>
+                            <span className="font-mono font-semibold" style={{ color: C.ink }}>
+                              {fmtMoney(x.talepTutar)}
+                            </span>
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'right' }}>
+                            <span className="font-mono" style={{ color: x.siparisTutar > 0 ? C.ink2 : C.ink4 }}>
+                              {x.siparisTutar > 0 ? fmtMoney(x.siparisTutar) : '—'}
+                            </span>
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'right' }}>
+                            <span className="font-mono" style={{ color: x.faturaTutar > 0 ? C.ink2 : C.ink4 }}>
+                              {x.faturaTutar > 0 ? fmtMoney(x.faturaTutar) : '—'}
+                            </span>
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'right' }}>
+                            {pct == null ? (
+                              <span style={{ color: C.ink4 }}>—</span>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-[3px] font-mono text-[11.5px] font-bold"
+                                style={{
+                                  background:
+                                    pct > 0.5 ? C.dangerSoft : pct < -0.5 ? C.successSoft : C.neutralSoft,
+                                  color: pct > 0.5 ? '#b91c1c' : pct < -0.5 ? '#15803d' : C.ink3,
+                                }}
+                              >
+                                {pct > 0.5 ? '▲' : pct < -0.5 ? '▼' : '='}
+                                {pct > 0 ? '+' : ''}
+                                {pct.toFixed(1)}%
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                        {open ? (
+                          <tr>
+                            <td
+                              colSpan={9}
+                              style={{
+                                padding: 0,
+                                background: 'rgba(248,251,255,0.65)',
+                                borderBottom: `1px solid ${C.borderSoft}`,
+                              }}
+                            >
+                              <TalepDetayPanel row={x} />
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {totalPages > 1 ? (
+              <div
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-[12px]"
+                style={{ borderColor: C.borderSoft, color: C.ink3 }}
+              >
+                <span>
+                  {safePage * TALEP_PAGE_SIZE + 1}–{Math.min((safePage + 1) * TALEP_PAGE_SIZE, total)} / {total} talep
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
+                    style={{ borderColor: C.borderSoft, background: '#fff' }}
+                    disabled={safePage <= 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    aria-label="Önceki sayfa"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono">
+                    {safePage + 1} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
+                    style={{ borderColor: C.borderSoft, background: '#fff' }}
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    aria-label="Sonraki sayfa"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </ReportCard>
 
       <p className="px-1 text-[11.5px] leading-relaxed" style={{ color: C.ink3 }}>
-        <strong style={{ color: C.ink2 }}>Fark</strong>, talepteki tahmini tutar ile tedarikçi faturasındaki gerçek
-        tutar arasındaki yüzde değişimdir. <span style={{ color: C.error }}>Kırmızı</span> talepten pahalıya,{' '}
-        <span style={{ color: C.success }}>yeşil</span> talepten ucuza kapandığını gösterir. Fatura aşamasına
-        ulaşmamış talepler için fark hesaplanmaz.
+        <strong style={{ color: C.ink2 }}>Süreç</strong> sütunu talebin nereye kadar ilerlediğini gösterir (Talep →
+        Sipariş → Mal kabul → Fatura). <strong style={{ color: C.ink2 }}>Fark</strong>, talepteki tahmini tutar ile
+        tedarikçi faturasındaki gerçek tutarın yüzde değişimidir —{' '}
+        <span style={{ color: C.error }}>▲ kırmızı</span> talepten pahalıya,{' '}
+        <span style={{ color: C.success }}>▼ yeşil</span> talepten ucuza kapandığını belirtir. Soldaki nokta talep
+        önceliğini renklendirir.
       </p>
+    </div>
+  );
+}
+
+/* Genişletilen talep satırı — belge zinciri + kalem kalem yaşam döngüsü. */
+function TalepDetayPanel({ row }: { row: TalepRow }) {
+  const money2 = (n: number) =>
+    `₺${n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return (
+    <div className="px-[18px] py-3.5">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+        Belge zinciri
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-1.5">
+        {row.chain.map((c, i) => (
+          <Fragment key={`${c.label}-${c.no}-${i}`}>
+            {i > 0 ? <ChevronRight className="h-3.5 w-3.5" style={{ color: C.ink4 }} aria-hidden /> : null}
+            <div
+              className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
+              style={{ borderColor: C.borderSoft, background: '#fff' }}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: 999, background: c.color }} />
+              <div>
+                <div className="text-[9.5px] font-semibold uppercase tracking-wide" style={{ color: C.ink4 }}>
+                  {c.label}
+                </div>
+                <div className="font-mono text-[12px] font-semibold" style={{ color: C.ink }}>
+                  {c.no}
+                </div>
+              </div>
+              <span className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                {fmtTalepDate(c.date)}
+              </span>
+            </div>
+          </Fragment>
+        ))}
+      </div>
+
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+        Kalem detayı — talepten faturaya
+      </div>
+      <div
+        className="overflow-hidden rounded-[10px] border"
+        style={{ borderColor: C.borderSoft, background: '#fff' }}
+      >
+        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12.5 }}>
+          <thead>
+            <tr>
+              {['Malzeme', 'Talep', 'Sipariş', 'Mal kabul', 'Fatura', 'Fiyat farkı'].map((h, i) => (
+                <th key={h} style={{ ...thSt, textAlign: i === 0 ? 'left' : i === 5 ? 'right' : 'center' }}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {row.lines.map((ln, i) => (
+              <tr key={i} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
+                <td style={{ ...cellSt, fontWeight: 500, color: C.ink }}>{ln.material}</td>
+                <td style={{ ...cellSt, textAlign: 'center' }}>
+                  <div className="font-mono" style={{ color: C.ink2 }}>
+                    {fmtQty(ln.talepQty)}
+                  </div>
+                  <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                    × {money2(ln.talepPrice)}
+                  </div>
+                </td>
+                <td style={{ ...cellSt, textAlign: 'center' }}>
+                  {ln.siparisQty > 0 ? (
+                    <>
+                      <div className="font-mono" style={{ color: C.ink2 }}>
+                        {fmtQty(ln.siparisQty)}
+                      </div>
+                      <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                        × {money2(ln.siparisPrice)}
+                      </div>
+                    </>
+                  ) : (
+                    <span style={{ color: C.ink4 }}>—</span>
+                  )}
+                </td>
+                <td style={{ ...cellSt, textAlign: 'center' }}>
+                  {ln.malKabulQty > 0 ? (
+                    <span className="font-mono" style={{ color: C.ink2 }}>
+                      {fmtQty(ln.malKabulQty)}
+                    </span>
+                  ) : (
+                    <span style={{ color: C.ink4 }}>—</span>
+                  )}
+                </td>
+                <td style={{ ...cellSt, textAlign: 'center' }}>
+                  {ln.faturaQty > 0 ? (
+                    <>
+                      <div className="font-mono" style={{ color: C.ink2 }}>
+                        {fmtQty(ln.faturaQty)}
+                      </div>
+                      <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                        × {money2(ln.faturaPrice)}
+                      </div>
+                    </>
+                  ) : (
+                    <span style={{ color: C.ink4 }}>—</span>
+                  )}
+                </td>
+                <td style={{ ...cellSt, textAlign: 'right' }}>
+                  {ln.farkPct == null ? (
+                    <span style={{ color: C.ink4 }}>—</span>
+                  ) : (
+                    <span
+                      className="font-mono text-[12px] font-bold"
+                      style={{
+                        color: ln.farkPct > 0.5 ? C.error : ln.farkPct < -0.5 ? C.success : C.ink3,
+                      }}
+                    >
+                      {ln.farkPct > 0 ? '+' : ''}
+                      {ln.farkPct.toFixed(1)}%
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -959,27 +1653,46 @@ function TabTalepIzleme({
 function TabTedarikci({
   periodReceipts,
   supplierName,
+  orderById,
 }: {
   periodReceipts: PurchaseReceiptHeaderResponse[];
   supplierName: Map<string, string>;
+  orderById: Map<string, PurchaseOrderHeaderResponse>;
 }) {
-  const rows = useMemo(() => {
-    const byPartner = new Map<string, { hacim: number; sip: number }>();
+  const allRows = useMemo(() => {
+    const byPartner = new Map<
+      string,
+      { hacim: number; sip: number; evaluated: number; onTime: number; lateDaysSum: number }
+    >();
     for (const r of periodReceipts) {
       const pid = r.partner_id;
       if (!pid) continue;
-      const cur = byPartner.get(pid) ?? { hacim: 0, sip: 0 };
+      const cur =
+        byPartner.get(pid) ?? { hacim: 0, sip: 0, evaluated: 0, onTime: 0, lateDaysSum: 0 };
       cur.hacim += receiptGross(r);
       cur.sip += 1;
+      const delay = receiptDelayDays(r, orderById);
+      if (delay != null) {
+        cur.evaluated += 1;
+        if (delay <= 0) cur.onTime += 1;
+        else cur.lateDaysSum += delay;
+      }
       byPartner.set(pid, cur);
     }
     return Array.from(byPartner.entries())
-      .map(([pid, v]) => ({ name: supplierName.get(pid) || 'Tedarikçi', hacim: v.hacim, sip: v.sip }))
-      .sort((a, b) => b.hacim - a.hacim)
-      .slice(0, 8);
-  }, [periodReceipts, supplierName]);
+      .map(([pid, v]) => ({
+        name: supplierName.get(pid) || 'Tedarikçi',
+        hacim: v.hacim,
+        sip: v.sip,
+        evaluated: v.evaluated,
+        onTimePct: v.evaluated ? Math.round((v.onTime / v.evaluated) * 100) : null,
+        avgDelay: v.evaluated - v.onTime > 0 ? v.lateDaysSum / (v.evaluated - v.onTime) : 0,
+      }))
+      .sort((a, b) => b.hacim - a.hacim);
+  }, [periodReceipts, supplierName, orderById]);
 
-  const totalVol = Math.max(1, rows.reduce((s, r) => s + r.hacim, 0));
+  const rows = allRows.slice(0, 8);
+  const totalVol = Math.max(1, allRows.reduce((s, r) => s + r.hacim, 0));
   const donutColors = [C.primary, C.primaryGlow, C.success, '#fbbf24', C.ink4];
   const donutSegs = rows.slice(0, 5).map((r, i) => ({
     value: Math.round((r.hacim / totalVol) * 100),
@@ -991,7 +1704,7 @@ function TabTedarikci({
     <div className="flex flex-col gap-3.5">
       <ReportCard
         title="Tedarikçi Karneleri"
-        subtitle="Mal kabul hacmi ve belge adedi (dönem)"
+        subtitle="Mal kabul hacmi, belge adedi ve termin performansı (dönem)"
         icon={<Users className="h-[15px] w-[15px]" />}
       >
         {rows.length === 0 ? (
@@ -1001,16 +1714,26 @@ function TabTedarikci({
             <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
               <thead>
                 <tr>
-                  {['Tedarikçi', 'Mal Kabul Hacmi', 'Belge', 'Hacim Payı', 'Durum'].map((h, i) => (
-                    <th key={h} style={{ ...thSt, textAlign: i >= 1 && i <= 3 ? 'right' : 'left' }}>
-                      {h}
-                    </th>
-                  ))}
+                  {['Tedarikçi', 'Mal Kabul Hacmi', 'Belge', 'Hacim Payı', 'Termin Uyumu', 'Ort. Gecikme'].map(
+                    (h, i) => (
+                      <th key={h} style={{ ...thSt, textAlign: i >= 1 ? 'right' : 'left' }}>
+                        {h}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((s, i) => {
                   const share = Math.round((s.hacim / totalVol) * 100);
+                  const perfTone =
+                    s.onTimePct == null
+                      ? 'warning'
+                      : s.onTimePct >= 80
+                        ? 'success'
+                        : s.onTimePct >= 50
+                          ? 'warning'
+                          : 'danger';
                   return (
                     <tr key={s.name + i} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
                       <td style={cellSt}>
@@ -1028,10 +1751,24 @@ function TabTedarikci({
                       <td style={{ ...cellSt, textAlign: 'right' }}>
                         <span className="font-mono font-semibold">%{share}</span>
                       </td>
-                      <td style={cellSt}>
-                        <Tag tone={share >= 40 ? 'danger' : share >= 20 ? 'warning' : 'success'}>
-                          {share >= 40 ? 'Yüksek pay' : share >= 20 ? 'Orta pay' : 'Dengeli'}
-                        </Tag>
+                      <td style={{ ...cellSt, textAlign: 'right' }}>
+                        {s.onTimePct == null ? (
+                          <span className="text-[12px]" style={{ color: C.ink4 }}>
+                            Termin yok
+                          </span>
+                        ) : (
+                          <span className="inline-flex justify-end">
+                            <Tag tone={perfTone}>%{s.onTimePct} zamanında</Tag>
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ ...cellSt, textAlign: 'right' }}>
+                        <span
+                          className="font-mono font-semibold"
+                          style={{ color: s.avgDelay > 0 ? C.error : C.success }}
+                        >
+                          {s.onTimePct == null ? '—' : s.avgDelay > 0 ? `+${s.avgDelay.toFixed(1)} gün` : '0 gün'}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -1080,12 +1817,22 @@ function TabTedarikci({
 
 /* ---------- Sekme: Harcama ---------- */
 
+const CATEGORY_COLORS = [C.primary, C.primaryGlow, C.success, '#fbbf24', C.warning, C.ink4];
+
 function TabHarcama({
   periodOrders,
+  periodReceipts,
+  receipts,
   totalSpend,
+  materialLabel,
+  materialType,
 }: {
   periodOrders: PurchaseOrderHeaderResponse[];
+  periodReceipts: PurchaseReceiptHeaderResponse[];
+  receipts: PurchaseReceiptHeaderResponse[];
   totalSpend: number;
+  materialLabel: Map<string, string>;
+  materialType: Map<string, string>;
 }) {
   const currency = useMemo(() => {
     const byCur = new Map<string, number>();
@@ -1102,8 +1849,66 @@ function TabHarcama({
     color: curColors[code] ?? C.ink4,
   }));
 
+  /* En çok alınan malzemeler — dönemdeki mal kabul satırlarından net tutar ve miktar. */
+  const topMaterials = useMemo(() => {
+    const byMat = new Map<string, { amount: number; qty: number }>();
+    for (const r of periodReceipts) {
+      for (const ln of r.lines ?? []) {
+        const q = Number(ln.quantity) || 0;
+        const up = Number(ln.unit_price) || 0;
+        const cur = byMat.get(ln.material_id) ?? { amount: 0, qty: 0 };
+        cur.amount += q * up;
+        cur.qty += q;
+        byMat.set(ln.material_id, cur);
+      }
+    }
+    return Array.from(byMat.entries())
+      .map(([id, v]) => ({ id, label: materialLabel.get(id) || id.slice(0, 8), ...v }))
+      .filter((m) => m.amount > 0)
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 10);
+  }, [periodReceipts, materialLabel]);
+  const topMatMax = Math.max(1, ...topMaterials.map((m) => m.amount));
+
+  /* Aylık kategori kırılımı — son 6 ay · malzeme türüne göre net mal kabul tutarı. */
+  const categoryMonths = useMemo(() => {
+    const now = new Date();
+    const months = Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+      return { label: MONTHS_TR[d.getMonth()], year: d.getFullYear(), month: d.getMonth() };
+    });
+    const idxOf = (y: number, m: number) =>
+      (y - now.getFullYear()) * 12 + (m - now.getMonth()) + 5;
+    const cats = new Map<string, number[]>();
+    for (const r of receipts) {
+      if (!r.receipt_date) continue;
+      const d = new Date(r.receipt_date);
+      const idx = idxOf(d.getFullYear(), d.getMonth());
+      if (idx < 0 || idx > 5) continue;
+      for (const ln of r.lines ?? []) {
+        const q = Number(ln.quantity) || 0;
+        const up = Number(ln.unit_price) || 0;
+        const cat = materialType.get(ln.material_id) || 'other';
+        if (!cats.has(cat)) cats.set(cat, Array(6).fill(0));
+        cats.get(cat)![idx] += q * up;
+      }
+    }
+    const catList = Array.from(cats.entries())
+      .map(([key, vals]) => ({
+        key,
+        label: key === 'other' ? 'Diğer' : materialTypeLabel(key),
+        vals,
+        total: vals.reduce((s, n) => s + n, 0),
+      }))
+      .sort((a, b) => b.total - a.total);
+    const catColor = new Map(catList.map((c, i) => [c.key, CATEGORY_COLORS[i % CATEGORY_COLORS.length]]));
+    const monthTotals = months.map((_, i) => catList.reduce((s, c) => s + c.vals[i], 0));
+    return { months, catList, catColor, monthTotals, max: Math.max(1, ...monthTotals) };
+  }, [receipts, materialType]);
+
   return (
-    <div className="grid gap-3.5 lg:grid-cols-2">
+    <div className="flex flex-col gap-3.5">
+      <div className="grid gap-3.5 lg:grid-cols-2">
       <ReportCard
         title="Para Birimi Dağılımı"
         subtitle="Dönemdeki siparişler · belge para birimi"
@@ -1169,6 +1974,94 @@ function TabHarcama({
             </div>
           ))}
         </div>
+      </ReportCard>
+      </div>
+
+      <ReportCard
+        title="En Çok Alınan Malzemeler"
+        subtitle="Seçili dönem · mal kabul net tutarına göre ilk 10 malzeme"
+        icon={<Package className="h-[15px] w-[15px]" />}
+      >
+        {topMaterials.length === 0 ? (
+          <EmptyNote text="Seçili dönemde mal kabul kalemi bulunmuyor." />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {topMaterials.map((m, i) => (
+              <BarRow
+                key={m.id}
+                label={`${i + 1}. ${m.label}`}
+                value={`${fmtMoneyShort(m.amount)} · ${m.qty.toLocaleString('tr-TR', {
+                  maximumFractionDigits: 2,
+                })} adet`}
+                pct={(m.amount / topMatMax) * 100}
+                color={i === 0 ? C.primary : i < 3 ? C.primaryGlow : C.ink4}
+              />
+            ))}
+          </div>
+        )}
+      </ReportCard>
+
+      <ReportCard
+        title="Aylık Kategori Kırılımı"
+        subtitle="Son 6 ay · malzeme türüne göre mal kabul net tutarı"
+        icon={<Layers className="h-[15px] w-[15px]" />}
+      >
+        {categoryMonths.catList.length === 0 ? (
+          <EmptyNote text="Son 6 ayda mal kabul kalemi bulunmuyor." />
+        ) : (
+          <>
+            <div className="flex flex-col gap-2.5">
+              {categoryMonths.months.map((mo, i) => {
+                const monthTotal = categoryMonths.monthTotals[i];
+                return (
+                  <div key={`${mo.year}-${mo.month}`}>
+                    <div className="mb-1 flex justify-between text-[12px]">
+                      <span style={{ color: C.ink2 }}>
+                        {mo.label} {mo.year}
+                      </span>
+                      <span className="font-mono font-semibold" style={{ color: C.ink }}>
+                        {fmtMoneyShort(monthTotal)}
+                      </span>
+                    </div>
+                    <div
+                      className="flex h-3.5 overflow-hidden rounded"
+                      style={{ background: C.neutralSoft, width: `${(monthTotal / categoryMonths.max) * 100}%`, minWidth: monthTotal > 0 ? 4 : 0 }}
+                    >
+                      {categoryMonths.catList.map((c) =>
+                        c.vals[i] > 0 ? (
+                          <div
+                            key={c.key}
+                            style={{
+                              width: `${(c.vals[i] / Math.max(1, monthTotal)) * 100}%`,
+                              background: categoryMonths.catColor.get(c.key),
+                            }}
+                            title={`${c.label}: ${fmtMoney(c.vals[i])}`}
+                          />
+                        ) : null,
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div
+              className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 pt-3"
+              style={{ borderTop: `1px solid ${C.borderSoft}` }}
+            >
+              {categoryMonths.catList.map((c) => (
+                <div key={c.key} className="flex items-center gap-1.5 text-[12px]" style={{ color: C.ink2 }}>
+                  <span
+                    style={{ width: 10, height: 10, borderRadius: 3, background: categoryMonths.catColor.get(c.key) }}
+                  />
+                  {c.label}
+                  <span className="font-mono font-semibold" style={{ color: C.ink }}>
+                    {fmtMoneyShort(c.total)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </ReportCard>
     </div>
   );

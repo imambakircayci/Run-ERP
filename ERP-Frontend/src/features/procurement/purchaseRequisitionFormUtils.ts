@@ -396,3 +396,39 @@ export function materialMatchesProcurementLocation(
   }
   return true;
 }
+
+/**
+ * Bir satırın seçili malzemesi, seçili şube/depo ile tutarlı mı?
+ * Tutarsızsa anlık olarak gösterilecek Türkçe hata metni; tutarlıysa `null`.
+ *
+ * Kullanım: malzeme önce, şube sonra seçildiğinde (ya da şube değiştiğinde) satırda
+ * kalan malzeme artık seçili şubede tanımlı olmayabilir — bu durumda satır anında
+ * işaretlenir ve belge oluşturma engellenir.
+ *
+ * - `materialId` boşsa: malzeme henüz seçilmemiş — bu doğrulamanın konusu değil (`null`).
+ * - `branchId` boşsa: şube olmadan malzeme-şube uyumu denetlenemez (`null`).
+ * - `material` katalogda yoksa: silinmiş/erişilemez malzeme — hata.
+ */
+export function procurementLineLocationError(
+  materialId: string,
+  material: MaterialResponse | undefined | null,
+  branchId: string,
+  warehouseId: string | null | undefined,
+): string | null {
+  if (!materialId.trim()) return null;
+  if (!branchId.trim()) return null;
+  if (!material) {
+    return 'Seçili malzeme katalogda bulunamadı. Lütfen malzemeyi yeniden seçin.';
+  }
+  if (!isProcurementMaterialSelectable(material)) {
+    return 'Bu malzeme türü satınalma süreçlerinde kullanılamaz.';
+  }
+  if (!materialMatchesProcurementBranchOnly(material, branchId)) {
+    return 'Bu malzeme seçili şubede tanımlı değil. Şubeyi ya da malzemeyi değiştirin.';
+  }
+  const wh = (warehouseId ?? '').trim();
+  if (wh && !materialMatchesProcurementLocation(material, branchId, wh)) {
+    return 'Bu malzeme seçili depoya uygun değil — malzeme kartındaki varsayılan depo farklı.';
+  }
+  return null;
+}

@@ -71,6 +71,7 @@ import {
   materialMatchesProcurementLocation,
   onLoneZeroDigitKeyDown,
   parseNum,
+  procurementLineLocationError,
   sanitizeTrDecimalInput,
   selectAllIfNumericZero,
   todayIsoDate,
@@ -553,6 +554,8 @@ export function PurchaseOrderCreateScreen() {
 
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
+  const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
+
   const branchPoOptions = useMemo(
     () =>
       branches.map((b) => ({
@@ -696,6 +699,23 @@ export function PurchaseOrderCreateScreen() {
     }
     return extras.length ? [...extras, ...base] : base;
   }, [units, lines]);
+
+  /** Satır bazlı malzeme–şube/depo uyumsuzlukları — anlık hata için. */
+  const lineLocationErrorByKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const line of lines) {
+      const err = procurementLineLocationError(
+        line.material_id,
+        line.material_id ? materialById.get(line.material_id) : undefined,
+        branchId,
+        line.warehouse_id,
+      );
+      if (err) m.set(line.key, err);
+    }
+    return m;
+  }, [lines, materialById, branchId]);
+
+  const hasLocationError = lineLocationErrorByKey.size > 0;
 
   const loadRefs = useCallback(async () => {
     setLoadingRefs(true);
@@ -1365,6 +1385,12 @@ export function PurchaseOrderCreateScreen() {
       setFormError('Şube seçimi zorunludur.');
       return;
     }
+    if (hasLocationError) {
+      setFormError(
+        'Bazı satırlarda malzeme, seçili şube/depo ile uyumlu değil. Kırmızı işaretli satırları düzeltin.',
+      );
+      return;
+    }
     if (!partnerId) {
       setFormError('Tedarikçi seçimi zorunludur.');
       return;
@@ -1569,7 +1595,8 @@ export function PurchaseOrderCreateScreen() {
     !validationChecks.hasOrderDate ||
     !validationChecks.hasLines ||
     !validationChecks.qtyOk ||
-    !validationChecks.priceOk;
+    !validationChecks.priceOk ||
+    hasLocationError;
 
   /* Aksiyon butonları — banner ve sağ panelde paylaşılır */
   const renderActions = (placement: 'banner' | 'panel'): ReactNode[] => {
@@ -1846,20 +1873,16 @@ export function PurchaseOrderCreateScreen() {
                         Şube
                       </span>
                     }
-                    hint={
-                      poViewOnly
-                        ? 'Satır teslimat depolarına bakınız.'
-                        : 'Malzeme listesi şube ve satır deposuna göre süzülür.'
-                    }
+                    hint="Şube seçilen satınalma talebinden gelir; düzenlenemez."
                   >
                     <ProcurementSearchableSelect
                       value={branchId}
                       onChange={setBranchId}
                       options={branchPoOptions}
-                      placeholder={poViewOnly ? '—' : 'Şube seçiniz'}
+                      placeholder={branchId ? '—' : 'Önce SAT seçiniz'}
                       searchPlaceholder="Şube kodu veya adı…"
                       searchHelp="Şube kodu veya adı."
-                      disabled={loadingRefs || poViewOnly || satGateLocked}
+                      disabled
                       presentation="modal"
                       modalTitle="Şube seçimi"
                       modalSubtitle={
@@ -2047,6 +2070,7 @@ export function PurchaseOrderCreateScreen() {
                     <tbody>
                       {lines.flatMap((line, index) => {
                         const prLineLocked = Boolean(line.purchase_requisition_line_id) && !poViewOnly;
+                        const locErr = lineLocationErrorByKey.get(line.key) ?? '';
                         const pid = line.purchase_requisition_line_id;
                         const prLn = pid ? prLineById.get(pid) : undefined;
                         const prBaseSnap = baselineFromPrLine(prLn);
@@ -2324,26 +2348,50 @@ export function PurchaseOrderCreateScreen() {
                               </span>
                             </td>
                             <td style={{ ...cellTd, minWidth: 220 }}>
-                              <ProcurementSearchableSelect
-                                key={`po-mat-${branchId}-${line.warehouse_id}-${line.key}`}
-                                value={line.material_id}
-                                onChange={(v) => updateLine(line.key, { material_id: v })}
-                                options={materialPoOptionsByLineKey.get(line.key) ?? []}
-                                placeholder="Malzeme seçiniz"
-                                searchPlaceholder="Malzeme no, ad veya tür…"
-                                disabled={poViewOnly || prLineLocked || loadingRefs || satGateLocked}
-                                allowEmpty
-                                emptyLabel="Malzeme seçilmedi"
-                                debounceMs={120}
-                                searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
-                                presentation="modal"
-                                modalTitle="Sipariş satırı malzeme"
-                                modalSubtitle={purchaseOrderMaterialModalSubtitle}
-                                triggerAppearance="picker"
-                                aria-label="Sipariş satırı malzeme"
-                                className="w-full min-w-0 max-w-full"
-                                compact
-                              />
+                              <div
+                                style={
+                                  locErr
+                                    ? { borderRadius: 9, boxShadow: '0 0 0 1.5px #dc2626' }
+                                    : undefined
+                                }
+                              >
+                                <ProcurementSearchableSelect
+                                  key={`po-mat-${branchId}-${line.warehouse_id}-${line.key}`}
+                                  value={line.material_id}
+                                  onChange={(v) => updateLine(line.key, { material_id: v })}
+                                  options={materialPoOptionsByLineKey.get(line.key) ?? []}
+                                  placeholder="Malzeme seçiniz"
+                                  searchPlaceholder="Malzeme no, ad veya tür…"
+                                  disabled={poViewOnly || prLineLocked || loadingRefs || satGateLocked}
+                                  allowEmpty
+                                  emptyLabel="Malzeme seçilmedi"
+                                  debounceMs={120}
+                                  searchHelp="No, ad veya tür yazın; kısa metin tercih edin."
+                                  presentation="modal"
+                                  modalTitle="Sipariş satırı malzeme"
+                                  modalSubtitle={purchaseOrderMaterialModalSubtitle}
+                                  triggerAppearance="picker"
+                                  aria-label="Sipariş satırı malzeme"
+                                  className="w-full min-w-0 max-w-full"
+                                  compact
+                                />
+                              </div>
+                              {locErr ? (
+                                <div
+                                  style={{
+                                    marginTop: 4,
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: 4,
+                                    fontSize: 11,
+                                    lineHeight: 1.35,
+                                    color: '#dc2626',
+                                  }}
+                                >
+                                  <AlertTriangle style={{ width: 12, height: 12, flexShrink: 0, marginTop: 1 }} aria-hidden />
+                                  <span>{locErr}</span>
+                                </div>
+                              ) : null}
                             </td>
                             <td style={{ ...cellTd, minWidth: 170 }}>
                               <ProcurementSearchableSelect
@@ -2636,6 +2684,7 @@ export function PurchaseOrderCreateScreen() {
                 {[
                   { ok: validationChecks.hasSatSelected, label: 'Onaylı SAT seçili' },
                   { ok: validationChecks.hasBranch, label: 'Şube seçili' },
+                  { ok: !hasLocationError, label: 'Kalemler şube/depo ile uyumlu' },
                   { ok: validationChecks.lineWarehousesOk, label: 'Tüm satırlarda teslimat deposu' },
                   { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
                   { ok: validationChecks.hasOrderDate, label: 'Belge tarihi geçerli' },

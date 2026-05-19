@@ -9,7 +9,7 @@
  * (nested customer/supplier/addresses/contacts) yapısına map'leniyor.
  */
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -25,10 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  createPartner,
-  getNextPartnerCode,
-} from '@/features/partners/services/partnerApi';
+import { createPartner } from '@/features/partners/services/partnerApi';
 import type { PartnerCreatePayload } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -228,23 +225,12 @@ function RowKV({ label, value, mono, bold, danger }: { label: string; value: Rea
 export default function YeniCariPage() {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
-  const [suggestedCode, setSuggestedCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   const setF = useCallback(<K extends keyof FormState>(k: K, v: FormState[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
   }, []);
-
-  /** Suggested next code from backend */
-  useEffect(() => {
-    const groupCode = form.type === 'musteri' ? 'M' : form.type === 'tedarikci' ? 'T' : 'P';
-    let cancelled = false;
-    getNextPartnerCode(groupCode)
-      .then((r) => { if (!cancelled) setSuggestedCode(r.next_partner_code || ''); })
-      .catch(() => { if (!cancelled) setSuggestedCode(''); });
-    return () => { cancelled = true; };
-  }, [form.type]);
 
   /** Personel için ad+soyad birleşik title (effect değil, derived). */
   const derivedTitle = form.type === 'personel'
@@ -265,7 +251,7 @@ export default function YeniCariPage() {
     setSaving(true);
     setErr('');
 
-    const code = form.code.trim() || suggestedCode || '';
+    const code = form.code.trim();
     /** Backend PartnerCreatePayload'a flat → nested map */
     const payload: PartnerCreatePayload = {
       code,
@@ -433,8 +419,8 @@ export default function YeniCariPage() {
                   <Field label="Soyad" required>
                     <input className={inputCls} value={form.lastName} onChange={(e) => setF('lastName', e.target.value)} placeholder="Soyad" />
                   </Field>
-                  <Field label="Sicil No" hint={suggestedCode ? `Boş bırakılırsa: ${suggestedCode}` : undefined}>
-                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder={suggestedCode || 'P.0001'} />
+                  <Field label="Sicil No">
+                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder="P.0001" />
                   </Field>
                 </>
               ) : (
@@ -442,8 +428,8 @@ export default function YeniCariPage() {
                   <Field label="Cari Unvanı" required span="1 / -1">
                     <input className={inputCls} value={form.title} onChange={(e) => setF('title', e.target.value)} placeholder="Ör. Yıldız Tekstil A.Ş." />
                   </Field>
-                  <Field label="Cari Kodu" hint={suggestedCode ? `Boş bırakılırsa: ${suggestedCode}` : undefined}>
-                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder={suggestedCode || 'M.0001'} />
+                  <Field label="Cari Kodu">
+                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder="M.0001" />
                   </Field>
                 </>
               )}
@@ -695,7 +681,7 @@ export default function YeniCariPage() {
                   {previewTitle}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || suggestedCode || '—'}</span>
+                  <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || '—'}</span>
                   <span className="text-[color:var(--ink-4)]">·</span>
                   <span
                     className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"

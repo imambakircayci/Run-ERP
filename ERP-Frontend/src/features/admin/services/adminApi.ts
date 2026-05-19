@@ -3,8 +3,6 @@ import type {
   APIResponse,
   NavigationCatalogResponse,
   ExchangeRateDatePayload,
-  GeneralBankCodeRow,
-  PartnerCodeSettingItem,
   TenantAdminListItem,
   TenantStatusUpdatePayload,
   TenantResponse,
@@ -86,83 +84,6 @@ export async function updateTenantScreenOverrides(
   return data.data!;
 }
 
-export async function getPartnerCodeSettings(token: string): Promise<PartnerCodeSettingItem[]> {
-  const { data } = await api.get<APIResponse<PartnerCodeSettingItem[]>>(
-    '/api/v1/admin/partner-code-settings',
-    { headers: { 'X-System-API-Key': token } },
-  );
-  return data.data ?? [];
-}
-
-export async function savePartnerCodeSettings(
-  token: string,
-  items: PartnerCodeSettingItem[],
-): Promise<PartnerCodeSettingItem[]> {
-  const { data } = await api.put<APIResponse<PartnerCodeSettingItem[]>>(
-    '/api/v1/admin/partner-code-settings',
-    { items },
-    { headers: { 'X-System-API-Key': token } },
-  );
-  return data.data ?? [];
-}
-
-export async function getGeneralBankCodes(token: string): Promise<GeneralBankCodeRow[]> {
-  const { data } = await api.get<APIResponse<GeneralBankCodeRow[]>>('/api/v1/admin/general-bank-codes', {
-    headers: { 'X-System-API-Key': token },
-  });
-  return data.data ?? [];
-}
-
-export async function createGeneralBankCode(
-  token: string,
-  payload: {
-    bankcode: string;
-    bank: string;
-    bankdesc?: string;
-    bankacc?: string | null;
-    currency: string;
-    checkacc?: string | null;
-    swift?: string | null;
-  },
-): Promise<GeneralBankCodeRow> {
-  const { data } = await api.post<APIResponse<GeneralBankCodeRow>>(
-    '/api/v1/admin/general-bank-codes',
-    payload,
-    { headers: { 'X-System-API-Key': token } },
-  );
-  return data.data!;
-}
-
-export async function updateGeneralBankCode(
-  token: string,
-  payload: {
-    bankcode: string;
-    bank: string;
-    bankdesc?: string;
-    bankacc?: string | null;
-    currency?: string;
-    checkacc?: string | null;
-    swift?: string | null;
-  },
-): Promise<GeneralBankCodeRow> {
-  const { data } = await api.put<APIResponse<GeneralBankCodeRow>>(
-    '/api/v1/admin/general-bank-codes',
-    payload,
-    { headers: { 'X-System-API-Key': token } },
-  );
-  return data.data!;
-}
-
-export async function deleteGeneralBankCode(
-  token: string,
-  key: { bankcode: string; bank: string },
-): Promise<void> {
-  await api.delete<APIResponse<null>>('/api/v1/admin/general-bank-codes', {
-    params: { bankcode: key.bankcode, bank: key.bank },
-    headers: { 'X-System-API-Key': token },
-  });
-}
-
 export async function getAdminExchangeRates(
   token: string,
   params: { date: string; currency_code?: string; max_fallback_days?: number },
@@ -184,4 +105,191 @@ export async function pullAdminExchangeRates(
     { headers: { 'X-System-API-Key': token } },
   );
   return data.data!;
+}
+
+/* ---- Destek aracı: belge-merkezli tenant verisi ---- */
+
+export type AdminProcessStep = {
+  doc_key: string;
+  label: string;
+  module: string;
+  role: string;
+  kind_column: string | null;
+  kind_value: string | null;
+};
+
+export type AdminProcess = {
+  key: string;
+  module: string;
+  label: string;
+  steps: AdminProcessStep[];
+};
+
+export type AdminLineTableRef = {
+  key: string;
+  label: string;
+  link_column: string;
+};
+
+export type AdminDocumentRef = {
+  key: string;
+  label: string;
+  module: string;
+  is_master: boolean;
+  line_tables: AdminLineTableRef[];
+};
+
+export type AdminKindVariant = { value: string; label: string };
+export type AdminKindFilter = { column: string; variants: AdminKindVariant[] };
+
+export type AdminOrphanTable = { key: string; label: string; module: string };
+
+/** SE16N tarzı genel görüntüleyici: her görünür tablo (modül + etiket). */
+export type AdminTableRef = { key: string; label: string; module: string };
+
+export type AdminCatalog = {
+  processes: AdminProcess[];
+  documents: AdminDocumentRef[];
+  orphan_tables: AdminOrphanTable[];
+  all_tables: AdminTableRef[];
+  modules: string[];
+};
+
+export type AdminTableColumn = {
+  name: string;
+  label: string;
+  type: string;
+  nullable: boolean;
+  primary_key: boolean;
+  editable: boolean;
+  ref: string | null;
+  priority: number;
+  primary: boolean;
+};
+
+export type AdminLookups = Record<string, Record<string, string>>;
+
+export type AdminDocumentList = {
+  document: { key: string; label: string; module: string };
+  primary_key: string;
+  columns: AdminTableColumn[];
+  rows: Record<string, unknown>[];
+  lookups: AdminLookups;
+  value_labels: AdminLookups;
+  kind_filter: AdminKindFilter | null;
+  total: number;
+  limit: number;
+  offset: number;
+  line_table_count: number;
+};
+
+export type AdminTableBlock = {
+  table_key: string;
+  label: string;
+  link_column?: string;
+  primary_key: string;
+  columns: AdminTableColumn[];
+  rows: Record<string, unknown>[];
+  lookups: AdminLookups;
+  value_labels: AdminLookups;
+  total?: number;
+};
+
+export type AdminDocumentDetail = {
+  document: { key: string; label: string; module: string };
+  header: {
+    table_key: string;
+    primary_key: string;
+    columns: AdminTableColumn[];
+    row: Record<string, unknown>;
+    lookups: AdminLookups;
+    value_labels: AdminLookups;
+  };
+  lines: AdminTableBlock[];
+};
+
+export type AdminLookupOption = { id: string; label: string };
+
+const EMPTY_CATALOG: AdminCatalog = {
+  processes: [],
+  documents: [],
+  orphan_tables: [],
+  all_tables: [],
+  modules: [],
+};
+
+export async function getAdminCatalog(token: string): Promise<AdminCatalog> {
+  const { data } = await api.get<APIResponse<AdminCatalog>>('/api/v1/admin/catalog', {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data ?? EMPTY_CATALOG;
+}
+
+export async function searchAdminLookup(
+  token: string,
+  tenantId: string,
+  refTable: string,
+  q: string,
+): Promise<AdminLookupOption[]> {
+  const { data } = await api.get<APIResponse<AdminLookupOption[]>>(
+    `/api/v1/admin/tenants/${tenantId}/lookup/${refTable}`,
+    { params: { q: q || undefined }, headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? [];
+}
+
+export async function listAdminDocuments(
+  token: string,
+  tenantId: string,
+  docKey: string,
+  params: {
+    q?: string;
+    kind?: string;
+    filters?: Record<string, string>;
+    limit?: number;
+    offset?: number;
+  },
+): Promise<AdminDocumentList> {
+  const { filters, ...rest } = params;
+  const cleanFilters: Record<string, string> = {};
+  for (const [k, v] of Object.entries(filters ?? {})) {
+    if (typeof v === 'string' && v.trim()) cleanFilters[k] = v.trim();
+  }
+  const query: Record<string, unknown> = { ...rest };
+  if (Object.keys(cleanFilters).length > 0) {
+    query.filters = JSON.stringify(cleanFilters);
+  }
+  const { data } = await api.get<APIResponse<AdminDocumentList>>(
+    `/api/v1/admin/tenants/${tenantId}/documents/${docKey}`,
+    { params: query, headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function getAdminDocumentDetail(
+  token: string,
+  tenantId: string,
+  docKey: string,
+  rowId: string,
+): Promise<AdminDocumentDetail> {
+  const { data } = await api.get<APIResponse<AdminDocumentDetail>>(
+    `/api/v1/admin/tenants/${tenantId}/documents/${docKey}/rows/${rowId}`,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function updateAdminTableRow(
+  token: string,
+  tenantId: string,
+  tableKey: string,
+  rowId: string,
+  changes: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const { data } = await api.put<APIResponse<Record<string, unknown>>>(
+    `/api/v1/admin/tenants/${tenantId}/tables/${tableKey}/rows/${rowId}`,
+    changes,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data ?? {};
 }

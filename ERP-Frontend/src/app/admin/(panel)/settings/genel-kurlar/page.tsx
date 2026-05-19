@@ -1,13 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, DownloadCloud, RefreshCw, Settings2 } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Card from '@/components/ui/Card';
+import { CalendarDays, CheckCircle2, DownloadCloud, Loader2, RefreshCw } from 'lucide-react';
 import { getAdminExchangeRates, pullAdminExchangeRates } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { ExchangeRateDatePayload } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { AdminHero, ADMIN_SURFACE, C, adminTd, adminTh } from '@/features/admin/adminUi';
 
 function getTodayIsoDate(): string {
   const now = new Date();
@@ -15,6 +14,11 @@ function getTodayIsoDate(): string {
   const day = `${now.getDate()}`.padStart(2, '0');
   return `${now.getFullYear()}-${month}-${day}`;
 }
+
+const fieldClass =
+  'h-10 w-full rounded-[10px] border bg-white px-3 text-[13px] outline-none transition focus:border-[#0066cc]';
+const fieldStyle = { borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 } as const;
+const labelClass = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide';
 
 export default function AdminGeneralExchangeRatesPage() {
   const systemKey = useAdminStore((state) => state.systemKey);
@@ -80,133 +84,194 @@ export default function AdminGeneralExchangeRatesPage() {
   }
 
   return (
-    <div className="max-w-6xl space-y-8">
-      <div className="page-banner rounded-[1.75rem] p-6 text-white">
-        <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-3 py-1 text-xs font-semibold text-white/95">
-              <Settings2 className="h-3.5 w-3.5" />
-              Uyarlamalar
-            </span>
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Genel kurlar</h1>
-              <p className="mt-1 text-sm text-white/80">
-                TCMB kaynaklı tenant bağımsız genel kur tablosunu tarih bazında buradan yönetin.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-3">
+      <AdminHero
+        eyebrow="Sistem Yönetimi · Uyarlamalar"
+        title="Genel kurlar"
+        description="TCMB kaynaklı, tenant bağımsız genel kur tablosunu tarih bazında yönetin. Bir tarih seçip TCMB'den güncel veriyi çekebilir veya kayıtlı kurları listeleyebilirsiniz."
+      />
 
-      <Card className="rounded-[1.6rem] border-slate-200/90 p-5">
+      {/* Filtre kartı */}
+      <div className="rounded-[16px] px-4 py-4" style={ADMIN_SURFACE}>
         <div className="grid gap-3 md:grid-cols-4">
-          <label className="space-y-1 text-sm">
-            <span className="text-text-muted">Tarih</span>
+          <label className="text-[13px]">
+            <span className={labelClass} style={{ color: C.ink3 }}>
+              Tarih
+            </span>
             <div className="relative">
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(event) => setSelectedDate(event.target.value)}
-                className="h-10 w-full rounded-xl border border-border bg-white px-3 pr-9 text-sm outline-none"
+                className={`${fieldClass} pr-9`}
+                style={fieldStyle}
               />
-              <CalendarDays className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-text-muted" />
+              <CalendarDays
+                className="pointer-events-none absolute right-3 top-3 h-4 w-4"
+                style={{ color: C.ink4 }}
+              />
             </div>
           </label>
 
-          <label className="space-y-1 text-sm">
-            <span className="text-text-muted">Para birimi (opsiyonel)</span>
+          <label className="text-[13px]">
+            <span className={labelClass} style={{ color: C.ink3 }}>
+              Para birimi (opsiyonel)
+            </span>
             <input
               value={normalizedCurrencyCode}
               onChange={(event) => setCurrencyCode(event.target.value)}
               maxLength={3}
               placeholder="USD"
-              className="h-10 w-full rounded-xl border border-border bg-white px-3 font-mono text-sm uppercase outline-none"
+              className={`${fieldClass} font-mono uppercase`}
+              style={fieldStyle}
             />
           </label>
 
-          <label className="space-y-1 text-sm">
-            <span className="text-text-muted">Fallback gün sayısı</span>
+          <label className="text-[13px]">
+            <span className={labelClass} style={{ color: C.ink3 }}>
+              Fallback gün sayısı
+            </span>
             <input
               type="number"
               min={0}
               max={14}
               value={maxFallbackDays}
-              onChange={(event) => setMaxFallbackDays(Math.min(14, Math.max(0, Number(event.target.value) || 0)))}
-              className="h-10 w-full rounded-xl border border-border bg-white px-3 text-sm outline-none"
+              onChange={(event) =>
+                setMaxFallbackDays(Math.min(14, Math.max(0, Number(event.target.value) || 0)))
+              }
+              className={fieldClass}
+              style={fieldStyle}
             />
           </label>
 
-          <div className="flex items-end justify-end gap-2">
-            <Button variant="secondary" onClick={() => void fetchRates()} disabled={loading || pulling}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <div className="flex items-end gap-2">
+            <button
+              type="button"
+              onClick={() => void fetchRates()}
+              disabled={loading || pulling}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] border bg-white px-3 text-[13px] font-semibold transition disabled:opacity-50"
+              style={{ borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 }}
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden />
               Listele
-            </Button>
-            <Button onClick={() => void handlePull()} loading={pulling} disabled={loading}>
-              <DownloadCloud className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePull()}
+              disabled={loading || pulling}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13px] font-semibold text-white transition disabled:opacity-50"
+              style={{ background: C.primary }}
+            >
+              {pulling ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              ) : (
+                <DownloadCloud className="h-4 w-4" aria-hidden />
+              )}
               TCMB&apos;den çek
-            </Button>
+            </button>
           </div>
         </div>
-      </Card>
+      </div>
 
-      {error && <div className="rounded-lg border border-error/20 bg-error/8 px-4 py-3 text-sm text-error">{error}</div>}
-      {successMessage && (
-        <div className="rounded-lg border border-success/20 bg-success/8 px-4 py-3 text-sm text-success">
+      {error ? (
+        <div
+          className="rounded-[12px] px-4 py-3 text-[13px]"
+          style={{ background: C.dangerSoft, color: '#b91c1c', border: `1px solid ${C.borderSoft}` }}
+        >
+          {error}
+        </div>
+      ) : null}
+      {successMessage ? (
+        <div
+          className="flex items-center gap-2 rounded-[12px] px-4 py-3 text-[13px]"
+          style={{ background: C.successSoft, color: '#15803d', border: `1px solid ${C.borderSoft}` }}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
           {successMessage}
         </div>
-      )}
+      ) : null}
 
-      {data && (
-        <div className="rounded-xl border border-primary/15 bg-primary-soft/30 px-4 py-3 text-sm text-text-body">
-          İstenen tarih: <strong>{data.requested_date}</strong> · Kullanılan tarih: <strong>{data.resolved_date}</strong>{' '}
+      {data ? (
+        <div
+          className="rounded-[12px] px-4 py-3 text-[13px]"
+          style={{ background: C.primarySoft, color: C.primaryStrong, border: `1px solid ${C.borderSoft}` }}
+        >
+          İstenen tarih: <strong>{data.requested_date}</strong> · Kullanılan tarih:{' '}
+          <strong>{data.resolved_date}</strong>{' '}
           {data.used_fallback ? '(fallback uygulandı)' : '(doğrudan bulundu)'}
         </div>
-      )}
+      ) : null}
 
-      <Card className="overflow-hidden rounded-[1.6rem] border-slate-200/90 p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-sm">
-            <thead className="border-b border-border bg-slate-50/80 text-xs text-text-muted">
+      {/* Kur tablosu */}
+      <div className="overflow-hidden rounded-[16px]" style={ADMIN_SURFACE}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', minWidth: 860, borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
+            <thead>
               <tr>
-                <th className="px-4 py-3 font-semibold">Tarih</th>
-                <th className="px-4 py-3 font-semibold">Para</th>
-                <th className="px-4 py-3 font-semibold">Kur tipi</th>
-                <th className="px-4 py-3 font-semibold">Unit</th>
-                <th className="px-4 py-3 font-semibold">Değer</th>
-                <th className="px-4 py-3 font-semibold">Kaynak URL</th>
-                <th className="px-4 py-3 font-semibold">Güncellendi</th>
+                <th style={adminTh}>Tarih</th>
+                <th style={adminTh}>Para</th>
+                <th style={adminTh}>Kur tipi</th>
+                <th style={{ ...adminTh, textAlign: 'right' }}>Birim</th>
+                <th style={{ ...adminTh, textAlign: 'right' }}>Değer</th>
+                <th style={adminTh}>Kaynak</th>
+                <th style={adminTh}>Güncellendi</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-10 text-center text-text-muted">
-                    Yükleniyor...
+                  <td colSpan={7}>
+                    <div className="flex items-center justify-center gap-2 py-16 text-[13px]" style={{ color: C.ink3 }}>
+                      <Loader2 className="h-5 w-5 animate-spin" style={{ color: C.primary }} />
+                      Kur verileri yükleniyor…
+                    </div>
                   </td>
                 </tr>
               ) : !data || data.rates.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-text-muted">
-                    Bu seçim için kayıt bulunamadı.
+                  <td colSpan={7}>
+                    <div className="py-16 text-center text-[13px]" style={{ color: C.ink4 }}>
+                      Bu seçim için kayıt bulunamadı.
+                    </div>
                   </td>
                 </tr>
               ) : (
-                data.rates.map((row) => (
-                  <tr key={`${row.rate_date}-${row.currency_code}-${row.rate_type}`} className="border-b border-border/80 hover:bg-slate-50/40">
-                    <td className="px-4 py-3 font-mono text-xs">{row.rate_date}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{row.currency_code}</td>
-                    <td className="px-4 py-3 text-xs">{row.rate_type}</td>
-                    <td className="px-4 py-3 text-xs">{row.unit}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{row.value}</td>
-                    <td className="max-w-[360px] truncate px-4 py-3 text-xs text-text-muted">{row.source_url}</td>
-                    <td className="px-4 py-3 text-xs text-text-muted">{row.updated_at ?? '-'}</td>
+                data.rates.map((row, i) => (
+                  <tr
+                    key={`${row.rate_date}-${row.currency_code}-${row.rate_type}`}
+                    style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}
+                  >
+                    <td style={{ ...adminTd, fontFamily: 'monospace', color: C.ink2 }}>{row.rate_date}</td>
+                    <td style={adminTd}>
+                      <span
+                        className="rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold"
+                        style={{ background: C.neutralSoft, color: C.ink2 }}
+                      >
+                        {row.currency_code}
+                      </span>
+                    </td>
+                    <td style={{ ...adminTd, color: C.ink2 }}>{row.rate_type}</td>
+                    <td style={{ ...adminTd, textAlign: 'right', fontFamily: 'monospace', color: C.ink3 }}>
+                      {row.unit}
+                    </td>
+                    <td style={{ ...adminTd, textAlign: 'right' }}>
+                      <span className="font-mono font-semibold" style={{ color: C.ink }}>
+                        {row.value}
+                      </span>
+                    </td>
+                    <td style={{ ...adminTd, maxWidth: 320 }}>
+                      <span className="block truncate text-[12px]" style={{ color: C.ink4 }} title={row.source_url}>
+                        {row.source_url}
+                      </span>
+                    </td>
+                    <td style={{ ...adminTd, fontSize: 12, color: C.ink3 }}>{row.updated_at ?? '—'}</td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
-      </Card>
+      </div>
     </div>
   );
 }

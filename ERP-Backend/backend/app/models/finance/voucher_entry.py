@@ -1,4 +1,4 @@
-"""KOBİ fiş girişi — BKPF/BSEG benzeri; fi_documents tablosundan bağımsız."""
+"""KOBİ fiş girişi — BKPF/BSEG benzeri belge başlığı + kalemi."""
 
 from __future__ import annotations
 

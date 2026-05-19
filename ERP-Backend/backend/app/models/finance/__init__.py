@@ -5,8 +5,6 @@ from app.models.finance.cash_journal_currency_line import CashJournalCurrencyLin
 from app.models.finance.cash_transaction_type import CashTransactionTypeRow
 from app.models.finance.check import Check
 from app.models.finance.document_number_sequence import DocumentNumberSequence
-from app.models.finance.fi_document import FiDocument
-from app.models.finance.fi_universal_journal_line import FiUniversalJournalLine
 from app.models.finance.gl_account import GlAccount
 from app.models.finance.gl_account_mapping import GlAccountMapping
 from app.models.finance.kasa_currency_adaptation import KasaCurrencyAdaptation
@@ -21,8 +19,6 @@ __all__ = [
     "CashTransactionTypeRow",
     "Check",
     "DocumentNumberSequence",
-    "FiDocument",
-    "FiUniversalJournalLine",
     "GlAccount",
     "GlAccountMapping",
     "KasaCurrencyAdaptation",

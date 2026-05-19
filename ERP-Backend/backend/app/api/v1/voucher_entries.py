@@ -1,4 +1,4 @@
-"""KOBİ fiş girişi API — fi_documents dışında."""
+"""KOBİ fiş girişi API."""
 
 import uuid
 from collections.abc import Iterable

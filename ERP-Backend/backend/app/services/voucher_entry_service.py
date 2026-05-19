@@ -1,4 +1,4 @@
-"""KOBİ fiş girişi — fi_documents dışında."""
+"""KOBİ fiş girişi servisi."""
 
 from __future__ import annotations
 

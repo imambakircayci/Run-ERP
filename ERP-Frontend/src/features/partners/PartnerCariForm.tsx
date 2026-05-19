@@ -12,11 +12,7 @@ import Badge from '@/components/ui/Badge';
 import { cn } from '@/utils/cn';
 import { BranchScopeFields } from '@/components/branch/BranchScopeFields';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
-import {
-  createPartner,
-  getNextPartnerCode,
-  replacePartner,
-} from '@/features/partners/services/partnerApi';
+import { createPartner, replacePartner } from '@/features/partners/services/partnerApi';
 import { useTurkeyProvinces } from '@/features/partners/hooks/useTurkeyProvinces';
 import { findDistrictNameInList, findProvinceByName } from '@/features/partners/services/turkeyGeo';
 import { PARTNER_CONTACT_GROUPS, getPartnerGroupLabel } from '@/features/partners/partnerCodeGroups';
@@ -442,33 +438,6 @@ export function PartnerCariForm({ mode, partnerId, initialPartner }: PartnerCari
       setOpenBankIndex(mode === 'view' ? -1 : 0);
     }
   }, [mode, initialPartner]);
-
-  useEffect(() => {
-    if (mode !== 'create') return;
-
-    let cancelled = false;
-    const currentGroupCode = (form.group_code || 'YIGI').trim().toUpperCase();
-
-    (async () => {
-      try {
-        const preview = await getNextPartnerCode(currentGroupCode);
-        if (!cancelled) {
-          setForm((prev) => ({
-            ...prev,
-            code: preview.next_partner_code,
-          }));
-        }
-      } catch {
-        if (!cancelled) {
-          setForm((prev) => ({ ...prev, code: '' }));
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [mode, form.group_code]);
 
   const visibleTabs = useMemo<TabId[]>(() => {
     const tabs: TabId[] = ['identity', 'roles', 'branches', 'communication', 'tax', 'addresses', 'contacts'];

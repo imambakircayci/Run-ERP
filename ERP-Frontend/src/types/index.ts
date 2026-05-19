@@ -47,22 +47,6 @@ export interface SignupResponse {
   tenant: SignupTenantInfo;
 }
 
-export interface PartnerCodeSettingItem {
-  group_code: string;
-  partner_code: string;
-}
-
-/** Admin — genel banka kodları (GENERAL_BANKCODE). */
-export interface GeneralBankCodeRow {
-  bankcode: string;
-  bank: string;
-  bankdesc: string;
-  bankacc: string | null;
-  currency: string;
-  checkacc: string | null;
-  swift: string | null;
-}
-
 export interface ExchangeRateRow {
   rate_date: string;
   currency_code: string;
@@ -79,12 +63,6 @@ export interface ExchangeRateDatePayload {
   resolved_date: string;
   used_fallback: boolean;
   rates: ExchangeRateRow[];
-}
-
-export interface PartnerCodePreviewResponse {
-  group_code: string;
-  configured_partner_code: string;
-  next_partner_code: string;
 }
 
 // Tenant
