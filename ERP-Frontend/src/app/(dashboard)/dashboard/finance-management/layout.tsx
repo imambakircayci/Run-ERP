@@ -2,17 +2,30 @@
 
 import { usePathname } from 'next/navigation';
 
+/**
+ * Finans yönetimi alt layout — HTML mock'a göre tam genişlik sayfalar dış padding'siz akar.
+ * Hub sayfası (/finance-management) eski max-w-6xl centered görünümünü korur.
+ */
 export default function FinanceManagementLayout({ children }: { children: React.ReactNode }) {
   const path = (usePathname()?.replace(/\/$/, '') || '/').toLowerCase();
-  const isKasaListe = path === '/dashboard/finance-management/kasa';
-  const isKasaDefter = path === '/dashboard/finance-management/kasa/defter';
-  const isKasaTanimlar = path === '/dashboard/finance-management/kasa/tanimlar';
+  const fullWidth =
+    path === '/dashboard/finance-management' ||
+    path === '/dashboard/finance-management/kasa' ||
+    path === '/dashboard/finance-management/kasa/defter' ||
+    path === '/dashboard/finance-management/kasa/tanimlar' ||
+    path === '/dashboard/finance-management/kasa/fis-giris' ||
+    path === '/dashboard/finance-management/banka' ||
+    path === '/dashboard/finance-management/banka/defter' ||
+    path === '/dashboard/finance-management/banka/tanimlar' ||
+    path === '/dashboard/finance-management/banka/fis-giris' ||
+    path === '/dashboard/finance-management/virman' ||
+    path === '/dashboard/finance-management/nakit-akis' ||
+    path === '/dashboard/finance-management/pos' ||
+    path === '/dashboard/finance-management/pos/hareketler' ||
+    path === '/dashboard/finance-management/pos/fis-giris' ||
+    path === '/dashboard/finance-management/pos/tanimlar';
 
-  const isBankaListe = path === '/dashboard/finance-management/banka';
-  const isBankaDefter = path === '/dashboard/finance-management/banka/defter';
-  const isBankaTanimlar = path === '/dashboard/finance-management/banka/tanimlar';
-
-  if (isKasaListe || isKasaDefter || isKasaTanimlar || isBankaListe || isBankaDefter || isBankaTanimlar) {
+  if (fullWidth) {
     return <div className="flex min-h-0 w-full flex-1 flex-col">{children}</div>;
   }
 

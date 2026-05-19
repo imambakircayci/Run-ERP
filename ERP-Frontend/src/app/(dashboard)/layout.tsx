@@ -163,16 +163,32 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     pathNorm === '/dashboard/procurement' || pathNorm.startsWith('/dashboard/procurement/');
   const productionWorkspace =
     pathNorm === '/dashboard/production' || pathNorm.startsWith('/dashboard/production/');
-  /** Kasa listesi, defter ve tanımlar: ana alan tam genişlik, padding sayfada. */
+  /** Kasa listesi, defter, tanımlar ve yeni fiş: ana alan tam genişlik, padding sayfada. */
   const kasaEntryWorkspace =
     pathNorm === '/dashboard/finance-management/kasa' ||
     pathNorm === '/dashboard/finance-management/kasa/defter' ||
-    pathNorm === '/dashboard/finance-management/kasa/tanimlar';
+    pathNorm === '/dashboard/finance-management/kasa/tanimlar' ||
+    pathNorm === '/dashboard/finance-management/kasa/fis-giris';
   /** Banka hub: kasa ile aynı tam genişlik ana alan. */
   const bankaEntryWorkspace =
     pathNorm === '/dashboard/finance-management/banka' ||
     pathNorm === '/dashboard/finance-management/banka/defter' ||
-    pathNorm === '/dashboard/finance-management/banka/tanimlar';
+    pathNorm === '/dashboard/finance-management/banka/tanimlar' ||
+    pathNorm === '/dashboard/finance-management/banka/fis-giris';
+  /** Virman: HTML mock'a göre tek sayfa adaptasyon, tam genişlik. */
+  const virmanWorkspace = pathNorm === '/dashboard/finance-management/virman';
+  /** Finans yönetimi hub: yeni mock'a göre tam genişlik. */
+  const financeHubWorkspace = pathNorm === '/dashboard/finance-management';
+  /** Nakit akış: chart + 2 col grid; tam genişlik. */
+  const nakitAkisWorkspace = pathNorm === '/dashboard/finance-management/nakit-akis';
+  /** POS modülü (liste / hareketler / fiş giriş / tanımlar): tam genişlik. */
+  const posWorkspace =
+    pathNorm === '/dashboard/finance-management/pos' ||
+    pathNorm === '/dashboard/finance-management/pos/hareketler' ||
+    pathNorm === '/dashboard/finance-management/pos/fis-giris' ||
+    pathNorm === '/dashboard/finance-management/pos/tanimlar';
+  /** Şube yönetimi: HTML mock'a göre tam ekran tasarımı, sayfa kendi padding'ini verir. */
+  const subeWorkspace = pathNorm === '/dashboard/accounting/subeler';
   const fullWidthWorkspace =
     materialsWorkspace ||
     salesWorkspace ||
@@ -182,11 +198,15 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     procurementWorkspace ||
     productionWorkspace ||
     kasaEntryWorkspace ||
-    bankaEntryWorkspace;
-  /** Kasa/banka liste: tablo gövdesi içerde kayar; sayfalama görünür alanın altında sabitlenir. */
-  const financeListeViewportStretch =
-    pathNorm === '/dashboard/finance-management/kasa' ||
-    pathNorm === '/dashboard/finance-management/banka';
+    bankaEntryWorkspace ||
+    virmanWorkspace ||
+    financeHubWorkspace ||
+    nakitAkisWorkspace ||
+    posWorkspace ||
+    subeWorkspace;
+  /** Kasa/banka liste artık normal scroll'a alındı — HTML mock'a göre kart grid + tablo
+   *  birlikte akıyor; eski overflow-hidden stretch davranışı kapatıldı. */
+  const financeListeViewportStretch = false;
   const searchParams = useSearchParams();
   const fisContext = searchParams.get('context')?.trim().toLowerCase() ?? null;
   const { token, user, setUser, logout, hydrate } = useAuthStore();

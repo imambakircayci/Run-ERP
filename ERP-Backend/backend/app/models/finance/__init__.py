@@ -8,6 +8,7 @@ from app.models.finance.document_number_sequence import DocumentNumberSequence
 from app.models.finance.gl_account import GlAccount
 from app.models.finance.gl_account_mapping import GlAccountMapping
 from app.models.finance.kasa_currency_adaptation import KasaCurrencyAdaptation
+from app.models.finance.pos_terminal import PosTerminal
 from app.models.finance.user_bank_code import UserBankCode
 from app.models.finance.voucher_entry import VoucherEntryHeader, VoucherEntryLine
 
@@ -22,6 +23,7 @@ __all__ = [
     "GlAccount",
     "GlAccountMapping",
     "KasaCurrencyAdaptation",
+    "PosTerminal",
     "UserBankCode",
     "VoucherEntryHeader",
     "VoucherEntryLine",
