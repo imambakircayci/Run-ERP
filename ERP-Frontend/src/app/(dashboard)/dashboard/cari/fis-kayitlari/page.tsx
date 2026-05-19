@@ -585,7 +585,7 @@ function CariFisleriPageInner() {
           partnerMap={partnerMap}
           onClose={() => setPreview(null)}
           onEdit={() => {
-            router.push(`/dashboard/fis-giris?context=cari&entry_id=${preview.id}`);
+            router.push(`/dashboard/cari/fis-yarat?entry_id=${preview.id}`);
           }}
           onCancelled={async () => {
             setPreview(null);

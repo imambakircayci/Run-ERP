@@ -28,7 +28,10 @@ import {
 } from 'lucide-react';
 import {
   createVoucherEntry,
+  getVoucherEntry,
+  updateVoucherEntry,
   type VoucherEntryCreatePayload,
+  type VoucherEntryResponse,
   type VoucherType,
 } from '@/features/finance/services/voucherEntryApi';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
@@ -229,6 +232,9 @@ function YeniCariFisPageInner() {
   const searchParams = useSearchParams();
   const initialType = (searchParams.get('voucher_type') as CariVoucherType | null);
   const initialPartner = searchParams.get('partner_id') || '';
+  /** Düzenleme modu — entry_id query parametresi varsa mevcut fişi yükle. */
+  const entryId = searchParams.get('entry_id') || '';
+  const isEdit = Boolean(entryId);
   const today = new Date();
 
   const [form, setForm] = useState<FormState>({
@@ -253,6 +259,11 @@ function YeniCariFisPageInner() {
   const [balanceMap, setBalanceMap] = useState<Map<string, number>>(new Map());
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  /** Düzenleme modunda yüklenen mevcut fiş (status'a göre kilitleme yapılır). */
+  const [loadedVoucher, setLoadedVoucher] = useState<VoucherEntryResponse | null>(null);
+  const [loadingEntry, setLoadingEntry] = useState(isEdit);
+  /** Onaylı/iptal fişlerde form salt-okunur. */
+  const docLocked = Boolean(loadedVoucher && (loadedVoucher.status === 'APPROVED' || loadedVoucher.status === 'CANCELLED'));
 
   /** TCMB / admin paneli üzerinden çekilen kur tablosu (belge tarihine göre). */
   const [ratesData, setRatesData] = useState<ExchangeRateDatePayload | null>(null);
@@ -285,6 +296,52 @@ function YeniCariFisPageInner() {
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
+
+  /** Düzenleme modu: entry_id varsa mevcut fişi yükle, form'a uygula. */
+  useEffect(() => {
+    if (!entryId) return;
+    let cancelled = false;
+    setLoadingEntry(true);
+    void getVoucherEntry(entryId)
+      .then((v) => {
+        if (cancelled) return;
+        setLoadedVoucher(v);
+        const vType = ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN'].includes(v.voucher_type)
+          ? (v.voucher_type as CariVoucherType)
+          : 'PARTNER_DEBIT';
+        setForm((f) => ({
+          ...f,
+          voucher_type: vType,
+          branch_id: v.branch_id || f.branch_id,
+          series_code: v.series_code || TYPE_META[vType].defaultSeries,
+          fiscal_year: v.fiscal_year || f.fiscal_year,
+          invoice_no: '',
+          document_date: v.document_date || f.document_date,
+          document_time: v.document_time || f.document_time,
+          dc_indicator: (v.dc_indicator as 'B' | 'A') || (vType === 'PARTNER_CREDIT' ? 'A' : 'B'),
+          partner_id: v.partner_id || '',
+          counterparty_partner_id: v.counterparty_partner_id || '',
+          currency_code: v.currency_code || 'TRY',
+          fx_rate: v.fx_rate || '1.0000',
+          amount_local: v.amount_local || '',
+          header_text: v.header_text || '',
+          due_date: v.due_date || '',
+        }));
+        /** Yüklenen fişin değerleri user input olarak sayılır — auto-fetch override etmesin. */
+        setFxRateTouched(true);
+        setDueDateTouched(true);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setLoadedVoucher(null);
+          setErr(getAxiosErrorMessage(e, 'Fiş yüklenemedi.'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEntry(false);
+      });
+    return () => { cancelled = true; };
+  }, [entryId]);
 
   /** Belge tarihine göre kur tablosunu admin paneli endpoint'inden çek. */
   useEffect(() => {
@@ -431,10 +488,14 @@ function YeniCariFisPageInner() {
     };
 
     try {
-      await createVoucherEntry(payload);
+      if (isEdit) {
+        await updateVoucherEntry(entryId, payload);
+      } else {
+        await createVoucherEntry(payload);
+      }
       router.push('/dashboard/cari/fis-kayitlari');
     } catch (error) {
-      setErr(getAxiosErrorMessage(error, 'Fiş oluşturulamadı.'));
+      setErr(getAxiosErrorMessage(error, isEdit ? 'Fiş güncellenemedi.' : 'Fiş oluşturulamadı.'));
       setSaving(false);
     }
   }
@@ -464,9 +525,15 @@ function YeniCariFisPageInner() {
       <div className="page-banner relative overflow-hidden rounded-[18px] px-6 py-5 text-white sm:px-7 sm:py-6">
         <div className="relative z-[1] flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/65">Cari Yönetimi · Yeni Fiş</div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/65">
+              Cari Yönetimi · {isEdit ? 'Fiş Düzenleme' : 'Yeni Fiş'}
+            </div>
             <h1 className="mt-1.5 text-[26px] font-semibold leading-tight tracking-tight text-white">
-              Yeni cari fiş girişi
+              {isEdit
+                ? (docLocked
+                    ? `Cari fiş — ${loadedVoucher?.document_number_10 || ''} (${loadedVoucher?.status})`
+                    : `Cari fiş düzenleme${loadedVoucher?.document_number_10 ? ` — ${loadedVoucher.document_number_10}` : ''}`)
+                : 'Yeni cari fiş girişi'}
             </h1>
             <p className="mt-2 max-w-2xl text-[13px] leading-[1.55] text-white/80">
               Nakit akışı oluşturmadan cari bakiyesini etkileyen fiş kaydı. Borç tahakkuku, alacak iadesi,
@@ -488,7 +555,7 @@ function YeniCariFisPageInner() {
               onClick={() => handleSubmit()}
               className="inline-flex h-10 items-center gap-2 rounded-[11px] bg-white px-4 text-[13px] font-semibold text-[color:var(--primary-strong)] transition hover:-translate-y-px hover:shadow-[0_12px_28px_rgba(0,0,0,0.20)] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Check size={14} /> Fişi Kaydet
+              <Check size={14} /> {isEdit ? 'Değişiklikleri Kaydet' : 'Fişi Kaydet'}
             </button>
           </div>
         </div>
@@ -861,7 +928,7 @@ function YeniCariFisPageInner() {
               disabled={!valid || saving}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-[12px] bg-gradient-to-r from-primary to-[#0a3f8e] px-4 text-[14px] font-semibold text-white shadow-[0_14px_30px_rgba(0,102,204,0.30)] transition hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Check size={14} /> {saving ? 'Kaydediliyor…' : 'Fişi Kaydet'}
+              <Check size={14} /> {saving ? 'Kaydediliyor…' : isEdit ? 'Değişiklikleri Kaydet' : 'Fişi Kaydet'}
             </button>
             <div className="flex gap-1.5">
               <button type="button" disabled className="flex-1 rounded-[10px] border border-border bg-white py-2 text-[12.5px] font-medium text-[color:var(--ink-2)] disabled:opacity-60">Taslak</button>
