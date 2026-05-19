@@ -7,6 +7,7 @@ import {
   IMPORT_HINT_ROW,
   MATERIAL_SHEET_NAME,
   SIMPLE_MATERIAL_IMPORT_COLUMNS,
+  type SimpleMaterialImportFieldKey,
   excelColumnLetter,
   materialTypeExcelListFormula,
 } from './materialBulkColumns';
@@ -58,6 +59,7 @@ export async function buildMaterialImportTemplateBlob(
   const unitCol = colLet(SIMPLE_MATERIAL_IMPORT_COLUMNS.findIndex((c) => c.key === 'base_unit_of_measure_code'));
   const vatCol = colLet(SIMPLE_MATERIAL_IMPORT_COLUMNS.findIndex((c) => c.key === 'vat_rate'));
   const negCol = colLet(SIMPLE_MATERIAL_IMPORT_COLUMNS.findIndex((c) => c.key === 'allow_negative_stock'));
+  const inheritCol = colLet(SIMPLE_MATERIAL_IMPORT_COLUMNS.findIndex((c) => c.key === 'inherit_legacy_number'));
   const dataStart = IMPORT_DATA_FIRST_ROW;
 
   const unitListCol = 'L';
@@ -103,47 +105,49 @@ export async function buildMaterialImportTemplateBlob(
     formulae: ['"Evet,Hayır,true,false"'],
   });
 
+  dv(`${inheritCol}${dataStart}:${inheritCol}${last}`, {
+    type: 'list',
+    allowBlank: true,
+    formulae: ['"Evet,Hayır,true,false"'],
+  });
+
   ws.getColumn(12).hidden = true;
 
   if (withSample && activeUnits.length > 0) {
     const u0 = activeUnits[0]!.code;
-    const sampleRow = ws.getRow(IMPORT_DATA_FIRST_ROW);
-    SIMPLE_MATERIAL_IMPORT_COLUMNS.forEach((col, i) => {
-      const cell = sampleRow.getCell(i + 1);
-      switch (col.key) {
-        case 'legacy_material_number':
-          cell.value = '';
-          break;
-        case 'name':
-          cell.value = 'Örnek mamul (silinebilir)';
-          break;
-        case 'base_unit_of_measure_code':
-          cell.value = u0;
-          break;
-        case 'material_type_tr':
-          cell.value = 'Mamul';
-          break;
-        case 'purchase_price':
-          cell.value = 0;
-          break;
-        case 'sales_price':
-          cell.value = 0;
-          break;
-        case 'vat_rate':
-          cell.value = 20;
-          break;
-        case 'brand':
-          cell.value = '';
-          break;
-        case 'opening_quantity':
-          cell.value = 0;
-          break;
-        case 'allow_negative_stock':
-          cell.value = 'Hayır';
-          break;
-        default:
-          cell.value = '';
-      }
+    const sampleRows: Record<SimpleMaterialImportFieldKey, string | number>[] = [
+      {
+        legacy_material_number: 'ESK-1001',
+        name: 'Örnek mamul (silinebilir)',
+        base_unit_of_measure_code: u0,
+        material_type_tr: 'Mamul',
+        purchase_price: 0,
+        sales_price: 0,
+        vat_rate: 20,
+        brand: '',
+        opening_quantity: 0,
+        allow_negative_stock: 'Hayır',
+        inherit_legacy_number: 'Hayır',
+      },
+      {
+        legacy_material_number: 'ESK-2002',
+        name: 'Örnek ticari mal (silinebilir)',
+        base_unit_of_measure_code: u0,
+        material_type_tr: 'Ticari mal',
+        purchase_price: 100,
+        sales_price: 150,
+        vat_rate: 20,
+        brand: 'Örnek Marka',
+        opening_quantity: 25,
+        allow_negative_stock: 'Hayır',
+        inherit_legacy_number: 'Evet',
+      },
+    ];
+    sampleRows.forEach((sample, ri) => {
+      const row = ws.getRow(IMPORT_DATA_FIRST_ROW + ri);
+      SIMPLE_MATERIAL_IMPORT_COLUMNS.forEach((col, i) => {
+        row.getCell(i + 1).value = sample[col.key];
+      });
     });
   }
 

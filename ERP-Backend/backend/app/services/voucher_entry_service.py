@@ -46,6 +46,8 @@ _PI_HEADER_MOVEMENT_TYPES = (
     "SUPPLIER_PURCHASE_RETURN_INVOICE",
 )
 _LEGACY_PI_AUTO_CREDIT_MARKER = "AUTO_SUPPLIER_PURCHASE_INVOICE:%"
+_LEGACY_SALES_AUTO_DEBIT_MARKER = "AUTO_SALES_INVOICE:%"
+_LEGACY_SALES_AUTO_CREDIT_MARKER = "AUTO_SALES_CREDIT_NOTE:%"
 
 
 def _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try):
@@ -70,20 +72,30 @@ def _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try):
 
 
 # Saf cari fişi aileleri — borç/alacak/virman hesaplarında ortak: PARTNER_DEBIT,
-# PARTNER_CREDIT, PARTNER_VIRMAN, SUPPLIER_PURCHASE_INVOICE (PI; alacak yönü) ve
-# SUPPLIER_PURCHASE_RETURN_INVOICE (PI iade; borç yönü, tedarikçinin alacağını azaltır).
+# PARTNER_CREDIT, PARTNER_VIRMAN, SUPPLIER_PURCHASE_INVOICE (PI; alacak yönü),
+# SUPPLIER_PURCHASE_RETURN_INVOICE (PI iade; borç yönü),
+# CUSTOMER_SALES_INVOICE (SF; borç) ve CUSTOMER_SALES_RETURN_INVOICE (SI; alacak).
 _PARTNER_FAMILY_TYPES = (
     "PARTNER_DEBIT",
     "PARTNER_CREDIT",
     "PARTNER_VIRMAN",
     "SUPPLIER_PURCHASE_INVOICE",
     "SUPPLIER_PURCHASE_RETURN_INVOICE",
+    "CUSTOMER_SALES_INVOICE",
+    "CUSTOMER_SALES_RETURN_INVOICE",
 )
 # Cari alacak yönünde davranan voucher türleri (bakiye akışı PARTNER_CREDIT ile özdeş).
-_CREDIT_SIDE_TYPES = ("PARTNER_CREDIT", "SUPPLIER_PURCHASE_INVOICE")
+_CREDIT_SIDE_TYPES = (
+    "PARTNER_CREDIT",
+    "SUPPLIER_PURCHASE_INVOICE",
+    "CUSTOMER_SALES_RETURN_INVOICE",
+)
 # Cari borç yönünde davranan voucher türleri (bakiye akışı PARTNER_DEBIT ile özdeş).
-# PI iade tedarikçiye borç (alacağını azaltıcı) yazılır.
-_DEBIT_SIDE_TYPES = ("PARTNER_DEBIT", "SUPPLIER_PURCHASE_RETURN_INVOICE")
+_DEBIT_SIDE_TYPES = (
+    "PARTNER_DEBIT",
+    "SUPPLIER_PURCHASE_RETURN_INVOICE",
+    "CUSTOMER_SALES_INVOICE",
+)
 
 
 def _partner_cari_fis_gross_line_sum_try_subquery():
@@ -138,6 +150,8 @@ def _validate_voucher_rules(
         "PARTNER_CREDIT",
         "SUPPLIER_PURCHASE_INVOICE",
         "SUPPLIER_PURCHASE_RETURN_INVOICE",
+        "CUSTOMER_SALES_INVOICE",
+        "CUSTOMER_SALES_RETURN_INVOICE",
     ):
         if not partner_id:
             raise ValueError("Cari fişi için partner seçimi zorunludur.")
@@ -219,6 +233,10 @@ async def _ensure_partner_roles_for_fis(
         raise ValueError(
             "Satınalma iade faturası borç fişi için cari kartında tedarikçi rolü olmalıdır.",
         )
+    if voucher_type == "CUSTOMER_SALES_INVOICE" and not p.is_customer:
+        raise ValueError("Satış faturası fişi için cari kartında müşteri rolü olmalıdır.")
+    if voucher_type == "CUSTOMER_SALES_RETURN_INVOICE" and not p.is_customer:
+        raise ValueError("Satış iade faturası fişi için cari kartında müşteri rolü olmalıdır.")
     num = (cash_trans_type_num or "").strip()
     if voucher_type == "CASH_RECEIPT":
         if num in ("0003", "0006") and not p.is_supplier:
@@ -291,6 +309,12 @@ def _synthetic_voucher_lines(
 
     if voucher_type == "SUPPLIER_PURCHASE_RETURN_INVOICE":
         return one("Satınalma iade faturası borç")
+
+    if voucher_type == "CUSTOMER_SALES_INVOICE":
+        return one("Satış faturası")
+
+    if voucher_type == "CUSTOMER_SALES_RETURN_INVOICE":
+        return one("Satış iade faturası")
 
     if voucher_type == "PARTNER_VIRMAN":
         return two("Borç cari", "Alacak cari")

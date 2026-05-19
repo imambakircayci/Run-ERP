@@ -60,6 +60,7 @@ class MaterialCreate(BaseModel):
     all_branches: bool = False
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
     default_warehouse_id: uuid.UUID | None = None
+    warehouse_ids: list[uuid.UUID] = Field(default_factory=list)
 
     # Genişletilmiş ana veri (fiziksel / gümrük / raf ömrü / kalite / blok / ABC / görsel / GL JSON)
     weight_net: Annotated[Decimal | None, Field(None, ge=0)] = None
@@ -271,6 +272,7 @@ class MaterialPatch(BaseModel):
     all_branches: bool | None = None
     branch_ids: list[uuid.UUID] | None = None
     default_warehouse_id: uuid.UUID | None = None
+    warehouse_ids: list[uuid.UUID] | None = None
 
     weight_net: Annotated[Decimal | None, Field(None, ge=0)] = None
     weight_gross: Annotated[Decimal | None, Field(None, ge=0)] = None
@@ -485,6 +487,7 @@ class MaterialResponse(BaseModel):
     all_branches: bool = False
     branch_ids: list[uuid.UUID] = Field(default_factory=list)
     default_warehouse_id: uuid.UUID | None = None
+    warehouse_ids: list[uuid.UUID] = Field(default_factory=list)
 
     weight_net: Decimal | None = None
     weight_gross: Decimal | None = None
@@ -562,7 +565,8 @@ class MaterialBulkQueueItem(MaterialCreate):
     """Arka plan toplu içe aktarma satırı: numara boşsa worker atar; açılış stoğu opsiyonel."""
 
     material_number: str = Field(default="", max_length=40)
-    opening_quantity: Annotated[Decimal | None, Field(None, ge=0)] = None
+    # Negatif değer: açılış stoğu eksiye yazılır (562). Malzemede negatif stok izni gerekir.
+    opening_quantity: Decimal | None = None
 
 
 class MaterialBulkImportJobRequest(BaseModel):

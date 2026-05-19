@@ -18,6 +18,7 @@ from app.models.sales.sales_delivery_line import SalesDeliveryLine
 from app.models.sales.sales_invoice_delivery_link import SalesInvoiceDeliveryLink
 from app.models.sales.sales_invoice_header import SalesInvoiceHeader
 from app.models.sales.sales_invoice_line import SalesInvoiceLine
+from app.models.sales.sales_invoice_order_link import SalesInvoiceOrderLink
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
@@ -40,6 +41,10 @@ from app.services.material_price_history_writer import record_sales_order_line_p
 from app.services.sales_order_flow_status import order_status_from_stock_managed_lines
 from app.services.stock_service import StockService
 from app.services.voucher_entry_service import VoucherEntryService
+
+# Otomatik satış faturası / iade cari fişi türleri (eski PARTNER_DEBIT/CREDIT geri uyumlu).
+_SALES_INVOICE_VOUCHER_TYPES = ("CUSTOMER_SALES_INVOICE", "PARTNER_DEBIT")
+_SALES_CREDIT_VOUCHER_TYPES = ("CUSTOMER_SALES_RETURN_INVOICE", "PARTNER_CREDIT")
 
 
 def _package_root_has_component_children(order: SalesOrderHeader, root_id: uuid.UUID) -> bool:
@@ -195,7 +200,7 @@ class SalesInvoiceService:
         existing_stmt = (
             select(VoucherEntryHeader.id)
             .where(
-                VoucherEntryHeader.voucher_type == "PARTNER_DEBIT",
+                VoucherEntryHeader.voucher_type.in_(_SALES_INVOICE_VOUCHER_TYPES),
                 VoucherEntryHeader.bank_counterparty_label.ilike(f"{marker}%"),
             )
             .limit(1)
@@ -208,7 +213,7 @@ class SalesInvoiceService:
         if not branch:
             raise ERPException(
                 status_code=400,
-                detail="Varsayılan şube bulunamadı; cari borç fişi oluşturulamadı.",
+                detail="Varsayılan şube bulunamadı; satış faturası cari fişi oluşturulamadı.",
             )
 
         ccy = (currency_code or "TRY").strip().upper()[:3]
@@ -239,7 +244,7 @@ class SalesInvoiceService:
 
         voucher_body = VoucherEntryCreate(
             branch_id=branch.id,
-            voucher_type="PARTNER_DEBIT",
+            voucher_type="CUSTOMER_SALES_INVOICE",
             series_code="SF",
             fiscal_year=invoice_date.year,
             document_date=invoice_date,
@@ -249,14 +254,14 @@ class SalesInvoiceService:
                 amount_local=amount_local,
             ),
             partner_id=partner_id,
-            header_text=f"Fatura {invoice_no} - Faturasına istinaden kesilen cari fişi",
+            header_text=f"Satış faturası {invoice_no}",
             bank_counterparty_label=meta_text[:255],
             lines=line_rows,
         )
         try:
             await VoucherEntryService(self._session).create_posted(voucher_body, user_id=user_id)
         except ValueError as exc:
-            raise ERPException(status_code=400, detail=f"Cari borç fişi oluşturulamadı: {exc}") from exc
+            raise ERPException(status_code=400, detail=f"Satış faturası cari fişi oluşturulamadı: {exc}") from exc
 
     @staticmethod
     def _credit_note_voucher_marker(header_id: uuid.UUID) -> str:
@@ -279,7 +284,7 @@ class SalesInvoiceService:
         existing_stmt = (
             select(VoucherEntryHeader.id)
             .where(
-                VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+                VoucherEntryHeader.voucher_type.in_(_SALES_CREDIT_VOUCHER_TYPES),
                 VoucherEntryHeader.bank_counterparty_label.ilike(f"{marker}%"),
             )
             .limit(1)
@@ -291,7 +296,7 @@ class SalesInvoiceService:
         if not branch:
             raise ERPException(
                 status_code=400,
-                detail="Varsayılan şube bulunamadı; cari alacak fişi oluşturulamadı.",
+                detail="Varsayılan şube bulunamadı; satış iade cari fişi oluşturulamadı.",
             )
 
         ccy = (currency_code or "TRY").strip().upper()[:3]
@@ -307,8 +312,8 @@ class SalesInvoiceService:
 
         voucher_body = VoucherEntryCreate(
             branch_id=branch.id,
-            voucher_type="PARTNER_CREDIT",
-            series_code="SF",
+            voucher_type="CUSTOMER_SALES_RETURN_INVOICE",
+            series_code="SI",
             fiscal_year=invoice_date.year,
             document_date=invoice_date,
             total_money=TotalMoneyIn(
@@ -317,14 +322,14 @@ class SalesInvoiceService:
                 amount_local=amount_local,
             ),
             partner_id=partner_id,
-            header_text=f"İade faturası {invoice_no} — cari alacak fişi",
+            header_text=f"Satış iade faturası {invoice_no}",
             bank_counterparty_label=meta_text[:255],
             lines=line_rows,
         )
         try:
             await VoucherEntryService(self._session).create_posted(voucher_body, user_id=user_id)
         except ValueError as exc:
-            raise ERPException(status_code=400, detail=f"Cari alacak fişi oluşturulamadı: {exc}") from exc
+            raise ERPException(status_code=400, detail=f"Satış iade cari fişi oluşturulamadı: {exc}") from exc
 
     async def _already_returned_qty_by_source_line(self, source_invoice_id: uuid.UUID) -> dict[uuid.UUID, Decimal]:
         stmt = (
@@ -1168,34 +1173,84 @@ class SalesInvoiceService:
         *,
         user_id: uuid.UUID | None = None,
     ) -> SalesInvoiceHeader:
-        order = await self._load_order(data.sales_order_id)
-        if not order:
-            raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
-        if (order.order_kind or "").strip().upper() == "RETURN":
-            raise ERPException(
-                status_code=400,
-                detail="İade siparişi için standart satış faturası kesilemez; iade faturası (alacak) kullanın.",
-            )
-        if order.status in ("DRAFT", "CANCELLED"):
-            raise ERPException(status_code=400, detail="Sipariş fatura için uygun durumda değil.")
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı girin.")
 
-        order_wh = order.warehouse_id or await self._stock.get_default_warehouse_id()
+        order_id_list = list(dict.fromkeys([data.sales_order_id, *(data.sales_order_ids or [])]))
+        orders: list[SalesOrderHeader] = []
+        for oid in order_id_list:
+            o = await self._load_order(oid)
+            if not o:
+                raise ERPException(status_code=404, detail="Satış siparişi bulunamadı.")
+            orders.append(o)
+        primary = orders[0]
+        multi = len(orders) > 1
+
+        for o in orders:
+            if (o.order_kind or "").strip().upper() == "RETURN":
+                raise ERPException(
+                    status_code=400,
+                    detail="İade siparişi için standart satış faturası kesilemez; iade faturası (alacak) kullanın.",
+                )
+            if o.status in ("DRAFT", "CANCELLED"):
+                raise ERPException(status_code=400, detail="Sipariş fatura için uygun durumda değil.")
+
+        if multi:
+            prim_ccy = (primary.currency_code or "TRY").strip().upper()[:3]
+            for o in orders:
+                if o.partner_id != primary.partner_id:
+                    raise ERPException(
+                        status_code=400,
+                        detail="Çoklu sipariş faturalaması: tüm siparişler aynı müşteriye ait olmalıdır.",
+                    )
+                if (o.currency_code or "TRY").strip().upper()[:3] != prim_ccy:
+                    raise ERPException(
+                        status_code=400,
+                        detail="Çoklu sipariş faturalaması: tüm siparişlerin para birimi aynı olmalıdır.",
+                    )
+                if Decimal(str(o.exchange_rate or 0)) != Decimal(str(primary.exchange_rate or 0)):
+                    raise ERPException(
+                        status_code=400,
+                        detail="Çoklu sipariş faturalaması: tüm siparişlerin döviz kuru aynı olmalıdır.",
+                    )
+                if (o.delivery_note_policy or "").strip().upper() == "REQUIRED":
+                    raise ERPException(
+                        status_code=400,
+                        detail="Çoklu sipariş faturalaması teslimat (irsaliye) zorunlu siparişler için kullanılamaz.",
+                    )
+            if len({o.warehouse_id for o in orders}) > 1:
+                raise ERPException(
+                    status_code=400,
+                    detail="Çoklu sipariş faturalaması: tüm siparişlerin stok çıkış deposu aynı olmalıdır.",
+                )
+
+        order_wh = primary.warehouse_id or await self._stock.get_default_warehouse_id()
         wh_id = data.warehouse_id or order_wh
-        if order.warehouse_id is not None and data.warehouse_id is not None and data.warehouse_id != order.warehouse_id:
-            raise ERPException(
-                status_code=400,
-                detail="Fatura stok çıkışı deposu, siparişte seçilen depo ile aynı olmalıdır.",
-            )
-        post_stock_here = (order.delivery_note_policy or "").strip().upper() == "NOT_USED"
+        for o in orders:
+            if o.warehouse_id is not None and data.warehouse_id is not None and data.warehouse_id != o.warehouse_id:
+                raise ERPException(
+                    status_code=400,
+                    detail="Fatura stok çıkışı deposu, siparişte seçilen depo ile aynı olmalıdır.",
+                )
+        post_stock_here_by_order = {
+            o.id: (o.delivery_note_policy or "").strip().upper() == "NOT_USED" for o in orders
+        }
+        order_by_line_id: dict[uuid.UUID, SalesOrderHeader] = {}
+        for o in orders:
+            for ln in o.lines:
+                order_by_line_id[ln.id] = o
 
         delivery_id_list = self._resolved_sales_delivery_ids(data)
+        if delivery_id_list and multi:
+            raise ERPException(
+                status_code=400,
+                detail="Çoklu sipariş faturalamasında teslimat (irsaliye) bağlantısı kullanılamaz.",
+            )
         deliveries: list[SalesDeliveryHeader] = []
         qty_cap_by_order_line: dict[uuid.UUID, Decimal] = {}
         line_delivery_label = "Yok"
         if delivery_id_list:
-            if post_stock_here:
+            if post_stock_here_by_order.get(primary.id):
                 raise ERPException(status_code=400, detail="İrsaliyesiz siparişte teslimat bağlantısı kullanılamaz.")
             d_stmt = (
                 select(SalesDeliveryHeader)
@@ -1207,7 +1262,7 @@ class SalesInvoiceService:
             if len(deliveries) != len(delivery_id_list):
                 raise ERPException(status_code=400, detail="Seçilen teslimatların bir kısmı bulunamadı.")
             for d in deliveries:
-                if d.sales_order_id != order.id:
+                if d.sales_order_id != primary.id:
                     raise ERPException(status_code=400, detail="Seçilen teslimatlar aynı siparişe ait olmalıdır.")
                 if (d.status or "").strip().upper() != "POSTED":
                     raise ERPException(
@@ -1215,7 +1270,7 @@ class SalesInvoiceService:
                         detail="Yalnızca kayıtlı (POSTED) teslimatlar faturaya bağlanabilir.",
                     )
                 for dl in d.lines:
-                    self._accumulate_delivery_line_invoice_cap(order, dl, qty_cap_by_order_line)
+                    self._accumulate_delivery_line_invoice_cap(primary, dl, qty_cap_by_order_line)
             doc_parts: list[str] = []
             for d in sorted(deliveries, key=lambda x: (x.delivery_date, x.created_at)):
                 dn = (d.document_no or "").strip()
@@ -1231,16 +1286,17 @@ class SalesInvoiceService:
             document_no = await self._next_auto_document_no()
 
         legacy_one_delivery = delivery_id_list[0] if len(delivery_id_list) == 1 else None
-        o_ccy = (order.currency_code or "TRY").strip().upper()[:3]
+        o_ccy = (primary.currency_code or "TRY").strip().upper()[:3]
         if len(o_ccy) != 3:
             o_ccy = "TRY"
+        chosen_due_date = data.due_date or primary.due_date
         header = SalesInvoiceHeader(
-            sales_order_id=order.id,
-            partner_id=order.partner_id,
+            sales_order_id=primary.id,
+            partner_id=primary.partner_id,
             currency_code=o_ccy,
-            exchange_rate=order.exchange_rate,
-            exchange_rate_date=order.exchange_rate_date,
-            due_date=order.due_date,
+            exchange_rate=primary.exchange_rate,
+            exchange_rate_date=primary.exchange_rate_date,
+            due_date=chosen_due_date,
             sales_delivery_id=legacy_one_delivery,
             invoice_date=data.invoice_date,
             document_no=document_no,
@@ -1253,6 +1309,13 @@ class SalesInvoiceService:
         )
         self._session.add(header)
         await self._session.flush()
+        for o in orders:
+            self._session.add(
+                SalesInvoiceOrderLink(
+                    sales_invoice_id=header.id,
+                    sales_order_id=o.id,
+                ),
+            )
         for did in delivery_id_list:
             self._session.add(
                 SalesInvoiceDeliveryLink(
@@ -1260,10 +1323,9 @@ class SalesInvoiceService:
                     sales_delivery_id=did,
                 ),
             )
-        if delivery_id_list:
-            await self._session.flush()
+        await self._session.flush()
 
-        line_map = {ln.id: ln for ln in order.lines}
+        line_map = {ln.id: ln for o in orders for ln in o.lines}
         voucher_total = Decimal("0")
         voucher_line_rows: list[VoucherLineIn] = []
 
@@ -1271,12 +1333,13 @@ class SalesInvoiceService:
             ol = line_map.get(li.sales_order_line_id)
             if not ol:
                 raise ERPException(status_code=400, detail="Geçersiz sipariş satırı.")
-            if ol.line_kind == "PACKAGE_ROOT" and _package_root_has_component_children(order, ol.id):
+            ol_order = order_by_line_id[ol.id]
+            if ol.line_kind == "PACKAGE_ROOT" and _package_root_has_component_children(ol_order, ol.id):
                 raise ERPException(
                     status_code=400,
                     detail="Dinamik paket kök satırına doğrudan fatura satırı eklenmez.",
                 )
-            if (order.delivery_note_policy or "").strip().upper() == "REQUIRED":
+            if (ol_order.delivery_note_policy or "").strip().upper() == "REQUIRED":
                 open_inv = ol.delivered_quantity - ol.invoiced_quantity
             else:
                 open_inv = ol.quantity - ol.invoiced_quantity
@@ -1301,7 +1364,7 @@ class SalesInvoiceService:
             voucher_total += line_total
 
             invoice_no = (document_no or "").strip() or str(header.id)[:8]
-            order_no = (order.document_no or "").strip() or str(order.id)[:8]
+            order_no = (ol_order.document_no or "").strip() or str(ol_order.id)[:8]
             delivery_ref = line_delivery_label
             material_code = (ol.material_number_snapshot or "").strip() or str(ol.material_id)[:8]
             material_name = (ol.material_name_snapshot or "").strip() or "Malzeme"
@@ -1315,7 +1378,7 @@ class SalesInvoiceService:
                         )[:500],
                         vat_rate=None,
                         amount_local=line_net.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-                        maturity_date=order.due_date,
+                        maturity_date=chosen_due_date,
                     )
                 )
             if line_tax > Decimal("0"):
@@ -1328,12 +1391,12 @@ class SalesInvoiceService:
                         )[:500],
                         vat_rate=None,
                         amount_local=line_tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-                        maturity_date=order.due_date,
+                        maturity_date=chosen_due_date,
                     )
                 )
 
             mat = await self._mat_repo.get_by_id(ol.material_id)
-            if post_stock_here and mat and mat.stock_management_enabled:
+            if post_stock_here_by_order[ol_order.id] and mat and mat.stock_management_enabled:
                 await self._stock.post_sales_delivery_601(
                     material_id=ol.material_id,
                     quantity=li.quantity,
@@ -1377,11 +1440,11 @@ class SalesInvoiceService:
                     material_id=ol.material_id,
                     effective_date=data.invoice_date,
                     unit_price=Decimal(str(ol.unit_price)),
-                    currency_code=order.currency_code.strip().upper()[:3],
+                    currency_code=(ol_order.currency_code or "TRY").strip().upper()[:3],
                     quantity=li.quantity,
                     entry_kind="sales_invoice_line",
                     reference_id=inv_line.id,
-                    partner_id=order.partner_id,
+                    partner_id=ol_order.partner_id,
                     notes=(
                         f"Fatura {header.document_no.strip()}"
                         if header.document_no and header.document_no.strip()
@@ -1392,37 +1455,38 @@ class SalesInvoiceService:
             ol.invoiced_quantity += li.quantity
 
         header.status = "POSTED"
-        stock_lines: list = []
-        for ln in order.lines:
-            if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
-                pass
-            elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
-                pass
+        for order in orders:
+            stock_lines: list = []
+            for ln in order.lines:
+                if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
+                    pass
+                elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
+                    pass
+                else:
+                    continue
+                m = await self._mat_repo.get_by_id(ln.material_id)
+                if m and m.stock_management_enabled:
+                    stock_lines.append(ln)
+            if stock_lines:
+                order.status = order_status_from_stock_managed_lines(stock_lines)
             else:
-                continue
-            m = await self._mat_repo.get_by_id(ln.material_id)
-            if m and m.stock_management_enabled:
-                stock_lines.append(ln)
-        if stock_lines:
-            order.status = order_status_from_stock_managed_lines(stock_lines)
-        else:
-            alt = [
-                ln
-                for ln in order.lines
-                if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
-                or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
-            ]
-            if alt:
-                order.status = order_status_from_stock_managed_lines(alt)
-            else:
-                order.status = "PARTIALLY_INVOICED"
+                alt = [
+                    ln
+                    for ln in order.lines
+                    if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
+                    or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
+                ]
+                if alt:
+                    order.status = order_status_from_stock_managed_lines(alt)
+                else:
+                    order.status = "PARTIALLY_INVOICED"
 
         voucher_total = voucher_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if voucher_total > Decimal("0"):
             if o_ccy == "TRY":
                 post_fx = Decimal("1")
             else:
-                raw_fx = order.exchange_rate if order.exchange_rate is not None else Decimal("1")
+                raw_fx = primary.exchange_rate if primary.exchange_rate is not None else Decimal("1")
                 post_fx = Decimal(str(raw_fx))
                 if post_fx <= 0:
                     post_fx = Decimal("1")
@@ -1432,10 +1496,10 @@ class SalesInvoiceService:
                 amount_local=voucher_total,
                 line_rows=voucher_line_rows,
                 user_id=user_id,
-                partner_id=order.partner_id,
+                partner_id=primary.partner_id,
                 currency_code=o_ccy,
                 fx_rate=post_fx,
-                order_id_for_meta=order.id,
+                order_id_for_meta=primary.id,
             )
 
         await self._session.flush()
@@ -1845,7 +1909,7 @@ class SalesInvoiceService:
 
         marker = self._credit_note_voucher_marker(invoice.id)
         voucher_stmt = select(VoucherEntryHeader).where(
-            VoucherEntryHeader.voucher_type == "PARTNER_CREDIT",
+            VoucherEntryHeader.voucher_type.in_(_SALES_CREDIT_VOUCHER_TYPES),
             VoucherEntryHeader.bank_counterparty_label.ilike(f"{marker}%"),
         )
         voucher_rows = list((await self._session.execute(voucher_stmt)).scalars().all())
@@ -1904,6 +1968,9 @@ class SalesInvoiceService:
             .options(
                 selectinload(SalesInvoiceHeader.lines),
                 selectinload(SalesInvoiceHeader.sales_order).selectinload(SalesOrderHeader.lines),
+                selectinload(SalesInvoiceHeader.invoice_order_links)
+                .selectinload(SalesInvoiceOrderLink.order)
+                .selectinload(SalesOrderHeader.lines),
             )
         )
         invoice = (await self._session.execute(stmt)).scalar_one_or_none()
@@ -1919,11 +1986,11 @@ class SalesInvoiceService:
             return
 
         order = invoice.sales_order
-        if order is None:
+        if order is None and not invoice.invoice_order_links:
             await self._reverse_invoice_stock_movements(invoice_id=invoice.id, user_id=user_id)
             marker = f"AUTO_SALES_INVOICE:{invoice.id}"
             voucher_stmt = select(VoucherEntryHeader).where(
-                VoucherEntryHeader.voucher_type == "PARTNER_DEBIT",
+                VoucherEntryHeader.voucher_type.in_(_SALES_INVOICE_VOUCHER_TYPES),
                 VoucherEntryHeader.bank_counterparty_label.ilike(f"{marker}%"),
             )
             voucher_rows = list((await self._session.execute(voucher_stmt)).scalars().all())
@@ -1933,23 +2000,37 @@ class SalesInvoiceService:
             await self._session.flush()
             return
 
-        line_map = {ln.id: ln for ln in order.lines}
-        post_stock_here = order.delivery_note_policy == "NOT_USED"
+        orders: list[SalesOrderHeader] = [
+            link.order for link in invoice.invoice_order_links if link.order is not None
+        ]
+        if not orders and order is not None:
+            orders = [order]
 
-        if post_stock_here:
+        line_map: dict[uuid.UUID, SalesOrderLine] = {}
+        order_by_line_id: dict[uuid.UUID, SalesOrderHeader] = {}
+        for o in orders:
+            for ln in o.lines:
+                line_map[ln.id] = ln
+                order_by_line_id[ln.id] = o
+        post_stock_here_by_order = {
+            o.id: (o.delivery_note_policy or "").strip().upper() == "NOT_USED" for o in orders
+        }
+
+        if any(post_stock_here_by_order.values()):
             await self._reverse_invoice_stock_movements(invoice_id=invoice.id, user_id=user_id)
 
         for il in list(invoice.lines):
             ol = line_map.get(il.sales_order_line_id) if il.sales_order_line_id else None
             if not ol:
                 continue
+            ol_order = order_by_line_id[ol.id]
             prev = Decimal(str(ol.invoiced_quantity or Decimal("0")))
             il_qty = Decimal(str(il.quantity or Decimal("0")))
             next_qty = prev - il_qty
             ol.invoiced_quantity = next_qty if next_qty > 0 else Decimal("0")
 
             mat = await self._mat_repo.get_by_id(ol.material_id)
-            if post_stock_here and mat and mat.stock_management_enabled:
+            if post_stock_here_by_order.get(ol_order.id) and mat and mat.stock_management_enabled:
                 await self._restore_reservation_for_invoice_line(
                     order_line_id=ol.id,
                     restore_qty=il_qty,
@@ -1957,7 +2038,7 @@ class SalesInvoiceService:
 
         marker = f"AUTO_SALES_INVOICE:{invoice.id}"
         voucher_stmt = select(VoucherEntryHeader).where(
-            VoucherEntryHeader.voucher_type == "PARTNER_DEBIT",
+            VoucherEntryHeader.voucher_type.in_(_SALES_INVOICE_VOUCHER_TYPES),
             VoucherEntryHeader.bank_counterparty_label.ilike(f"{marker}%"),
         )
         voucher_rows = list((await self._session.execute(voucher_stmt)).scalars().all())
@@ -1966,40 +2047,41 @@ class SalesInvoiceService:
 
         await self._session.delete(invoice)
 
-        stock_lines: list = []
-        for ln in order.lines:
-            if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
-                pass
-            elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
-                pass
-            else:
-                continue
-            m = await self._mat_repo.get_by_id(ln.material_id)
-            if m and m.stock_management_enabled:
-                stock_lines.append(ln)
+        for order in orders:
+            stock_lines: list = []
+            for ln in order.lines:
+                if ln.line_kind == "NORMAL" or ln.line_kind == "PACKAGE_COMPONENT":
+                    pass
+                elif ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id):
+                    pass
+                else:
+                    continue
+                m = await self._mat_repo.get_by_id(ln.material_id)
+                if m and m.stock_management_enabled:
+                    stock_lines.append(ln)
 
-        if order.delivery_note_policy == "REQUIRED":
-            if stock_lines:
-                order.status = order_status_from_stock_managed_lines(stock_lines)
+            if order.delivery_note_policy == "REQUIRED":
+                if stock_lines:
+                    order.status = order_status_from_stock_managed_lines(stock_lines)
+                else:
+                    alt = [
+                        ln
+                        for ln in order.lines
+                        if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
+                        or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
+                    ]
+                    order.status = order_status_from_stock_managed_lines(alt) if alt else "CONFIRMED"
             else:
-                alt = [
-                    ln
-                    for ln in order.lines
-                    if ln.line_kind in ("NORMAL", "PACKAGE_COMPONENT")
-                    or (ln.line_kind == "PACKAGE_ROOT" and not _package_root_has_component_children(order, ln.id))
-                ]
-                order.status = order_status_from_stock_managed_lines(alt) if alt else "CONFIRMED"
-        else:
-            has_invoiced = any(Decimal(str(ln.invoiced_quantity or Decimal("0"))) > 0 for ln in stock_lines)
-            if has_invoiced:
-                order.status = "PARTIALLY_INVOICED"
-                if stock_lines and all(
-                    Decimal(str(ln.invoiced_quantity or Decimal("0"))) >= Decimal(str(ln.quantity or Decimal("0")))
-                    for ln in stock_lines
-                ):
-                    order.status = "INVOICED"
-            else:
-                order.status = "CONFIRMED"
+                has_invoiced = any(Decimal(str(ln.invoiced_quantity or Decimal("0"))) > 0 for ln in stock_lines)
+                if has_invoiced:
+                    order.status = "PARTIALLY_INVOICED"
+                    if stock_lines and all(
+                        Decimal(str(ln.invoiced_quantity or Decimal("0"))) >= Decimal(str(ln.quantity or Decimal("0")))
+                        for ln in stock_lines
+                    ):
+                        order.status = "INVOICED"
+                else:
+                    order.status = "CONFIRMED"
 
         await self._session.flush()
 

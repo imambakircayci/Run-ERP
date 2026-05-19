@@ -11,6 +11,7 @@ from app.core.inventory_constants import MaterialType
 from app.models.finance.branch import Branch
 from app.models.inventory.material_branch import MaterialBranch
 from app.models.inventory.material_master import MaterialMaster
+from app.models.inventory.material_warehouse import MaterialWarehouse
 from app.models.inventory.warehouse import Warehouse
 from app.repositories.material_group_repository import MaterialGroupRepository
 from app.repositories.material_repository import MaterialRepository
@@ -65,6 +66,20 @@ class MaterialService:
             out.setdefault(mid, []).append(bid)
         return out
 
+    async def material_warehouse_ids_map(
+        self, material_ids: list[uuid.UUID],
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        if not material_ids:
+            return {}
+        stmt = select(MaterialWarehouse.material_id, MaterialWarehouse.warehouse_id).where(
+            MaterialWarehouse.material_id.in_(material_ids),
+        )
+        r = await self._session.execute(stmt)
+        out: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for mid, wid in r.all():
+            out.setdefault(mid, []).append(wid)
+        return out
+
     async def _resolve_branch_id_list(self, all_branches: bool, branch_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         if all_branches:
             r = await self._session.execute(select(Branch.id).where(Branch.is_active.is_(True)))
@@ -114,8 +129,39 @@ class MaterialService:
             self._session.add(MaterialBranch(material_id=material_id, branch_id=bid))
         await self._session.flush()
 
+    async def _apply_material_warehouses(
+        self,
+        material_id: uuid.UUID,
+        *,
+        warehouse_ids: list[uuid.UUID],
+        allowed_branch_ids: list[uuid.UUID],
+    ) -> None:
+        """material_warehouses tablosunu verilen depo listesiyle yeniden yazar."""
+        ids = list(dict.fromkeys(warehouse_ids))
+        if ids and not allowed_branch_ids:
+            raise ERPException(
+                status_code=400, detail="Şube kapsamı tanımlı değil; depo atanamaz.",
+            )
+        for wid in ids:
+            wh = await self._session.get(Warehouse, wid)
+            if not wh or not wh.is_active:
+                raise ERPException(status_code=400, detail="Depo bulunamadı veya pasif.")
+            if wh.branch_id not in allowed_branch_ids:
+                raise ERPException(
+                    status_code=400, detail="Seçilen depo, malzemenin şube kapsamında değil.",
+                )
+        await self._session.execute(
+            delete(MaterialWarehouse).where(MaterialWarehouse.material_id == material_id),
+        )
+        for wid in ids:
+            self._session.add(MaterialWarehouse(material_id=material_id, warehouse_id=wid))
+        await self._session.flush()
+
     async def create(self, data: MaterialCreate, *, user_id: uuid.UUID | None = None) -> MaterialMaster:
         number = data.material_number.strip()
+        # Boş numara: sunucu sıradaki numarayı atar (toplu içe aktarmada satır bazlı sıralı atama).
+        if not number:
+            number = await self.next_suggested_material_number(data.material_type)
         if await self._repo.get_by_material_number(number):
             raise DuplicateRecordError("Bu malzeme numarası zaten kullanılıyor.")
 
@@ -247,6 +293,21 @@ class MaterialService:
             all_branches=data.all_branches,
             branch_ids=data.branch_ids,
         )
+        if data.material_type == MaterialType.SERVICE:
+            wh_ids: list[uuid.UUID] = []
+        else:
+            wh_ids = list(dict.fromkeys(data.warehouse_ids))
+            if default_wh is not None and default_wh not in wh_ids:
+                wh_ids.append(default_wh)
+        await self._apply_material_warehouses(
+            created.id,
+            warehouse_ids=wh_ids,
+            allowed_branch_ids=resolved_branches,
+        )
+        eff_default = default_wh if default_wh in wh_ids else (wh_ids[0] if wh_ids else None)
+        if eff_default != created.default_warehouse_id:
+            created.default_warehouse_id = eff_default
+            await self._session.flush()
         await self._session.refresh(created)
         return created
 
@@ -374,10 +435,8 @@ class MaterialService:
 
         async def _queue_to_create(q: MaterialBulkQueueItem) -> MaterialCreate:
             raw = q.model_dump(exclude={"opening_quantity"}, mode="python")
-            num = (raw.get("material_number") or "").strip()
-            if not num:
-                num = await self.next_suggested_material_number(str(raw.get("material_type") or ""))
-            raw["material_number"] = num
+            # Boş numara create() içinde sıralı atanır; eski numara devralma satır bazlı doldurulur.
+            raw["material_number"] = (raw.get("material_number") or "").strip()
             return MaterialCreate.model_validate(raw)
 
         async def _post_opening(
@@ -386,7 +445,7 @@ class MaterialService:
             body: MaterialCreate,
             oq: Decimal | None,
         ) -> None:
-            if oq is None or oq <= 0:
+            if oq is None or oq == 0:
                 return
             if body.material_type == MaterialType.SERVICE:
                 return
@@ -395,9 +454,9 @@ class MaterialService:
                 raise ERPException(status_code=400, detail="Açılış stoğu için varsayılan depo yok.")
             await stock.post_movement(
                 StockMovementCreate(
-                    movement_type="561",
+                    movement_type="561" if oq > 0 else "562",
                     material_id=created.id,
-                    quantity=oq,
+                    quantity=abs(oq),
                     unit_of_measure_id=body.base_unit_of_measure_id,
                     warehouse_id=wh_id,
                     note="Toplu içe aktarma — açılış stoğu",
@@ -718,6 +777,7 @@ class MaterialService:
             and "all_branches" not in data.model_fields_set
             and "branch_ids" not in data.model_fields_set
             and "default_warehouse_id" not in data.model_fields_set
+            and "warehouse_ids" not in data.model_fields_set
         ):
             return entity
         out = await self._repo.update(entity, payload) if payload else entity
@@ -729,6 +789,42 @@ class MaterialService:
             ab = out.all_branches
             bids = list(data.branch_ids) if "branch_ids" in data.model_fields_set and data.branch_ids is not None else []
             await self._apply_material_branches(out.id, all_branches=ab, branch_ids=bids)
+            await self._session.refresh(out)
+        wh_touched = (
+            "warehouse_ids" in data.model_fields_set
+            or "default_warehouse_id" in data.model_fields_set
+        )
+        if wh_touched and out.material_type != MaterialType.SERVICE:
+            r = await self._session.execute(
+                select(MaterialBranch.branch_id).where(MaterialBranch.material_id == out.id),
+            )
+            resolved = await self._resolve_branch_id_list(out.all_branches, list(r.scalars().all()))
+            if data.warehouse_ids is not None:
+                wh_ids = list(dict.fromkeys(data.warehouse_ids))
+            else:
+                rw = await self._session.execute(
+                    select(MaterialWarehouse.warehouse_id).where(
+                        MaterialWarehouse.material_id == out.id,
+                    ),
+                )
+                wh_ids = list(dict.fromkeys(rw.scalars().all()))
+            cur_default = out.default_warehouse_id
+            if (
+                "default_warehouse_id" in data.model_fields_set
+                and cur_default is not None
+                and cur_default not in wh_ids
+            ):
+                wh_ids.append(cur_default)
+            await self._apply_material_warehouses(
+                out.id, warehouse_ids=wh_ids, allowed_branch_ids=resolved,
+            )
+            eff_default = (
+                cur_default
+                if cur_default is not None and cur_default in wh_ids
+                else (wh_ids[0] if wh_ids else None)
+            )
+            if eff_default != out.default_warehouse_id:
+                await self._repo.update(out, {"default_warehouse_id": eff_default})
             await self._session.refresh(out)
         if payload and ("purchase_price" in payload or "sales_price" in payload):
             eff = datetime.now(timezone.utc).date()

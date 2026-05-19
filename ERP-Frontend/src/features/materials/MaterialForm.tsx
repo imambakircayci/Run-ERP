@@ -93,6 +93,7 @@ import {
   Save,
   ShieldCheck,
   Shuffle,
+  Star,
   Trash2,
   Users,
   Warehouse,
@@ -524,6 +525,7 @@ export default function MaterialForm({
   const [warehouseCatalog, setWarehouseCatalog] = useState<WarehouseResponse[]>([]);
   const [warehousesLoading, setWarehousesLoading] = useState(true);
   const [defaultWarehouseId, setDefaultWarehouseId] = useState('');
+  const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
 
   const [weightNet, setWeightNet] = useState('');
   const [weightGross, setWeightGross] = useState('');
@@ -704,6 +706,13 @@ export default function MaterialForm({
     setAllBranchesMaterial(Boolean(m.all_branches));
     setBranchIdsMaterial(Array.isArray(m.branch_ids) ? [...m.branch_ids] : []);
     setDefaultWarehouseId(m.default_warehouse_id ?? '');
+    setWarehouseIds(
+      Array.isArray(m.warehouse_ids) && m.warehouse_ids.length > 0
+        ? [...m.warehouse_ids]
+        : m.default_warehouse_id
+          ? [m.default_warehouse_id]
+          : [],
+    );
     setWeightNet(numFromApi(m.weight_net ?? undefined, ''));
     setWeightGross(numFromApi(m.weight_gross ?? undefined, ''));
     setVolume(numFromApi(m.volume ?? undefined, ''));
@@ -888,12 +897,26 @@ export default function MaterialForm({
 
   useEffect(() => {
     if (warehousesLoading) return;
-    if (!defaultWarehouseId) return;
     if (warehousesForMaterialScope.length === 0) return;
-    if (!warehousesForMaterialScope.some((w) => w.id === defaultWarehouseId)) {
+    const inScope = new Set(warehousesForMaterialScope.map((w) => w.id));
+    setWarehouseIds((prev) => {
+      const next = prev.filter((id) => inScope.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    if (defaultWarehouseId && !inScope.has(defaultWarehouseId)) {
       setDefaultWarehouseId('');
     }
   }, [warehousesLoading, warehousesForMaterialScope, defaultWarehouseId]);
+
+  useEffect(() => {
+    if (warehouseIds.length === 0) {
+      if (defaultWarehouseId) setDefaultWarehouseId('');
+      return;
+    }
+    if (!defaultWarehouseId || !warehouseIds.includes(defaultWarehouseId)) {
+      setDefaultWarehouseId(warehouseIds[0]);
+    }
+  }, [warehouseIds, defaultWarehouseId]);
 
   const vatSelectOptions = useMemo(() => {
     const base = vatRateOptions.length ? vatRateOptions : FALLBACK_TURKEY_VAT_OPTIONS;
@@ -1327,7 +1350,12 @@ export default function MaterialForm({
           migration_notes: migrationNotes.trim() || undefined,
           all_branches: allBranchesMaterial,
           branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
-          ...(isService ? {} : { default_warehouse_id: defaultWarehouseId || undefined }),
+          ...(isService
+            ? {}
+            : {
+                default_warehouse_id: defaultWarehouseId || undefined,
+                warehouse_ids: warehouseIds,
+              }),
           ...extendedCreate,
         } as import('@/types').MaterialCreatePayload);
         savedMaterialId = created.id;
@@ -1369,6 +1397,7 @@ export default function MaterialForm({
           all_branches: allBranchesMaterial,
           branch_ids: allBranchesMaterial ? [] : branchIdsMaterial,
           default_warehouse_id: isService ? null : defaultWarehouseId || null,
+          warehouse_ids: isService ? [] : warehouseIds,
           ...(materialBundleType
             ? {
                 sales_discount_rate: Math.min(100, Math.max(0, Number(salesDiscountRateForm) || 0)),
@@ -2420,6 +2449,8 @@ export default function MaterialForm({
               warehousesLoading={warehousesLoading}
               defaultWarehouseId={defaultWarehouseId}
               setDefaultWarehouseId={setDefaultWarehouseId}
+              warehouseIds={warehouseIds}
+              setWarehouseIds={setWarehouseIds}
             />
           )}
 
@@ -2797,6 +2828,102 @@ function BranchPills({
   );
 }
 
+type WarehouseMultiSelectProps = {
+  warehouses: WarehouseResponse[];
+  branchCatalog: AccountingBranch[];
+  loading: boolean;
+  disabled: boolean;
+  warehouseIds: string[];
+  setWarehouseIds: (ids: string[]) => void;
+  defaultWarehouseId: string;
+  setDefaultWarehouseId: (v: string) => void;
+};
+
+function WarehouseMultiSelect({
+  warehouses,
+  branchCatalog,
+  loading,
+  disabled,
+  warehouseIds,
+  setWarehouseIds,
+  defaultWarehouseId,
+  setDefaultWarehouseId,
+}: WarehouseMultiSelectProps) {
+  if (loading) return <p className="text-xs text-text-muted">Depolar yükleniyor…</p>;
+  if (warehouses.length === 0) {
+    return (
+      <p className="text-xs text-amber-700">
+        Bu malzemenin şube kapsamına uygun aktif depo yok.{' '}
+        <Link href="/dashboard/materials/depolar" className="font-semibold text-primary underline">
+          Depolar
+        </Link>{' '}
+        ekranından tanımlayın.
+      </p>
+    );
+  }
+  const selected = new Set(warehouseIds);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap gap-1.5">
+        {warehouses.map((w) => {
+          const on = selected.has(w.id);
+          const isDefault = on && w.id === defaultWarehouseId;
+          const br = branchCatalog.find((b) => b.id === w.branch_id);
+          const brLabel = br ? br.name : w.branch_id.slice(0, 8);
+          return (
+            <div
+              key={w.id}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border-[1.5px] px-2.5 py-1 text-xs font-semibold transition',
+                on
+                  ? 'border-primary bg-primary-soft text-primary'
+                  : 'border-border bg-white text-text-body',
+                disabled && 'opacity-50 pointer-events-none',
+              )}
+            >
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  const s = new Set(selected);
+                  if (s.has(w.id)) s.delete(w.id);
+                  else s.add(w.id);
+                  setWarehouseIds([...s]);
+                }}
+                className="inline-flex items-center gap-1"
+              >
+                {on ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                {w.code} — {w.name}
+                <span className="font-normal opacity-70">({brLabel})</span>
+              </button>
+              {on && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  title={isDefault ? 'Varsayılan depo' : 'Varsayılan yap'}
+                  onClick={() => setDefaultWarehouseId(w.id)}
+                  className="ml-0.5 inline-flex"
+                >
+                  <Star
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      isDefault ? 'fill-amber-400 text-amber-500' : 'text-text-muted',
+                    )}
+                  />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-text-muted">
+        Malzemenin tutulabileceği depoları seçin. Yıldız ile bir depoyu varsayılan yapın — mal
+        kabul ve stok işlemlerinde önerilir.
+      </p>
+    </div>
+  );
+}
+
 type GeneralStepProps = {
   mode: 'create' | 'edit';
   isReadOnly: boolean;
@@ -3143,6 +3270,8 @@ type StockStepProps = {
   warehousesLoading: boolean;
   defaultWarehouseId: string;
   setDefaultWarehouseId: (v: string) => void;
+  warehouseIds: string[];
+  setWarehouseIds: (ids: string[]) => void;
 };
 
 function StockStep(p: StockStepProps) {
@@ -3275,36 +3404,20 @@ function StockStep(p: StockStepProps) {
           onToggle={() => stToggle('stk-wh')}
         >
           <Field
-            label="Varsayılan depo"
-            hint="Mal kabul ve stok işlemlerinde önerilen depo. Genel adımdaki şube kapsamı ile uyumlu olmalıdır."
+            label="Depolar"
+            hint="Malzemenin tutulabileceği depolar (çoklu seçim). Genel adımdaki şube kapsamı ile uyumlu olmalıdır."
           >
-            <select
-              value={p.defaultWarehouseId}
-              onChange={(e) => p.setDefaultWarehouseId(e.target.value)}
-              disabled={p.isReadOnly || p.warehousesLoading}
-              className={selectCls(!!p.defaultWarehouseId)}
-            >
-              <option value="">— Seçin (opsiyonel) —</option>
-              {p.warehousesForMaterialScope.map((w) => {
-                const br = p.branchCatalog.find((b) => b.id === w.branch_id);
-                const brLabel = br ? `${br.code} — ${br.name}` : w.branch_id.slice(0, 8);
-                return (
-                  <option key={w.id} value={w.id}>
-                    {w.code} — {w.name} ({brLabel})
-                  </option>
-                );
-              })}
-            </select>
+            <WarehouseMultiSelect
+              warehouses={p.warehousesForMaterialScope}
+              branchCatalog={p.branchCatalog}
+              loading={p.warehousesLoading}
+              disabled={p.isReadOnly}
+              warehouseIds={p.warehouseIds}
+              setWarehouseIds={p.setWarehouseIds}
+              defaultWarehouseId={p.defaultWarehouseId}
+              setDefaultWarehouseId={p.setDefaultWarehouseId}
+            />
           </Field>
-          {!p.warehousesLoading && p.warehousesForMaterialScope.length === 0 ? (
-            <p className="mt-2 text-[11px] text-amber-700">
-              Bu malzemenin şube kapsamına uygun aktif depo yok.{' '}
-              <Link href="/dashboard/materials/depolar" className="font-semibold text-primary underline">
-                Depolar
-              </Link>{' '}
-              ekranından tanımlayın.
-            </p>
-          ) : null}
         </AccordionPanel>
       )}
 

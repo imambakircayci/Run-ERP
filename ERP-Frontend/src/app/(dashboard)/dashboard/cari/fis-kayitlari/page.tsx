@@ -80,6 +80,8 @@ function voucherDisplayDesc(voucherType: string, headerText: string | null | und
   const ht = (headerText || '').trim();
   if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:')) return 'Satınalma faturası';
   if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_RETURN_INVOICE:')) return 'Satınalma iade faturası';
+  if (ht.startsWith('AUTO_SALES_INVOICE:')) return 'Satış faturası';
+  if (ht.startsWith('AUTO_SALES_CREDIT_NOTE:')) return 'Satış iade faturası';
   if (ht) return ht;
   const map: Record<string, string> = {
     PARTNER_DEBIT: 'Cari borç fişi',
@@ -87,6 +89,8 @@ function voucherDisplayDesc(voucherType: string, headerText: string | null | und
     PARTNER_VIRMAN: 'Cari virman',
     SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
     SUPPLIER_PURCHASE_RETURN_INVOICE: 'Satınalma iade faturası',
+    CUSTOMER_SALES_INVOICE: 'Satış faturası',
+    CUSTOMER_SALES_RETURN_INVOICE: 'Satış iade faturası',
   };
   return map[voucherType] || voucherType;
 }
@@ -205,7 +209,11 @@ function TypeBadge({ type }: { type: CariVoucherType | string }) {
         ? 'Satınalma Faturası'
         : type === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
           ? 'Satınalma İadesi'
-          : type;
+          : type === 'CUSTOMER_SALES_INVOICE'
+            ? 'Satış Faturası (SF)'
+            : type === 'CUSTOMER_SALES_RETURN_INVOICE'
+              ? 'Satış İade (SI)'
+              : type;
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
@@ -251,7 +259,9 @@ function CariFisleriPageInner() {
         v.voucher_type === 'PARTNER_CREDIT' ||
         v.voucher_type === 'PARTNER_VIRMAN' ||
         v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' ||
-        v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE',
+        v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE' ||
+        v.voucher_type === 'CUSTOMER_SALES_INVOICE' ||
+        v.voucher_type === 'CUSTOMER_SALES_RETURN_INVOICE',
       );
       setVouchers(cariOnly);
       setPartners(pls);
@@ -501,7 +511,9 @@ function CariFisleriPageInner() {
                   const p2 = v.counterparty_partner_id ? partnerMap.get(v.counterparty_partner_id) : null;
                   const desc = voucherDisplayDesc(v.voucher_type, v.header_text);
                   const isCredit =
-                    v.voucher_type === 'PARTNER_CREDIT' || v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE';
+                    v.voucher_type === 'PARTNER_CREDIT' ||
+                    v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' ||
+                    v.voucher_type === 'CUSTOMER_SALES_RETURN_INVOICE';
                   return (
                     <tr
                       key={v.id}

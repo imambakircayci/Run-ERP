@@ -15,7 +15,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, LogOut, X } from 'lucide-react';
+import { ChevronDown, LogOut, Star, X } from 'lucide-react';
 import {
   mapCatalogRoute,
   type AppRouteDefinition,
@@ -42,6 +42,10 @@ type Props = {
   mobileOpen: boolean;
   onMobileClose: () => void;
   tenantName?: string | null;
+  /** Kullanıcının favori rota id'leri. */
+  favoriteRouteIds: string[];
+  /** Bir rotayı favoriye ekle/çıkar. */
+  onToggleFavorite: (routeId: string) => void;
 };
 
 function userInitials(fullName: string): string {
@@ -91,6 +95,31 @@ const SUBGROUPS_BY_ROOT: Record<string, SubGroupDef[]> = {
     { label: 'Banka', prefixes: ['/dashboard/finance-management/banka'] },
     { label: 'POS', prefixes: ['/dashboard/finance-management/pos'] },
     { label: 'Çek', prefixes: ['/dashboard/cek'] },
+  ],
+  '/dashboard/materials': [
+    { label: 'Depo Yönetimi', prefixes: ['/dashboard/materials/depolar'] },
+    {
+      label: 'Malzemeler',
+      prefixes: [
+        '/dashboard/materials/malzemeler',
+        '/dashboard/materials/liste',
+        '/dashboard/materials/toplu-aktarim',
+        '/dashboard/materials/yeni',
+        '/dashboard/materials/gruplar',
+      ],
+    },
+    {
+      label: 'Paket ve Reçete',
+      prefixes: [
+        '/dashboard/materials/paket-ve-recete',
+        '/dashboard/materials/paketler',
+        '/dashboard/bom/yeni',
+      ],
+    },
+    {
+      label: 'Stok İşlemleri',
+      prefixes: ['/dashboard/stock', '/dashboard/materials/mal-kabul'],
+    },
   ],
 };
 
@@ -156,14 +185,20 @@ export default function RunErpSidebar({
   mobileOpen,
   onMobileClose,
   tenantName,
+  favoriteRouteIds,
+  onToggleFavorite,
 }: Props) {
+  const favoriteSet = useMemo(() => new Set(favoriteRouteIds), [favoriteRouteIds]);
+
   /** Her top-level item için bir grup oluştur. */
   const groups = useMemo<SidebarGroup[]>(() => {
     return items.map((item) => {
       const children = getChildrenForItem(item, allRoutes);
-      // Satınalma bölümünün genel bakış ekranı kaldırıldı: kök satır gösterilmez,
-      // grup yalnızca başlık + alt ekranlardan oluşur.
-      const hideRootRow = item.href === '/dashboard/procurement' && children.length > 0;
+      // Satınalma ve Malzeme bölümlerinde kök satır gösterilmez: grup yalnızca
+      // başlık + alt ekranlardan (alt-gruplardan) oluşur.
+      const hideRootRow =
+        (item.href === '/dashboard/procurement' || item.href === '/dashboard/materials') &&
+        children.length > 0;
       const routes = hideRootRow
         ? children
         : children.length > 0
@@ -260,7 +295,27 @@ export default function RunErpSidebar({
             {groups.map((group) => {
               const isOpen = isGroupOpen(group.key);
               const groupHasActive = allGroupRoutes(group).some((r) => isActive(r.href));
-              const totalCount = group.topRoutes.length + group.subgroups.reduce((s, sg) => s + sg.routes.length, 0);
+              const groupFavCount = allGroupRoutes(group).filter((r) => favoriteSet.has(r.id)).length;
+              // Alt sayfası olmayan grup (örn. Genel Bakış, Şube Yönetimi): grup başlığı/ağacı
+              // yerine doğrudan tek bir düz satır (obje) olarak gösterilir.
+              const singleRoute =
+                group.subgroups.length === 0 &&
+                group.topRoutes.length === 1 &&
+                group.topRoutes[0].href === group.rootHref
+                  ? group.topRoutes[0]
+                  : null;
+              if (singleRoute) {
+                return (
+                  <NavRow
+                    key={group.key}
+                    route={singleRoute}
+                    active={isActive(singleRoute.href)}
+                    onClick={onMobileClose}
+                    isFavorite={favoriteSet.has(singleRoute.id)}
+                    onToggleFavorite={onToggleFavorite}
+                  />
+                );
+              }
               return (
                 <div key={group.key}>
                   {/* Grup başlığı */}
@@ -274,13 +329,20 @@ export default function RunErpSidebar({
                   >
                     <span className="flex-1">{group.label}</span>
                     <span
-                      className="rounded-full px-1.5 py-px font-mono text-[9.5px]"
+                      className="flex items-center gap-0.5 rounded-full px-1.5 py-px font-mono text-[9.5px]"
                       style={{
-                        background: groupHasActive ? 'var(--primary-soft)' : 'var(--neutral-soft, #f1f5f9)',
-                        color: groupHasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+                        background: groupFavCount > 0 ? 'rgba(245,158,11,0.14)' : 'var(--neutral-soft, #f1f5f9)',
+                        color: groupFavCount > 0 ? '#b45309' : 'var(--ink-4)',
                       }}
+                      title={`${groupFavCount} favori uygulama`}
                     >
-                      {totalCount}
+                      <Star
+                        className="h-2.5 w-2.5"
+                        strokeWidth={2}
+                        fill={groupFavCount > 0 ? '#f59e0b' : 'none'}
+                        style={{ color: groupFavCount > 0 ? '#f59e0b' : 'var(--ink-4)' }}
+                      />
+                      {groupFavCount > 0 ? groupFavCount : null}
                     </span>
                     <ChevronDown
                       className="h-3 w-3 transition-transform"
@@ -303,19 +365,35 @@ export default function RunErpSidebar({
                             route={r}
                             active={isActive(r.href)}
                             onClick={onMobileClose}
+                            isFavorite={favoriteSet.has(r.id)}
+                            onToggleFavorite={onToggleFavorite}
                           />
                         ))}
 
-                      {group.subgroups.map((sg) => (
-                        <SubGroup
-                          key={sg.key}
-                          subgroup={sg}
-                          isActive={isActive}
-                          onMobileClose={onMobileClose}
-                          parentOverrides={overrides}
-                          setParentOverrides={setOverrides}
-                        />
-                      ))}
+                      {group.subgroups.map((sg) =>
+                        sg.routes.length === 1 ? (
+                          // Tek ekranlık alt grup (örn. Depo Yönetimi): açılır ağaç yerine düz satır.
+                          <NavRow
+                            key={sg.key}
+                            route={sg.routes[0]}
+                            active={isActive(sg.routes[0].href)}
+                            onClick={onMobileClose}
+                            isFavorite={favoriteSet.has(sg.routes[0].id)}
+                            onToggleFavorite={onToggleFavorite}
+                          />
+                        ) : (
+                          <SubGroup
+                            key={sg.key}
+                            subgroup={sg}
+                            isActive={isActive}
+                            onMobileClose={onMobileClose}
+                            parentOverrides={overrides}
+                            setParentOverrides={setOverrides}
+                            favoriteSet={favoriteSet}
+                            onToggleFavorite={onToggleFavorite}
+                          />
+                        ),
+                      )}
 
                       {group.topRoutes
                         .filter((r) => r.href !== group.rootHref)
@@ -325,6 +403,8 @@ export default function RunErpSidebar({
                             route={r}
                             active={isActive(r.href)}
                             onClick={onMobileClose}
+                            isFavorite={favoriteSet.has(r.id)}
+                            onToggleFavorite={onToggleFavorite}
                           />
                         ))}
                     </div>
@@ -377,45 +457,69 @@ function NavRow({
   active,
   onClick,
   indent,
+  isFavorite,
+  onToggleFavorite,
 }: {
   route: AppRouteDefinition;
   active: boolean;
   onClick: () => void;
   indent?: boolean;
+  isFavorite: boolean;
+  onToggleFavorite: (routeId: string) => void;
 }) {
   const Icon = route.icon;
   return (
-    <Link
-      href={route.href}
-      onClick={onClick}
-      className="group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
-      style={{
-        background: active ? 'var(--primary-soft)' : 'transparent',
-        color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
-        fontWeight: active ? 600 : 500,
-        paddingLeft: indent ? 22 : 10,
-      }}
-      onMouseEnter={(e) => {
-        if (!active) e.currentTarget.style.background = 'rgba(15,45,98,0.05)';
-      }}
-      onMouseLeave={(e) => {
-        if (!active) e.currentTarget.style.background = 'transparent';
-      }}
-    >
-      {active && (
-        <span
-          aria-hidden
-          className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
-          style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
+    <div className="group/navrow relative">
+      <Link
+        href={route.href}
+        onClick={onClick}
+        className={`relative flex items-center gap-2.5 rounded-lg py-2 pr-8 text-[13px] transition ${
+          active ? '' : 'group-hover/navrow:bg-[rgba(15,45,98,0.05)]'
+        }`}
+        style={{
+          background: active ? 'var(--primary-soft)' : 'transparent',
+          color: active ? 'var(--primary-strong)' : 'var(--ink-2)',
+          fontWeight: active ? 600 : 500,
+          paddingLeft: indent ? 22 : 10,
+        }}
+      >
+        {active && (
+          <span
+            aria-hidden
+            className="absolute -left-[14px] bottom-1.5 top-1.5 w-[3px] rounded-r"
+            style={{ background: 'linear-gradient(180deg,var(--primary),var(--primary-glow))' }}
+          />
+        )}
+        <Icon
+          className="h-[15px] w-[15px] shrink-0"
+          strokeWidth={1.75}
+          style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
         />
-      )}
-      <Icon
-        className="h-[15px] w-[15px] shrink-0"
-        strokeWidth={1.75}
-        style={{ color: active ? 'var(--primary)' : 'var(--ink-3)' }}
-      />
-      <span className="min-w-0 flex-1 truncate">{route.label}</span>
-    </Link>
+        <span className="min-w-0 flex-1 truncate">{route.label}</span>
+      </Link>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggleFavorite(route.id);
+        }}
+        className={`absolute right-1.5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded transition hover:bg-[rgba(245,158,11,0.16)] ${
+          isFavorite
+            ? 'opacity-100'
+            : 'opacity-0 focus-visible:opacity-100 group-hover/navrow:opacity-100'
+        }`}
+        aria-label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+        title={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+      >
+        <Star
+          className="h-3.5 w-3.5"
+          strokeWidth={2}
+          fill={isFavorite ? '#f59e0b' : 'none'}
+          style={{ color: isFavorite ? '#f59e0b' : 'var(--ink-4)' }}
+        />
+      </button>
+    </div>
   );
 }
 
@@ -425,14 +529,19 @@ function SubGroup({
   onMobileClose,
   parentOverrides,
   setParentOverrides,
+  favoriteSet,
+  onToggleFavorite,
 }: {
   subgroup: SidebarSubGroup;
   isActive: (href: string) => boolean;
   onMobileClose: () => void;
   parentOverrides: Record<string, boolean>;
   setParentOverrides: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  favoriteSet: Set<string>;
+  onToggleFavorite: (routeId: string) => void;
 }) {
   const hasActive = subgroup.routes.some((r) => isActive(r.href));
+  const favCount = subgroup.routes.filter((r) => favoriteSet.has(r.id)).length;
   const isOpen = subgroup.key in parentOverrides ? parentOverrides[subgroup.key] : hasActive;
   const toggle = () =>
     setParentOverrides((prev) => ({ ...prev, [subgroup.key]: !isOpen }));
@@ -456,13 +565,20 @@ function SubGroup({
         />
         <span className="flex-1">{subgroup.label}</span>
         <span
-          className="rounded-full px-1.5 py-px font-mono text-[9.5px]"
+          className="flex items-center gap-0.5 rounded-full px-1.5 py-px font-mono text-[9.5px]"
           style={{
-            background: hasActive ? 'var(--primary-soft)' : 'var(--neutral-soft, #f1f5f9)',
-            color: hasActive ? 'var(--primary-strong)' : 'var(--ink-4)',
+            background: favCount > 0 ? 'rgba(245,158,11,0.14)' : 'var(--neutral-soft, #f1f5f9)',
+            color: favCount > 0 ? '#b45309' : 'var(--ink-4)',
           }}
+          title={`${favCount} favori uygulama`}
         >
-          {subgroup.routes.length}
+          <Star
+            className="h-2.5 w-2.5"
+            strokeWidth={2}
+            fill={favCount > 0 ? '#f59e0b' : 'none'}
+            style={{ color: favCount > 0 ? '#f59e0b' : 'var(--ink-4)' }}
+          />
+          {favCount > 0 ? favCount : null}
         </span>
       </button>
       {isOpen && (
@@ -474,6 +590,8 @@ function SubGroup({
               active={isActive(r.href)}
               onClick={onMobileClose}
               indent
+              isFavorite={favoriteSet.has(r.id)}
+              onToggleFavorite={onToggleFavorite}
             />
           ))}
         </div>

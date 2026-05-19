@@ -187,14 +187,16 @@ class PurchaseReceiptService:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir satır girilmelidir.")
 
-        partner = await self._partner_repo.get_by_id(data.partner_id)
-        if not partner:
-            raise ERPException(status_code=400, detail="Tedarikçi (iş ortağı) bulunamadı.")
-        if not partner.is_supplier:
-            raise ERPException(
-                status_code=400,
-                detail="Mal kabul için yalnızca cari kartında tedarikçi rolü tanımlı iş ortakları seçilebilir.",
-            )
+        # Siparişsiz mal kabulde tedarikçi seçilmeyebilir; seçildiyse tedarikçi rolü doğrulanır.
+        if data.partner_id is not None:
+            partner = await self._partner_repo.get_by_id(data.partner_id)
+            if not partner:
+                raise ERPException(status_code=400, detail="Tedarikçi (iş ortağı) bulunamadı.")
+            if not partner.is_supplier:
+                raise ERPException(
+                    status_code=400,
+                    detail="Mal kabul için yalnızca cari kartında tedarikçi rolü tanımlı iş ortakları seçilebilir.",
+                )
 
         req_cur = (data.currency_code or "TRY").strip().upper()[:3] or "TRY"
 
@@ -381,7 +383,6 @@ class PurchaseReceiptService:
 
         posted_at = datetime.now(timezone.utc)
         affected_po_headers: set[uuid.UUID] = set()
-        material_ids: set[uuid.UUID] = set()
 
         for line in lines:
             if line.stock_movement_id is not None:
@@ -472,6 +473,9 @@ class PurchaseReceiptService:
             mat.last_purchase_unit_price = float(unit_price_dec)
             mat.last_purchase_at = posted_at
             mat.average_purchase_unit_price = float(new_avg)
+            # Alış fiyatı da hareketli ağırlıklı ortalamayı yansıtır: stok > 0 ise
+            # ağırlıklı ortalama, stok <= 0 ise yeni alış fiyatı (new_avg yukarıda buna göre hesaplandı).
+            mat.purchase_price = float(new_avg)
 
             if po_line is not None:
                 po_line.received_quantity = Decimal(po_line.received_quantity) + qty_dec
@@ -495,12 +499,10 @@ class PurchaseReceiptService:
                 document_note=doc_note[:500],
                 created_by=user_id,
             )
-            material_ids.add(line.material_id)
 
         header.status = "posted"
         header.posted_at = posted_at
         await self._session.flush()
-        await self._refresh_material_purchase_aggregates(material_ids)
 
         if affected_po_headers:
             po_sync = PurchaseOrderService(self._session)
@@ -986,6 +988,9 @@ class PurchaseReceiptService:
                 row.moving_average_unit_price = latest_avg
 
             mat.average_purchase_unit_price = float(latest_avg) if latest_avg is not None else None
+            # Alış fiyatı, kronolojik olarak yeniden hesaplanan ağırlıklı ortalamayı izler.
+            if latest_avg is not None:
+                mat.purchase_price = float(latest_avg)
             if last_positive_receipt is not None:
                 mat.last_purchase_unit_price = float(last_positive_receipt.unit_price)
                 mat.last_purchase_at = last_positive_receipt.created_at

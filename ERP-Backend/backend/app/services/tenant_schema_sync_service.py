@@ -728,6 +728,17 @@ class TenantSchemaSyncService:
                     f"WHERE mb.material_id = m.id)",
                 ),
             )
+            # Çoklu depo: mevcut varsayılan depoyu material_warehouses tablosuna taşı.
+            await connection.execute(
+                text(
+                    f'INSERT INTO "{schema_name}".material_warehouses (id, material_id, warehouse_id) '
+                    f'SELECT gen_random_uuid(), m.id, m.default_warehouse_id '
+                    f'FROM "{schema_name}".material_master m '
+                    f"WHERE m.default_warehouse_id IS NOT NULL "
+                    f'AND NOT EXISTS (SELECT 1 FROM "{schema_name}".material_warehouses mw '
+                    f"WHERE mw.material_id = m.id AND mw.warehouse_id = m.default_warehouse_id)",
+                ),
+            )
             await connection.execute(text("SET search_path TO public"))
 
     @staticmethod

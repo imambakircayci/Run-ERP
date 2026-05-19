@@ -24,6 +24,7 @@ import {
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { SalesLossWarningDialog } from '@/features/sales/components/SalesLossWarningDialog';
 import PartnerPickModal from '@/components/finance/PartnerPickModal';
 import {
   PartnerQuickPickTable,
@@ -410,6 +411,8 @@ export function SalesOrderWorkspace({
   const materialShLineRef = useRef<string | null>(null);
   const runSaveAfterOrderCreateConfirmRef = useRef(false);
   const [orderCreateConfirmOpen, setOrderCreateConfirmOpen] = useState(false);
+  /** Zararına satış uyarı popup'ı (kaydet sırasında). */
+  const [lossWarningOpen, setLossWarningOpen] = useState(false);
   const [orderCancelConfirmOpen, setOrderCancelConfirmOpen] = useState(false);
   const returnPackageChildRatioRef = useRef<Record<string, Record<string, number>>>({});
   const [expandedLineKeys, setExpandedLineKeys] = useState<Record<string, boolean>>({});
@@ -1328,7 +1331,7 @@ export function SalesOrderWorkspace({
     quoteIdPrevRef.current = qid;
   }, [initialOrderId, initialQuoteId, initialNewReturn, initialCopyFromOrderId, applyLinkedQuoteRecord]);
 
-  const saveOrder = async () => {
+  const saveOrder = async (opts?: { skipLossWarn?: boolean }) => {
     if (loadedOrderId && !canEditLoadedOrder) {
       setFormError('Bu sipariş güncellenemez. Fatura oluşmuş siparişlerde düzenleme kapalıdır.');
       setSuccess('');
@@ -1455,6 +1458,11 @@ export function SalesOrderWorkspace({
         setSuccess('');
         return;
       }
+    }
+
+    if (!opts?.skipLossWarn && lossRows.length > 0) {
+      setLossWarningOpen(true);
+      return;
     }
 
     if (!loadedOrderId && !initialNewReturn && !runSaveAfterOrderCreateConfirmRef.current) {
@@ -1924,6 +1932,11 @@ export function SalesOrderWorkspace({
     [lines, materialById, currency, effectiveRateToTry, generalRatesByCurrency],
   );
   const profitabilityTotals = useMemo(() => sumProfitabilityTry(profitabilityRows), [profitabilityRows]);
+  /** Alış fiyatının altında satılan (zarar) kalemler — kaydet uyarısı için. */
+  const lossRows = useMemo(
+    () => profitabilityRows.filter((r) => r.profitTry != null && r.profitTry < 0),
+    [profitabilityRows],
+  );
 
   const workspaceLineTreeRows = useMemo(() => workspaceLinesDisplayTree(lines), [lines]);
   const visibleWorkspaceLineRows = useMemo(
@@ -3631,6 +3644,18 @@ export function SalesOrderWorkspace({
           setOrderCreateConfirmOpen(false);
           runSaveAfterOrderCreateConfirmRef.current = true;
           void saveOrder();
+        }}
+      />
+
+      <SalesLossWarningDialog
+        open={lossWarningOpen}
+        lossRows={lossRows}
+        saving={orderSaving}
+        onCancel={() => setLossWarningOpen(false)}
+        onConfirm={() => {
+          setLossWarningOpen(false);
+          runSaveAfterOrderCreateConfirmRef.current = true;
+          void saveOrder({ skipLossWarn: true });
         }}
       />
 

@@ -119,6 +119,8 @@ function voucherDisplayDesc(voucherType: string, headerText?: string | null): st
   const ht = (headerText || '').trim();
   if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:')) return 'Satınalma faturası';
   if (ht.startsWith('AUTO_SUPPLIER_PURCHASE_RETURN_INVOICE:')) return 'Satınalma iade faturası';
+  if (ht.startsWith('AUTO_SALES_INVOICE:')) return 'Satış faturası';
+  if (ht.startsWith('AUTO_SALES_CREDIT_NOTE:')) return 'Satış iade faturası';
   if (ht) return ht;
   const map: Record<string, string> = {
     PARTNER_DEBIT: 'Cari borç fişi',
@@ -126,6 +128,8 @@ function voucherDisplayDesc(voucherType: string, headerText?: string | null): st
     PARTNER_VIRMAN: 'Cari virman',
     SUPPLIER_PURCHASE_INVOICE: 'Satınalma faturası',
     SUPPLIER_PURCHASE_RETURN_INVOICE: 'Satınalma iade faturası',
+    CUSTOMER_SALES_INVOICE: 'Satış faturası',
+    CUSTOMER_SALES_RETURN_INVOICE: 'Satış iade faturası',
   };
   return map[voucherType] || voucherType;
 }
@@ -150,6 +154,10 @@ function voucherKindMeta(voucherType: string, headerText?: string | null): { bg:
       return { bg: '#fef3c7', fg: '#a16207', label: 'MAS' };
     case 'SUPPLIER_PURCHASE_INVOICE':
       return { bg: '#dbeafe', fg: '#1d4ed8', label: 'FAT' };
+    case 'CUSTOMER_SALES_INVOICE':
+      return { bg: 'var(--primary-soft)', fg: 'var(--primary-strong)', label: 'SF' };
+    case 'CUSTOMER_SALES_RETURN_INVOICE':
+      return { bg: '#dcfce7', fg: '#15803d', label: 'SI' };
     default:
       return { bg: '#f1f5f9', fg: '#64748b', label: '—' };
   }

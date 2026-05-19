@@ -18,7 +18,12 @@ export type ParseImportRowError = { excelRow: number; messages: string[] };
 export type ParsedSimpleMaterialRow = {
   create: MaterialCreatePayload;
   openingQuantity: number;
+  /** Evet ise malzeme numarası = eski malzeme numarası; değilse sistem sıra numarası verir. */
+  inheritLegacyNumber: boolean;
 };
+
+/** Malzeme numarası alanı backend'de en fazla 40 karakter. */
+const MATERIAL_NUMBER_MAX = 40;
 
 export type ParseMaterialImportResult = {
   rows: ParsedSimpleMaterialRow[];
@@ -141,6 +146,7 @@ export async function parseMaterialImportFile(
     const brand = cells.brand.trim();
     const openStr = cells.opening_quantity;
     const negStr = cells.allow_negative_stock;
+    const inheritLegacyNumber = parseBool(cells.inherit_legacy_number) ?? false;
 
     if (!name) msgs.push('Malzeme adı zorunlu');
     if (!baseCode) msgs.push('Birim (kod) zorunlu');
@@ -166,11 +172,19 @@ export async function parseMaterialImportFile(
     let openingQuantity = 0;
     if (openStr.trim()) {
       const q = parseNum(openStr);
-      if (q === undefined || q < 0) msgs.push('Açılış stoğu 0 veya pozitif sayı olmalı');
+      if (q === undefined) msgs.push('Açılış stoğu sayı değil');
       else openingQuantity = q;
     }
 
     const allow_negative_stock = parseBool(negStr) ?? false;
+    if (openingQuantity < 0 && !allow_negative_stock) {
+      msgs.push('Negatif açılış stoğu için "Negatif stoka izin" Evet olmalı');
+    }
+    if (inheritLegacyNumber && !legacy) {
+      msgs.push('"Eski no malzeme no olsun" Evet ama eski malzeme numarası boş');
+    } else if (inheritLegacyNumber && legacy.length > MATERIAL_NUMBER_MAX) {
+      msgs.push(`Eski malzeme numarası ${MATERIAL_NUMBER_MAX} karakteri aşamaz`);
+    }
 
     if (msgs.length) {
       rowErrors.push({ excelRow, messages: msgs });
@@ -178,7 +192,7 @@ export async function parseMaterialImportFile(
     }
 
     const mt = material_type!;
-    const stock_management_enabled = openingQuantity > 0 && mt !== 'service';
+    const stock_management_enabled = openingQuantity !== 0 && mt !== 'service';
 
     const create: MaterialCreatePayload = {
       material_number: '',
@@ -206,7 +220,7 @@ export async function parseMaterialImportFile(
       create.sales_vat_rate = vat_rate;
     }
 
-    rows.push({ create, openingQuantity });
+    rows.push({ create, openingQuantity, inheritLegacyNumber });
   }
 
   return { rows, rowErrors };

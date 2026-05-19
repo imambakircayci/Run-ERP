@@ -9,7 +9,7 @@ import RunErpSidebar from '@/components/dashboard-shell/RunErpSidebar';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import axios from 'axios';
 import { useAuthStore } from '@/features/auth/store/authStore';
-import { getMe } from '@/features/auth/services/userApi';
+import { getMe, updateMyFavorites } from '@/features/auth/services/userApi';
 import {
   getEffectiveRoutes,
   getSectionNavBranches,
@@ -67,15 +67,9 @@ function navItemActive(
       pathname.startsWith('/dashboard/stock')
     );
   }
-  /** Malzeme menüsü grupları: üst satır, alt sayfadayken de vurgulu kalsın */
+  /** Malzemeler ekranı: kendi alt-grubunda normal bir satır; yalnızca tam eşleşmede vurgulu. */
   if (hrefPath === '/dashboard/materials/malzemeler') {
-    return (
-      pathname === hrefPath ||
-      pathname.startsWith('/dashboard/materials/liste') ||
-      pathname.startsWith('/dashboard/materials/toplu-aktarim') ||
-      pathname.startsWith('/dashboard/materials/yeni') ||
-      pathname.startsWith('/dashboard/materials/gruplar')
-    );
+    return pathname === hrefPath;
   }
   /** Reçete listesi rotası; /dashboard/bom/* altında yanlışlıkla iki öğe birden vurgulanmasın. */
   if (hrefPath === '/dashboard/materials/paket-ve-recete') {
@@ -470,6 +464,36 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     }
   }, [ready, token, user, passwordGate, pathAllowed, firstAllowedRoute, pathname, router]);
 
+  const favoriteRouteIds = useMemo(
+    () => user?.ui_layout?.favorite_route_ids ?? [],
+    [user?.ui_layout?.favorite_route_ids],
+  );
+
+  /** Sidebar yıldızı: rotayı favoriye ekle/çıkar. İyimser günceller, hata olursa geri alır. */
+  const handleToggleFavorite = useCallback(
+    (routeId: string) => {
+      const currentUser = useAuthStore.getState().user;
+      if (!currentUser) return;
+      const current = currentUser.ui_layout?.favorite_route_ids ?? [];
+      const next = current.includes(routeId)
+        ? current.filter((id) => id !== routeId)
+        : [...current, routeId];
+      setUser({
+        ...currentUser,
+        ui_layout: { ...(currentUser.ui_layout ?? {}), favorite_route_ids: next },
+      });
+      updateMyFavorites(next)
+        .then((updated) => setUser(updated))
+        .catch(() => {
+          setUser({
+            ...currentUser,
+            ui_layout: { ...(currentUser.ui_layout ?? {}), favorite_route_ids: current },
+          });
+        });
+    },
+    [setUser],
+  );
+
   function handleLogout() {
     setLogoutConfirmOpen(true);
   }
@@ -638,6 +662,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         mobileOpen={sidebarOpen}
         onMobileClose={() => setSidebarOpen(false)}
         tenantName={tenantSummary?.name ?? null}
+        favoriteRouteIds={favoriteRouteIds}
+        onToggleFavorite={handleToggleFavorite}
       />
 
       <div className="flex flex-1 flex-col overflow-hidden">

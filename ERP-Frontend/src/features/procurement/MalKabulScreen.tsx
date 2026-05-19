@@ -483,6 +483,19 @@ function taxRatesFromMaterial(mat: MaterialResponse | undefined): Pick<LineDraft
   return { vat_rate_percent, additional_tax_rate_percent };
 }
 
+/**
+ * Mal kabul satırı için vergi oranları.
+ * Siparişsiz (order-less) satırlarda vergi göstergesi sıfır gelir — kullanıcı satırda
+ * elle değiştirebilir. Siparişe bağlı satırlarda malzeme kartından doldurulur.
+ */
+function taxRatesForReceiptLine(
+  mat: MaterialResponse | undefined,
+  orderless: boolean,
+): Pick<LineDraft, 'vat_rate_percent' | 'additional_tax_rate_percent'> {
+  if (orderless) return { vat_rate_percent: '0', additional_tax_rate_percent: '0' };
+  return taxRatesFromMaterial(mat);
+}
+
 type ReceiptMode = 'free' | 'sas';
 
 type SasHeaderOption = {
@@ -1469,7 +1482,7 @@ export default function MalKabulScreen({
       if (!mat) return prev;
       const first = prev[0];
       if (!first) return prev;
-      const tax = taxRatesFromMaterial(mat);
+      const tax = taxRatesForReceiptLine(mat, !first.purchase_order_line_id?.trim());
       return [
         {
           ...first,
@@ -1668,7 +1681,7 @@ export default function MalKabulScreen({
               } else {
                 next.unit_of_measure_id = mat.base_unit_of_measure_id;
               }
-              Object.assign(next, taxRatesFromMaterial(mat));
+              Object.assign(next, taxRatesForReceiptLine(mat, inheritPurchaseFromCard));
               const defW = mat.default_warehouse_id?.trim();
               if (defW && warehouses.some((w) => w.id === defW && (!receiptBranchId.trim() || w.branch_id === receiptBranchId))) {
                 next.warehouse_id = defW;
@@ -1707,8 +1720,8 @@ export default function MalKabulScreen({
   function validatePayloadLines(
     payloadLines: ReturnType<typeof buildPayloadLines>,
   ): string | null {
-    if (!partnerId.trim()) {
-      return 'Tedarikçi cari seçimi zorunludur.';
+    if (receiptMode === 'sas' && !partnerId.trim()) {
+      return 'Siparişe bağlı mal kabulde tedarikçi cari seçimi zorunludur.';
     }
     if (!receiptDate.trim()) {
       return 'Mal kabul tarihi zorunludur.';
@@ -1809,7 +1822,7 @@ export default function MalKabulScreen({
     try {
       const cur = currency.trim().toUpperCase();
       const created = await createAndPostPurchaseReceipt({
-        partner_id: partnerId.trim(),
+        partner_id: partnerId.trim() || null,
         receipt_date: receiptDate.trim(),
         currency_code: cur,
         document_no: null,
@@ -3034,9 +3047,11 @@ export default function MalKabulScreen({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {[
                   ...(receiptMode === 'sas'
-                    ? [{ ok: validationChecks.hasSasSelected, label: 'Satın alma siparişi seçili' }]
+                    ? [
+                        { ok: validationChecks.hasSasSelected, label: 'Satın alma siparişi seçili' },
+                        { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
+                      ]
                     : []),
-                  { ok: validationChecks.hasSupplier, label: 'Tedarikçi seçili' },
                   { ok: validationChecks.hasBranch, label: 'Şube seçili' },
                   { ok: !hasLocationError, label: 'Kalemler şube/depo ile uyumlu' },
                   { ok: validationChecks.lineWarehousesOk, label: 'Tüm satırlarda giriş deposu' },

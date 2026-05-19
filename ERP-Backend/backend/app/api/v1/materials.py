@@ -76,10 +76,12 @@ async def list_materials(
         procurement_types=procurement_types,
     )
     bmap = await service.material_branch_ids_map([r.id for r in rows])
+    wmap = await service.material_warehouse_ids_map([r.id for r in rows])
     out: list[dict] = []
     for r in rows:
         d = MaterialResponse.model_validate(r).model_dump(mode="json")
         d["branch_ids"] = bmap.get(r.id, [])
+        d["warehouse_ids"] = wmap.get(r.id, [])
         out.append(d)
     return APIResponse(data=out)
 
@@ -186,8 +188,10 @@ async def get_material(
         raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
     analytics_raw = await service.get_movement_quantity_analytics(material_id)
     bmap = await service.material_branch_ids_map([material_id])
+    wmap = await service.material_warehouse_ids_map([material_id])
     payload = MaterialResponse.model_validate(row).model_dump(mode="json")
     payload["branch_ids"] = bmap.get(material_id, [])
+    payload["warehouse_ids"] = wmap.get(material_id, [])
     payload["movement_analytics"] = MaterialMovementAnalytics.model_validate(analytics_raw).model_dump(
         mode="json",
     )
@@ -208,8 +212,10 @@ async def create_material(
     except ERPException as e:
         raise ERPException(status_code=e.status_code, detail=e.detail) from e
     bmap = await service.material_branch_ids_map([row.id])
+    wmap = await service.material_warehouse_ids_map([row.id])
     d = MaterialResponse.model_validate(row).model_dump(mode="json")
     d["branch_ids"] = bmap.get(row.id, [])
+    d["warehouse_ids"] = wmap.get(row.id, [])
     return APIResponse(
         message="Malzeme oluşturuldu.",
         data=d,
@@ -286,8 +292,10 @@ async def patch_material(
     if not row:
         raise ERPException(status_code=404, detail="Malzeme bulunamadı.")
     bmap = await service.material_branch_ids_map([row.id])
+    wmap = await service.material_warehouse_ids_map([row.id])
     d = MaterialResponse.model_validate(row).model_dump(mode="json")
     d["branch_ids"] = bmap.get(row.id, [])
+    d["warehouse_ids"] = wmap.get(row.id, [])
     return APIResponse(
         message="Malzeme güncellendi.",
         data=d,

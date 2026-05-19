@@ -23,6 +23,18 @@ export async function patchMyUiLayout(payload: {
   return data.data;
 }
 
+// ── Favori uygulamalar ─────────────────────────────────────────────
+
+export async function updateMyFavorites(routeIds: string[]): Promise<UserResponse> {
+  const { data } = await api.put<APIResponse<UserResponse>>('/api/v1/users/me/favorites', {
+    favorite_route_ids: routeIds,
+  });
+  if (!data.data) {
+    throw new Error(data.message || 'Favori uygulamalar güncellenemedi.');
+  }
+  return data.data;
+}
+
 // ── Notes ──────────────────────────────────────────────────────────
 
 export type NotePage = { id: string; title: string; content: string };

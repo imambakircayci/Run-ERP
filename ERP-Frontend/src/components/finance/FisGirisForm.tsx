@@ -170,6 +170,8 @@ const VOUCHER_TYPES: { value: VoucherType; label: string }[] = [
   { value: 'PARTNER_VIRMAN', label: 'Cari virman' },
   { value: 'SUPPLIER_PURCHASE_INVOICE', label: 'Satınalma faturası alacak' },
   { value: 'SUPPLIER_PURCHASE_RETURN_INVOICE', label: 'Satınalma iade faturası (borç)' },
+  { value: 'CUSTOMER_SALES_INVOICE', label: 'Satış faturası (SF)' },
+  { value: 'CUSTOMER_SALES_RETURN_INVOICE', label: 'Satış iade faturası (SI)' },
   { value: 'CASH_RECEIPT', label: 'Kasa tahsilat' },
   { value: 'BANK_PAYMENT', label: 'Banka ödemesi' },
   { value: 'EXPENSE', label: 'Gider' },
@@ -276,7 +278,11 @@ function voucherTypesForEntry(
         (t.value === 'SUPPLIER_PURCHASE_INVOICE' &&
           loadedVoucherType === 'SUPPLIER_PURCHASE_INVOICE') ||
         (t.value === 'SUPPLIER_PURCHASE_RETURN_INVOICE' &&
-          loadedVoucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE'),
+          loadedVoucherType === 'SUPPLIER_PURCHASE_RETURN_INVOICE') ||
+        (t.value === 'CUSTOMER_SALES_INVOICE' &&
+          loadedVoucherType === 'CUSTOMER_SALES_INVOICE') ||
+        (t.value === 'CUSTOMER_SALES_RETURN_INVOICE' &&
+          loadedVoucherType === 'CUSTOMER_SALES_RETURN_INVOICE'),
     );
   }
   if (ctx === 'kasa') {
@@ -430,6 +436,8 @@ function voucherTypeTitle(v: VoucherType): string {
   if (v === 'PARTNER_VIRMAN') return 'Cari Virman Fişi';
   if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'Satınalma Faturası Alacak Kaydı';
   if (v === 'SUPPLIER_PURCHASE_RETURN_INVOICE') return 'Satınalma İade Faturası Borç Kaydı';
+  if (v === 'CUSTOMER_SALES_INVOICE') return 'Satış Faturası (SF)';
+  if (v === 'CUSTOMER_SALES_RETURN_INVOICE') return 'Satış İade Faturası (SI)';
   return VOUCHER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
@@ -544,6 +552,8 @@ function cariBelgeTuru(v: VoucherType): string {
   if (v === 'PARTNER_DEBIT') return 'CB';
   if (v === 'SUPPLIER_PURCHASE_INVOICE') return 'PI';
   if (v === 'SUPPLIER_PURCHASE_RETURN_INVOICE') return 'PRI';
+  if (v === 'CUSTOMER_SALES_INVOICE') return 'SF';
+  if (v === 'CUSTOMER_SALES_RETURN_INVOICE') return 'SI';
   return 'CB';
 }
 
@@ -669,7 +679,9 @@ function deriveEntryContextFromVoucher(v: VoucherEntryResponse): EntryContext {
     vt === 'PARTNER_CREDIT' ||
     vt === 'PARTNER_VIRMAN' ||
     vt === 'SUPPLIER_PURCHASE_INVOICE' ||
-    vt === 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+    vt === 'SUPPLIER_PURCHASE_RETURN_INVOICE' ||
+    vt === 'CUSTOMER_SALES_INVOICE' ||
+    vt === 'CUSTOMER_SALES_RETURN_INVOICE'
   )
     return 'cari';
   if (vt === 'CASH_RECEIPT') return 'kasa';
@@ -2375,6 +2387,8 @@ export default function FisGirisForm({
               'PARTNER_CREDIT',
               'SUPPLIER_PURCHASE_INVOICE',
               'SUPPLIER_PURCHASE_RETURN_INVOICE',
+              'CUSTOMER_SALES_INVOICE',
+              'CUSTOMER_SALES_RETURN_INVOICE',
               'CASH_RECEIPT',
               'BANK_PAYMENT',
             ].includes(voucherType) ||

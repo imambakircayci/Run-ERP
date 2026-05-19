@@ -16,7 +16,8 @@ export type PurchaseReceiptLineInput = {
 };
 
 export type PurchaseReceiptCreatePayload = {
-  partner_id: string;
+  /** Siparişsiz mal kabulde tedarikçi opsiyoneldir; seçilmediğinde null gönderilir. */
+  partner_id: string | null;
   receipt_date: string;
   document_no?: string | null;
   reference_no?: string | null;

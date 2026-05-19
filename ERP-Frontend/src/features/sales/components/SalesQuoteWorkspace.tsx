@@ -19,6 +19,13 @@ import {
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { SalesLossWarningDialog } from '@/features/sales/components/SalesLossWarningDialog';
+import PartnerPickModal from '@/components/finance/PartnerPickModal';
+import {
+  PartnerQuickPickTable,
+  partnerQuickFilterRows,
+  cariPartnerQuerySuffix,
+} from '@/components/finance/CariFisShell';
 import type { AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listBranches } from '@/features/finance/services/accountingSetupApi';
 import {
@@ -109,6 +116,10 @@ import type {
   UnitOfMeasureResponse,
   WarehouseResponse,
 } from '@/types';
+
+/** Teklif müşteri öneri kutusu — sipariş ekranıyla aynı: cari fiş `partnerQuickFilterRows` süzümü + Listeyi genişlet. */
+const PARTNER_QUICK_INITIAL_LIMIT = 40;
+const PARTNER_QUICK_EXPAND_STEP = 40;
 
 /** Mockup benzeri kompakt alanlar */
 const qField =
@@ -287,6 +298,8 @@ export function SalesQuoteWorkspace({
   const partnerComboInputRef = useRef<HTMLInputElement | null>(null);
   const [partnerMenuOpen, setPartnerMenuOpen] = useState(false);
   const [partnerQuery, setPartnerQuery] = useState('');
+  const [partnerQuickVisibleCount, setPartnerQuickVisibleCount] = useState(PARTNER_QUICK_INITIAL_LIMIT);
+  const [partnerAdvPickOpen, setPartnerAdvPickOpen] = useState(false);
   const [voucherBalance, setVoucherBalance] = useState<{
     borc: string;
     alacak: string;
@@ -336,6 +349,8 @@ export function SalesQuoteWorkspace({
   const [flowPopup, setFlowPopup] = useState<{ message: string; actions: SalesFlowPopupAction[] } | null>(null);
   const [showProfitability, setShowProfitability] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  /** Zararına satış uyarı popup'ı (kaydet sırasında). */
+  const [lossWarningOpen, setLossWarningOpen] = useState(false);
   const [generalRatesData, setGeneralRatesData] = useState<ExchangeRateDatePayload | null>(null);
   const [generalRatesLoading, setGeneralRatesLoading] = useState(false);
   const [generalRatesError, setGeneralRatesError] = useState('');
@@ -360,20 +375,22 @@ export function SalesQuoteWorkspace({
     return `${p.code} — ${partnerDisplayName(p)}`;
   }, [customers, partnerId]);
 
-  const partnerPickList = useMemo(() => {
-    const q = partnerQuery.trim().toLowerCase();
-    const base = [...customers].sort((a, b) => a.code.localeCompare(b.code, 'tr'));
-    if (!q) return base.slice(0, 100);
-    return base
-      .filter((p) => {
-        const name = partnerDisplayName(p).toLowerCase();
-        const legal = (p.legal_name ?? '').toLowerCase();
-        const sn = (p.search_name ?? '').toLowerCase();
-        const code = p.code.toLowerCase();
-        return code.includes(q) || name.includes(q) || legal.includes(q) || sn.includes(q);
-      })
-      .slice(0, 100);
-  }, [customers, partnerQuery]);
+  const customersSorted = useMemo(
+    () => [...customers].sort((a, b) => a.code.localeCompare(b.code, 'tr')),
+    [customers],
+  );
+
+  const partnerMatchedAll = useMemo(() => {
+    const qq = partnerQuery.trim();
+    if (!qq) return customersSorted;
+    return partnerQuickFilterRows(customers, partnerQuery, Math.max(customers.length, 1));
+  }, [customers, customersSorted, partnerQuery]);
+
+  const partnerPickList = useMemo(
+    () => partnerMatchedAll.slice(0, partnerQuickVisibleCount),
+    [partnerMatchedAll, partnerQuickVisibleCount],
+  );
+  const partnerPickHasMore = partnerMatchedAll.length > partnerPickList.length;
 
   useEffect(() => {
     void listBranches()
@@ -618,6 +635,10 @@ export function SalesQuoteWorkspace({
       cancelled = true;
     };
   }, [partnerId]);
+
+  useEffect(() => {
+    setPartnerQuickVisibleCount(PARTNER_QUICK_INITIAL_LIMIT);
+  }, [partnerQuery]);
 
   useEffect(() => {
     if (!partnerMenuOpen) return;
@@ -1198,7 +1219,7 @@ export function SalesQuoteWorkspace({
     updateLine(lineKey, { unit_price: formatAmountInput(String(total)) });
   };
 
-  const saveLocalQuote = () => {
+  const saveLocalQuote = (opts?: { skipLossWarn?: boolean }) => {
     if (!branchId.trim()) {
       setFormError('Kayıt için şube seçin.');
       setSuccess('');
@@ -1215,6 +1236,10 @@ export function SalesQuoteWorkspace({
       setFormError('Kayıt için müşteri seçin.');
       setSuccess('');
       partnerComboInputRef.current?.focus();
+      return;
+    }
+    if (!opts?.skipLossWarn && lossRows.length > 0) {
+      setLossWarningOpen(true);
       return;
     }
     const currentNo = documentNo.trim();
@@ -1486,6 +1511,11 @@ export function SalesQuoteWorkspace({
     [lines, materialById, currency, effectiveRateToTry, generalRatesByCurrency],
   );
   const profitabilityTotals = useMemo(() => sumProfitabilityTry(profitabilityRows), [profitabilityRows]);
+  /** Alış fiyatının altında satılan (zarar) kalemler — kaydet uyarısı için. */
+  const lossRows = useMemo(
+    () => profitabilityRows.filter((r) => r.profitTry != null && r.profitTry < 0),
+    [profitabilityRows],
+  );
 
   const workspaceLineTreeRows = useMemo(() => workspaceLinesDisplayTree(lines), [lines]);
   const visibleWorkspaceLineRows = useMemo(
@@ -1762,67 +1792,87 @@ export function SalesQuoteWorkspace({
               <div className="grid gap-4 lg:grid-cols-2">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Müşteri *</span>
-                  <div ref={partnerComboWrapRef} className="relative">
-                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                    <input
-                      ref={partnerComboInputRef}
-                      type="search"
-                      className={qField}
-                      value={partnerMenuOpen ? partnerQuery : selectedPartnerSummary}
-                      onChange={(e) => {
-                        setPartnerQuery(e.target.value);
-                        setPartnerMenuOpen(true);
-                      }}
-                      onFocus={() => {
-                        if (dis) return;
-                        setPartnerMenuOpen(true);
-                        setPartnerQuery('');
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          setPartnerMenuOpen(false);
-                          setPartnerQuery('');
-                        }
-                      }}
-                      placeholder="Kod veya ünvan ile ara… (SH)"
+                  <div className="relative flex gap-2" ref={partnerComboWrapRef}>
+                    <div className="relative min-w-0 flex-1">
+                      <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                      <input
+                        ref={partnerComboInputRef}
+                        type="search"
+                        className={qField}
+                        value={partnerMenuOpen ? partnerQuery : selectedPartnerSummary}
+                        onFocus={() => {
+                          if (dis) return;
+                          setPartnerMenuOpen(true);
+                        }}
+                        onChange={(e) => {
+                          setPartnerMenuOpen(true);
+                          setPartnerQuery(e.target.value);
+                        }}
+                        placeholder="Cari ara (kod, arama adı, ünvan, VKN)… (SH)"
+                        disabled={dis}
+                        autoComplete="off"
+                      />
+                    </div>
+                    <button
+                      type="button"
                       disabled={dis}
-                      autoComplete="off"
-                    />
-                    {partnerMenuOpen && !dis ? (
-                      <ul
-                        className="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-border bg-white py-1 text-xs shadow-lg"
+                      onClick={() => {
+                        setPartnerAdvPickOpen(true);
+                      }}
+                      className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border bg-white px-3 py-2 text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
+                      aria-label="Gelişmiş müşteri arama"
+                      title="Gelişmiş arama: VKN, ünvan, arama adı, şube, sıralama (cari fiş ile aynı)"
+                    >
+                      <Search className="h-4 w-4" aria-hidden />
+                    </button>
+                    {partnerMenuOpen ? (
+                      <div
+                        className="absolute left-0 top-full z-30 mt-1 w-full min-w-[280px] overflow-hidden rounded-lg border border-border bg-white text-xs shadow-lg max-sm:max-w-none sm:min-w-[520px]"
                         role="listbox"
+                        onMouseDown={(e) => e.preventDefault()}
                       >
-                        {partnerPickList.length === 0 ? (
-                          <li className="px-3 py-2 text-text-muted">Sonuç yok</li>
-                        ) : (
-                          partnerPickList.map((p) => (
-                            <li key={p.id}>
-                              <button
-                                type="button"
-                                className="flex w-full items-baseline gap-2 px-3 py-2 text-left hover:bg-slate-50"
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => {
-                                  setPartnerId(p.id);
-                                  setDueDateManual(false);
-                                  setAddressDetailText('');
-                                  setAddressSelectionIndex('');
-                                  setPartnerMenuOpen(false);
-                                  setPartnerQuery('');
-                                }}
-                              >
-                                <span className="shrink-0 font-mono text-[11px] text-text-muted">{p.code}</span>
-                                <span className="min-w-0 font-medium text-text-heading">{partnerDisplayName(p)}</span>
-                              </button>
-                            </li>
-                          ))
-                        )}
-                        {customers.length > 100 && !partnerQuery.trim() ? (
-                          <li className="border-t border-border px-3 py-1.5 text-[10px] text-text-muted">
-                            İlk 100 müşteri listelenir; daraltmak için arama yazın.
-                          </li>
+                        <div className="max-h-56 overflow-auto">
+                          <PartnerQuickPickTable
+                            rows={partnerPickList}
+                            branches={branches}
+                            activeId={partnerId}
+                            emptyMessage={
+                              partnerQuery.trim()
+                                ? 'Kriterlere uygun müşteri yok.'
+                                : 'Kayıtlı müşteri bulunamadı.'
+                            }
+                            showCapHint={false}
+                            onPick={(p) => {
+                              setPartnerId(p.id);
+                              setDueDateManual(false);
+                              setAddressDetailText('');
+                              setAddressSelectionIndex('');
+                              setPartnerMenuOpen(false);
+                              setPartnerQuery(`${p.code} ${cariPartnerQuerySuffix(p)}`.trim());
+                              partnerComboInputRef.current?.blur();
+                            }}
+                          />
+                        </div>
+                        {partnerPickHasMore ? (
+                          <div className="border-t border-border px-2 py-2 text-center">
+                            <button
+                              type="button"
+                              className="text-[11px] font-semibold text-primary underline-offset-2 hover:underline"
+                              onClick={() =>
+                                setPartnerQuickVisibleCount((n) => n + PARTNER_QUICK_EXPAND_STEP)
+                              }
+                            >
+                              Listeyi genişlet ({partnerPickList.length} / {partnerMatchedAll.length})
+                            </button>
+                          </div>
+                        ) : partnerMatchedAll.length > 0 ? (
+                          <p className="border-t border-border px-3 py-2 text-[10px] text-text-muted">
+                            {partnerMatchedAll.length === customers.length
+                              ? 'Tüm müşteriler listelendi.'
+                              : `${partnerMatchedAll.length} müşteri listelendi.`}
+                          </p>
                         ) : null}
-                      </ul>
+                      </div>
                     ) : null}
                   </div>
                   {partnerId && !dis ? (
@@ -2693,7 +2743,7 @@ export function SalesQuoteWorkspace({
                     Sil
                   </Button>
                 ) : null}
-                <Button type="button" variant="primary" size="sm" onClick={saveLocalQuote} disabled={dis}>
+                <Button type="button" variant="primary" size="sm" onClick={() => saveLocalQuote()} disabled={dis}>
                   <Save className="h-4 w-4" />
                   {saveButtonLabel}
                 </Button>
@@ -2886,6 +2936,16 @@ export function SalesQuoteWorkspace({
         onClose={() => setFlowPopup(null)}
       />
 
+      <SalesLossWarningDialog
+        open={lossWarningOpen}
+        lossRows={lossRows}
+        onCancel={() => setLossWarningOpen(false)}
+        onConfirm={() => {
+          setLossWarningOpen(false);
+          saveLocalQuote({ skipLossWarn: true });
+        }}
+      />
+
       <ConfirmDialog
         open={deleteConfirmOpen}
         title="Teklifi sil"
@@ -2895,6 +2955,27 @@ export function SalesQuoteWorkspace({
         tone="danger"
         onConfirm={performDeleteQuote}
         onClose={() => setDeleteConfirmOpen(false)}
+      />
+
+      <PartnerPickModal
+        open={partnerAdvPickOpen}
+        onClose={() => setPartnerAdvPickOpen(false)}
+        title="Müşteri seç — gelişmiş arama"
+        partners={customers}
+        branches={branches}
+        currentBranchId={branchId}
+        fieldClass={qField}
+        disabled={dis}
+        initialSearchSeed={partnerQuery.trim() ? partnerQuery : selectedPartnerSummary}
+        onSelect={(p) => {
+          setPartnerId(p.id);
+          setDueDateManual(false);
+          setAddressDetailText('');
+          setAddressSelectionIndex('');
+          setPartnerMenuOpen(false);
+          setPartnerAdvPickOpen(false);
+          setPartnerQuery(`${p.code} ${cariPartnerQuerySuffix(p)}`.trim());
+        }}
       />
     </form>
   );

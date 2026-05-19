@@ -253,7 +253,7 @@ async def post_sales_credit_note(
     await svc.post_credit_note(invoice_id, user_id=current_user.id)
     loaded = await _load_invoice_full(session, invoice_id)
     return APIResponse(
-        message="İade faturası onaylandı; stok girişi ve cari alacak fişi oluşturuldu.",
+        message="İade faturası onaylandı; stok girişi ve satış iade (SI) cari fişi oluşturuldu.",
         data=_invoice_to_response(loaded),
     )
 

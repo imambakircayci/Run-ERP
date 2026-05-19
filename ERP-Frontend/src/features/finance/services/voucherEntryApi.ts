@@ -14,7 +14,11 @@ export type VoucherType =
   // ayrı belge türü tutulur.
   | 'SUPPLIER_PURCHASE_INVOICE'
   // Satınalma iade faturası (PRI serisi — otomatik SAFI ile oluşur; PI ile aynı başlık alanları).
-  | 'SUPPLIER_PURCHASE_RETURN_INVOICE';
+  | 'SUPPLIER_PURCHASE_RETURN_INVOICE'
+  // Satış faturası borç kaydı (SF). Cari etkisi PARTNER_DEBIT ile aynıdır.
+  | 'CUSTOMER_SALES_INVOICE'
+  // Satış iade faturası alacak kaydı (SI). Cari etkisi PARTNER_CREDIT ile aynıdır.
+  | 'CUSTOMER_SALES_RETURN_INVOICE';
 
 export type SupplierInvoiceDocKind =
   | 'E_INVOICE'

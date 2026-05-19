@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
+import MessageDialog from '@/components/ui/MessageDialog';
 
 import { getPartner, getPartners } from '@/features/partners/services/partnerApi';
 import {
@@ -942,7 +943,7 @@ export default function SalesDeliveryPage() {
         ),
       });
     }
-    if (error) items.push({ id: 'error-msg', tone: 'error', content: error });
+    // Hatalar üst şeritte değil, popup (MessageDialog) ile gösterilir — takip kolaylığı için.
     if (detail && deliveryFullyComplete && !isDeliveryLineEditMode) {
       items.push({
         id: 'complete',
@@ -958,7 +959,7 @@ export default function SalesDeliveryPage() {
       });
     }
     return items;
-  }, [msg, error, detail, deliveryFullyComplete, isDeliveryLineEditMode, isDeliveryDocumentView]);
+  }, [msg, detail, deliveryFullyComplete, isDeliveryLineEditMode, isDeliveryDocumentView]);
 
   const fillAllOpen = () => {
     if (!detail) return;
@@ -2385,6 +2386,12 @@ export default function SalesDeliveryPage() {
         message={flowPopup?.message ?? ''}
         actions={flowPopup?.actions ?? []}
         onClose={() => setFlowPopup(null)}
+      />
+      <MessageDialog
+        open={Boolean(error)}
+        title="İşlem başarısız"
+        description={error}
+        onClose={() => setError('')}
       />
     </SalesWorkspaceShell>
   );

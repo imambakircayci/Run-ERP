@@ -34,6 +34,8 @@ export type SalesInvoiceCreditDocumentPickerDialogProps = {
   /** İade teslimatında iade faturası için kalan miktar */
   deliveryListOpenCreditInvoiceQty: (d: SalesDeliveryListItem) => number;
   onPickSalesOrderInvoice: (o: SalesOrderHeaderResponse) => void;
+  /** Satış faturası — aynı müşteriye ait bir veya birden fazla sipariş seçimi */
+  onPickSalesOrders: (orders: SalesOrderHeaderResponse[]) => void;
   /** İade siparişi — iade faturası kabuğu */
   onPickReturnOrderCredit: (orderId: string) => void;
   onPickDeliveryInvoice: (d: SalesDeliveryListItem) => void;
@@ -69,8 +71,8 @@ function mergeById<T extends { id: string }>(prev: T[], chunk: T[]): T[] {
   return [...m.values()];
 }
 
-const INITIAL_PAGE_LIMIT = 24;
-const EXPAND_PAGE_LIMIT = 28;
+const INITIAL_PAGE_LIMIT = 150;
+const EXPAND_PAGE_LIMIT = 100;
 
 export function SalesInvoiceCreditDocumentPickerDialog({
   open,
@@ -83,12 +85,14 @@ export function SalesInvoiceCreditDocumentPickerDialog({
   deliveryListUninvoicedQty,
   deliveryListOpenCreditInvoiceQty,
   onPickSalesOrderInvoice,
+  onPickSalesOrders,
   onPickReturnOrderCredit,
   onPickDeliveryInvoice,
   onPickReturnDeliveryCredit,
   onPickPostedInvoiceCredit,
 }: SalesInvoiceCreditDocumentPickerDialogProps) {
   const [mainTab, setMainTab] = useState<InvoiceDocumentPickerMainTab>('order_linked');
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [kindFilter, setKindFilter] = useState<DeliveryPickerKindFilter>('all');
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
@@ -182,8 +186,6 @@ export function SalesInvoiceCreditDocumentPickerDialog({
 
   const syncDocuments = useCallback(
     async (mode: 'replace' | 'append') => {
-      const qq = q.trim();
-      const docParam = qq.length > 0 ? qq : undefined;
       const replace = mode === 'replace';
       const pageLimit = replace ? INITIAL_PAGE_LIMIT : EXPAND_PAGE_LIMIT;
       const oSkip = replace ? 0 : orderApiSkip;
@@ -200,13 +202,11 @@ export function SalesInvoiceCreditDocumentPickerDialog({
               skip: oSkip,
               limit: pageLimit,
               status: invoiceOrderStatusFilter,
-              ...(docParam ? { document_no: docParam } : {}),
             }),
             listSalesDeliveries({
               skip: dSkip,
               limit: pageLimit,
               status: 'POSTED',
-              ...(docParam ? { document_no: docParam } : {}),
             }),
           ]);
 
@@ -217,11 +217,14 @@ export function SalesInvoiceCreditDocumentPickerDialog({
           let delEligible: SalesDeliveryListItem[];
 
           if (pickerMode === 'sales') {
+            // Teslimat (irsaliye) zorunlu siparişler bu listede gösterilmez;
+            // çoklu sipariş faturalaması yalnızca irsaliyesiz siparişler içindir.
             ordersEligible = orows.filter(
               (o) =>
                 o.status !== 'DRAFT' &&
                 o.status !== 'CANCELLED' &&
                 !orderIsReturn(o) &&
+                o.delivery_note_policy !== 'REQUIRED' &&
                 hasInvoiceableOpenQuantity(o),
             );
             delEligible = drows.filter(
@@ -242,24 +245,6 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             );
           }
 
-          const qNorm = qq.toLocaleLowerCase('tr-TR');
-          if (qNorm) {
-            ordersEligible = ordersEligible.filter((o) => {
-              const p = partnerById.get(o.partner_id);
-              const hay = `${o.document_no ?? ''} ${o.reference_no ?? ''} ${o.id} ${p?.code ?? ''} ${
-                p ? partnerDisplayName(p) : ''
-              }`.toLocaleLowerCase('tr-TR');
-              return hay.includes(qNorm);
-            });
-            delEligible = delEligible.filter((d) => {
-              const p = partnerById.get(d.partner_id);
-              const hay = `${d.document_no ?? ''} ${d.order_document_no ?? ''} ${d.order_reference_no ?? ''} ${d.id} ${
-                p?.code ?? ''
-              } ${p ? partnerDisplayName(p) : ''}`.toLocaleLowerCase('tr-TR');
-              return hay.includes(qNorm);
-            });
-          }
-
           setOrdersHasMore(orows.length >= pageLimit);
           setDeliveriesHasMore(drows.length >= pageLimit);
           setOrderApiSkip(oSkip + orows.length);
@@ -275,19 +260,8 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             limit: pageLimit,
             status: 'POSTED',
             invoice_kind: 'STANDARD',
-            ...(docParam ? { document_no: docParam } : {}),
           });
-          let rows = inv.filter((x) => String(x.return_coverage ?? '').toUpperCase() !== 'FULL');
-          const qNorm = qq.toLocaleLowerCase('tr-TR');
-          if (qNorm) {
-            rows = rows.filter((x) => {
-              const p = partnerById.get(x.partner_id);
-              const hay = `${x.document_no ?? ''} ${x.order_document_no ?? ''} ${x.id} ${
-                p ? `${p.code} ${partnerDisplayName(p)}` : ''
-              }`.toLocaleLowerCase('tr-TR');
-              return hay.includes(qNorm);
-            });
-          }
+          const rows = inv.filter((x) => String(x.return_coverage ?? '').toUpperCase() !== 'FULL');
           setInvoicesHasMore(inv.length >= pageLimit);
           setInvoiceApiSkip(iSkip + inv.length);
           setPostedInvoices((prev) => mergeById(replace ? [] : prev, rows));
@@ -312,7 +286,6 @@ export function SalesInvoiceCreditDocumentPickerDialog({
       }
     },
     [
-      q,
       mainTab,
       pickerMode,
       invoiceOrderStatusFilter,
@@ -320,7 +293,6 @@ export function SalesInvoiceCreditDocumentPickerDialog({
       hasReturnOrderOpenCreditInvoiceNeed,
       deliveryListUninvoicedQty,
       deliveryListOpenCreditInvoiceQty,
-      partnerById,
       buildDeliveryReturnKindMap,
       orderApiSkip,
       deliveryApiSkip,
@@ -336,6 +308,7 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     setMainTab('order_linked');
     setKindFilter('all');
     setQ('');
+    setSelectedOrderIds([]);
     setOrders([]);
     setDeliveries([]);
     setPostedInvoices([]);
@@ -352,12 +325,8 @@ export function SalesInvoiceCreditDocumentPickerDialog({
 
   useEffect(() => {
     if (!open) return;
-    const delay = q.trim().length === 0 ? 0 : 380;
-    const t = window.setTimeout(() => {
-      void refreshDocuments();
-    }, delay);
-    return () => window.clearTimeout(t);
-  }, [open, mainTab, q, refreshDocuments]);
+    void refreshDocuments();
+  }, [open, mainTab, refreshDocuments]);
 
   const onPickOrderRow = (o: SalesOrderHeaderResponse) => {
     if (orderIsReturn(o)) {
@@ -375,6 +344,28 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     } else {
       onPickDeliveryInvoice(d);
     }
+    onClose();
+  };
+
+  /** Satış faturasında siparişler çoklu seçilebilir (aynı müşteri kısıtı ile). */
+  const salesMultiMode = pickerMode === 'sales';
+  const lockedPartnerId =
+    selectedOrderIds.length > 0
+      ? orders.find((o) => o.id === selectedOrderIds[0])?.partner_id ?? null
+      : null;
+
+  const toggleOrderSelected = (o: SalesOrderHeaderResponse) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id],
+    );
+  };
+
+  const confirmSelectedOrders = () => {
+    const picked = selectedOrderIds
+      .map((id) => orders.find((o) => o.id === id))
+      .filter((o): o is SalesOrderHeaderResponse => o != null);
+    if (picked.length === 0) return;
+    onPickSalesOrders(picked);
     onClose();
   };
 
@@ -404,8 +395,8 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             </h2>
             <p className="mt-1 text-xs text-[var(--text-xs)]">
               {pickerMode === 'sales'
-                ? 'İlk yüklemede bir sayfa sipariş ve teslimat gösterilir. Daha fazlası için aşağıdaki Listeyi genişlet düğmesine tıklayın. Metin yazınca ara; müşteri alanı dahil listede süzülür.'
-                : 'İade için uygun sipariş, teslimat veya kaynak fatura ilk yüklemede bir sayfadır; devamı Listeyi genişlet ile gelir. Arama yazısı belge ile sunucuya da uygulanır ve listede süzülür.'}
+                ? 'Faturalanabilir siparişler ve teslimatlar doğrudan listelenir. Arama kutusu yalnızca yüklenen listede süzer; daha fazlası için Listeyi genişlet düğmesine tıklayın.'
+                : 'İade için uygun sipariş, teslimat veya kaynak fatura doğrudan listelenir. Arama kutusu yüklenen listede süzer; devamı Listeyi genişlet ile gelir.'}
             </p>
           </div>
           <button
@@ -541,6 +532,11 @@ export function SalesInvoiceCreditDocumentPickerDialog({
               <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[var(--text-xs)]">
                 {pickerMode === 'sales' ? 'Siparişler (satış faturalanabilir)' : 'İade siparişleri'}
               </p>
+              {salesMultiMode ? (
+                <p className="mb-2 px-1 text-[11px] text-[var(--text-xs)]">
+                  Aynı müşteriye ait birden fazla siparişi işaretleyip tek faturada birleştirebilirsiniz.
+                </p>
+              ) : null}
               {filteredOrders.length === 0 ? (
                 <p className="mb-6 px-1 text-xs text-[var(--text-xxs)]">Uygun sipariş yok.</p>
               ) : (
@@ -548,37 +544,75 @@ export function SalesInvoiceCreditDocumentPickerDialog({
                   {filteredOrders.map((o) => {
                     const p = partnerById.get(o.partner_id);
                     const ret = orderIsReturn(o);
+                    const multiRow = salesMultiMode && !ret;
+                    const checked = selectedOrderIds.includes(o.id);
+                    const rowDisabled =
+                      multiRow && lockedPartnerId != null && o.partner_id !== lockedPartnerId;
+                    const activateRow = () => {
+                      if (rowDisabled) return;
+                      if (multiRow) toggleOrderSelected(o);
+                      else onPickOrderRow(o);
+                    };
                     return (
                       <li key={o.id}>
-                        <button
-                          type="button"
-                          onClick={() => onPickOrderRow(o)}
-                          className="w-full rounded-xl border border-[var(--border-lt)] bg-white px-4 py-3 text-left transition hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40"
+                        <div
+                          role="button"
+                          tabIndex={rowDisabled ? -1 : 0}
+                          aria-disabled={rowDisabled || undefined}
+                          aria-pressed={multiRow ? checked : undefined}
+                          onClick={activateRow}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              activateRow();
+                            }
+                          }}
+                          className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--brand)] ${
+                            checked
+                              ? 'border-[var(--brand)] bg-[var(--brand-lt)]/60'
+                              : 'border-[var(--border-lt)] bg-white hover:border-[var(--brand-mid)] hover:bg-[var(--brand-lt)]/40'
+                          } ${rowDisabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'}`}
                         >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-md bg-[var(--brand-lt)] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-[var(--brand-text)]">
-                              Sipariş
-                            </span>
-                            {ret ? (
-                              <span className="rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-teal-900">
-                                İade
+                          {multiRow ? (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              readOnly
+                              tabIndex={-1}
+                              className="pointer-events-none mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                            />
+                          ) : null}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-md bg-[var(--brand-lt)] px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-[var(--brand-text)]">
+                                Sipariş
                               </span>
-                            ) : (
-                              <span className="text-[10px] font-semibold text-[var(--text-xs)]">Satış</span>
-                            )}
-                            <span className="font-mono text-sm font-bold text-[var(--brand)]">
-                              {o.document_no ?? o.id.slice(0, 8)}
-                            </span>
+                              {ret ? (
+                                <span className="rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-teal-900">
+                                  İade
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-[var(--text-xs)]">Satış</span>
+                              )}
+                              <span className="font-mono text-sm font-bold text-[var(--brand)]">
+                                {o.document_no ?? o.id.slice(0, 8)}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[11px] text-[var(--text-xs)]">
+                              {toTrDate(o.order_date)}
+                              {' · '}
+                              {o.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile sevk' : 'Doğrudan fatura'}
+                            </div>
+                            <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
+                              {p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}
+                            </div>
+                            {rowDisabled ? (
+                              <div className="mt-0.5 text-[9px] font-semibold text-amber-700">
+                                Farklı müşteri — aynı faturaya eklenemez
+                              </div>
+                            ) : null}
                           </div>
-                          <div className="mt-1 text-[11px] text-[var(--text-xs)]">
-                            {toTrDate(o.order_date)}
-                            {' · '}
-                            {o.delivery_note_policy === 'REQUIRED' ? 'İrsaliye ile sevk' : 'Doğrudan fatura'}
-                          </div>
-                          <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
-                            {p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}
-                          </div>
-                        </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -655,6 +689,23 @@ export function SalesInvoiceCreditDocumentPickerDialog({
             </>
           )}
         </div>
+        {salesMultiMode && mainTab === 'order_linked' ? (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-slate-50 px-5 py-3">
+            <span className="text-xs font-semibold text-[var(--text-sm)]">
+              {selectedOrderIds.length > 0
+                ? `${selectedOrderIds.length} sipariş seçildi`
+                : 'Faturalamak için bir veya birden fazla sipariş seçin'}
+            </span>
+            <button
+              type="button"
+              disabled={selectedOrderIds.length === 0}
+              onClick={confirmSelectedOrders}
+              className="rounded-xl bg-[var(--brand)] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Seçili siparişleri faturala
+            </button>
+          </div>
+        ) : null}
       </Card>
     </div>
   );

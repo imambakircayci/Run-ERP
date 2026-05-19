@@ -141,6 +141,8 @@ export interface UiLayoutSectionState {
 export interface UiLayoutState {
   version?: number;
   sections?: Record<string, UiLayoutSectionState>;
+  /** Kullanıcının favori uygulamaları — menü kataloğu rota id'leri, sıra korunur. */
+  favorite_route_ids?: string[];
 }
 
 export interface UserResponse {
@@ -521,6 +523,8 @@ export interface MaterialResponse {
   branch_ids?: string[];
   /** Varsayılan depo (mal kabul / stok önerisi) */
   default_warehouse_id?: string | null;
+  /** Malzemenin tutulabileceği depolar (çoklu) */
+  warehouse_ids?: string[];
 
   weight_net?: string | null;
   weight_gross?: string | null;
@@ -642,6 +646,7 @@ export interface MaterialPatchPayload {
   all_branches?: boolean;
   branch_ids?: string[];
   default_warehouse_id?: string | null;
+  warehouse_ids?: string[];
 
   weight_net?: number | string | null;
   weight_gross?: number | string | null;
@@ -748,6 +753,7 @@ export interface MaterialCreatePayload {
   all_branches?: boolean;
   branch_ids?: string[];
   default_warehouse_id?: string | null;
+  warehouse_ids?: string[];
 
   weight_net?: number | string | null;
   weight_gross?: number | string | null;

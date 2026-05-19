@@ -152,6 +152,10 @@ class PurchaseRequisitionService:
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
             up = line_in.unit_price
+            if up is None:
+                # İhtiyaç planlaması / üretim akışından otomatik oluşan talep satırlarında
+                # birim fiyat boş gelir; malzeme ana verisindeki alış fiyatından devralınır.
+                up = mat.purchase_price
             await self._validate_line_warehouse(
                 branch_id=br_id,
                 warehouse_id=line_in.warehouse_id,
@@ -269,6 +273,10 @@ class PurchaseRequisitionService:
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
             up = line_in.unit_price
+            if up is None:
+                # İhtiyaç planlaması / üretim akışından otomatik oluşan talep satırlarında
+                # birim fiyat boş gelir; malzeme ana verisindeki alış fiyatından devralınır.
+                up = mat.purchase_price
             await self._validate_line_warehouse(
                 branch_id=br_id,
                 warehouse_id=line_in.warehouse_id,

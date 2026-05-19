@@ -21,7 +21,8 @@ export type SimpleMaterialImportFieldKey =
   | 'vat_rate'
   | 'brand'
   | 'opening_quantity'
-  | 'allow_negative_stock';
+  | 'allow_negative_stock'
+  | 'inherit_legacy_number';
 
 export type SimpleMaterialColumnDef = {
   key: SimpleMaterialImportFieldKey;
@@ -36,7 +37,7 @@ export const SIMPLE_MATERIAL_IMPORT_COLUMNS: SimpleMaterialColumnDef[] = [
   {
     key: 'legacy_material_number',
     headerTr: 'Eski malzeme numarası',
-    hintTr: 'Opsiyonel. Eski sistemdeki referans numarası.',
+    hintTr: 'Opsiyonel. Eski sistemdeki referans no. "Eski no devral" seçiliyse malzeme numarası bu olur (en fazla 40 karakter).',
     required: false,
   },
   {
@@ -84,13 +85,19 @@ export const SIMPLE_MATERIAL_IMPORT_COLUMNS: SimpleMaterialColumnDef[] = [
   {
     key: 'opening_quantity',
     headerTr: 'Açılış stoğu (miktar)',
-    hintTr: 'Opsiyonel. ≥0. Hizmette kullanılmaz; oluştuktan sonra 561 ile varsayılan depoya yazılır.',
+    hintTr: 'Opsiyonel. Negatif değer girilebilir (varsayılan depoya 561/562 ile yazılır); negatif için "Negatif stoka izin" Evet olmalı. Hizmette kullanılmaz.',
     required: false,
   },
   {
     key: 'allow_negative_stock',
     headerTr: 'Negatif stoka izin',
     hintTr: 'Opsiyonel. Evet/Hayır veya true/false. Boş: Hayır.',
+    required: false,
+  },
+  {
+    key: 'inherit_legacy_number',
+    headerTr: 'Eski no malzeme no olsun',
+    hintTr: 'Opsiyonel. Evet: malzeme numarası = eski malzeme numarası. Boş/Hayır: sistem sıra numarası verir.',
     required: false,
   },
 ];

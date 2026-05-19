@@ -20,7 +20,8 @@ class PurchaseReceiptLineCreate(BaseModel):
 
 
 class PurchaseReceiptCreate(BaseModel):
-    partner_id: uuid.UUID
+    # Siparişsiz mal kabulde tedarikçi opsiyoneldir; siparişe bağlı satırlarda zorunludur.
+    partner_id: uuid.UUID | None = None
     receipt_date: date
     document_no: str | None = Field(None, max_length=64)
     reference_no: str | None = Field(None, max_length=128)

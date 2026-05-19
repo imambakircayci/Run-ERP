@@ -410,7 +410,7 @@ export default function MaterialsListePage() {
 
   return (
     <MaterialsWorkspaceShell className="overflow-hidden">
-      <div className="min-h-0 flex-1 bg-[#f4f6f9] pb-24">
+      <div className="min-h-0 flex-1 overflow-y-auto bg-[#f4f6f9] pb-24">
       {/* Topbar */}
       <header className="sticky top-0 z-50 border-b border-[#dde3ed] bg-gradient-to-r from-white via-white to-primary-soft/40 shadow-sm">
         <div className="flex min-h-[64px] w-full min-w-0 flex-wrap items-center gap-3 px-0 py-2 sm:px-1">

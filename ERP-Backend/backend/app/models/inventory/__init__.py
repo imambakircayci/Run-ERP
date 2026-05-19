@@ -9,6 +9,7 @@ from app.models.inventory.material_import_job import MaterialImportJob
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.material_price_history import MaterialPriceHistory
 from app.models.inventory.material_supplier import MaterialSupplier
+from app.models.inventory.material_warehouse import MaterialWarehouse
 from app.models.inventory.stock_balance import StockBalance
 from app.models.inventory.stock_movement import StockMovement
 from app.models.inventory.warehouse import Warehouse
@@ -28,6 +29,7 @@ __all__ = [
     "MaterialMaster",
     "MaterialPriceHistory",
     "MaterialSupplier",
+    "MaterialWarehouse",
     "StockBalance",
     "StockMovement",
     "Warehouse",

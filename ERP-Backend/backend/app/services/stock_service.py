@@ -523,7 +523,11 @@ class StockService:
             raise ERPException(status_code=400, detail="Miktar pozitif olmalıdır.")
 
         orig_for_reversal: StockMovement | None = None
-        if code in _REVERSAL_EXPECTS_ORIGINAL:
+        # 562, orijinal 561 olmadan da girilebilir: «sayım düzeltme / açılış stoğu (-)».
+        expects_original = code in _REVERSAL_EXPECTS_ORIGINAL and not (
+            code == "562" and body.reversed_movement_id is None
+        )
+        if expects_original:
             if body.reversed_movement_id is None:
                 raise ERPException(
                     status_code=400,

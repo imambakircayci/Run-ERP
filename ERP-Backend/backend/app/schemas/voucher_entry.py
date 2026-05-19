@@ -25,6 +25,11 @@ VoucherType = Literal[
     # (borç) — tedarikçinin alacağını azaltır. Otomatik olarak iade MAK belgesinden
     # üretilir; yön farkı dışında PI ile aynı alanları kullanır.
     "SUPPLIER_PURCHASE_RETURN_INVOICE",
+    # Satış faturası borç kaydı (SF). Cari etkisi PARTNER_DEBIT ile aynı yöndedir;
+    # raporlamada satış faturalarını manuel cari borç fişlerinden ayırmak içindir.
+    "CUSTOMER_SALES_INVOICE",
+    # Satış iade faturası alacak kaydı (SI). Cari etkisi PARTNER_CREDIT ile aynı yöndedir.
+    "CUSTOMER_SALES_RETURN_INVOICE",
 ]
 VoucherStatus = Literal["DRAFT", "APPROVED", "CANCELLED"]
 ExpenseSettlement = Literal["CASH", "BANK", "PARTNER"]

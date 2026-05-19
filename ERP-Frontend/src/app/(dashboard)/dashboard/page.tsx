@@ -26,17 +26,17 @@ import {
   Check,
   Clock,
   Download,
-  FileText,
   Minus,
-  MinusCircle,
   Plus,
-  PlusCircle,
   Receipt,
   RefreshCw,
   Shuffle,
+  Star,
   Users,
 } from 'lucide-react';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
+import { mapCatalogRoute } from '@/features/authorization/navigationCatalog';
 import { getCurrentTenantSummary } from '@/features/tenant/services/tenantApi';
 import { getPartnerVoucherBalanceSummary, getPartners } from '@/features/partners/services/partnerApi';
 import {
@@ -54,7 +54,7 @@ import {
   type CheckRow,
   type CheckSummary,
 } from '@/features/cek/services/checkApi';
-import type { PartnerResponse, TenantCurrentSummary } from '@/types';
+import type { CatalogRouteItem, PartnerResponse, TenantCurrentSummary } from '@/types';
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -492,44 +492,77 @@ function UpcomingList({ items, loading }: { items: UpcomingCheckRow[]; loading: 
   );
 }
 
-function QuickActions() {
-  const actions = [
-    { Icon: PlusCircle,  label: 'Tahsilat Al', sub: 'Müşteriden tahsilat fişi',  bg: 'linear-gradient(135deg,#0066cc,#00a8e8)', href: '/dashboard/finance-management/fis-giris?type=tahsilat' },
-    { Icon: MinusCircle, label: 'Ödeme Yap',   sub: 'Tedarikçi ödeme fişi',      bg: 'linear-gradient(135deg,#dc2626,#ef4444)', href: '/dashboard/finance-management/fis-giris?type=odeme' },
-    { Icon: FileText,    label: 'Yeni Çek',    sub: 'Çek girişi başlat',         bg: 'linear-gradient(135deg,#16a34a,#22c55e)', href: '/dashboard/finance-management/fis-giris?type=cek' },
-    { Icon: Users,       label: 'Yeni Cari',   sub: 'Müşteri / Tedarikçi kartı', bg: 'linear-gradient(135deg,#d97706,#fbbf24)', href: '/dashboard/cari/yeni' },
-  ];
+const EMPTY_FAVORITES: string[] = [];
+
+/** Favori Uygulamalarım — kullanıcının sidebar'da yıldızladığı ekranlar. */
+function FavoriteApps() {
+  const favoriteIds = useAuthStore((s) => s.user?.ui_layout?.favorite_route_ids ?? EMPTY_FAVORITES);
+  const catalog = useAuthorizationStore((s) => s.catalog);
+
+  const apps = useMemo(() => {
+    const routes = catalog?.routes ?? [];
+    const byId = new Map(routes.map((r) => [r.id, r]));
+    return favoriteIds
+      .map((id) => byId.get(id))
+      .filter((r): r is CatalogRouteItem => Boolean(r))
+      .map(mapCatalogRoute);
+  }, [catalog, favoriteIds]);
 
   return (
     <div className="overflow-hidden rounded-[14px] border border-border-soft" style={{
       background: 'linear-gradient(180deg, rgba(255,255,255,.98), rgba(245,247,250,.96))',
       boxShadow: '0 18px 45px rgba(8,31,72,0.06)',
     }}>
-      <div className="border-b border-border-soft px-[18px] py-3.5" style={{ background: 'rgba(248,251,255,.55)' }}>
-        <div className="text-[14px] font-semibold text-[color:var(--ink)]">Hızlı İşlemler</div>
-        <div className="mt-0.5 text-[11.5px] text-[color:var(--ink-3)]">En sık kullandığınız ekranlar tek tıkla</div>
+      <div className="flex items-center gap-2 border-b border-border-soft px-[18px] py-3.5" style={{ background: 'rgba(248,251,255,.55)' }}>
+        <div className="grid h-7 w-7 place-items-center rounded-[8px]" style={{ background: 'rgba(245,158,11,0.14)' }}>
+          <Star className="h-4 w-4" strokeWidth={2} fill="#f59e0b" style={{ color: '#f59e0b' }} aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-semibold text-[color:var(--ink)]">Favori Uygulamalarım</div>
+          <div className="mt-0.5 text-[11.5px] text-[color:var(--ink-3)]">
+            {apps.length > 0
+              ? `${apps.length} favori uygulama · sol menüden yıldız ile yönetin`
+              : 'Sık kullandığınız ekranları yıldızlayarak buraya ekleyin'}
+          </div>
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-2.5 px-5 pt-[18px] pb-[22px] sm:grid-cols-4">
-        {actions.map((q) => {
-          const Icon = q.Icon;
-          return (
-            <Link
-              key={q.label}
-              href={q.href}
-              className="group flex flex-col items-start gap-2 rounded-[11px] border border-border-soft bg-white p-3 text-left transition hover:-translate-y-0.5 hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:shadow-[0_12px_28px_rgba(0,102,204,0.10)]"
-            >
-              <div
-                className="grid h-9 w-9 place-items-center rounded-[10px] text-white"
-                style={{ background: q.bg, boxShadow: '0 6px 14px rgba(0,102,204,0.20)' }}
+      {apps.length === 0 ? (
+        <div className="flex flex-col items-center gap-2.5 px-5 py-10 text-center">
+          <div className="grid h-12 w-12 place-items-center rounded-full" style={{ background: 'rgba(245,158,11,0.12)' }}>
+            <Star className="h-5 w-5" strokeWidth={1.9} style={{ color: '#f59e0b' }} aria-hidden />
+          </div>
+          <div className="text-[12.5px] text-[color:var(--ink-3)]">
+            Henüz favori uygulamanız yok. Sol menüde bir uygulamanın üzerine gelip
+            <br className="hidden sm:block" /> yıldıza tıklayarak favorilerinize ekleyebilirsiniz.
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2.5 px-5 pt-[18px] pb-[22px] sm:grid-cols-4">
+          {apps.map((app) => {
+            const Icon = app.icon;
+            return (
+              <Link
+                key={app.id}
+                href={app.href}
+                className="group flex flex-col items-start gap-2 rounded-[11px] border border-border-soft bg-white p-3 text-left transition hover:-translate-y-0.5 hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:shadow-[0_12px_28px_rgba(0,102,204,0.10)]"
               >
-                <Icon className="h-4 w-4" strokeWidth={2.1} aria-hidden />
-              </div>
-              <div className="text-[13px] font-semibold text-[color:var(--ink)]">{q.label}</div>
-              <div className="text-[11px] text-[color:var(--ink-3)]">{q.sub}</div>
-            </Link>
-          );
-        })}
-      </div>
+                <div
+                  className="grid h-9 w-9 place-items-center rounded-[10px] text-white"
+                  style={{ background: 'linear-gradient(135deg,#0066cc,#00a8e8)', boxShadow: '0 6px 14px rgba(0,102,204,0.20)' }}
+                >
+                  <Icon className="h-4 w-4" strokeWidth={2.1} aria-hidden />
+                </div>
+                <div
+                  className="text-[13px] font-semibold text-[color:var(--ink)]"
+                  style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+                >
+                  {app.label}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -971,9 +1004,9 @@ export default function DashboardPage() {
         <UpcomingList items={snap.upcomingChecks} loading={snap.loading} />
       </div>
 
-      {/* ROW 3: Quick actions + Liquidity */}
+      {/* ROW 3: Favori uygulamalar + Liquidity */}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[1.6fr_1fr]">
-        <QuickActions />
+        <FavoriteApps />
         <LiquidityDonut segments={snap.bankSegments} total={snap.liquidityTotal} />
       </div>
 

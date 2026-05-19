@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ForbiddenError
+from app.core.navigation_catalog import get_all_route_ids
 from app.core.security import hash_password, validate_password_strength, verify_password
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
@@ -41,6 +42,25 @@ class UserService:
             sections[section_key] = {"pinned_route_ids": filtered}
 
         existing["sections"] = sections
+        return await self._repo.update(user, {"ui_layout": existing})
+
+    async def update_favorites(self, user: User, route_ids: list[str]) -> User:
+        """Kullanıcının favori uygulamalarını ui_layout.favorite_route_ids içinde saklar.
+
+        Yalnızca güncel menü kataloğunda bulunan rota id'leri kabul edilir;
+        sıra korunur, yinelenenler atılır.
+        """
+        valid_ids = get_all_route_ids()
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for raw in route_ids:
+            rid = raw.strip()
+            if rid and rid in valid_ids and rid not in seen:
+                seen.add(rid)
+                cleaned.append(rid)
+
+        existing: dict = dict(user.ui_layout) if isinstance(user.ui_layout, dict) else {}
+        existing["favorite_route_ids"] = cleaned
         return await self._repo.update(user, {"ui_layout": existing})
 
     async def update_notes(self, user: User, body: NotesUpdateRequest) -> User:

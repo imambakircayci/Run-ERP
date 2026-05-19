@@ -234,9 +234,13 @@ export type SalesInvoiceLineInput = {
 
 export type SalesInvoiceCreatePayload = {
   sales_order_id: string;
+  /** Çoklu sipariş faturalama: birincil sales_order_id dahil tüm sipariş id'leri. */
+  sales_order_ids?: string[] | null;
   sales_delivery_id?: string | null;
   sales_delivery_ids?: string[] | null;
   invoice_date: string;
+  /** Çoklu siparişte vade farkı varsa kullanıcının seçtiği tek vade. */
+  due_date?: string | null;
   document_no?: string | null;
   note?: string | null;
   ship_to_address_snapshot?: string | null;

@@ -322,9 +322,13 @@ class SalesInvoiceStandaloneUpsert(BaseModel):
 
 class SalesInvoiceCreate(BaseModel):
     sales_order_id: uuid.UUID
+    # Çoklu sipariş faturalama: birincil sipariş `sales_order_id`, tamamı bu listede.
+    sales_order_ids: list[uuid.UUID] | None = None
     sales_delivery_id: uuid.UUID | None = None
     sales_delivery_ids: list[uuid.UUID] | None = None
     invoice_date: date
+    # Çoklu siparişte vade farklıysa kullanıcının seçtiği tek vade; boşsa ilk sipariş vadesi.
+    due_date: date | None = None
     document_no: str | None = None
     note: str | None = None
     ship_to_address_snapshot: str | None = None

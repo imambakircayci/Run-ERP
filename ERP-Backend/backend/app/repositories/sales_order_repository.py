@@ -60,7 +60,11 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         document_no: str | None = None,
         currency_code: str | None = None,
     ) -> list[SalesOrderHeader]:
-        stmt = select(SalesOrderHeader).options(selectinload(SalesOrderHeader.lines))
+        stmt = select(SalesOrderHeader).options(
+            selectinload(SalesOrderHeader.lines),
+            selectinload(SalesOrderHeader.invoices),
+            selectinload(SalesOrderHeader.deliveries),
+        )
         conds: list = [SalesOrderHeader.order_kind != "RETURN"]
         if statuses:
             conds.append(SalesOrderHeader.status.in_(statuses))

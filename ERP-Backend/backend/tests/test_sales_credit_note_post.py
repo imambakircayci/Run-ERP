@@ -1,4 +1,4 @@
-"""İade faturası onayı — stok 603 (doğrudan iade) ve PARTNER_CREDIT (servis, sahte oturum)."""
+"""İade faturası onayı — stok 603 (doğrudan iade) ve CUSTOMER_SALES_RETURN_INVOICE (servis, sahte oturum)."""
 
 from __future__ import annotations
 

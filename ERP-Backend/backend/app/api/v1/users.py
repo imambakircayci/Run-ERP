@@ -12,6 +12,7 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.common import APIResponse
+from app.schemas.favorites import FavoritesResponse, FavoritesUpdateRequest
 from app.schemas.security import (
     ConfirmEmailChangeRequest,
     SendEmailChangeVerificationRequest,
@@ -123,6 +124,32 @@ async def patch_my_ui_layout(
     await session.commit()
     return APIResponse(
         message="Arayüz düzeni güncellendi.",
+        data=UserResponse.model_validate(user).model_dump(mode="json"),
+    )
+
+
+# ── Favori uygulamalar ─────────────────────────────────────────────
+
+@router.get("/me/favorites", response_model=APIResponse)
+async def get_my_favorites(
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    raw = current_user.ui_layout if isinstance(current_user.ui_layout, dict) else {}
+    ids = raw.get("favorite_route_ids") or []
+    return APIResponse(data=FavoritesResponse(favorite_route_ids=ids).model_dump())
+
+
+@router.put("/me/favorites", response_model=APIResponse)
+async def update_my_favorites(
+    body: FavoritesUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    service = UserService(session)
+    user = await service.update_favorites(current_user, body.favorite_route_ids)
+    await session.commit()
+    return APIResponse(
+        message="Favori uygulamalar güncellendi.",
         data=UserResponse.model_validate(user).model_dump(mode="json"),
     )
 

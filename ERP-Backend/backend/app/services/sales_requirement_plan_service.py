@@ -210,8 +210,9 @@ class SalesRequirementPlanService:
                 continue
             bal_fg = await self._stock.fetch_balance_entity(line.material_id, warehouse_id=wh_id)
             fg_on_hand = _q4(_money_decimal(bal_fg.on_hand_quantity) if bal_fg else Decimal("0"))
-            fg_res = _q4(_money_decimal(bal_fg.reserved_quantity) if bal_fg else Decimal("0"))
-            fg_avail = _q4(fg_on_hand - fg_res)
+            # İhtiyaç planlamasında rezerv stok dikkate alınmaz: siparişin kendi
+            # rezervasyonu fiziksel stoğu azaltmış gibi gösterilmemeli.
+            fg_avail = fg_on_hand
             pref_supplier, pref_moq_fg = await self._preferred_supplier(mat.id)
 
             ptype = (mat.procurement_type or ProcurementType.NONE).strip().lower()
@@ -485,6 +486,7 @@ class SalesRequirementPlanService:
                 unit_of_measure_id=uid,
                 quantity=qty,
                 unit_price=None,
+                warehouse_id=wh_id_plan,
                 sales_order_header_id=hdr.id,
                 sales_order_line_id=ent_agg.get("sales_line_id"),
                 supplier_partner_id=ent_agg.get("supplier_id"),
