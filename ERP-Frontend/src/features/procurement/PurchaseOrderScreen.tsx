@@ -42,6 +42,7 @@ import {
 } from '@/features/procurement/procurementUi';
 import {
   createPurchaseOrder,
+  deletePurchaseOrder,
   getPurchaseOrder,
   getPurchaseRequisition,
   listPurchaseOrders,
@@ -51,6 +52,7 @@ import {
   type PurchaseRequisitionHeaderResponse,
   type PurchaseRequisitionLineResponse,
 } from '@/features/procurement/services/procurementApi';
+import { purchaseOrderDeletable } from '@/features/procurement/purchaseOrderDeletable';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import { ProcurementErrorDialog } from '@/features/procurement/ProcurementErrorDialog';
 import { ProcurementDocumentSuccessDialog } from '@/features/procurement/ProcurementDocumentSuccessDialog';
@@ -515,6 +517,10 @@ export function PurchaseOrderCreateScreen() {
   const skipTalepMismatchGuardRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const [viewingSavedPoId, setViewingSavedPoId] = useState<string | null>(null);
+  /** Görüntülenen kayıtlı sipariş silinebilir mi? (açık, teslimsiz, faturasız, post-MAK'sız) */
+  const [canDeleteSavedPo, setCanDeleteSavedPo] = useState(false);
+  const [deletingPo, setDeletingPo] = useState(false);
+  const [deletePoConfirmOpen, setDeletePoConfirmOpen] = useState(false);
   /** Kayıtlı sipariş + bağlı talep(ler): görüntülemede talep ile satır karşılaştırması (çoklu SAT’ta tüm başlıklar). */
   const [comparisonPrDocs, setComparisonPrDocs] = useState<PurchaseRequisitionHeaderResponse[]>([]);
   const [comparisonPrLoading, setComparisonPrLoading] = useState(false);
@@ -917,6 +923,7 @@ export function PurchaseOrderCreateScreen() {
         const po = await getPurchaseOrder(urlPoHeaderId);
         if (cancelled) return;
         setViewingSavedPoId(urlPoHeaderId);
+        setCanDeleteSavedPo(purchaseOrderDeletable(po));
         setPartnerId(po.partner_id ?? '');
         setBranchId(po.branch_id ?? '');
         setOrderDate((po.order_date || '').slice(0, 10) || todayIsoDate());
@@ -966,6 +973,7 @@ export function PurchaseOrderCreateScreen() {
         if (!cancelled) {
           setFormError(getAxiosErrorMessage(e as AxiosError));
           setViewingSavedPoId(null);
+          setCanDeleteSavedPo(false);
           setSavedPoLinkedRefs([]);
           setBundledSatIds([]);
           setSelectedReqId('');
@@ -983,6 +991,7 @@ export function PurchaseOrderCreateScreen() {
     poFromUrlAppliedRef.current = false;
     if (!viewingSavedPoId) return;
     setViewingSavedPoId(null);
+    setCanDeleteSavedPo(false);
     setPartnerId('');
     setSelectedReqId('');
     setBundledSatIds([]);
@@ -1540,6 +1549,22 @@ export function PurchaseOrderCreateScreen() {
     router.replace(PROCUREMENT_SIPARIS_LISTE_HREF);
   }, [router, urlPoHeaderId, urlPrId]);
 
+  const executeDeletePurchaseOrder = useCallback(async () => {
+    if (!viewingSavedPoId) return;
+    setDeletingPo(true);
+    setFormError('');
+    try {
+      await deletePurchaseOrder(viewingSavedPoId);
+      setDeletePoConfirmOpen(false);
+      router.replace(PROCUREMENT_SIPARIS_LISTE_HREF);
+    } catch (e) {
+      setDeletePoConfirmOpen(false);
+      setFormError(getAxiosErrorMessage(e as AxiosError));
+    } finally {
+      setDeletingPo(false);
+    }
+  }, [viewingSavedPoId, router]);
+
   const prLineById = useMemo(() => {
     const m = new Map<string, PurchaseRequisitionLineResponse>();
     for (const doc of comparisonPrDocs) {
@@ -1633,6 +1658,20 @@ export function PurchaseOrderCreateScreen() {
           Yeni satın alma siparişi
         </Link>,
       );
+      if (canDeleteSavedPo) {
+        nodes.push(
+          <button
+            key="sil"
+            type="button"
+            style={{ ...prmBtnStyle(onBanner ? 'bannerSecondary' : 'danger', 'md'), opacity: deletingPo ? 0.55 : 1 }}
+            onClick={() => setDeletePoConfirmOpen(true)}
+            disabled={deletingPo}
+          >
+            {deletingPo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            Siparişi sil
+          </button>,
+        );
+      }
     } else {
       nodes.push(
         <button
@@ -2795,6 +2834,22 @@ export function PurchaseOrderCreateScreen() {
           </div>
         )}
       </ProcurementMultiBelgePickModalShell>
+      <ProcurementConfirmDialog
+        open={deletePoConfirmOpen}
+        tone="danger"
+        badge="Satın alma siparişi"
+        title="Siparişi silin"
+        message="Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        cancelLabel="Vazgeç"
+        confirmLabel="Siparişi sil"
+        confirmLoading={deletingPo}
+        closeOnBackdrop={!deletingPo}
+        onCancel={() => {
+          if (deletingPo) return;
+          setDeletePoConfirmOpen(false);
+        }}
+        onConfirm={() => void executeDeletePurchaseOrder()}
+      />
       <ProcurementConfirmDialog
         open={talepMismatchDialogOpen}
         onCancel={() => setTalepMismatchDialogOpen(false)}

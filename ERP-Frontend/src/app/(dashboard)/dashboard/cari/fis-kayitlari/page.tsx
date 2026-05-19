@@ -246,6 +246,35 @@ function CariFisleriPageInner() {
   /** Önizleme drawer'ında açık olan voucher (null → kapalı). */
   const [preview, setPreview] = useState<VoucherEntryResponse | null>(null);
 
+  /** Fiş görüntüleme: PI fişi tedarikçi alış faturası belgesine, PIR fişi iade faturası belgesine yönlenir. */
+  const openVoucher = useCallback((v: VoucherEntryResponse) => {
+    /** header_text marker'ından belge id'sini ayıklar (eski kayıtlarda FK yerine marker kullanılır). */
+    const markerId = (prefix: string): string => {
+      const ht = (v.header_text || '').trim();
+      return ht.startsWith(prefix) ? ht.slice(prefix.length).trim() : '';
+    };
+    if (v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE') {
+      const receiptId = v.linked_purchase_receipt_id || markerId('AUTO_SUPPLIER_PURCHASE_INVOICE:');
+      router.push(
+        receiptId
+          ? `/dashboard/procurement/fatura/yeni?mak=${encodeURIComponent(receiptId)}`
+          : '/dashboard/procurement/listeler?tur=fatura',
+      );
+      return;
+    }
+    if (v.voucher_type === 'SUPPLIER_PURCHASE_RETURN_INVOICE') {
+      const returnReceiptId =
+        markerId('AUTO_SUPPLIER_PURCHASE_RETURN_INVOICE:') || v.linked_purchase_receipt_id || '';
+      router.push(
+        returnReceiptId
+          ? `/dashboard/procurement/fatura/iade?view=${encodeURIComponent(returnReceiptId)}`
+          : '/dashboard/procurement/listeler?tur=iade',
+      );
+      return;
+    }
+    setPreview(v);
+  }, [router]);
+
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<ChipKey>(initialChip && ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN'].includes(initialChip) ? initialChip : 'hepsi');
   const [kpi, setKpi] = useState<KpiKey>(null);
@@ -525,7 +554,7 @@ function CariFisleriPageInner() {
                   return (
                     <tr
                       key={v.id}
-                      onClick={() => setPreview(v)}
+                      onClick={() => openVoucher(v)}
                       className="row-hover border-b border-border-soft last:border-b-0 cursor-pointer transition-colors"
                       style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.4)' : '#fff' }}
                     >
@@ -572,7 +601,7 @@ function CariFisleriPageInner() {
                           title="Belge önizleme"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setPreview(v);
+                            openVoucher(v);
                           }}
                           className="grid h-7 w-7 place-items-center rounded-md border border-border-soft bg-white text-[color:var(--ink-3)] hover:border-primary/30 hover:text-primary"
                         >
