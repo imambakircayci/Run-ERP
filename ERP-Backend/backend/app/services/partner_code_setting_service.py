@@ -18,13 +18,26 @@ _TRAILING_NUMBER_RE = re.compile(r"^(?P<prefix>[A-Z0-9]*?)(?P<number>\d+)$")
 class PartnerCodeSettingService:
     DEFAULT_GROUP = "YIGI"
 
+    """Rakamsal 10 haneli seed: ilk hane hesap grubunu temsil eder.
+    Admin paneli üzerinden override edilebilir; burada saklı default."""
+    _DEFAULT_SEEDS: dict[str, str] = {
+        "YIGI": "1000000001",  # Yurtiçi grup içi      → 1XXXXXXXXX
+        "YIGD": "2000000001",  # Yurtiçi grup dışı     → 2XXXXXXXXX
+        "YDGI": "3000000001",  # Yurtdışı grup içi     → 3XXXXXXXXX
+        "YDGD": "4000000001",  # Yurtdışı grup dışı    → 4XXXXXXXXX
+        "ISTR": "5000000001",  # İştirak               → 5XXXXXXXXX
+        "ARZI": "6000000001",  # Arzi                  → 6XXXXXXXXX
+        "DIGR": "7000000001",  # Diğer                 → 7XXXXXXXXX
+        "PERS": "8000000001",  # Personel              → 8XXXXXXXXX
+    }
+
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self._partner_repo = PartnerRepository(session)
 
-    @staticmethod
-    def _default_partner_code(group_code: str) -> str:
-        return f"{group_code}000001"
+    @classmethod
+    def _default_partner_code(cls, group_code: str) -> str:
+        return cls._DEFAULT_SEEDS.get(group_code, f"{group_code}000001")
 
     @staticmethod
     def _split_seed(seed: str) -> tuple[str, str]:
