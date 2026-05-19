@@ -44,6 +44,7 @@ import {
 } from '@/features/finance/services/voucherEntryApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
+import { PartnerSearchField } from '@/components/partners/PartnerSearchHelp';
 import type { PartnerResponse } from '@/types';
 
 /* ------------------------- helpers ------------------------- */
@@ -370,25 +371,15 @@ function Inner() {
           <div className="grid gap-3">
             {needsPartner ? (
               <Field label="Cari" required>
-                <select
+                <PartnerSearchField
                   value={partnerId}
-                  onChange={(e) => setPartnerId(e.target.value)}
-                  className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+                  onChange={(p) => setPartnerId(p.id)}
+                  partners={partners}
+                  typeFilter={type === 'TAHSILAT' ? 'customer' : type === 'ODEME' ? 'supplier' : null}
+                  modalTitle={`Cari Arama — ${type === 'TAHSILAT' ? 'Tahsilat' : 'Ödeme'}`}
                   disabled={loadingRef}
-                >
-                  <option value="">Cari seçin…</option>
-                  {partners
-                    .filter((p) => {
-                      if (type === 'TAHSILAT') return p.roles?.is_customer !== false;
-                      if (type === 'ODEME') return p.roles?.is_supplier !== false;
-                      return true;
-                    })
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} · {partnerDisplayName(p)}
-                      </option>
-                    ))}
-                </select>
+                  required
+                />
               </Field>
             ) : null}
 

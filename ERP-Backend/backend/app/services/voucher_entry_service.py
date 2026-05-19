@@ -1203,6 +1203,7 @@ class VoucherEntryService:
             select(
                 VoucherEntryHeader.id,
                 VoucherEntryHeader.document_date,
+                VoucherEntryHeader.due_date,
                 VoucherEntryHeader.fiscal_year,
                 VoucherEntryHeader.series_code,
                 VoucherEntryHeader.document_number_10,
@@ -1235,6 +1236,7 @@ class VoucherEntryService:
             (
                 vid,
                 doc_date,
+                due_dt,
                 fy,
                 series,
                 doc_no,
@@ -1254,6 +1256,7 @@ class VoucherEntryService:
                 {
                     "voucher_id": vid,
                     "document_date": doc_date,
+                    "due_date": due_dt,
                     "fiscal_year": fy,
                     "series_code": series,
                     "document_number_10": doc_no,
@@ -1266,6 +1269,128 @@ class VoucherEntryService:
                     "net_local": net,
                 },
             )
+        return rows_out
+
+    async def all_partner_voucher_balance_lines(self) -> list[dict[str, object]]:
+        """Tüm cari hareketleri (yaşlandırma raporu için).
+
+        Her satır bir fiş × cari kenarı (PARTNER_VIRMAN iki kenarda ayrı satır olur);
+        ``partner_id`` ve ``due_date`` dahil, borç/alacak/net hesaplanmış.
+        """
+        cari_line_sums = _partner_cari_fis_gross_line_sum_try_subquery()
+        amt_hdr_try = _voucher_header_amount_try_expr()
+        movement_try = _partner_movement_try_for_balance(cari_line_sums, amt_hdr_try)
+        vir_leg_try = func.coalesce(amt_hdr_try, 0)
+
+        rows_out: list[dict[str, object]] = []
+
+        async def _collect(partner_col, *, is_counterparty: bool) -> None:
+            # Virman: ana partner kenarı borç olur; counterparty kenarı alacak olur.
+            virman_borc_branch = (
+                []
+                if is_counterparty
+                else [(VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN", vir_leg_try)]
+            )
+            virman_alacak_branch = (
+                [(VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN", vir_leg_try)]
+                if is_counterparty
+                else []
+            )
+            borc_expr = case(
+                (VoucherEntryHeader.voucher_type.in_(list(_DEBIT_SIDE_TYPES)), movement_try),
+                *virman_borc_branch,
+                (
+                    and_(
+                        VoucherEntryHeader.voucher_type.notin_(list(_PARTNER_FAMILY_TYPES)),
+                        VoucherEntryHeader.partner_id.isnot(None),
+                        VoucherEntryHeader.dc_indicator == "B",
+                    ),
+                    movement_try,
+                ),
+                else_=0,
+            )
+            alacak_expr = case(
+                (VoucherEntryHeader.voucher_type.in_(list(_CREDIT_SIDE_TYPES)), movement_try),
+                *virman_alacak_branch,
+                (
+                    and_(
+                        VoucherEntryHeader.voucher_type.notin_(list(_PARTNER_FAMILY_TYPES)),
+                        VoucherEntryHeader.partner_id.isnot(None),
+                        VoucherEntryHeader.dc_indicator == "A",
+                    ),
+                    movement_try,
+                ),
+                else_=0,
+            )
+            stmt = (
+                select(
+                    partner_col.label("partner_id"),
+                    VoucherEntryHeader.id,
+                    VoucherEntryHeader.document_date,
+                    VoucherEntryHeader.due_date,
+                    VoucherEntryHeader.fiscal_year,
+                    VoucherEntryHeader.series_code,
+                    VoucherEntryHeader.document_number_10,
+                    VoucherEntryHeader.voucher_type,
+                    VoucherEntryHeader.header_text,
+                    VoucherEntryHeader.currency_code,
+                    VoucherEntryHeader.amount_local,
+                    borc_expr,
+                    alacak_expr,
+                )
+                .outerjoin(cari_line_sums, cari_line_sums.c.header_id == VoucherEntryHeader.id)
+                .where(
+                    VoucherEntryHeader.status == "APPROVED",
+                    partner_col.isnot(None),
+                    *(
+                        [VoucherEntryHeader.voucher_type == "PARTNER_VIRMAN"]
+                        if is_counterparty
+                        else []
+                    ),
+                )
+            )
+            result = await self._session.execute(stmt)
+            for row in result.all():
+                (
+                    pid,
+                    vid,
+                    doc_date,
+                    due_dt,
+                    fy,
+                    series,
+                    doc_no,
+                    vtype,
+                    hdr_text,
+                    ccy,
+                    amt,
+                    borc,
+                    alacak,
+                ) = row
+                b = borc if isinstance(borc, Decimal) else Decimal(str(borc))
+                a = alacak if isinstance(alacak, Decimal) else Decimal(str(alacak))
+                if b == 0 and a == 0:
+                    continue
+                rows_out.append(
+                    {
+                        "partner_id": pid,
+                        "voucher_id": vid,
+                        "document_date": doc_date,
+                        "due_date": due_dt,
+                        "fiscal_year": fy,
+                        "series_code": series,
+                        "document_number_10": doc_no,
+                        "voucher_type": vtype,
+                        "header_text": hdr_text,
+                        "currency_code": ccy,
+                        "amount_local": amt,
+                        "borc_local": b,
+                        "alacak_local": a,
+                        "net_local": b - a,
+                    },
+                )
+
+        await _collect(VoucherEntryHeader.partner_id, is_counterparty=False)
+        await _collect(VoucherEntryHeader.counterparty_partner_id, is_counterparty=True)
         return rows_out
 
     async def cash_journal_voucher_balance_rows(self) -> list[dict[str, object]]:

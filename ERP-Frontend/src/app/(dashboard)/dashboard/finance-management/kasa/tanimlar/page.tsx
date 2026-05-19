@@ -33,6 +33,7 @@ import {
   type CashJournalRow,
   type CashJournalVoucherBalanceRow,
 } from '@/features/finance/services/accountingSetupApi';
+import { CurrencySelect } from '@/components/ui/CurrencySelect';
 
 /* ------------------------- helpers ------------------------- */
 
@@ -172,7 +173,7 @@ export default function KasaTanimlariPage() {
       </div>
 
       {/* ============ KPI cards ============ */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           tone="accent"
           label="TL Defterler"
@@ -490,15 +491,11 @@ function NewKasaModal({
           </div>
 
           <Field label="Para Birimi" required>
-            <select
+            <CurrencySelect
               value={form.currency_code}
-              onChange={(e) => setF('currency_code', e.target.value)}
+              onChange={(code) => setF('currency_code', code)}
               className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
-            >
-              <option value="TRY">TRY — Türk Lirası</option>
-              <option value="USD">USD — Amerikan Doları</option>
-              <option value="EUR">EUR — Euro</option>
-            </select>
+            />
           </Field>
           <div className="col-span-2">
             <Field label="Şube" required>

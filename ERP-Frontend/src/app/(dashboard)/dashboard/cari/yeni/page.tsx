@@ -9,7 +9,7 @@
  * (nested customer/supplier/addresses/contacts) yapısına map'leniyor.
  */
 
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -35,11 +35,26 @@ import { getAxiosErrorMessage } from '@/utils/apiError';
 
 type CariType = 'musteri' | 'tedarikci' | 'personel';
 
+type AccountGroup = 'YIGI' | 'YIGD' | 'YDGI' | 'YDGD' | 'ISTR' | 'ARZI' | 'DIGR' | 'PERS';
+
+const ACCOUNT_GROUP_OPTIONS: { code: AccountGroup; label: string; prefix: string }[] = [
+  { code: 'YIGI', label: 'Yurtiçi Grup İçi',   prefix: '1' },
+  { code: 'YIGD', label: 'Yurtiçi Grup Dışı',  prefix: '2' },
+  { code: 'YDGI', label: 'Yurtdışı Grup İçi',  prefix: '3' },
+  { code: 'YDGD', label: 'Yurtdışı Grup Dışı', prefix: '4' },
+  { code: 'ISTR', label: 'İştirak',            prefix: '5' },
+  { code: 'ARZI', label: 'Arzi',               prefix: '6' },
+  { code: 'DIGR', label: 'Diğer',              prefix: '7' },
+  { code: 'PERS', label: 'Personel',           prefix: '8' },
+];
+
 type FormState = {
   type: CariType;
   // Identification
   title: string;
   code: string;
+  /** Hesap (muhattap) grubu — cari kod aralığını belirler. */
+  accountGroup: AccountGroup;
   tax: string;
   taxOffice: string;
   segment: 'A' | 'B' | 'C';
@@ -88,6 +103,7 @@ const INITIAL_FORM: FormState = {
   type: 'musteri',
   title: '',
   code: '',
+  accountGroup: 'YIGD',
   tax: '',
   taxOffice: '',
   segment: 'B',
@@ -143,12 +159,15 @@ function partnerInitials(label: string): string {
 /* ------------------------------------------------------------------ */
 
 const inputCls = 'block w-full rounded-[10px] border border-border bg-[#f8fafc] px-3 py-2 text-[13px] text-[color:var(--ink)] outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/15 disabled:opacity-60';
+const inputErrCls = 'block w-full rounded-[10px] border border-[color:var(--error)] bg-red-50 px-3 py-2 text-[13px] text-[color:var(--ink)] outline-none transition focus:border-[color:var(--error)] focus:bg-white focus:ring-2 focus:ring-red-200 disabled:opacity-60';
 const monoInputCls = `${inputCls} font-mono tabular-nums`;
+const monoInputErrCls = `${inputErrCls} font-mono tabular-nums`;
 
-function Field({ label, required, hint, children, span }: {
+function Field({ label, required, hint, error, children, span }: {
   label: string;
   required?: boolean;
   hint?: string;
+  error?: string | null;
   children: React.ReactNode;
   span?: string;
 }) {
@@ -158,7 +177,11 @@ function Field({ label, required, hint, children, span }: {
         {label}{required && <span className="text-[color:var(--error)]">*</span>}
       </span>
       {children}
-      {hint && <span className="text-[11px] text-[color:var(--ink-3)]">{hint}</span>}
+      {error ? (
+        <span className="text-[11px] font-medium text-[color:var(--error)]">{error}</span>
+      ) : hint ? (
+        <span className="text-[11px] text-[color:var(--ink-3)]">{hint}</span>
+      ) : null}
     </label>
   );
 }
@@ -227,10 +250,42 @@ export default function YeniCariPage() {
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  /** Hangi alanlara kullanıcı dokundu (focus → blur sonrası true). Hatalar sadece
+   *  dokunulmuş alanlar için gösterilir; form ilk açıldığında her şey kırmızı olmaz. */
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   const setF = useCallback(<K extends keyof FormState>(k: K, v: FormState[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
   }, []);
+  const markTouched = useCallback((k: string) => {
+    setTouched((t) => (t[k] ? t : { ...t, [k]: true }));
+  }, []);
+
+  /** Tip değişince varsayılan hesap grubu da güncellenir: personel → PERS, diğer → YIGD. */
+  useEffect(() => {
+    setForm((f) => {
+      if (f.type === 'personel' && f.accountGroup !== 'PERS') return { ...f, accountGroup: 'PERS' };
+      if (f.type !== 'personel' && f.accountGroup === 'PERS') return { ...f, accountGroup: 'YIGD' };
+      return f;
+    });
+  }, [form.type]);
+
+  /** Hesap grubuna göre backend'den bir sonraki cari kodu çek (alanı otomatik doldur). */
+  useEffect(() => {
+    let cancelled = false;
+    setForm((f) => (f.code === '' ? f : { ...f, code: '' }));
+    setSuggestedCode('');
+    getNextPartnerCode(form.accountGroup)
+      .then((r) => {
+        if (cancelled) return;
+        const next = r.next_partner_code || '';
+        setSuggestedCode(next);
+        setForm((f) => (f.code === next ? f : { ...f, code: next }));
+      })
+      .catch(() => { if (!cancelled) setSuggestedCode(''); });
+    return () => { cancelled = true; };
+  }, [form.accountGroup]);
 
   /** Personel için ad+soyad birleşik title (effect değil, derived). */
   const derivedTitle = form.type === 'personel'
@@ -238,15 +293,56 @@ export default function YeniCariPage() {
     : form.title;
 
   const isPersonel = form.type === 'personel';
-  const valid = isPersonel
-    ? Boolean(form.firstName.trim() && form.lastName.trim() && form.tc.length >= 11 && form.position.trim())
-    : Boolean(form.title.trim() && form.tax.trim().length >= 10);
+
+  /** Alan bazlı validasyon — hata mesajı veya null. */
+  const fieldErrors = useMemo<Record<string, string | null>>(() => {
+    const e: Record<string, string | null> = {};
+    if (isPersonel) {
+      e.firstName = form.firstName.trim() ? null : 'Ad zorunlu';
+      e.lastName  = form.lastName.trim()  ? null : 'Soyad zorunlu';
+      e.tc        = form.tc.length === 11 ? null : 'TC Kimlik 11 hane olmalı';
+      e.position  = form.position.trim()  ? null : 'Pozisyon / unvan zorunlu';
+    } else {
+      e.title = form.title.trim()                      ? null : 'Cari unvanı zorunlu';
+      const taxLen = form.tax.trim().length;
+      e.tax   = taxLen === 10 || taxLen === 11         ? null : 'Vergi No / TCKN 10 veya 11 hane olmalı';
+      /** TCKN (11 hane) ile vergi dairesi birlikte gönderilemez (şahıs şirketi). */
+      if (taxLen === 11 && form.taxOffice.trim()) {
+        e.taxOffice = 'TCKN (11 hane) ile vergi dairesi birlikte gönderilemez. Şahıs şirketi için vergi dairesini boş bırakın.';
+      } else {
+        e.taxOffice = null;
+      }
+    }
+    /** E-posta girilmişse format doğrula (zorunlu değil). */
+    if (form.email.trim()) {
+      e.email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+        ? null
+        : 'Geçerli bir e-posta girin';
+    } else {
+      e.email = null;
+    }
+    return e;
+  }, [form, isPersonel]);
+
+  /** Bir alanın hata mesajı: sadece touched veya submit denemesi sonrasında görünür. */
+  const showError = useCallback(
+    (k: string): string | null => {
+      const msg = fieldErrors[k];
+      if (!msg) return null;
+      if (touched[k] || submitAttempted) return msg;
+      return null;
+    },
+    [fieldErrors, touched, submitAttempted],
+  );
+
+  const valid = Object.values(fieldErrors).every((v) => !v);
 
   const typeConfig = TYPE_META[form.type];
   const TypeIcon = typeConfig.icon;
 
   async function handleSubmit(e?: FormEvent) {
     if (e) e.preventDefault();
+    setSubmitAttempted(true);
     if (!valid) return;
     setSaving(true);
     setErr('');
@@ -413,23 +509,53 @@ export default function YeniCariPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {isPersonel ? (
                 <>
-                  <Field label="Ad" required>
-                    <input className={inputCls} value={form.firstName} onChange={(e) => setF('firstName', e.target.value)} placeholder="Ad" />
+                  <Field label="Ad" required error={showError('firstName')}>
+                    <input
+                      className={showError('firstName') ? inputErrCls : inputCls}
+                      value={form.firstName}
+                      onChange={(e) => setF('firstName', e.target.value)}
+                      onBlur={() => markTouched('firstName')}
+                      placeholder="Ad"
+                    />
                   </Field>
-                  <Field label="Soyad" required>
-                    <input className={inputCls} value={form.lastName} onChange={(e) => setF('lastName', e.target.value)} placeholder="Soyad" />
+                  <Field label="Soyad" required error={showError('lastName')}>
+                    <input
+                      className={showError('lastName') ? inputErrCls : inputCls}
+                      value={form.lastName}
+                      onChange={(e) => setF('lastName', e.target.value)}
+                      onBlur={() => markTouched('lastName')}
+                      placeholder="Soyad"
+                    />
                   </Field>
-                  <Field label="Sicil No">
-                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder="P.0001" />
+                  <Field label="Sicil No" hint={form.code ? 'Otomatik — hesap grubuna göre türetildi' : 'Hesap grubu seçilince otomatik dolar'}>
+                    <input
+                      className={`${monoInputCls} cursor-not-allowed bg-slate-100`}
+                      value={form.code}
+                      readOnly
+                      disabled
+                      placeholder={suggestedCode || '8000000001'}
+                    />
                   </Field>
                 </>
               ) : (
                 <>
-                  <Field label="Cari Unvanı" required span="1 / -1">
-                    <input className={inputCls} value={form.title} onChange={(e) => setF('title', e.target.value)} placeholder="Ör. Yıldız Tekstil A.Ş." />
+                  <Field label="Cari Unvanı" required span="1 / -1" error={showError('title')}>
+                    <input
+                      className={showError('title') ? inputErrCls : inputCls}
+                      value={form.title}
+                      onChange={(e) => setF('title', e.target.value)}
+                      onBlur={() => markTouched('title')}
+                      placeholder="Ör. Yıldız Tekstil A.Ş."
+                    />
                   </Field>
-                  <Field label="Cari Kodu">
-                    <input className={monoInputCls} value={form.code} onChange={(e) => setF('code', e.target.value)} placeholder="M.0001" />
+                  <Field label="Cari Kodu" hint={form.code ? 'Otomatik — hesap grubuna göre türetildi' : 'Hesap grubu seçilince otomatik dolar'}>
+                    <input
+                      className={`${monoInputCls} cursor-not-allowed bg-slate-100`}
+                      value={form.code}
+                      readOnly
+                      disabled
+                      placeholder={suggestedCode || '2000000001'}
+                    />
                   </Field>
                 </>
               )}
@@ -442,27 +568,56 @@ export default function YeniCariPage() {
                   </select>
                 </Field>
               )}
+              <Field
+                label="Hesap Grubu"
+                required
+                hint={(() => {
+                  const opt = ACCOUNT_GROUP_OPTIONS.find((o) => o.code === form.accountGroup);
+                  return opt ? `Kod aralığı: ${opt.prefix}XXXXXXXXX` : undefined;
+                })()}
+              >
+                <select
+                  className={inputCls}
+                  value={form.accountGroup}
+                  onChange={(e) => setF('accountGroup', e.target.value as AccountGroup)}
+                >
+                  {ACCOUNT_GROUP_OPTIONS.map((o) => (
+                    <option key={o.code} value={o.code}>{o.code} — {o.label}</option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Durum">
                 <select className={inputCls} value={form.isActive ? '1' : '0'} onChange={(e) => setF('isActive', e.target.value === '1')}>
                   <option value="1">Aktif</option>
                   <option value="0">Pasif</option>
                 </select>
               </Field>
-              <Field label={isPersonel ? 'TC Kimlik No' : 'Vergi No / TCKN'} required>
+              <Field
+                label={isPersonel ? 'TC Kimlik No' : 'Vergi No / TCKN'}
+                required
+                error={showError(isPersonel ? 'tc' : 'tax')}
+              >
                 <input
-                  className={monoInputCls}
+                  className={showError(isPersonel ? 'tc' : 'tax') ? monoInputErrCls : monoInputCls}
                   value={isPersonel ? form.tc : form.tax}
                   onChange={(e) => {
                     const v = isPersonel ? e.target.value.replace(/\D/g, '').slice(0, 11) : e.target.value;
                     setF(isPersonel ? 'tc' : 'tax', v);
                   }}
+                  onBlur={() => markTouched(isPersonel ? 'tc' : 'tax')}
                   placeholder={isPersonel ? '11 hane' : '10 / 11 hane'}
                 />
               </Field>
               {!isPersonel && (
                 <>
-                  <Field label="Vergi Dairesi">
-                    <input className={inputCls} value={form.taxOffice} onChange={(e) => setF('taxOffice', e.target.value)} placeholder="Ör. Bakırköy" />
+                  <Field label="Vergi Dairesi" error={showError('taxOffice')}>
+                    <input
+                      className={showError('taxOffice') ? inputErrCls : inputCls}
+                      value={form.taxOffice}
+                      onChange={(e) => setF('taxOffice', e.target.value)}
+                      onBlur={() => markTouched('taxOffice')}
+                      placeholder="Ör. Bakırköy"
+                    />
                   </Field>
                   <Field label="E-Fatura Mükellefi">
                     <label className="flex h-[38px] items-center gap-2 rounded-[10px] border border-border bg-[#f8fafc] px-3 cursor-pointer">
@@ -506,8 +661,14 @@ export default function YeniCariPage() {
                     {DEPARTMENTS.map((d) => <option key={d.code} value={d.code}>{d.code} — {d.name}</option>)}
                   </select>
                 </Field>
-                <Field label="Pozisyon / Unvan" required span="2 / span 2">
-                  <input className={inputCls} value={form.position} onChange={(e) => setF('position', e.target.value)} placeholder="Ör. Satış Temsilcisi" />
+                <Field label="Pozisyon / Unvan" required span="2 / span 2" error={showError('position')}>
+                  <input
+                    className={showError('position') ? inputErrCls : inputCls}
+                    value={form.position}
+                    onChange={(e) => setF('position', e.target.value)}
+                    onBlur={() => markTouched('position')}
+                    placeholder="Ör. Satış Temsilcisi"
+                  />
                 </Field>
                 <Field label="Şube / Lokasyon">
                   <select className={inputCls} value={form.branch} onChange={(e) => setF('branch', e.target.value)}>
@@ -537,8 +698,15 @@ export default function YeniCariPage() {
               <Field label={isPersonel ? 'Kişisel E-posta' : 'Web Sitesi'}>
                 <input className={inputCls} value={form.website} onChange={(e) => setF('website', e.target.value)} placeholder={isPersonel ? 'ad@gmail.com' : 'www.firma.com'} />
               </Field>
-              <Field label={isPersonel ? 'İş E-postası' : 'E-posta'} span="1 / -1">
-                <input type="email" className={inputCls} value={form.email} onChange={(e) => setF('email', e.target.value)} placeholder={isPersonel ? 'ad.soyad@firma.com' : 'muhasebe@firma.com'} />
+              <Field label={isPersonel ? 'İş E-postası' : 'E-posta'} span="1 / -1" error={showError('email')}>
+                <input
+                  type="email"
+                  className={showError('email') ? inputErrCls : inputCls}
+                  value={form.email}
+                  onChange={(e) => setF('email', e.target.value)}
+                  onBlur={() => markTouched('email')}
+                  placeholder={isPersonel ? 'ad.soyad@firma.com' : 'muhasebe@firma.com'}
+                />
               </Field>
             </div>
 

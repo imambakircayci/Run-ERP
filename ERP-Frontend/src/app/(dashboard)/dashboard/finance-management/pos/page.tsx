@@ -194,7 +194,7 @@ export default function PosListesiPage() {
           </Link>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
           {filtered.map((t) => {
             const branch = branchMap[t.branch_id];
             const bank = t.settlement_bank_account_id ? bankMap[t.settlement_bank_account_id] : null;

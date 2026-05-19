@@ -320,7 +320,7 @@ export default function CariListPage() {
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           active={kpi === 'alacak'}
           onClick={() => setKpi(kpi === 'alacak' ? null : 'alacak')}

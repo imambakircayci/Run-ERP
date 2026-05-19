@@ -339,7 +339,7 @@ class PartnerCreate(BaseModel):
     email1: str | None = None
     email2: str | None = None
     website: str | None = None
-    addresses: list[PartnerAddressCreate] = Field(..., min_length=1)
+    addresses: list[PartnerAddressCreate] = Field(default_factory=list)
     contacts: list[PartnerContactCreate] = Field(default_factory=list)
     roles: PartnerRolesCreate
     customer: CustomerRoleCreate | None = None
@@ -459,8 +459,12 @@ class PartnerCreate(BaseModel):
                 raise ValueError("Kurum tipinde ünvan (legal_name) zorunludur.")
             if self.first_name or self.last_name:
                 raise ValueError("Kurum tipinde ad ve soyad alanları gönderilmemelidir.")
-            if self.tax_id and len(self.tax_id) != 10:
-                raise ValueError("Kurum tipinde VKN 10 hane olmalıdır.")
+            if self.tax_id and len(self.tax_id) not in (10, 11):
+                raise ValueError("Kurum tipinde VKN 10 hane veya TCKN 11 hane olmalıdır.")
+            if self.tax_id and len(self.tax_id) == 11 and (self.tax_office or "").strip():
+                raise ValueError(
+                    "TCKN (11 hane) ile vergi dairesi birlikte gönderilemez. Şahıs şirketi/serbest meslek için vergi dairesini boş bırakın.",
+                )
         else:
             if not self.first_name:
                 raise ValueError("Şahıs tipinde ad zorunludur.")
@@ -471,8 +475,6 @@ class PartnerCreate(BaseModel):
             if self.tax_id and len(self.tax_id) != 11:
                 raise ValueError("Şahıs tipinde TCKN 11 hane olmalıdır.")
 
-        if not self.addresses:
-            raise ValueError("En az bir adres zorunludur.")
         default_invoice_count = sum(1 for address in self.addresses if address.is_default_invoice)
         default_delivery_count = sum(1 for address in self.addresses if address.is_default_delivery)
         if default_invoice_count > 1:

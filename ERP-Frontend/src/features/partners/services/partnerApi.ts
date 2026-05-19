@@ -17,6 +17,8 @@ export type PartnerVoucherBalanceRow = {
 export type PartnerVoucherBalanceLine = {
   voucher_id: string;
   document_date: string;
+  /** Vade tarihi (header). Cari fişlerde yaşlandırma için kullanılır. */
+  due_date?: string | null;
   fiscal_year: number;
   series_code: string;
   document_number_10: string | null;
@@ -29,6 +31,11 @@ export type PartnerVoucherBalanceLine = {
   borc_local: string;
   alacak_local: string;
   net_local: string;
+};
+
+/** Tüm cari hareketleri (yaşlandırma için). `partner_id` ek alan. */
+export type PartnerAgingLine = PartnerVoucherBalanceLine & {
+  partner_id: string;
 };
 
 export async function getPartners(status?: string): Promise<PartnerResponse[]> {
@@ -55,6 +62,14 @@ export async function getPartnerVoucherBalanceSummary(
 export async function getPartnerVoucherBalanceLines(partnerId: string): Promise<PartnerVoucherBalanceLine[]> {
   const { data } = await api.get<APIResponse<PartnerVoucherBalanceLine[]>>(
     `/api/v1/partners/${encodeURIComponent(partnerId)}/voucher-balance-lines`,
+  );
+  return data.data ?? [];
+}
+
+/** Tüm carilerin cari hareketleri — vade yaşlandırma raporu için (anchor_date frontend tarafında uygulanır). */
+export async function getAllPartnerVoucherAgingLines(): Promise<PartnerAgingLine[]> {
+  const { data } = await api.get<APIResponse<PartnerAgingLine[]>>(
+    '/api/v1/partners/voucher-aging-lines',
   );
   return data.data ?? [];
 }

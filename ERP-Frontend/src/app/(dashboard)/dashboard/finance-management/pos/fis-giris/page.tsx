@@ -31,6 +31,7 @@ import {
 } from '@/features/pos/services/posApi';
 import { getPartners } from '@/features/partners/services/partnerApi';
 import { partnerDisplayName } from '@/features/partners/partnerLabels';
+import { PartnerSearchField } from '@/components/partners/PartnerSearchHelp';
 import type { PartnerResponse } from '@/types';
 
 function fmtMoney(value: number, currency: string = 'TRY'): string {
@@ -328,21 +329,15 @@ function Inner() {
             </div>
 
             <Field label="Cari (opsiyonel)" hint="Tahsilatı belirli bir cariyle ilişkilendirmek isterseniz seçin">
-              <select
+              <PartnerSearchField
                 value={partnerId}
-                onChange={(e) => setPartnerId(e.target.value)}
+                onChange={(p) => setPartnerId(p.id)}
+                partners={partners}
+                typeFilter="customer"
+                modalTitle="Cari Arama — POS Tahsilatı"
+                placeholder="— (cari seçimi yok)"
                 disabled={loadingRef}
-                className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
-              >
-                <option value="">— (cari seçimi yok)</option>
-                {partners
-                  .filter((p) => p.roles?.is_customer !== false)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {partnerDisplayName(p)}
-                    </option>
-                  ))}
-              </select>
+              />
             </Field>
 
             <Field

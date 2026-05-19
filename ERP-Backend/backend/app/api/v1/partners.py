@@ -71,6 +71,7 @@ async def partner_voucher_balance_lines(
         {
             "voucher_id": str(r["voucher_id"]),
             "document_date": r["document_date"].isoformat(),
+            "due_date": r["due_date"].isoformat() if r.get("due_date") else None,
             "fiscal_year": r["fiscal_year"],
             "series_code": r["series_code"],
             "document_number_10": r["document_number_10"],
@@ -79,6 +80,38 @@ async def partner_voucher_balance_lines(
             "currency_code": r["currency_code"],
             "amount_local": str(r["amount_local"]),
             "cash_journal_id": str(r["cash_journal_id"]) if r.get("cash_journal_id") else None,
+            "borc_local": str(r["borc_local"]),
+            "alacak_local": str(r["alacak_local"]),
+            "net_local": str(r["net_local"]),
+        }
+        for r in raw
+    ]
+    return APIResponse(data=data)
+
+
+@router.get("/voucher-aging-lines", response_model=APIResponse)
+async def all_partner_voucher_balance_lines(
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Tüm carilerin tüm cari hareketleri (yaşlandırma raporu için).
+
+    Frontend bunu anchor_date üzerinden bucketlara ayırır.
+    """
+    raw = await VoucherEntryService(session).all_partner_voucher_balance_lines()
+    data = [
+        {
+            "partner_id": str(r["partner_id"]),
+            "voucher_id": str(r["voucher_id"]),
+            "document_date": r["document_date"].isoformat(),
+            "due_date": r["due_date"].isoformat() if r.get("due_date") else None,
+            "fiscal_year": r["fiscal_year"],
+            "series_code": r["series_code"],
+            "document_number_10": r["document_number_10"],
+            "voucher_type": r["voucher_type"],
+            "header_text": r["header_text"],
+            "currency_code": r["currency_code"],
+            "amount_local": str(r["amount_local"]),
             "borc_local": str(r["borc_local"]),
             "alacak_local": str(r["alacak_local"]),
             "net_local": str(r["net_local"]),
