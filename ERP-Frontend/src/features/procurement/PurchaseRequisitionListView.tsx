@@ -144,6 +144,12 @@ function priorityMeta(priority: string | null | undefined): {
   return { label: 'Normal', bg: '#dbeafe', color: '#1d4ed8', border: 'rgba(37,99,235,0.28)' };
 }
 
+/** Para birimi kodu → tutar ön eki sembolü. */
+function currencySymbol(code: string | null | undefined): string {
+  const c = (code || 'TRY').toUpperCase();
+  return c === 'USD' ? '$' : c === 'EUR' ? '€' : c === 'GBP' ? '£' : '₺';
+}
+
 /** Liste API’si küçük harf döner; yanlışlıkla karışırsa yine yakalarız. */
 function purchaseRequisitionIsApproved(status: string | undefined | null): boolean {
   return (status ?? '').trim().toLowerCase() === 'approved';
@@ -794,6 +800,7 @@ export default function PurchaseRequisitionListView({
               </th>
               <th className="pr-c-lines">#</th>
               <th className="pr-c-amt pr-amt-col-total">Tutar</th>
+              <th className="pr-c-ccy" title="Para birimi">PB</th>
               <th className="pr-c-updated" title="Kaydın oluşturulduğu tarih (otomatik)">Kayıt tarihi</th>
               <th className="pr-c-date" title="Talebin oluşturulduğu tarih">
                 Talep tarihi
@@ -808,7 +815,7 @@ export default function PurchaseRequisitionListView({
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={11}>
+                <td colSpan={12}>
                   <div className="flex flex-col items-center gap-2 py-16 text-[var(--pr-ink-3)]">
                     <Loader2 className="h-6 w-6 animate-spin text-[var(--pr-blue)]" />
                     Veriler yüklenmektedir…
@@ -817,7 +824,7 @@ export default function PurchaseRequisitionListView({
               </tr>
             ) : sortedItems.length === 0 ? (
               <tr>
-                <td colSpan={11}>
+                <td colSpan={12}>
                   <div className="pr-empty">
                     <p className="mb-1 font-semibold text-[var(--pr-ink)]">Kayıt bulunmuyor</p>
                     <p className="text-sm">
@@ -858,11 +865,14 @@ export default function PurchaseRequisitionListView({
                     </td>
                     <td className="pr-c-lines text-center text-[var(--pr-ink-2)]">{r.lines?.length ?? 0}</td>
                     <td className="pr-amt pr-c-amt pr-amt-col-total">
-                      ₺
+                      {currencySymbol(r.currency_code)}
                       {headerTotalFromApi(r).toLocaleString('tr-TR', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
+                    </td>
+                    <td className="pr-c-ccy pr-mono text-[var(--pr-ink-2)]">
+                      {(r.currency_code || 'TRY').toUpperCase()}
                     </td>
                     <td className="pr-c-updated text-[var(--pr-ink-2)] pr-c-updated-cell">{formatRecordDate(r.created_at)}</td>
                     <td className="pr-c-date text-[var(--pr-ink-3)]">

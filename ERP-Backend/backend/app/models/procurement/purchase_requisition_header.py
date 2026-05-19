@@ -35,6 +35,12 @@ class PurchaseRequisitionHeader(TenantBase):
         default="normal",
         server_default="normal",
     )
+    currency_code: Mapped[str] = mapped_column(
+        String(3),
+        nullable=False,
+        default="TRY",
+        server_default="TRY",
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

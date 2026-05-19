@@ -11,6 +11,7 @@ import {
   Copy,
   CopyPlus,
   Database,
+  KeyRound,
   Loader2,
   Lock,
   Pencil,
@@ -518,7 +519,7 @@ export default function AdminTablesPage() {
     <div className="mx-auto max-w-[1600px] space-y-3">
       <AdminHero
         eyebrow="Sistem Yönetimi · Veri Tabanı Aracı"
-        title="SE16N · Genel Tablo Görüntüleme"
+        title="Tablo Görüntüleyici"
         description="Bir tablo seçin, seçim kriterlerini girin ve ‘Çalıştır’a basın. Sonuç ızgarasında ‘Düzenle’ ile hücreler doğrudan düzenlenip topluca kaydedilir."
       />
 
@@ -1383,7 +1384,11 @@ function CellValue({
   }
   if (column.primary_key) {
     return (
-      <span className="font-mono text-[11.5px]" style={{ color: C.ink3 }} title={String(value)}>
+      <span
+        className="font-mono text-[11.5px] font-semibold"
+        style={{ color: '#b45309' }}
+        title={`${String(value)} · birincil anahtar`}
+      >
         {shortId(value)}
       </span>
     );
@@ -1584,32 +1589,40 @@ function Se16Grid({
                 />
               )}
             </th>
-            {columns.map((c, ci) => (
-              <th
-                key={c.name}
-                style={{
-                  position: 'sticky',
-                  top: 0,
-                  ...(ci === 0 ? { left: lead, zIndex: 5 } : { zIndex: 3 }),
-                  padding: '9px 14px',
-                  textAlign: editMode ? 'left' : isNumericColumn(c) ? 'right' : 'left',
-                  background: 'linear-gradient(180deg,#f6f9ff,#e8f1fd)',
-                  borderBottom: line,
-                  borderRight: ci === 0 ? frozenBorder : line,
-                  boxShadow: ci === 0 ? frozenShadow : '0 1px 0 rgba(15,45,98,0.05)',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <span
-                  className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.055em]"
-                  style={{ color: C.ink3 }}
-                  title={c.name}
+            {columns.map((c, ci) => {
+              const pk = c.primary_key;
+              return (
+                <th
+                  key={c.name}
+                  style={{
+                    position: 'sticky',
+                    top: 0,
+                    ...(ci === 0 ? { left: lead, zIndex: 5 } : { zIndex: 3 }),
+                    padding: '9px 14px',
+                    textAlign: editMode ? 'left' : isNumericColumn(c) ? 'right' : 'left',
+                    background: pk
+                      ? 'linear-gradient(180deg,#fef6e7,#fbe7c2)'
+                      : 'linear-gradient(180deg,#f6f9ff,#e8f1fd)',
+                    borderBottom: line,
+                    borderRight: ci === 0 ? frozenBorder : line,
+                    boxShadow: ci === 0 ? frozenShadow : '0 1px 0 rgba(15,45,98,0.05)',
+                    whiteSpace: 'nowrap',
+                  }}
                 >
-                  {c.label}
-                  {!c.editable ? <Lock className="h-2.5 w-2.5 opacity-55" aria-hidden /> : null}
-                </span>
-              </th>
-            ))}
+                  <span
+                    className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.055em]"
+                    style={{ color: pk ? '#b45309' : C.ink3 }}
+                    title={pk ? `${c.name} · birincil anahtar` : c.name}
+                  >
+                    {pk ? <KeyRound className="h-2.5 w-2.5" aria-hidden /> : null}
+                    {c.label}
+                    {!pk && !c.editable ? (
+                      <Lock className="h-2.5 w-2.5 opacity-55" aria-hidden />
+                    ) : null}
+                  </span>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

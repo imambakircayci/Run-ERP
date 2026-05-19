@@ -68,6 +68,7 @@ import {
   isProcurementMaterialSelectable,
   lineTotal,
   materialMatchesProcurementBranchOnly,
+  materialMatchesProcurementCurrency,
   materialMatchesProcurementLocation,
   onLoneZeroDigitKeyDown,
   parseNum,
@@ -581,7 +582,9 @@ export function PurchaseOrderCreateScreen() {
    * zorunlu kalem dahil). Tüm satırların mallarını tek listeye gömmek seçici modalı şişiriyordu.
    */
   const materialPoOptionsByLineKey = useMemo(() => {
-    const selectable = materials.filter(isProcurementMaterialSelectable);
+    const selectable = materials
+      .filter(isProcurementMaterialSelectable)
+      .filter((m) => materialMatchesProcurementCurrency(m, currency));
 
     const buildScoped = (lineWh: string) => {
       const wh = lineWh.trim();
@@ -635,7 +638,7 @@ export function PurchaseOrderCreateScreen() {
       byKey.set(line.key, opts);
     }
     return byKey;
-  }, [materials, lines, branchId]);
+  }, [materials, lines, branchId, currency]);
 
   const lineWarehouseOptsByKey = useMemo(() => {
     const m = new Map<string, ProcurementSelectOption[]>();
@@ -709,11 +712,12 @@ export function PurchaseOrderCreateScreen() {
         line.material_id ? materialById.get(line.material_id) : undefined,
         branchId,
         line.warehouse_id,
+        currency,
       );
       if (err) m.set(line.key, err);
     }
     return m;
-  }, [lines, materialById, branchId]);
+  }, [lines, materialById, branchId, currency]);
 
   const hasLocationError = lineLocationErrorByKey.size > 0;
 
@@ -1114,6 +1118,7 @@ export function PurchaseOrderCreateScreen() {
           return;
         }
         setBranchId(h.branch_id ?? '');
+        setCurrency((h.currency_code ?? 'TRY').toUpperCase().slice(0, 3) || 'TRY');
         const orderedMap = sumOrderedByPrLine(poRows);
         const amountOrderedMap = sumOrderedAmountByPrLine(poRows);
         const rawLines = h.lines ?? [];
@@ -1204,6 +1209,15 @@ export function PurchaseOrderCreateScreen() {
         setFormError('Seçilen taleplerde şube tanımlı olmalıdır.');
         return false;
       }
+      const refCurrency = (first.currency_code ?? 'TRY').toUpperCase().slice(0, 3) || 'TRY';
+      if (
+        docs.some(
+          (h) => ((h.currency_code ?? 'TRY').toUpperCase().slice(0, 3) || 'TRY') !== refCurrency,
+        )
+      ) {
+        setFormError('Birleştirilecek talepler aynı para birimini paylaşmalıdır.');
+        return false;
+      }
       const nextLines = docs.flatMap((h, docIndex) => {
         const orderedMap = sumOrderedByPrLine(poRowsByReq[docIndex] ?? []);
         const amountOrderedMap = sumOrderedAmountByPrLine(poRowsByReq[docIndex] ?? []);
@@ -1239,6 +1253,7 @@ export function PurchaseOrderCreateScreen() {
       setBundledSatIds(ids);
       setSelectedReqId(ids.length === 1 ? ids[0] : '');
       setBranchId(refBranch ?? '');
+      setCurrency(refCurrency);
       setLines(nextLines);
       setReferenceNo('');
       return true;
@@ -1843,25 +1858,20 @@ export function PurchaseOrderCreateScreen() {
 
                   <PrmField
                     label="Para birimi"
-                    hint={
-                      !currencyOk && currency.trim()
-                        ? 'Üç karakter kod (örn. TRY).'
-                        : 'ISO para birimi kodu.'
-                    }
+                    hint="Seçilen talebin para birimi — değiştirilemez."
                   >
                     <input
                       value={currency}
-                      onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                      maxLength={3}
+                      readOnly
+                      disabled
                       placeholder="TRY"
-                      disabled={poViewOnly || satGateLocked}
                       aria-label="Para birimi kodu"
                       style={{
                         ...prmInput,
                         textTransform: 'uppercase',
                         letterSpacing: '.05em',
                         fontVariantNumeric: 'tabular-nums',
-                        opacity: poViewOnly || satGateLocked ? 0.6 : 1,
+                        opacity: 0.7,
                       }}
                     />
                   </PrmField>

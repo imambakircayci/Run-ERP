@@ -43,7 +43,7 @@ import {
   ProcurementSearchableSelect,
   type ProcurementSelectOption,
 } from '@/features/procurement/ProcurementSearchableSelect';
-import { formatCurrencyLikeInputTr, formatDecimal, isProcurementMaterialSelectable, parseNum, sanitizeTrDecimalInput, onLoneZeroDigitKeyDown, selectAllIfNumericZero, todayIsoDate } from '@/features/procurement/purchaseRequisitionFormUtils';
+import { formatCurrencyLikeInputTr, formatDecimal, isProcurementMaterialSelectable, materialMatchesProcurementCurrency, parseNum, sanitizeTrDecimalInput, onLoneZeroDigitKeyDown, selectAllIfNumericZero, todayIsoDate } from '@/features/procurement/purchaseRequisitionFormUtils';
 import {
   PROCUREMENT_FATURA_LISTE_HREF,
   PROCUREMENT_MAK_LISTE_HREF,
@@ -915,6 +915,7 @@ export default function ProcurementInvoiceEntryScreen() {
     });
     const byId = new Map<string, ProcurementSelectOption>();
     for (const m of materialsForReceipt) {
+      if (!materialMatchesProcurementCurrency(m, currency)) continue;
       byId.set(m.id, row(m));
     }
     for (const d of faturaLineDrafts) {
@@ -924,7 +925,7 @@ export default function ProcurementInvoiceEntryScreen() {
       if (found) byId.set(found.id, row(found));
     }
     return Array.from(byId.values());
-  }, [materialsForReceipt, materials, faturaLineDrafts]);
+  }, [materialsForReceipt, materials, faturaLineDrafts, currency]);
 
   const docTypeOptions = useMemo(
     () => [

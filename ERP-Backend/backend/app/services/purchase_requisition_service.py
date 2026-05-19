@@ -125,6 +125,7 @@ class PurchaseRequisitionService:
         header = PurchaseRequisitionHeader(
             request_date=data.request_date,
             priority=data.priority,
+            currency_code=(data.currency_code or "TRY").upper(),
             status=PR_STATUS_DRAFT,
             notes=data.notes.strip() if data.notes else None,
             branch_id=br_id,
@@ -248,6 +249,7 @@ class PurchaseRequisitionService:
 
         row.request_date = data.request_date
         row.priority = data.priority
+        row.currency_code = (data.currency_code or "TRY").upper()
         row.notes = data.notes.strip() if data.notes else None
         row.branch_id = br_id
         row.partner_id = pr_id
