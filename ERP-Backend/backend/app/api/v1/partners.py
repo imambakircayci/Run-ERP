@@ -18,6 +18,7 @@ from app.schemas.common import APIResponse
 from app.schemas.partner import PartnerCreate, PartnerPatch, PartnerResponse
 from app.schemas.partner_address import PartnerAddressCreate, PartnerAddressPatch
 from app.services.partner_address_service import PartnerAddressService
+from app.services.partner_code_setting_service import PartnerCodeSettingService
 from app.services.partner_service import PartnerService
 from app.services.voucher_entry_service import VoucherEntryService
 
@@ -37,6 +38,16 @@ async def list_partners(
     return APIResponse(
         data=[r.model_dump(mode="json") for r in rows],
     )
+
+
+@router.get("/next-code", response_model=APIResponse)
+async def get_next_partner_code(
+    group_code: str | None = None,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    preview = await PartnerCodeSettingService(session).preview_next_code(group_code)
+    return APIResponse(data=preview.model_dump(mode="json"))
 
 
 @router.get("/voucher-balance-summary", response_model=APIResponse)

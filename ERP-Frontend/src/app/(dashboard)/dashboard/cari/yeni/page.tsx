@@ -25,7 +25,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { createPartner } from '@/features/partners/services/partnerApi';
+import {
+  createPartner,
+  getNextPartnerCode,
+} from '@/features/partners/services/partnerApi';
 import type { PartnerCreatePayload } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -248,6 +251,7 @@ function RowKV({ label, value, mono, bold, danger }: { label: string; value: Rea
 export default function YeniCariPage() {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
+  const [suggestedCode, setSuggestedCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   /** Hangi alanlara kullanıcı dokundu (focus → blur sonrası true). Hatalar sadece
@@ -347,7 +351,7 @@ export default function YeniCariPage() {
     setSaving(true);
     setErr('');
 
-    const code = form.code.trim();
+    const code = form.code.trim() || suggestedCode || '';
     /** Backend PartnerCreatePayload'a flat → nested map */
     const payload: PartnerCreatePayload = {
       code,
@@ -849,7 +853,7 @@ export default function YeniCariPage() {
                   {previewTitle}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || '—'}</span>
+                  <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || suggestedCode || '—'}</span>
                   <span className="text-[color:var(--ink-4)]">·</span>
                   <span
                     className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
