@@ -9,14 +9,13 @@
  * tiplerinde fiş oluşturur. Satır kalemleri (lines) opsiyonel.
  */
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronDown,
   Coins,
   FileText,
   MinusCircle,
@@ -41,6 +40,7 @@ import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesAp
 import type { ExchangeRateDatePayload, PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { ALL_CURRENCIES, currencySymbol } from '@/utils/currencies';
+import { PartnerSearchField } from '@/components/partners/PartnerSearchHelp';
 
 const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
 
@@ -194,110 +194,6 @@ function PartnerAvatar({ p, size = 30 }: { p: PartnerResponse; size?: number }) 
       style={{ width: size, height: size, background: colors.bg, color: colors.fg, fontSize: Math.round(size * 0.4) }}
     >
       {partnerInitials(p)}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* PartnerSelect — searchable dropdown                                */
-/* ------------------------------------------------------------------ */
-
-function PartnerSelect({ value, onChange, partners, balanceMap, placeholder = 'Cari seçin veya ara…' }: {
-  value: string;
-  onChange: (id: string) => void;
-  partners: PartnerResponse[];
-  balanceMap: Map<string, number>;
-  placeholder?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, []);
-
-  const selected = partners.find((p) => p.id === value);
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return partners.slice(0, 80);
-    return partners
-      .filter((p) =>
-        partnerLabel(p).toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        (p.tax_id || '').includes(q),
-      )
-      .slice(0, 80);
-  }, [partners, query]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex h-[38px] w-full items-center gap-2 rounded-[10px] border border-border bg-[#f8fafc] px-3 text-left transition hover:bg-white"
-      >
-        {selected ? (
-          <>
-            <PartnerAvatar p={selected} size={22} />
-            <span className="min-w-0 flex-1 truncate text-[13px] text-[color:var(--ink)]">
-              {selected.code} · {partnerLabel(selected)}
-            </span>
-          </>
-        ) : (
-          <span className="flex-1 text-[13px] text-[color:var(--ink-4)]">{placeholder}</span>
-        )}
-        <ChevronDown className="h-3.5 w-3.5 text-[color:var(--ink-3)]" />
-      </button>
-      {open && (
-        <div className="surface-panel absolute left-0 right-0 top-[42px] z-10 max-h-[340px] overflow-hidden rounded-[10px]">
-          <div className="border-b border-border-soft p-2">
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari ara…"
-              className="block h-8 w-full rounded-[8px] border border-border bg-white px-2.5 text-[12.5px] outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-            />
-          </div>
-          <div className="max-h-[280px] overflow-y-auto">
-            {filtered.map((p) => {
-              const bal = balanceMap.get(p.id) ?? 0;
-              const isSelected = value === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => { onChange(p.id); setOpen(false); setQuery(''); }}
-                  className="flex w-full items-center gap-2.5 border-b border-border-soft px-3 py-2 text-left transition"
-                  style={{ background: isSelected ? 'var(--primary-soft)' : undefined }}
-                  onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = '#f8fafc'; }}
-                  onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                >
-                  <PartnerAvatar p={p} size={26} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12.5px] font-medium text-[color:var(--ink)]">{partnerLabel(p)}</div>
-                    <div className="text-[11px] text-[color:var(--ink-3)]">{p.code}{p.addresses?.[0]?.city ? ` · ${p.addresses[0].city}` : ''}</div>
-                  </div>
-                  <div
-                    className="font-mono text-[11.5px] tabular-nums"
-                    style={{ color: bal < 0 ? 'var(--error)' : 'var(--ink)', fontWeight: 500 }}
-                  >
-                    {fmtMoney(bal)}
-                  </div>
-                </button>
-              );
-            })}
-            {filtered.length === 0 && (
-              <div className="px-3 py-5 text-center text-[12.5px] text-[color:var(--ink-4)]">Eşleşen cari yok.</div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -733,23 +629,25 @@ function YeniCariFisPageInner() {
           <FormCard title="Cari Bilgileri" subtitle={isVirman ? 'Kaynak ve hedef cari hesaplar' : 'Fişin uygulanacağı cari'} Icon={User}>
             <div className={`grid gap-3 ${isVirman ? 'grid-cols-1 lg:grid-cols-[1fr_36px_1fr]' : 'grid-cols-1'} items-end`}>
               <Field label={isVirman ? 'Kaynak Cari' : 'Cari'} required>
-                <PartnerSelect
+                <PartnerSearchField
                   value={form.partner_id}
-                  onChange={(id) => setF('partner_id', id)}
+                  onChange={(p) => setF('partner_id', p.id)}
                   partners={partners}
                   balanceMap={balanceMap}
+                  modalTitle={isVirman ? 'Kaynak Cari Arama' : 'Cari Arama'}
                 />
               </Field>
               {isVirman && (
                 <>
                   <div className="hidden h-[38px] place-items-center text-[color:var(--ink-4)] lg:grid"><ArrowRight size={18} /></div>
                   <Field label="Hedef Cari" required>
-                    <PartnerSelect
+                    <PartnerSearchField
                       value={form.counterparty_partner_id}
-                      onChange={(id) => setF('counterparty_partner_id', id)}
+                      onChange={(p) => setF('counterparty_partner_id', p.id)}
                       partners={partners.filter((p) => p.id !== form.partner_id)}
                       balanceMap={balanceMap}
                       placeholder="Hedef cari seç…"
+                      modalTitle="Hedef Cari Arama"
                     />
                   </Field>
                 </>
