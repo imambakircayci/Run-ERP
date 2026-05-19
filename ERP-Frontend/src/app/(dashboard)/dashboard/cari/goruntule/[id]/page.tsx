@@ -424,7 +424,7 @@ export default function CariDetailPage() {
 
         {/* Mini stats + actions — HTML mock: Kredi limiti / Vade ort / Açık çek / İlk işlem + 3 aksiyon */}
         <div className="mt-4 flex flex-col gap-4 border-t border-border-soft pt-4 lg:flex-row lg:items-end">
-          <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid flex-1 gap-4 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
             <KV
               label="Kredi Limiti"
               mono
@@ -701,7 +701,7 @@ export default function CariDetailPage() {
 
         {tab === 'yaslandirma' && (
           <div className="p-5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
               {[
                 { label: '0–30 gün',  val: Math.max(0, balVal), tone: 'info' },
                 { label: '31–60 gün', val: 0, tone: 'warning' },
@@ -744,7 +744,7 @@ export default function CariDetailPage() {
         )}
 
         {tab === 'bilgi' && (
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 p-5 sm:grid-cols-3">
+          <div className="grid gap-x-6 gap-y-4 p-5 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
             <KV label="Cari Kodu" mono value={partner.code} />
             <KV label="Vergi Numarası" mono value={partner.tax_id || ''} />
             <KV label="Vergi Dairesi" value={partner.tax_office || ''} />

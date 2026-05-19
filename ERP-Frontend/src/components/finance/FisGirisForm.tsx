@@ -1555,10 +1555,8 @@ export default function FisGirisForm({
     if (fxRateUserTouched) return;
     const r = generalRatesByCurrency.get(currencyCode.toUpperCase());
     if (r == null || !(r > 0)) return;
-    const formatted = r.toLocaleString('tr-TR', {
-      minimumFractionDigits: 4,
-      maximumFractionDigits: 6,
-    });
+    /** `type="number"` input nokta ondalık ister; virgül kabul etmez. */
+    const formatted = (Math.round(r * 1_000_000) / 1_000_000).toFixed(4);
     setFxRate(formatted);
   }, [entryCtx, currencyCode, generalRatesByCurrency, fxRateUserTouched]);
 

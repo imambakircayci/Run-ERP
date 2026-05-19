@@ -277,7 +277,7 @@ export default function NakitAkisPage() {
       </div>
 
       {/* ============ KPI cards ============ */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           tone="success"
           label="8 haftalık tahsilat"

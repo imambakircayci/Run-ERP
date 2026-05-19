@@ -2,6 +2,7 @@ import api from '@/services/api';
 import type {
   APIResponse,
   PartnerCreatePayload,
+  PartnerCodePreviewResponse,
   PartnerPatchPayload,
   PartnerReplacePayload,
   PartnerResponse,
@@ -17,6 +18,8 @@ export type PartnerVoucherBalanceRow = {
 export type PartnerVoucherBalanceLine = {
   voucher_id: string;
   document_date: string;
+  /** Vade tarihi (header). Cari fişlerde yaşlandırma için kullanılır. */
+  due_date?: string | null;
   fiscal_year: number;
   series_code: string;
   document_number_10: string | null;
@@ -29,6 +32,11 @@ export type PartnerVoucherBalanceLine = {
   borc_local: string;
   alacak_local: string;
   net_local: string;
+};
+
+/** Tüm cari hareketleri (yaşlandırma için). `partner_id` ek alan. */
+export type PartnerAgingLine = PartnerVoucherBalanceLine & {
+  partner_id: string;
 };
 
 export async function getPartners(status?: string): Promise<PartnerResponse[]> {
@@ -59,6 +67,14 @@ export async function getPartnerVoucherBalanceLines(partnerId: string): Promise<
   return data.data ?? [];
 }
 
+/** Tüm carilerin cari hareketleri — vade yaşlandırma raporu için (anchor_date frontend tarafında uygulanır). */
+export async function getAllPartnerVoucherAgingLines(): Promise<PartnerAgingLine[]> {
+  const { data } = await api.get<APIResponse<PartnerAgingLine[]>>(
+    '/api/v1/partners/voucher-aging-lines',
+  );
+  return data.data ?? [];
+}
+
 /** Tedarikçi rolü olan partnerlar (UI / filtre için). */
 export async function getSuppliers(): Promise<PartnerResponse[]> {
   const rows = await getPartners();
@@ -67,6 +83,13 @@ export async function getSuppliers(): Promise<PartnerResponse[]> {
 
 export async function getPartner(partnerId: string): Promise<PartnerResponse> {
   const { data } = await api.get<APIResponse<PartnerResponse>>(`/api/v1/partners/${partnerId}`);
+  return data.data!;
+}
+
+export async function getNextPartnerCode(groupCode?: string): Promise<PartnerCodePreviewResponse> {
+  const { data } = await api.get<APIResponse<PartnerCodePreviewResponse>>('/api/v1/partners/next-code', {
+    ...(groupCode ? { params: { group_code: groupCode } } : {}),
+  });
   return data.data!;
 }
 

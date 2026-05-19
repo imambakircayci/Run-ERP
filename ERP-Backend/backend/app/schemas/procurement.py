@@ -419,6 +419,7 @@ class PurchaseRequisitionLineCreate(BaseModel):
 class PurchaseRequisitionCreate(BaseModel):
     request_date: date
     priority: PurchaseRequisitionPriority = "normal"
+    currency_code: str = Field(default="TRY", min_length=3, max_length=3)
     notes: str | None = Field(None, max_length=4000)
     branch_id: uuid.UUID = Field(description="Muhasebe şube kaydı (branches).")
     partner_id: uuid.UUID | None = Field(
@@ -450,6 +451,7 @@ class PurchaseRequisitionHeaderResponse(BaseModel):
     document_no: str | None = None
     request_date: date
     priority: PurchaseRequisitionPriority = "normal"
+    currency_code: str = "TRY"
     status: str
     notes: str | None
     branch_id: uuid.UUID | None = None

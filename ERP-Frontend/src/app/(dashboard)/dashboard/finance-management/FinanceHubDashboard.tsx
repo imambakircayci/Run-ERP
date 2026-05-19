@@ -154,7 +154,7 @@ export default function FinanceHubDashboard() {
       </div>
 
       {/* ============ KPI cards ============ */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           tone="accent"
           label="Toplam Likidite (TL)"
@@ -198,7 +198,7 @@ export default function FinanceHubDashboard() {
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
           <ModuleCard
             href="/dashboard/finance-management/kasa"
             icon={<Wallet className="h-5 w-5" />}

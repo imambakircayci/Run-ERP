@@ -64,6 +64,7 @@ import {
   inputClass,
   isProcurementMaterialSelectable,
   materialMatchesProcurementBranchOnly,
+  materialMatchesProcurementCurrency,
   materialMatchesProcurementLocation,
   onLoneZeroDigitKeyDown,
   parseNum,
@@ -1301,7 +1302,9 @@ export default function MalKabulScreen({
    * Seçili şube + giriş deposuna göre süzülmüş katalog; her satırda o satırdaki mevcut malzeme (SAS satırı vb.) her zaman listede kalır.
    */
   const materialMakOptionsByLineKey = useMemo(() => {
-    const selectable = materialsForReceipt;
+    const selectable = materialsForReceipt.filter((m) =>
+      materialMatchesProcurementCurrency(m, currency),
+    );
     const br = receiptBranchId.trim();
     const baseOptsForLine = (line: LineDraft): ProcurementSelectOption[] => {
       const whLine = line.warehouse_id?.trim() ?? '';
@@ -1356,7 +1359,7 @@ export default function MalKabulScreen({
       byKey.set(line.key, opts);
     }
     return byKey;
-  }, [materialsForReceipt, materials, lines, receiptBranchId]);
+  }, [materialsForReceipt, materials, lines, receiptBranchId, currency]);
 
   /** Satır bazlı malzeme–şube/depo uyumsuzlukları — anlık hata için. */
   const lineLocationErrorByKey = useMemo(() => {
@@ -1367,11 +1370,12 @@ export default function MalKabulScreen({
         line.material_id ? materialById.get(line.material_id) : undefined,
         receiptBranchId,
         line.warehouse_id,
+        currency,
       );
       if (err) m.set(line.key, err);
     }
     return m;
-  }, [lines, materialById, receiptBranchId]);
+  }, [lines, materialById, receiptBranchId, currency]);
 
   const hasLocationError = lineLocationErrorByKey.size > 0;
 

@@ -746,10 +746,8 @@ export function SalesQuoteWorkspace({
     }
     if (manualExchangeRate) return;
     if (!canAutoUseGeneralRate || selectedCurrencyGeneralRate == null) return;
-    const formattedRate = selectedCurrencyGeneralRate.toLocaleString('tr-TR', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 6,
-    });
+    /** Input nokta ondalık ister; virgül HTML number tipinde geçersiz. */
+    const formattedRate = (Math.round(selectedCurrencyGeneralRate * 1_000_000) / 1_000_000).toFixed(4);
     setExchangeRateToTry((prev) => (prev === formattedRate ? prev : formattedRate));
     const nextNote = generalRatesData
       ? `Genel kur (${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ', fallback' : ''})`

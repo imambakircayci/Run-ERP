@@ -1,17 +1,22 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+/**
+ * Cari Düzenleme — paylaşılan PartnerEditorForm'u edit modunda çağırır.
+ * Önceki "PartnerCariForm" eski tasarımı kaldırıldı; HTML mock'a göre tasarlanan
+ * yeni form (Yeni Cari ile aynı düzen) burada da kullanılır.
+ */
+
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-
-import { PartnerCariForm } from '@/features/partners/PartnerCariForm';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import PartnerEditorForm from '@/components/partners/PartnerEditorForm';
 import { getPartner } from '@/features/partners/services/partnerApi';
 import type { PartnerResponse } from '@/types';
 
 export default function CariDuzenlePage() {
-  const canFinanceFis = true;
   const params = useParams();
-  const id = typeof params.id === 'string' ? params.id : '';
+  const id = typeof params?.id === 'string' ? params.id : '';
   const [partner, setPartner] = useState<PartnerResponse | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -45,36 +50,27 @@ export default function CariDuzenlePage() {
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600">
-        Yükleniyor…
+      <div className="page-enter flex h-[60vh] items-center justify-center text-[13px] text-[color:var(--ink-3)]">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Cari yükleniyor…
       </div>
     );
   }
 
   if (loadError || !partner) {
     return (
-      <div className="space-y-4">
-        <p className="text-error">{loadError || 'Kayıt bulunamadı.'}</p>
-        <Link href="/dashboard/cari" className="font-semibold text-emerald-800 hover:underline">
-          Listeye dön
+      <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
+        <Link
+          href="/dashboard/cari"
+          className="inline-flex w-fit items-center gap-2 text-[13px] text-[color:var(--ink-2)] hover:text-[color:var(--primary)]"
+        >
+          <ArrowLeft size={14} /> Cari listesine dön
         </Link>
+        <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">
+          {loadError || 'Kayıt bulunamadı.'}
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {canFinanceFis && (
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          <Link
-            href={`/dashboard/fis-giris?context=cari&partner_id=${encodeURIComponent(id)}`}
-            className="text-sm font-semibold text-primary hover:underline"
-          >
-            Finans fişi oluştur (cari)
-          </Link>
-        </div>
-      )}
-      <PartnerCariForm mode="edit" partnerId={id} initialPartner={partner} />
-    </div>
-  );
+  return <PartnerEditorForm mode="edit" initialPartner={partner} />;
 }

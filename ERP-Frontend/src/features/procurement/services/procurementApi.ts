@@ -409,6 +409,7 @@ export type PurchaseRequisitionPriority = 'yuksek' | 'normal' | 'dusuk';
 export type PurchaseRequisitionCreatePayload = {
   request_date: string;
   priority: PurchaseRequisitionPriority;
+  currency_code?: string;
   notes?: string | null;
   branch_id: string;
   partner_id?: string | null;
@@ -432,6 +433,7 @@ export type PurchaseRequisitionHeaderResponse = {
   document_no: string | null;
   request_date: string;
   priority: PurchaseRequisitionPriority;
+  currency_code?: string;
   status: string;
   notes: string | null;
   branch_id?: string | null;
@@ -528,56 +530,5 @@ export type ProcurementWorkspaceSummary = {
 
 export async function getProcurementWorkspaceSummary(): Promise<ProcurementWorkspaceSummary> {
   const { data } = await api.get<APIResponse<ProcurementWorkspaceSummary>>('/api/v1/procurement/summary');
-  return data.data!;
-}
-
-export type RequirementsPlanningKpi = {
-  materials_tracked: number;
-  below_critical: number;
-  below_minimum: number;
-  with_purchase_suggestion: number;
-  suggested_quantity_total: string;
-  estimated_value_try: string;
-};
-
-export type RequirementsPlanningRow = {
-  material_id: string;
-  material_number: string;
-  material_name: string;
-  unit_code: string;
-  min_stock_level: string;
-  max_stock_level: string;
-  critical_stock_level: string;
-  reorder_quantity: string | null;
-  lead_time_days: number | null;
-  available_quantity: string;
-  on_order_quantity: string;
-  pipeline_requisition_quantity: string;
-  projected_quantity: string;
-  shortage_to_target: string;
-  suggested_purchase_quantity: string;
-  severity: string;
-  reference_unit_price: string;
-  estimated_line_value_try: string;
-};
-
-export type RequirementsPlanningResponse = {
-  kpi: RequirementsPlanningKpi;
-  items: RequirementsPlanningRow[];
-  total_count: number;
-  warehouse_id: string | null;
-};
-
-export async function getRequirementsPlanning(params?: {
-  warehouse_id?: string;
-  only_shortage?: boolean;
-  q?: string;
-  skip?: number;
-  limit?: number;
-}): Promise<RequirementsPlanningResponse> {
-  const { data } = await api.get<APIResponse<RequirementsPlanningResponse>>(
-    '/api/v1/procurement/requirements-planning',
-    { params },
-  );
   return data.data!;
 }

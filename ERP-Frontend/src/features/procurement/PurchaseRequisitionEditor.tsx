@@ -44,8 +44,11 @@ import {
   formatDecimal,
   isProcurementMaterialSelectable,
   materialMatchesProcurementBranchOnly,
+  materialMatchesProcurementCurrency,
   materialMatchesProcurementLocation,
   procurementLineLocationError,
+  PROCUREMENT_CURRENCIES,
+  PROCUREMENT_CURRENCY_LABELS,
   lineTotal,
   linesFromServerHeader,
   onLoneZeroDigitKeyDown,
@@ -370,6 +373,7 @@ function EditorInner() {
   /** Talep tarihi; kullanıcı düzenleyebilir. */
   const [requestDate, setRequestDate] = useState(todayIsoDate);
   const [priority, setPriority] = useState<PurchaseRequisitionPriority>('normal');
+  const [currencyCode, setCurrencyCode] = useState('TRY');
   const [notes, setNotes] = useState('');
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
@@ -442,7 +446,9 @@ function EditorInner() {
   );
 
   const materialSelectOptionsByLineKey = useMemo(() => {
-    const selectable = materials.filter(isProcurementMaterialSelectable);
+    const selectable = materials
+      .filter(isProcurementMaterialSelectable)
+      .filter((m) => materialMatchesProcurementCurrency(m, currencyCode));
     const buildScoped = (lineWh: string) => {
       const wh = lineWh.trim();
       const scoped =
@@ -474,7 +480,7 @@ function EditorInner() {
       byKey.set(line.key, opts);
     }
     return byKey;
-  }, [materials, lines, branchId]);
+  }, [materials, lines, branchId, currencyCode]);
 
   const lineWarehouseOptsByKey = useMemo(() => {
     const m = new Map<string, { value: string; title: string }[]>();
@@ -555,6 +561,7 @@ function EditorInner() {
       setError('');
       setRequestDate(todayIsoDate());
       setPriority('normal');
+      setCurrencyCode('TRY');
       setNotes('');
       setBranchId('');
       setPersonnelPartnerId('');
@@ -575,6 +582,7 @@ function EditorInner() {
         setDocumentNo((h.document_no && h.document_no.trim()) || null);
         setRequestDate(h.request_date);
         setPriority(h.priority ?? 'normal');
+        setCurrencyCode((h.currency_code ?? 'TRY').toUpperCase());
         setNotes(h.notes ?? '');
         setBranchId(h.branch_id ?? '');
         setPersonnelPartnerId(h.partner_id ?? '');
@@ -656,11 +664,12 @@ function EditorInner() {
         line.material_id ? materialById.get(line.material_id) : undefined,
         branchId,
         line.warehouse_id,
+        currencyCode,
       );
       if (err) m.set(line.key, err);
     }
     return m;
-  }, [lines, materialById, branchId]);
+  }, [lines, materialById, branchId, currencyCode]);
 
   const hasLocationError = lineLocationErrorByKey.size > 0;
 
@@ -670,8 +679,8 @@ function EditorInner() {
   );
 
   const headerContext = useMemo(
-    () => ({ branchId, partnerId: personnelPartnerId, priority }),
-    [branchId, personnelPartnerId, priority],
+    () => ({ branchId, partnerId: personnelPartnerId, priority, currencyCode }),
+    [branchId, personnelPartnerId, priority, currencyCode],
   );
 
   const doSave = useCallback(async () => {
@@ -1091,6 +1100,29 @@ function EditorInner() {
                     onChange={(e) => setRequestDate(e.target.value)}
                     disabled={isReadOnly}
                     style={{ ...prmInput, opacity: isReadOnly ? 0.6 : 1 }}
+                  />
+                </PrmField>
+                <PrmField
+                  label="Para Birimi"
+                  required
+                  hint="Belge para birimi — malzemeler yalnızca bu para biriminde listelenir"
+                >
+                  <ProcurementSearchableSelect
+                    value={currencyCode}
+                    onChange={setCurrencyCode}
+                    options={PROCUREMENT_CURRENCIES.map((c) => ({
+                      value: c,
+                      title: `${c} · ${PROCUREMENT_CURRENCY_LABELS[c] ?? c}`,
+                    }))}
+                    placeholder="Para birimi seçiniz"
+                    searchPlaceholder="Para birimi kodu veya adı…"
+                    searchHelp="ISO para birimi kodu (TRY, USD, EUR, GBP)."
+                    disabled={isReadOnly}
+                    presentation="modal"
+                    modalTitle="Para birimi seçimi"
+                    modalSubtitle="Belge para birimini arayın ve seçin."
+                    aria-label="Para Birimi"
+                    className="w-full min-w-0"
                   />
                 </PrmField>
               </div>

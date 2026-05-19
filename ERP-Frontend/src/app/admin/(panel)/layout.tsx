@@ -37,7 +37,7 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
   {
     key: 'tablolar',
     label: 'Tablolar',
-    routes: [{ href: '/admin/tables', label: 'SE16N · Tablo tarayıcı', icon: Database }],
+    routes: [{ href: '/admin/tables', label: 'Tablo Görüntüleyici', icon: Database }],
   },
   {
     key: 'uyarlamalar',

@@ -7,6 +7,17 @@ import type {
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
 
+/** Satınalma belgelerinde seçilebilen para birimleri. */
+export const PROCUREMENT_CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP'] as const;
+
+/** Para birimi kodu → okunabilir ad (arama yardımı görünümü). */
+export const PROCUREMENT_CURRENCY_LABELS: Record<string, string> = {
+  TRY: 'Türk Lirası',
+  USD: 'ABD Doları',
+  EUR: 'Euro',
+  GBP: 'İngiliz Sterlini',
+};
+
 export const fieldBase =
   'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-500 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
 export const selectClass = cn('block', fieldBase);
@@ -262,10 +273,12 @@ export function buildPayload(
     branchId: string;
     partnerId: string;
     priority?: PurchaseRequisitionPriority;
+    currencyCode?: string;
   },
 ): {
   request_date: string;
   priority: PurchaseRequisitionPriority;
+  currency_code: string;
   notes: string | null;
   branch_id: string;
   partner_id: string | null;
@@ -312,6 +325,7 @@ export function buildPayload(
   return {
     request_date: requestDate,
     priority: context?.priority ?? 'normal',
+    currency_code: (context?.currencyCode || 'TRY').trim().toUpperCase(),
     notes: notes.trim() || null,
     branch_id: br,
     partner_id: pr,
@@ -398,6 +412,21 @@ export function materialMatchesProcurementLocation(
 }
 
 /**
+ * SAT/SAS/MAK malzeme listesi — belge para birimi süzümü (katı eşleşme).
+ *
+ * Malzeme kartının para birimi (`material.currency`, varsayılan TRY) belge para
+ * birimiyle aynı değilse malzeme listeye alınmaz. `currencyCode` boşsa süzüm yok.
+ */
+export function materialMatchesProcurementCurrency(
+  m: MaterialResponse,
+  currencyCode: string,
+): boolean {
+  const cur = (currencyCode ?? '').trim().toUpperCase();
+  if (!cur) return true;
+  return String(m.currency ?? 'TRY').trim().toUpperCase() === cur;
+}
+
+/**
  * Bir satırın seçili malzemesi, seçili şube/depo ile tutarlı mı?
  * Tutarsızsa anlık olarak gösterilecek Türkçe hata metni; tutarlıysa `null`.
  *
@@ -414,6 +443,7 @@ export function procurementLineLocationError(
   material: MaterialResponse | undefined | null,
   branchId: string,
   warehouseId: string | null | undefined,
+  currencyCode?: string | null,
 ): string | null {
   if (!materialId.trim()) return null;
   if (!branchId.trim()) return null;
@@ -429,6 +459,10 @@ export function procurementLineLocationError(
   const wh = (warehouseId ?? '').trim();
   if (wh && !materialMatchesProcurementLocation(material, branchId, wh)) {
     return 'Bu malzeme seçili depoya uygun değil — malzeme kartındaki varsayılan depo farklı.';
+  }
+  const cur = (currencyCode ?? '').trim();
+  if (cur && !materialMatchesProcurementCurrency(material, cur)) {
+    return `Bu malzemenin para birimi belge para birimiyle (${cur.toUpperCase()}) aynı değil.`;
   }
   return null;
 }

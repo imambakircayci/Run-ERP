@@ -175,7 +175,7 @@ export default function KasaListesiPage() {
       </div>
 
       {/* ============ KPI cards ============ */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         <KpiCard
           tone="accent"
           label="TL Defterler"
@@ -260,7 +260,7 @@ export default function KasaListesiPage() {
           </Link>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
           {filtered.map((c) => {
             const balance = balances[c.id] ?? 0;
             const cur = c.currency_code.toUpperCase();

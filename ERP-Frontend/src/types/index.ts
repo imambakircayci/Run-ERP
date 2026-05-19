@@ -30,6 +30,12 @@ export interface SignupRequest {
   contact_email: string;
   contact_phone?: string;
   password: string;
+  /** Üyelik Sözleşmesi ve Gizlilik Politikası onayı (zorunlu). */
+  accepted_terms: boolean;
+  /** KVKK Aydınlatma Metni'nin okunduğu onayı (zorunlu). */
+  accepted_kvkk_notice: boolean;
+  /** Ticari elektronik ileti izni (isteğe bağlı). */
+  accepted_marketing: boolean;
 }
 
 export interface SignupTenantInfo {
@@ -45,6 +51,22 @@ export interface SignupTenantInfo {
 
 export interface SignupResponse {
   tenant: SignupTenantInfo;
+}
+
+export interface PartnerCodeSettingItem {
+  group_code: string;
+  partner_code: string;
+}
+
+/** Admin — genel banka kodları (GENERAL_BANKCODE). */
+export interface GeneralBankCodeRow {
+  bankcode: string;
+  bank: string;
+  bankdesc: string;
+  bankacc: string | null;
+  currency: string;
+  checkacc: string | null;
+  swift: string | null;
 }
 
 export interface ExchangeRateRow {
@@ -63,6 +85,12 @@ export interface ExchangeRateDatePayload {
   resolved_date: string;
   used_fallback: boolean;
   rates: ExchangeRateRow[];
+}
+
+export interface PartnerCodePreviewResponse {
+  group_code: string;
+  configured_partner_code: string;
+  next_partner_code: string;
 }
 
 // Tenant

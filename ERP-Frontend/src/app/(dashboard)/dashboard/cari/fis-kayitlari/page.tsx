@@ -9,23 +9,28 @@
  */
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
+  Ban,
   Download,
   Eye,
   Filter,
   Flag,
   Layers,
   MinusCircle,
+  Pencil,
   Plus,
   PlusCircle,
   RefreshCw,
   Search,
   Shuffle,
+  X,
 } from 'lucide-react';
 import {
+  cancelVoucherEntry,
   listVoucherEntries,
   type VoucherEntryResponse,
 } from '@/features/finance/services/voucherEntryApi';
@@ -230,6 +235,7 @@ function TypeBadge({ type }: { type: CariVoucherType | string }) {
 /* ------------------------------------------------------------------ */
 
 function CariFisleriPageInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialChip = (searchParams.get('type') as ChipKey | null);
 
@@ -237,6 +243,8 @@ function CariFisleriPageInner() {
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  /** Önizleme drawer'ında açık olan voucher (null → kapalı). */
+  const [preview, setPreview] = useState<VoucherEntryResponse | null>(null);
 
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<ChipKey>(initialChip && ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN'].includes(initialChip) ? initialChip : 'hepsi');
@@ -382,7 +390,7 @@ function CariFisleriPageInner() {
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
         <KpiCard
           active={kpi === 'PARTNER_DEBIT'}
           onClick={() => setKpi(kpi === 'PARTNER_DEBIT' ? null : 'PARTNER_DEBIT')}
@@ -517,7 +525,7 @@ function CariFisleriPageInner() {
                   return (
                     <tr
                       key={v.id}
-                      onClick={() => { if (p1) window.location.href = `/dashboard/cari/goruntule/${p1.id}`; }}
+                      onClick={() => setPreview(v)}
                       className="row-hover border-b border-border-soft last:border-b-0 cursor-pointer transition-colors"
                       style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.4)' : '#fff' }}
                     >
@@ -526,10 +534,13 @@ function CariFisleriPageInner() {
                       <td className="px-4 py-2.5"><TypeBadge type={v.voucher_type} /></td>
                       <td className="px-4 py-2.5">
                         <div className="min-w-0">
-                          <div className="mb-0.5 flex items-center gap-2">
+                          <div className="mb-0.5 flex flex-wrap items-center gap-2">
                             {p1 && (
                               <>
                                 <MiniAvatar p={p1} />
+                                <span className="inline-flex shrink-0 items-center rounded-md bg-[color:var(--neutral-soft,#f1f5f9)] px-1.5 py-px font-mono text-[10.5px] font-semibold text-[color:var(--ink-2)]">
+                                  {p1.code}
+                                </span>
                                 <span className="max-w-[170px] truncate text-[12.5px] font-medium text-[color:var(--ink)]">{partnerLabel(p1)}</span>
                               </>
                             )}
@@ -537,6 +548,9 @@ function CariFisleriPageInner() {
                               <>
                                 <ArrowRight className="h-3 w-3 shrink-0 text-[color:var(--ink-4)]" />
                                 <MiniAvatar p={p2} />
+                                <span className="inline-flex shrink-0 items-center rounded-md bg-[color:var(--neutral-soft,#f1f5f9)] px-1.5 py-px font-mono text-[10.5px] font-semibold text-[color:var(--ink-2)]">
+                                  {p2.code}
+                                </span>
                                 <span className="max-w-[170px] truncate text-[12.5px] font-medium text-[color:var(--ink)]">{partnerLabel(p2)}</span>
                               </>
                             )}
@@ -555,10 +569,10 @@ function CariFisleriPageInner() {
                       <td className="px-4 py-2.5">
                         <button
                           type="button"
-                          title="Görüntüle"
+                          title="Belge önizleme"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (p1) window.location.href = `/dashboard/cari/goruntule/${p1.id}`;
+                            setPreview(v);
                           }}
                           className="grid h-7 w-7 place-items-center rounded-md border border-border-soft bg-white text-[color:var(--ink-3)] hover:border-primary/30 hover:text-primary"
                         >
@@ -575,6 +589,344 @@ function CariFisleriPageInner() {
         <div className="flex items-center justify-between border-t border-border-soft bg-white/40 px-4 py-2.5 text-[12px] text-[color:var(--ink-3)]">
           <span>Toplam {visible.length} kayıt</span>
         </div>
+      </div>
+
+      {preview ? (
+        <VoucherPreviewDrawer
+          voucher={preview}
+          partnerMap={partnerMap}
+          onClose={() => setPreview(null)}
+          onEdit={() => {
+            router.push(`/dashboard/fis-giris?context=cari&entry_id=${preview.id}`);
+          }}
+          onCancelled={async () => {
+            setPreview(null);
+            await load();
+          }}
+          onError={(m) => setErr(m)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/* ============================ Voucher Preview Drawer ============================ */
+
+function VoucherPreviewDrawer({
+  voucher,
+  partnerMap,
+  onClose,
+  onEdit,
+  onCancelled,
+  onError,
+}: {
+  voucher: VoucherEntryResponse;
+  partnerMap: Map<string, PartnerResponse>;
+  onClose: () => void;
+  onEdit: () => void;
+  onCancelled: () => Promise<void> | void;
+  onError: (msg: string) => void;
+}) {
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // ESC ile kapat
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const docNo = voucher.document_number_10
+    ? `${voucher.series_code}-${voucher.document_number_10}`
+    : voucher.series_code;
+  const meta = (TYPE_META as Record<string, typeof TYPE_META.PARTNER_DEBIT>)[voucher.voucher_type] ?? TYPE_META.PARTNER_DEBIT;
+  const p1 = voucher.partner_id ? partnerMap.get(voucher.partner_id) : null;
+  const p2 = voucher.counterparty_partner_id ? partnerMap.get(voucher.counterparty_partner_id) : null;
+  const desc = voucherDisplayDesc(voucher.voucher_type, voucher.header_text);
+  const amt = num(voucher.amount_local);
+  const isCancelled = voucher.status === 'CANCELLED';
+  const isDraft = voucher.status === 'DRAFT';
+
+  async function handleCancel() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await cancelVoucherEntry(voucher.id);
+      await onCancelled();
+    } catch (e: unknown) {
+      type AxLike = { response?: { data?: { detail?: string; message?: string } } };
+      const ax = e as AxLike;
+      onError(
+        ax.response?.data?.detail ||
+          ax.response?.data?.message ||
+          (e instanceof Error ? e.message : 'Fiş iptal edilemedi.'),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex"
+      role="dialog"
+      aria-labelledby="voucher-preview-title"
+      aria-modal="true"
+    >
+      <div
+        className="flex-1 bg-black/35 backdrop-blur-sm"
+        onClick={onClose}
+        aria-hidden
+      />
+      <div className="flex h-screen w-full max-w-[min(640px,95vw)] flex-col overflow-y-auto bg-white shadow-[0_24px_60px_rgba(8,31,72,0.14)]">
+        {/* Header */}
+        <div className="flex items-start gap-3 border-b border-border-soft px-5 py-4">
+          <div
+            aria-hidden
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]"
+            style={{ background: meta.bgChip, color: meta.fgChip }}
+          >
+            <meta.icon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+              {docNo}
+            </div>
+            <h2
+              id="voucher-preview-title"
+              className="mt-0.5 break-words text-[16px] font-semibold leading-tight text-[color:var(--ink)]"
+            >
+              {meta.label}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[color:var(--ink-3)] hover:bg-slate-100"
+            aria-label="Kapat"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Status banner */}
+        {isCancelled ? (
+          <div className="border-b border-border-soft bg-red-50 px-5 py-2 text-[12px] text-red-800">
+            Bu fiş <strong>iptal edilmiş</strong>. Görüntüleme amaçlıdır.
+          </div>
+        ) : isDraft ? (
+          <div className="border-b border-border-soft bg-amber-50 px-5 py-2 text-[12px] text-amber-900">
+            Bu fiş <strong>taslak</strong> — belge numarası henüz atanmadı.
+          </div>
+        ) : null}
+
+        {/* Amount hero */}
+        <div
+          className="border-b border-border-soft px-5 py-5"
+          style={{ background: 'linear-gradient(180deg, rgba(232,244,255,0.5), transparent)' }}
+        >
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+            Tutar
+          </div>
+          <div
+            className="mt-1 font-mono text-[30px] font-bold tracking-tight"
+            style={{
+              color:
+                voucher.voucher_type === 'PARTNER_CREDIT' ||
+                voucher.voucher_type === 'SUPPLIER_PURCHASE_INVOICE'
+                  ? 'var(--success)'
+                  : 'var(--ink)',
+            }}
+          >
+            {voucher.voucher_type === 'PARTNER_CREDIT' ||
+            voucher.voucher_type === 'SUPPLIER_PURCHASE_INVOICE'
+              ? '+'
+              : ''}
+            {fmtMoney(amt)}
+          </div>
+          <div className="mt-1 text-[12px] text-[color:var(--ink-3)]">
+            {voucher.currency_code}
+            {voucher.fx_rate && Number(voucher.fx_rate) !== 1
+              ? ` · kur ${voucher.fx_rate}`
+              : ''}
+          </div>
+        </div>
+
+        {/* Key details */}
+        <div className="border-b border-border-soft px-5 py-4">
+          <div className="grid gap-x-5 gap-y-3 grid-cols-[repeat(auto-fit,minmax(140px,1fr))]">
+            <KV label="Belge Tarihi" mono value={fmtDate(voucher.document_date)} />
+            <KV
+              label="Vade Tarihi"
+              mono
+              value={voucher.due_date ? fmtDate(voucher.due_date) : '—'}
+            />
+            <KV label="Belge No" mono value={docNo} />
+            <KV label="Mali Yıl" mono value={String(voucher.fiscal_year)} />
+            <KV
+              label="Borç / Alacak"
+              value={voucher.dc_indicator === 'A' ? 'A — Alacak' : voucher.dc_indicator === 'B' ? 'B — Borç' : '—'}
+            />
+            <KV
+              label="Durum"
+              value={
+                voucher.status === 'APPROVED'
+                  ? 'Onaylı'
+                  : voucher.status === 'DRAFT'
+                    ? 'Taslak'
+                    : 'İptal'
+              }
+            />
+          </div>
+        </div>
+
+        {/* Partner(s) */}
+        <div className="border-b border-border-soft px-5 py-4">
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+            {voucher.voucher_type === 'PARTNER_VIRMAN' ? 'Kaynak → Hedef' : 'Cari'}
+          </div>
+          <div className="flex flex-col gap-2">
+            {p1 ? <PartnerRow p={p1} /> : <span className="text-[12px] text-[color:var(--ink-3)]">—</span>}
+            {p2 ? (
+              <>
+                <div className="mx-auto my-1 text-[color:var(--ink-4)]">↓</div>
+                <PartnerRow p={p2} />
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Description */}
+        {desc ? (
+          <div className="border-b border-border-soft px-5 py-4">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+              Açıklama
+            </div>
+            <div className="rounded-[10px] bg-amber-50/60 px-3 py-2 text-[12.5px] text-[color:var(--ink)] ring-1 ring-amber-200/40">
+              {desc}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Actions */}
+        {!isCancelled ? (
+          <div className="px-5 py-4">
+            <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+              İşlemler
+            </div>
+            {!confirmCancel ? (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3 py-2 text-[13px] font-semibold text-white shadow-[0_8px_18px_rgba(0,102,204,0.30)]"
+                >
+                  <Pencil size={13} /> Düzenle
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancel(true)}
+                  className="inline-flex items-center gap-2 rounded-[10px] border border-red-200 bg-white px-3 py-2 text-[13px] font-medium text-red-700 hover:bg-red-50"
+                >
+                  <Ban size={13} /> Fişi İptal Et
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-2 rounded-[10px] border border-border bg-white px-3 py-2 text-[13px] font-medium text-[color:var(--ink-2)] hover:bg-slate-50"
+                >
+                  Kapat
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-[12px] border border-red-200 bg-red-50 px-4 py-3">
+                <div className="text-[12.5px] font-semibold text-red-800">
+                  Fişi iptal etmek istediğinize emin misiniz?
+                </div>
+                <div className="mt-1 text-[11.5px] text-red-700">
+                  İptal edilen fişler cari bakiyesine etki etmez ancak listede kalır.
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleCancel()}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] bg-red-600 px-3 py-2 text-[12.5px] font-semibold text-white shadow-[0_8px_18px_rgba(220,38,38,0.30)] disabled:opacity-50"
+                  >
+                    <Ban size={13} /> {busy ? 'İptal ediliyor…' : 'Evet, iptal et'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmCancel(false)}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-white px-3 py-2 text-[12.5px] font-medium text-[color:var(--ink-2)] hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Vazgeç
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="px-5 py-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full inline-flex justify-center items-center gap-2 rounded-[10px] border border-border bg-white px-3 py-2 text-[13px] font-medium text-[color:var(--ink-2)] hover:bg-slate-50"
+            >
+              Kapat
+            </button>
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function PartnerRow({ p }: { p: PartnerResponse }) {
+  return (
+    <div className="flex items-center gap-2.5 rounded-[10px] border border-border-soft bg-[rgba(248,251,255,0.6)] px-3 py-2">
+      <MiniAvatar p={p} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12.5px] font-semibold text-[color:var(--ink)]">
+          {partnerLabel(p)}
+        </div>
+        <div className="text-[11px] text-[color:var(--ink-3)]">
+          {p.code}
+          {p.tax_id ? ` · VKN ${p.tax_id}` : ''}
+        </div>
+      </div>
+      <Link
+        href={`/dashboard/cari/goruntule/${p.id}`}
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--primary)] hover:underline"
+      >
+        Detay <ArrowRight className="h-3 w-3" />
+      </Link>
+    </div>
+  );
+}
+
+function KV({
+  label,
+  value,
+  mono,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--ink-3)]">
+        {label}
+      </div>
+      <div className={`mt-0.5 break-words text-[13px] font-semibold text-[color:var(--ink)] ${mono ? 'font-mono tabular-nums' : ''}`}>
+        {value}
       </div>
     </div>
   );

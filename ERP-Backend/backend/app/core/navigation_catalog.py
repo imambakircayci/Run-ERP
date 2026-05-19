@@ -507,16 +507,6 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         end=True,
     ),
     CatalogRouteItem(
-        id="dashboard-procurement-requirements",
-        href="/dashboard/procurement/ihtiyac-planlamasi",
-        label="İhtiyaç planlaması",
-        kind="tab",
-        required=(),
-        icon="list-ordered",
-        order=57,
-        section_root="/dashboard/procurement",
-    ),
-    CatalogRouteItem(
         id="dashboard-procurement-reports",
         href="/dashboard/procurement/raporlar",
         label="Raporlar",
