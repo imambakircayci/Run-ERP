@@ -688,6 +688,11 @@ function SalesInvoicePageInner() {
   const [selectedDeliveryIds, setSelectedDeliveryIds] = useState<string[]>([]);
   /** Çoklu sipariş faturalama: birincil sipariş dışındaki ek siparişler (aynı müşteri). */
   const [linkedOrders, setLinkedOrders] = useState<SalesOrderHeaderResponse[]>([]);
+  /** loadDetail içinden güncel linkedOrders'ı okumak için ref (useCallback deps döngüsü yaratmadan). */
+  const linkedOrdersRef = useRef<SalesOrderHeaderResponse[]>([]);
+  useEffect(() => {
+    linkedOrdersRef.current = linkedOrders;
+  }, [linkedOrders]);
   /** Çoklu siparişte vade farkı varsa kullanıcının seçtiği tek vade tarihi. */
   const [dueDate, setDueDate] = useState('');
   const [orderDeliveries, setOrderDeliveries] = useState<SalesDeliveryListItem[]>([]);
@@ -1080,6 +1085,33 @@ function SalesInvoicePageInner() {
     [partnerById, router, buildInvoiceHref],
   );
 
+  /** Çoklu sipariş listesinden bir siparişi çıkar (çöp kutusu). */
+  const removeOrderFromSelection = useCallback(
+    (id: string) => {
+      // Birincil sipariş kaldırılıyorsa ilk ek siparişi birincile yükselt.
+      if (id === orderId) {
+        if (linkedOrders.length === 0) return;
+        const [newPrimary, ...rest] = linkedOrders;
+        preserveDeliverySelectionRef.current = { orderId: newPrimary.id, deliveryIds: [] };
+        lastUrlPrefillKeyRef.current = `${newPrimary.id}|`;
+        setLinkedOrders(rest);
+        setOrderId(newPrimary.id);
+        const p = partnerById.get(newPrimary.partner_id);
+        const partnerLabel = p ? `${p.code} ${partnerDisplayName(p)}` : newPrimary.partner_id.slice(0, 8);
+        const primaryNo = newPrimary.document_no ?? newPrimary.id.slice(0, 8);
+        setOrderSearch(
+          rest.length > 0 ? `${primaryNo} +${rest.length} sipariş — ${partnerLabel}` : `${primaryNo} — ${partnerLabel}`,
+        );
+        setSavedInvoice(null);
+        setMsg('');
+        router.replace(buildInvoiceHref({ orderId: newPrimary.id }));
+        return;
+      }
+      setLinkedOrders((prev) => prev.filter((o) => o.id !== id));
+    },
+    [orderId, linkedOrders, partnerById, router, buildInvoiceHref],
+  );
+
   const onPickerPickReturnOrderCredit = useCallback(
     (oid: string) => {
       preserveDeliverySelectionRef.current = { orderId: oid, deliveryIds: [] };
@@ -1296,6 +1328,34 @@ function SalesInvoicePageInner() {
     };
   }, [invoiceDate]);
 
+  /** Çoklu sipariş: bir fatura satırının (sipariş satırı id) ait olduğu ek sipariş. */
+  const orderByLineId = useMemo(() => {
+    const m = new Map<string, SalesOrderHeaderResponse>();
+    for (const lo of linkedOrders) {
+      for (const l of lo.lines) m.set(l.id, lo);
+    }
+    return m;
+  }, [linkedOrders]);
+  /**
+   * Çoklu sipariş için birincil + ek siparişlerin satırlarını tek bir görünüm halinde birleştirir.
+   * Saf türetme; loadDetail'in ek sipariş bağımlılığı taşımasına gerek bırakmaz.
+   * Linked sipariş satırlarının line_no'su sipariş gruplarını ayrı tutmak için kaydırılır.
+   */
+  const mergedDetail = useMemo<SalesOrderHeaderResponse | null>(() => {
+    if (!detail) return null;
+    if (linkedOrders.length === 0) return detail;
+    const extra = linkedOrders.flatMap((lo, gi) =>
+      lo.lines.map((l) => ({ ...l, line_no: l.line_no + (gi + 1) * 100000 })),
+    );
+    return { ...detail, lines: [...detail.lines, ...extra] };
+  }, [detail, linkedOrders]);
+  /** Seçilen siparişler arasında vade tarihi farkı var mı? */
+  const dueDateConflict = useMemo(() => {
+    if (linkedOrders.length === 0 || !detail) return false;
+    const primaryDue = detail.due_date ?? '';
+    return linkedOrders.some((o) => (o.due_date ?? '') !== primaryDue);
+  }, [linkedOrders, detail]);
+
   const loadDetail = useCallback(async (id: string) => {
     const parsedDel = queryDeliveryIdsRaw
       ? queryDeliveryIdsRaw.split(',').map((x) => x.trim()).filter(Boolean)
@@ -1320,19 +1380,7 @@ function SalesInvoicePageInner() {
 
     try {
       const o = await getSalesOrder(id);
-      const detailMerged =
-        linkedOrders.length > 0
-          ? {
-              ...o,
-              lines: [
-                ...o.lines,
-                ...linkedOrders.flatMap((lo, gi) =>
-                  lo.lines.map((l) => ({ ...l, line_no: l.line_no + (gi + 1) * 100000 })),
-                ),
-              ],
-            }
-          : o;
-      setDetail(detailMerged);
+      setDetail(o);
       setDueDate(o.due_date ?? '');
       setWarehouseId(o.warehouse_id ?? '');
       setShipExtra('');
@@ -1356,19 +1404,19 @@ function SalesInvoicePageInner() {
           const invoiceDefault = p.addresses.findIndex((a) => a.is_default_invoice);
           setShipIdx(String(deliveryDefault >= 0 ? deliveryDefault : 0));
           setBillIdx(String(invoiceDefault >= 0 ? invoiceDefault : 0));
-          if (linkedOrders.length === 0) {
+          if (linkedOrdersRef.current.length === 0) {
             setOrderSearch(`${o.document_no ?? o.id.slice(0, 8)} — ${p.legal_name ?? p.search_name ?? p.code}`);
           }
         } else {
           setShipIdx('');
           setBillIdx('');
-          if (linkedOrders.length === 0) setOrderSearch(defaultOrderLabel(o));
+          if (linkedOrdersRef.current.length === 0) setOrderSearch(defaultOrderLabel(o));
         }
       } catch {
         setPartner(null);
         setShipIdx('');
         setBillIdx('');
-        if (linkedOrders.length === 0) setOrderSearch(defaultOrderLabel(o));
+        if (linkedOrdersRef.current.length === 0) setOrderSearch(defaultOrderLabel(o));
       }
     } catch {
       setDetail(null);
@@ -1377,7 +1425,7 @@ function SalesInvoicePageInner() {
       setOrderDeliveries([]);
       setDeliveryLineCaps({});
     }
-  }, [queryOrderId, queryDeliveryIdsRaw, linkedOrders]);
+  }, [queryOrderId, queryDeliveryIdsRaw]);
 
   useEffect(() => {
     if (queryInvoiceId) return;
@@ -1477,9 +1525,9 @@ function SalesInvoicePageInner() {
    * Böylece irsaliye tavanı async geldikçe kullanıcı girdisi sıfırlanmaz; ilk açılışta Tümünü doldur gerekmez.
    */
   useEffect(() => {
-    if (!detail || invoiceViewMode) return;
+    if (!mergedDetail || invoiceViewMode) return;
     const needAsyncCaps =
-      detail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0;
+      mergedDetail.delivery_note_policy === 'REQUIRED' && selectedDeliveryIds.length > 0;
     if (needAsyncCaps && !deliveryCapsReady) return;
 
     const sel = [...selectedDeliveryIds].sort().join('|');
@@ -1509,12 +1557,12 @@ function SalesInvoicePageInner() {
           !hasKey ? eff : deliveryContextChanged && eff > cappedToCeiling ? eff : cappedToCeiling;
         return v > 0 ? String(v) : '';
       };
-      for (const ln of detail.lines) {
+      for (const ln of mergedDetail.lines) {
         if (ln.line_kind !== 'PACKAGE_ROOT') continue;
-        const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+        const hasCh = mergedDetail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
         if (!hasCh) continue;
         const eff = rootPackageOpenInvoicePkgUnits(
-          detail,
+          mergedDetail,
           ln,
           deliveryLineCaps,
           selectedDeliveryIds,
@@ -1523,13 +1571,13 @@ function SalesInvoicePageInner() {
         );
         next[ln.id] = valueFor(ln.id, eff);
       }
-      for (const ln of invoiceableLines(detail)) {
-        if (isPackageComponentOfRoot(ln, detail)) {
+      for (const ln of invoiceableLines(mergedDetail)) {
+        if (isPackageComponentOfRoot(ln, mergedDetail)) {
           next[ln.id] = '';
           continue;
         }
         const eff = openQtyForInvoiceCapped(
-          detail,
+          mergedDetail,
           ln,
           deliveryLineCaps,
           selectedDeliveryIds,
@@ -1541,7 +1589,7 @@ function SalesInvoicePageInner() {
       return next;
     });
   }, [
-    detail,
+    mergedDetail,
     deliveryLineCaps,
     selectedDeliveryIds,
     invoiceViewMode,
@@ -1656,23 +1704,8 @@ function SalesInvoicePageInner() {
     return extra || null;
   }, [partner, billIdx, billExtra]);
 
-  /** Çoklu sipariş: bir fatura satırının (sipariş satırı id) ait olduğu ek sipariş. */
-  const orderByLineId = useMemo(() => {
-    const m = new Map<string, SalesOrderHeaderResponse>();
-    for (const lo of linkedOrders) {
-      for (const l of lo.lines) m.set(l.id, lo);
-    }
-    return m;
-  }, [linkedOrders]);
-  /** Seçilen siparişler arasında vade tarihi farkı var mı? */
-  const dueDateConflict = useMemo(() => {
-    if (linkedOrders.length === 0 || !detail) return false;
-    const primaryDue = detail.due_date ?? '';
-    return linkedOrders.some((o) => (o.due_date ?? '') !== primaryDue);
-  }, [linkedOrders, detail]);
-
-  const lines = useMemo(() => (detail ? invoiceableLines(detail) : []), [detail]);
-  const displayRows = useMemo(() => (detail ? salesOrderLinesDisplayTree(detail) : []), [detail]);
+  const lines = useMemo(() => (mergedDetail ? invoiceableLines(mergedDetail) : []), [mergedDetail]);
+  const displayRows = useMemo(() => (mergedDetail ? salesOrderLinesDisplayTree(mergedDetail) : []), [mergedDetail]);
   const visibleDisplayRows = useMemo(
     () => visibleSalesOrderTreeRows(displayRows, expandedPackages),
     [displayRows, expandedPackages],
@@ -1742,9 +1775,9 @@ function SalesInvoicePageInner() {
 
   const lineOpenQty = useCallback(
     (ln: SalesOrderLineResponse) => {
-      if (!detail) return 0;
+      if (!mergedDetail) return 0;
       return openQtyForInvoiceCapped(
-        detail,
+        mergedDetail,
         ln,
         deliveryLineCaps,
         selectedDeliveryIds,
@@ -1753,7 +1786,7 @@ function SalesInvoicePageInner() {
       );
     },
     [
-      detail,
+      mergedDetail,
       deliveryLineCaps,
       selectedDeliveryIds,
       deliveryCapsReady,
@@ -1778,7 +1811,7 @@ function SalesInvoicePageInner() {
   );
 
   const invoiceQtyMap = useMemo(() => {
-    if (!detail) return new Map<string, number>();
+    if (!mergedDetail) return new Map<string, number>();
     if (invoiceViewMode && savedInvoice) {
       const m = new Map<string, number>();
       for (const il of savedInvoice.lines ?? []) {
@@ -1789,7 +1822,7 @@ function SalesInvoicePageInner() {
       if (m.size > 0) return m;
     }
     return mergeInvoiceSubmitQuantities(
-      detail,
+      mergedDetail,
       qtyByLine,
       deliveryLineCaps,
       selectedDeliveryIds,
@@ -1797,7 +1830,7 @@ function SalesInvoicePageInner() {
       returnCreditLineByOrderLineId,
     );
   }, [
-    detail,
+    mergedDetail,
     qtyByLine,
     deliveryLineCaps,
     selectedDeliveryIds,
@@ -1818,7 +1851,7 @@ function SalesInvoicePageInner() {
   );
 
   const totals: Totals = useMemo(() => {
-    if (!detail) {
+    if (!mergedDetail) {
       return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, filledCount: 0, validLines: 0 };
     }
 
@@ -1848,12 +1881,12 @@ function SalesInvoicePageInner() {
       filledCount = [...invoiceQtyMap.values()].filter((q) => q > 0).length;
       validLines = filledCount;
     } else {
-      for (const ln of detail.lines) {
+      for (const ln of mergedDetail.lines) {
         if (ln.line_kind !== 'PACKAGE_ROOT') continue;
-        const hasCh = detail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
+        const hasCh = mergedDetail.lines.some((c) => c.parent_line_id === ln.id && c.line_kind === 'PACKAGE_COMPONENT');
         if (!hasCh) continue;
         const openPkg = rootPackageOpenInvoicePkgUnits(
-          detail,
+          mergedDetail,
           ln,
           deliveryLineCaps,
           selectedDeliveryIds,
@@ -1867,9 +1900,9 @@ function SalesInvoicePageInner() {
       }
 
       for (const ln of lines) {
-        if (isPackageComponentOfRoot(ln, detail)) continue;
+        if (isPackageComponentOfRoot(ln, mergedDetail)) continue;
         const open = openQtyForInvoiceCapped(
-          detail,
+          mergedDetail,
           ln,
           deliveryLineCaps,
           selectedDeliveryIds,
@@ -1884,7 +1917,7 @@ function SalesInvoicePageInner() {
     }
 
     for (const [id, q] of invoiceQtyMap.entries()) {
-      const ln = detail.lines.find((l) => l.id === id);
+      const ln = mergedDetail.lines.find((l) => l.id === id);
       if (ln) addLineTotals(q, ln);
     }
 
@@ -1899,7 +1932,7 @@ function SalesInvoicePageInner() {
       validLines,
     };
   }, [
-    detail,
+    mergedDetail,
     lines,
     qtyByLine,
     deliveryLineCaps,
@@ -2175,10 +2208,11 @@ function SalesInvoicePageInner() {
     }
 
     const overOpen = linesForSubmit.find((line) => {
-      const source = detail.lines.find((ln) => ln.id === line.sales_order_line_id);
+      const allLines = mergedDetail?.lines ?? detail.lines;
+      const source = allLines.find((ln) => ln.id === line.sales_order_line_id);
       if (!source) return false;
       const cap = openQtyForInvoiceCapped(
-        detail,
+        mergedDetail ?? detail,
         source,
         deliveryLineCaps,
         selectedDeliveryIds,
@@ -2837,12 +2871,31 @@ function SalesInvoicePageInner() {
                       <p className="text-[11px] font-bold text-[var(--brand-text)]">
                         Çoklu sipariş faturalaması — {linkedOrders.length + 1} sipariş tek faturada birleştiriliyor
                       </p>
-                      <ul className="space-y-0.5">
+                      <ul className="space-y-1">
                         {[detail, ...linkedOrders].map((o) => (
-                          <li key={o.id} className="text-[10px] text-[var(--text-xs)]">
-                            <span className="font-mono font-semibold">{o.document_no ?? o.id.slice(0, 8)}</span>
-                            {' · vade: '}
-                            {o.due_date ?? '—'}
+                          <li
+                            key={o.id}
+                            className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-lt)] bg-white px-2 py-1 text-[10px] text-[var(--text-xs)]"
+                          >
+                            <div className="min-w-0 flex-1 truncate">
+                              <span className="font-mono font-semibold">{o.document_no ?? o.id.slice(0, 8)}</span>
+                              {' · vade: '}
+                              {o.due_date ?? '—'}
+                              {o.id === detail.id ? (
+                                <span className="ml-1.5 rounded bg-[var(--brand-lt)] px-1 py-0.5 text-[8px] font-extrabold uppercase text-[var(--brand-text)]">
+                                  Birincil
+                                </span>
+                              ) : null}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeOrderFromSelection(o.id)}
+                              title={o.id === detail.id ? 'Siparişi listeden çıkar (sonraki sipariş birincil olur)' : 'Siparişi listeden çıkar'}
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-rose-600 transition hover:bg-rose-50"
+                              aria-label="Siparişi çıkar"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </li>
                         ))}
                       </ul>
@@ -3452,7 +3505,7 @@ function SalesInvoicePageInner() {
                       const ln = row.line;
                       const childN = row.packageChildCount ?? 0;
                       const isPkgRoot = row.isPackageRoot && childN > 0;
-                      const isPkgChild = isPackageComponentOfRoot(ln, detail);
+                      const isPkgChild = isPackageComponentOfRoot(ln, mergedDetail ?? detail);
 
                       let open: number;
                       let sipMi: number;
@@ -3462,7 +3515,7 @@ function SalesInvoicePageInner() {
 
                       if (isPkgRoot) {
                         open = rootPackageOpenInvoicePkgUnits(
-                          detail,
+                          mergedDetail ?? detail,
                           ln,
                           deliveryLineCaps,
                           selectedDeliveryIds,
@@ -3470,8 +3523,8 @@ function SalesInvoicePageInner() {
                           returnCreditLineByOrderLineId,
                         );
                         sipMi = Math.max(Number(ln.quantity), 0);
-                        tesMi = rootPackageDeliveredEquivalent(ln, detail);
-                        fatMi = rootPackageInvoicedEquivalent(ln, detail);
+                        tesMi = rootPackageDeliveredEquivalent(ln, mergedDetail ?? detail);
+                        fatMi = rootPackageInvoicedEquivalent(ln, mergedDetail ?? detail);
                         deliveredRatio = sipMi > 0 ? Math.min(100, (tesMi / sipMi) * 100) : 0;
                       } else {
                         open = lineOpenQty(ln);
