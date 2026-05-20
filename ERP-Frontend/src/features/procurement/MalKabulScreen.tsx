@@ -35,6 +35,7 @@ import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import {
   createAndPostPurchaseReceipt,
+  deletePurchaseReceipt,
   getPurchaseOrderByLine,
   getPurchaseReceipt,
   listPurchaseOrders,
@@ -865,6 +866,10 @@ export default function MalKabulScreen({
   const urlPolAppliedRef = useRef(false);
   const receiptHydrateIdRef = useRef<string | null>(null);
   const [postedViewReadOnly, setPostedViewReadOnly] = useState(false);
+  /** Görüntülenen post-edilmiş mal kabul silinebilir mi? (tedarikçi faturası yoksa) */
+  const [canDeleteSavedReceipt, setCanDeleteSavedReceipt] = useState(false);
+  const [deletingReceipt, setDeletingReceipt] = useState(false);
+  const [deleteReceiptConfirmOpen, setDeleteReceiptConfirmOpen] = useState(false);
 
   const [suppliers, setSuppliers] = useState<PartnerResponse[]>([]);
   const [materials, setMaterials] = useState<MaterialResponse[]>([]);
@@ -1540,6 +1545,7 @@ export default function MalKabulScreen({
     if (!raw) {
       receiptHydrateIdRef.current = null;
       setPostedViewReadOnly(false);
+      setCanDeleteSavedReceipt(false);
       return;
     }
     if (loadingRefs) return;
@@ -1622,12 +1628,15 @@ export default function MalKabulScreen({
         setLines(newLines.length > 0 ? newLines : [emptyLine()]);
         const st = String(receipt.status ?? '').toLowerCase();
         setPostedViewReadOnly(st === 'posted');
+        const hasInvoice = Boolean((receipt.supplier_purchase_invoice_no ?? '').trim());
+        setCanDeleteSavedReceipt(st === 'posted' && !hasInvoice);
         receiptHydrateIdRef.current = raw;
         setFormError('');
         setMakDocSuccess(null);
       } catch (err) {
         if (!cancelled) {
           setFormError(getAxiosErrorMessage(err as AxiosError));
+          setCanDeleteSavedReceipt(false);
           receiptHydrateIdRef.current = raw;
         }
       }
@@ -1788,6 +1797,23 @@ export default function MalKabulScreen({
     }
     return null;
   }
+
+  const executeDeleteReceipt = useCallback(async () => {
+    const id = (initialPurchaseReceiptId ?? '').trim();
+    if (!id) return;
+    setDeletingReceipt(true);
+    setFormError('');
+    try {
+      await deletePurchaseReceipt(id);
+      setDeleteReceiptConfirmOpen(false);
+      router.replace(PROCUREMENT_MAK_LISTE_HREF);
+    } catch (e) {
+      setDeleteReceiptConfirmOpen(false);
+      setFormError(getAxiosErrorMessage(e as AxiosError));
+    } finally {
+      setDeletingReceipt(false);
+    }
+  }, [initialPurchaseReceiptId, router]);
 
   const requestDirectPost = () => {
     setFormError('');
@@ -1964,6 +1990,20 @@ export default function MalKabulScreen({
           Yeni mal kabul belgesi
         </Link>,
       );
+      if (canDeleteSavedReceipt) {
+        nodes.push(
+          <button
+            key="sil"
+            type="button"
+            style={{ ...prmBtnStyle(onBanner ? 'bannerSecondary' : 'danger', 'md'), opacity: deletingReceipt ? 0.55 : 1 }}
+            onClick={() => setDeleteReceiptConfirmOpen(true)}
+            disabled={deletingReceipt}
+          >
+            {deletingReceipt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            Mal kabulü sil
+          </button>,
+        );
+      }
     } else {
       nodes.push(
         <button
@@ -3108,6 +3148,25 @@ export default function MalKabulScreen({
         open={Boolean(formError)}
         message={formError}
         onClose={() => setFormError('')}
+      />
+      <ProcurementConfirmDialog
+        open={deleteReceiptConfirmOpen}
+        tone="danger"
+        badge="Mal kabul"
+        title="Mal kabulü silin"
+        message={
+          'Bu mal kabul belgesi iptal edilecek; stok girişi geri alınır, bağlı sipariş teslim miktarı ve fiyat geçmişi güncellenir.\n\n' +
+          'Bu işlem geri alınamaz. Devam etmek istiyor musunuz?'
+        }
+        cancelLabel="Vazgeç"
+        confirmLabel="Mal kabulü sil"
+        confirmLoading={deletingReceipt}
+        closeOnBackdrop={!deletingReceipt}
+        onCancel={() => {
+          if (deletingReceipt) return;
+          setDeleteReceiptConfirmOpen(false);
+        }}
+        onConfirm={() => void executeDeleteReceipt()}
       />
       <ProcurementConfirmDialog
         open={siparisUyumsuzConfirmOpen}
