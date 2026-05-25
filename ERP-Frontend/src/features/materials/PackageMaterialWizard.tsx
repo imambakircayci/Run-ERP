@@ -543,14 +543,14 @@ export default function PackageMaterialWizard() {
           {/* Top bar */}
           <div className="sticky top-0 z-40 -mx-1 mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/95 px-3 py-2.5 shadow-sm backdrop-blur sm:-mx-0">
             <Link
-              href="/dashboard/materials/paketler"
+              href="/dashboard/materials/paket-ve-recete"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-text-body hover:bg-primary-soft hover:text-primary transition-colors"
               aria-label="Geri"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-text-muted">Malzemeler / Paketler</div>
+              <div className="text-[11px] text-text-muted">Malzemeler / Paketler ve Reçeteler</div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base font-bold text-text-heading sm:text-lg">Yeni paket / set malzeme</h1>
                 <span
@@ -1293,7 +1293,7 @@ export default function PackageMaterialWizard() {
               </div>
               <div className="flex gap-2">
                 <Link
-                  href="/dashboard/materials/paketler"
+                  href="/dashboard/materials/paket-ve-recete"
                   className={cn(
                     'inline-flex h-8 items-center justify-center rounded-md border border-primary/15 bg-white/80 px-3 text-sm font-medium text-primary shadow-[0_10px_24px_rgba(8,31,72,0.08)] transition-all hover:border-primary/30 hover:bg-primary-soft/80',
                   )}

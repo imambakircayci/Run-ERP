@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { Loader2, RefreshCw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
@@ -480,6 +481,65 @@ export function SalesDocumentFlowReportsPanel({ mode }: Props) {
 
   return (
     <div className="space-y-4 p-3 sm:p-4">
+      {/* Başlık şeridi + rapor modu seçimi */}
+      <section className="page-banner flex flex-wrap items-center gap-4 rounded-[14px] px-5 py-4 text-white">
+        <div className="relative z-10 min-w-[220px] flex-1">
+          <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-white/70">
+            SATIŞ / BELGE AKIŞI
+          </div>
+          <h1 className="mt-0.5 text-[18px] font-bold leading-tight">Belge akış raporu</h1>
+          <p className="mt-0.5 text-[11.5px] text-white/75">Sipariş → Teslim → Fatura → İade akışının kalem düzeyinde özeti.</p>
+        </div>
+
+        {/* KPI şeridi — gerçek sayfa özeti */}
+        <div className="relative z-10 flex flex-1 flex-wrap items-center justify-end gap-x-5 gap-y-2">
+          {[
+            { label: 'Sipariş satırı', value: String(summary.order_rows) },
+            { label: 'Tamamlanan', value: String(summary.completed_orders) },
+            { label: 'Kısmi', value: String(summary.partial_orders) },
+            { label: 'Açık', value: String(summary.open_orders) },
+            { label: 'İade etiketli', value: String(summary.return_tagged_orders) },
+          ].map((t) => (
+            <div key={t.label} className="flex flex-col leading-tight">
+              <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.10em] text-white/55">{t.label}</span>
+              <span className="font-mono text-[17px] font-bold text-white">{t.value}</span>
+            </div>
+          ))}
+          <span className="h-8 w-px bg-white/20" aria-hidden />
+          {[
+            { label: 'Top. sipariş mik.', value: fmtQty2(summary.total_order_quantity) },
+            { label: 'Top. teslim', value: fmtQty2(summary.total_delivered_quantity) },
+            { label: 'Top. faturalanan', value: fmtQty2(summary.total_invoiced_quantity) },
+          ].map((t) => (
+            <div key={t.label} className="flex flex-col leading-tight">
+              <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.10em] text-white/55">{t.label}</span>
+              <span className="font-mono text-[14px] font-bold text-white">{t.value}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="relative z-10 inline-flex gap-0.5 rounded-[10px] bg-white/15 p-[3px] backdrop-blur-sm">
+          <Link
+            href="/dashboard/sales/raporlar/baslik-raporu"
+            className={cn(
+              'rounded-md px-3 py-1.5 text-xs font-semibold transition',
+              mode === 'header' ? 'bg-white text-primary-strong shadow-sm' : 'text-white/80 hover:bg-white/10',
+            )}
+          >
+            Başlık raporu
+          </Link>
+          <Link
+            href="/dashboard/sales/raporlar/kalem-raporu"
+            className={cn(
+              'rounded-md px-3 py-1.5 text-xs font-semibold transition',
+              mode === 'line' ? 'bg-white text-primary-strong shadow-sm' : 'text-white/80 hover:bg-white/10',
+            )}
+          >
+            Kalem raporu
+          </Link>
+        </div>
+      </section>
+
       <Card className="border border-border">
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-[180px] flex-1 text-xs font-medium text-text-muted">

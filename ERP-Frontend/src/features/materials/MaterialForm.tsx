@@ -1494,7 +1494,7 @@ export default function MaterialForm({
       <div className="rounded-t-2xl border border-b-0 border-border bg-white">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
           <Link
-            href="/dashboard/materials"
+            href="/dashboard/materials/liste"
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white text-text-body transition hover:bg-primary-soft hover:text-primary"
             aria-label="Geri"
           >

@@ -20,6 +20,10 @@ export function buildSalesOrderFromQuotePayload(input: {
   header_discount_type: 'none' | 'percent' | 'amount';
   header_discount_value: number | null;
   notes: string | null;
+  ship_to_address_snapshot?: string | null;
+  order_title?: string | null;
+  special_case_code?: string | null;
+  special_case_note?: string | null;
   lines: SalesOrderLineInput[];
   quote_reference: string;
   quote_date: string;
@@ -40,6 +44,10 @@ export function buildSalesOrderFromQuotePayload(input: {
     header_discount_type: input.header_discount_type,
     header_discount_value: input.header_discount_value,
     notes: input.notes,
+    ship_to_address_snapshot: input.ship_to_address_snapshot ?? null,
+    order_title: input.order_title ?? null,
+    special_case_code: input.special_case_code ?? null,
+    special_case_note: input.special_case_note ?? null,
     lines: input.lines,
     quote_reference: input.quote_reference.trim(),
     quote_date: input.quote_date,

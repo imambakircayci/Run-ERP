@@ -110,6 +110,15 @@ async def list_sales_orders_flow_summary(
     order_date_to: date | None = None,
     document_no: str | None = None,
     currency_code: str | None = None,
+    delivery_note_policy: str | None = Query(
+        default=None,
+        description="REQUIRED veya NOT_USED",
+    ),
+    quote_reference: str | None = Query(None, description="Teklif referansı (içerir)"),
+    order_kind: str | None = Query(
+        default=None,
+        description="NORMAL, RETURN veya boş (her ikisi)",
+    ),
     svc: SalesOrderService = Depends(get_sales_order_service),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -126,6 +135,9 @@ async def list_sales_orders_flow_summary(
         order_date_to=order_date_to,
         document_no=document_no,
         currency_code=currency_code,
+        delivery_note_policy=delivery_note_policy,
+        quote_reference=quote_reference,
+        order_kind=order_kind,
     )
     return APIResponse(data=[r.model_dump(mode="json") for r in rows])
 

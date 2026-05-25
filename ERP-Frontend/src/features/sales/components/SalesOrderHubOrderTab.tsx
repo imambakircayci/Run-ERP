@@ -9,10 +9,24 @@ import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import { SalesFlowStepsRowModalTrigger } from '@/features/sales/components/SalesFlowStepsRow';
 import { SalesHubFilterGrid } from '@/features/sales/components/hub/SalesHubFilterGrid';
+import { SalesHubFilterField } from '@/features/sales/components/hub/SalesHubFilterField';
 import { SalesHubListCard } from '@/features/sales/components/hub/SalesHubListCard';
 import { SalesHubListFooter } from '@/features/sales/components/hub/SalesHubListFooter';
 import { SalesHubResponsiveTable } from '@/features/sales/components/hub/SalesHubResponsiveTable';
 import { SalesHubRowCardShell } from '@/features/sales/components/hub/SalesHubRowCardShell';
+import {
+  HUB_FILTER_INPUT,
+  HUB_FILTER_SELECT,
+  HUB_LIST_ACTION_AMBER,
+  HUB_LIST_ACTION_DANGER,
+  HUB_LIST_ACTION_DISABLED,
+  HUB_LIST_ACTION_EDIT,
+  HUB_LIST_ACTION_GREEN,
+  HUB_LIST_ACTION_PRIMARY,
+  HUB_LIST_ACTION_TEAL,
+  HUB_LIST_HEADER_BTN,
+  SALES_HUB_PAGE_SIZE,
+} from '@/features/sales/components/hub/salesHubListStyles';
 import { withSalesHubPriority } from '@/features/sales/components/hub/salesHubColumnPriority';
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
 import type { SalesOrderFlowSummaryItem } from '@/features/sales/services/salesApi';
@@ -22,12 +36,19 @@ import {
   ORDER_STATUS_FILTER_OPTIONS,
   ORDER_STATUS_LOGISTICS_ALLOWED,
 } from '@/features/sales/utils/salesHubOrderConstants';
-import { hubOrderRowEditable } from '@/features/sales/utils/salesHubOrderRow';
+import { useSalesHubPagination } from '@/features/sales/utils/salesHubPagination';
 import { formatMoneyTr } from '@/features/sales/utils/salesTotals';
+import { hubOrderRowEditable } from '@/features/sales/utils/salesHubOrderRow';
+import {
+  deliveryNotePolicyLabel,
+  formatTrDateCompact,
+  parseApiDecimal,
+  parseFlowGrandTotal,
+} from '@/features/sales/utils/salesHubDisplayUtils';
 import type { PartnerResponse } from '@/types';
 import { cn } from '@/utils/cn';
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = SALES_HUB_PAGE_SIZE;
 
 type LoadOrdersOverrides = Partial<{
   status: string;
@@ -36,6 +57,8 @@ type LoadOrdersOverrides = Partial<{
   order_date_to: string;
   document_no: string;
   currency_code: string;
+  delivery_note_policy: string;
+  quote_reference: string;
 }>;
 
 function todayIsoDate(): string {
@@ -43,12 +66,8 @@ function todayIsoDate(): string {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 }
 
-function formatTrDateCompact(iso: string | null | undefined): string {
-  if (!iso?.trim()) return '—';
-  const s = iso.trim().slice(0, 10);
-  const [y, m, d] = s.split('-');
-  if (!y || !m || !d) return iso;
-  return `${d.padStart(2, '0')}.${m.padStart(2, '0')}.${y}`;
+function formatTrDateCompactLocal(iso: string | null | undefined): string {
+  return formatTrDateCompact(iso);
 }
 
 function daysFromTodayToIso(dueIso: string): number {
@@ -57,26 +76,32 @@ function daysFromTodayToIso(dueIso: string): number {
   return Math.round((d - t) / 86400000);
 }
 
-function parseFlowGrandTotal(row: SalesOrderFlowSummaryItem): number | null {
-  const v = row.grand_total_inc_vat;
-  if (v == null || v === '') return null;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  const n = Number(String(v).replace(/\s/g, '').replace(',', '.'));
-  return Number.isFinite(n) ? n : null;
+function formatQtySummary(value: string | number | null | undefined): string {
+  const n = parseApiDecimal(value);
+  if (n == null) return '—';
+  return n.toLocaleString('tr-TR', { maximumFractionDigits: 3 });
 }
 
-const hubOrderActionPrimary =
-  'inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft';
-const hubOrderActionEdit =
-  'inline-flex h-8 items-center rounded-lg border border-primary/25 bg-primary-soft px-3 text-xs font-semibold text-primary shadow-sm hover:bg-primary-soft/80';
-const hubOrderActionTeal =
-  'inline-flex h-8 items-center rounded-lg border border-[var(--teal-bd)] bg-[var(--teal-lt)] px-3 text-xs font-semibold text-[var(--teal)] shadow-sm hover:brightness-[0.97]';
-const hubOrderActionGreen =
-  'inline-flex h-8 items-center rounded-lg border border-[var(--green-bd)] bg-[var(--green-lt)] px-3 text-xs font-semibold text-[var(--green)] shadow-sm hover:brightness-[0.97]';
-const hubOrderActionDanger =
-  'inline-flex h-8 items-center rounded-lg border border-error/25 bg-error/5 px-3 text-xs font-semibold text-error shadow-sm hover:bg-error/10';
-const hubOrderActionPassive =
-  'inline-flex cursor-not-allowed h-8 items-center rounded-lg border border-border bg-[#f3f4f6] px-3 text-xs font-semibold text-text-muted opacity-65';
+function orderQtySummaryLines(r: SalesOrderFlowSummaryItem): { label: string; value: string }[] {
+  const lines: { label: string; value: string }[] = [];
+  if (r.order_line_count != null && r.order_line_count > 0) {
+    lines.push({ label: 'Satır', value: String(r.order_line_count) });
+  }
+  if (r.order_total_qty != null && String(r.order_total_qty).trim() !== '') {
+    lines.push({ label: 'Toplam', value: formatQtySummary(r.order_total_qty) });
+    lines.push({ label: 'Teslim', value: formatQtySummary(r.delivered_total_qty) });
+    lines.push({ label: 'Fatura', value: formatQtySummary(r.invoiced_total_qty) });
+    lines.push({ label: 'Açık', value: formatQtySummary(r.open_total_qty) });
+  }
+  return lines;
+}
+
+const hubOrderActionPrimary = HUB_LIST_ACTION_PRIMARY;
+const hubOrderActionEdit = HUB_LIST_ACTION_EDIT;
+const hubOrderActionTeal = HUB_LIST_ACTION_TEAL;
+const hubOrderActionGreen = HUB_LIST_ACTION_GREEN;
+const hubOrderActionDanger = HUB_LIST_ACTION_DANGER;
+const hubOrderActionPassive = HUB_LIST_ACTION_DISABLED;
 
 export type SalesOrderHubOrderTabProps = {
   filteredOrders: SalesOrderFlowSummaryItem[];
@@ -99,6 +124,10 @@ export type SalesOrderHubOrderTabProps = {
   setODateTo: (v: string) => void;
   oCurrency: string;
   setOCurrency: (v: string) => void;
+  oDeliveryPolicy: string;
+  setODeliveryPolicy: (v: string) => void;
+  oQuoteRef: string;
+  setOQuoteRef: (v: string) => void;
   oSearch: string;
   setOSearch: (v: string) => void;
   orderReturnHref: string;
@@ -131,6 +160,10 @@ export function SalesOrderHubOrderTab({
   setODateTo,
   oCurrency,
   setOCurrency,
+  oDeliveryPolicy,
+  setODeliveryPolicy,
+  oQuoteRef,
+  setOQuoteRef,
   oSearch,
   setOSearch,
   orderReturnHref,
@@ -144,12 +177,7 @@ export function SalesOrderHubOrderTab({
   const router = useRouter();
   const [orderPage, setOrderPage] = useState(1);
 
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
-  const activePage = Math.min(orderPage, totalPages);
-  const pagedRows = useMemo(() => {
-    const start = (activePage - 1) * PAGE_SIZE;
-    return filteredOrders.slice(start, start + PAGE_SIZE);
-  }, [activePage, filteredOrders]);
+  const { totalPages, activePage, pageButtons, pagedRows } = useSalesHubPagination(filteredOrders, orderPage, PAGE_SIZE);
 
   const applyQuick = useCallback(
     (key: 'active' | 'all' | 'invoiced') => {
@@ -172,16 +200,6 @@ export function SalesOrderHubOrderTab({
     [filteredOrders],
   );
   const normalCount = filteredOrders.length - returnCount;
-
-  const pageButtons = useMemo(() => {
-    const windowSize = 3;
-    let start = Math.max(1, activePage - 1);
-    const end = Math.min(totalPages, start + windowSize - 1);
-    if (end - start + 1 < windowSize) start = Math.max(1, end - windowSize + 1);
-    const out: number[] = [];
-    for (let i = start; i <= end; i += 1) out.push(i);
-    return out;
-  }, [activePage, totalPages]);
 
   const renderOrderActions = useCallback(
     (r: SalesOrderFlowSummaryItem) => {
@@ -341,16 +359,34 @@ export function SalesOrderHubOrderTab({
             <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--text-muted)]">Tarih (bitiş)</span>
             <Input type="date" className="h-[34px] rounded-lg border-[1.5px] text-[13px]" value={oDateTo} onChange={(e) => setODateTo(e.target.value)} />
               </div>
-              <div className="flex min-w-[80px] flex-col gap-1">
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--text-muted)]">Para birimi</span>
+              <SalesHubFilterField label="Para birimi" className="min-w-[80px]">
             <Input
-              className="h-[34px] rounded-lg border-[1.5px] text-[13px] uppercase"
+              className={HUB_FILTER_INPUT + ' uppercase'}
               value={oCurrency}
               onChange={(e) => setOCurrency(e.target.value)}
               placeholder="TRY"
               maxLength={3}
             />
-              </div>
+              </SalesHubFilterField>
+              <SalesHubFilterField label="İrsaliye politikası" className="min-w-[130px]">
+            <select
+              className={HUB_FILTER_SELECT}
+              value={oDeliveryPolicy}
+              onChange={(e) => setODeliveryPolicy(e.target.value)}
+            >
+              <option value="">Tümü</option>
+              <option value="REQUIRED">İrsaliyeli</option>
+              <option value="NOT_USED">İrsaliyesiz</option>
+            </select>
+              </SalesHubFilterField>
+              <SalesHubFilterField label="Teklif ref" className="min-w-[120px]">
+            <Input
+              className={HUB_FILTER_INPUT}
+              value={oQuoteRef}
+              onChange={(e) => setOQuoteRef(e.target.value)}
+              placeholder="İçerir…"
+            />
+              </SalesHubFilterField>
               <div className="min-w-[180px] sm:min-w-[220px] xl:col-span-2">
             <span className="text-[10.5px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
               Ara (no, referans, teklif ref, cari, malzeme)
@@ -464,18 +500,18 @@ export function SalesOrderHubOrderTab({
                 renderCell: (r) => {
                   const dueRaw = r.due_date?.trim() ? r.due_date.trim().slice(0, 10) : '';
                   let terminClass = 'text-[var(--text-muted)]';
-                  let terminLine = `Termin: ${dueRaw ? formatTrDateCompact(dueRaw) : '—'}`;
+                  let terminLine = `Termin: ${dueRaw ? formatTrDateCompactLocal(dueRaw) : '—'}`;
                   if (dueRaw && r.status !== 'CANCELLED' && r.status !== 'INVOICED') {
                     const days = daysFromTodayToIso(dueRaw);
                     if (days < 0) terminClass = 'font-semibold text-red-600';
                     else if (days >= 0 && days <= 3) {
                       terminClass = 'font-semibold text-amber-700';
-                      terminLine = `⚠ Termin: ${formatTrDateCompact(dueRaw)}`;
+                      terminLine = `⚠ Termin: ${formatTrDateCompactLocal(dueRaw)}`;
                     }
                   }
                   return (
                     <>
-                      <div className="text-[12px] font-medium text-[var(--text-body)]">{formatTrDateCompact(r.order_date)}</div>
+                      <div className="text-[12px] font-medium text-[var(--text-body)]">{formatTrDateCompactLocal(r.order_date)}</div>
                       <div className={cn('mt-0.5 text-[10.5px]', terminClass)}>{terminLine}</div>
                     </>
                   );
@@ -498,6 +534,52 @@ export function SalesOrderHubOrderTab({
                       </div>
                       <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">{partnerCode}</div>
                     </>
+                  );
+                },
+              },
+              {
+                id: 'source',
+                label: 'Kaynak / Politika',
+                priority: 'lg',
+                headerClassName: withSalesHubPriority('px-4 py-3', 'lg'),
+                cellClassName: withSalesHubPriority('max-w-[160px] px-4 py-3 align-top', 'lg'),
+                renderCell: (r) => {
+                  const isReturnListRow = (r.order_kind ?? 'NORMAL').toUpperCase() === 'RETURN';
+                  const policyLabel = deliveryNotePolicyLabel(r.delivery_note_policy);
+                  return (
+                    <>
+                      <div className="text-[11px] font-semibold text-[var(--text-heading)]">{policyLabel}</div>
+                      {r.quote_reference?.trim() ? (
+                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]" title={r.quote_reference}>
+                          Teklif: {r.quote_reference}
+                        </div>
+                      ) : null}
+                      {isReturnListRow && r.source_invoice_document_no?.trim() ? (
+                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--teal)]" title={r.source_invoice_document_no}>
+                          Kaynak fatura: {r.source_invoice_document_no}
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                },
+              },
+              {
+                id: 'qty',
+                label: 'Miktar özeti',
+                priority: 'xl',
+                headerClassName: withSalesHubPriority('px-4 py-3', 'xl'),
+                cellClassName: withSalesHubPriority('px-4 py-3 align-top', 'xl'),
+                renderCell: (r) => {
+                  const lines = orderQtySummaryLines(r);
+                  if (lines.length === 0) return <span className="text-[11px] text-[var(--text-muted)]">—</span>;
+                  return (
+                    <div className="space-y-0.5 text-[10.5px] tabular-nums text-[var(--text-body)]">
+                      {lines.map((ln) => (
+                        <div key={ln.label}>
+                          <span className="text-[var(--text-muted)]">{ln.label}:</span> {ln.value}
+                        </div>
+                      ))}
+                    </div>
                   );
                 },
               },
@@ -561,6 +643,7 @@ export function SalesOrderHubOrderTab({
               const currency = (r.currency_code || 'TRY').toUpperCase();
               const stLabel = statusLabels[r.status] ?? r.status;
               const isReturnListRow = (r.order_kind ?? 'NORMAL').toUpperCase() === 'RETURN';
+              const qtyLines = orderQtySummaryLines(r);
               return (
                 <SalesHubRowCardShell
                   selected={selectedFlowId === r.id}
@@ -580,12 +663,21 @@ export function SalesOrderHubOrderTab({
                       </div>
                       <div>
                         <span className="text-[10px] uppercase text-text-muted">Tarih</span>
-                        <p>{formatTrDateCompact(r.order_date)}</p>
+                        <p>{formatTrDateCompactLocal(r.order_date)}</p>
                       </div>
                       <div className="text-right">
-                        <span className="text-[10px] uppercase text-text-muted">PB</span>
-                        <p>{currency}</p>
+                        <span className="text-[10px] uppercase text-text-muted">Politika</span>
+                        <p>{deliveryNotePolicyLabel(r.delivery_note_policy)}</p>
                       </div>
+                      {qtyLines.length > 0 ? (
+                        <div className="col-span-2 text-[10px] tabular-nums text-text-muted">
+                          {qtyLines.map((ln) => (
+                            <span key={ln.label} className="mr-2">
+                              {ln.label}: {ln.value}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                     </>
                   }
                   actions={renderOrderActions(r)}

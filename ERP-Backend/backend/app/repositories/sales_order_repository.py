@@ -14,6 +14,38 @@ from app.models.sales.sales_order_header import SalesOrderHeader
 from app.repositories.base import BaseRepository
 
 
+def _append_order_list_filters(
+    conds: list,
+    *,
+    statuses: list[str] | None = None,
+    partner_id: uuid.UUID | None = None,
+    order_date_from: date | None = None,
+    order_date_to: date | None = None,
+    document_no: str | None = None,
+    currency_code: str | None = None,
+    delivery_note_policy: str | None = None,
+    quote_reference: str | None = None,
+) -> None:
+    if statuses:
+        conds.append(SalesOrderHeader.status.in_(statuses))
+    if partner_id is not None:
+        conds.append(SalesOrderHeader.partner_id == partner_id)
+    if order_date_from is not None:
+        conds.append(SalesOrderHeader.order_date >= order_date_from)
+    if order_date_to is not None:
+        conds.append(SalesOrderHeader.order_date <= order_date_to)
+    if document_no and document_no.strip():
+        conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
+    if currency_code and currency_code.strip():
+        conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
+    if delivery_note_policy and delivery_note_policy.strip():
+        pol = delivery_note_policy.strip().upper()
+        if pol in ("REQUIRED", "NOT_USED"):
+            conds.append(SalesOrderHeader.delivery_note_policy == pol)
+    if quote_reference and quote_reference.strip():
+        conds.append(SalesOrderHeader.quote_reference.ilike(f"%{quote_reference.strip()}%"))
+
+
 class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(SalesOrderHeader, session)
@@ -105,6 +137,8 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         order_date_to: date | None = None,
         document_no: str | None = None,
         currency_code: str | None = None,
+        delivery_note_policy: str | None = None,
+        quote_reference: str | None = None,
     ) -> list[SalesOrderHeader]:
         """Sipariş + satır + teslimat + fatura (akış özeti için)."""
         stmt = (
@@ -118,18 +152,17 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             )
         )
         conds: list = [SalesOrderHeader.order_kind != "RETURN"]
-        if statuses:
-            conds.append(SalesOrderHeader.status.in_(statuses))
-        if partner_id is not None:
-            conds.append(SalesOrderHeader.partner_id == partner_id)
-        if order_date_from is not None:
-            conds.append(SalesOrderHeader.order_date >= order_date_from)
-        if order_date_to is not None:
-            conds.append(SalesOrderHeader.order_date <= order_date_to)
-        if document_no and document_no.strip():
-            conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
-        if currency_code and currency_code.strip():
-            conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
+        _append_order_list_filters(
+            conds,
+            statuses=statuses,
+            partner_id=partner_id,
+            order_date_from=order_date_from,
+            order_date_to=order_date_to,
+            document_no=document_no,
+            currency_code=currency_code,
+            delivery_note_policy=delivery_note_policy,
+            quote_reference=quote_reference,
+        )
         stmt = stmt.where(and_(*conds))
         stmt = (
             stmt.order_by(SalesOrderHeader.order_date.desc(), SalesOrderHeader.created_at.desc())
@@ -150,6 +183,8 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
         order_date_to: date | None = None,
         document_no: str | None = None,
         currency_code: str | None = None,
+        delivery_note_policy: str | None = None,
+        quote_reference: str | None = None,
     ) -> list[SalesOrderHeader]:
         """İade (RETURN) siparişleri + akış özeti için ilişkiler."""
         stmt = (
@@ -163,18 +198,17 @@ class SalesOrderRepository(BaseRepository[SalesOrderHeader]):
             )
         )
         conds: list = [SalesOrderHeader.order_kind == "RETURN"]
-        if statuses:
-            conds.append(SalesOrderHeader.status.in_(statuses))
-        if partner_id is not None:
-            conds.append(SalesOrderHeader.partner_id == partner_id)
-        if order_date_from is not None:
-            conds.append(SalesOrderHeader.order_date >= order_date_from)
-        if order_date_to is not None:
-            conds.append(SalesOrderHeader.order_date <= order_date_to)
-        if document_no and document_no.strip():
-            conds.append(SalesOrderHeader.document_no.ilike(f"%{document_no.strip()}%"))
-        if currency_code and currency_code.strip():
-            conds.append(SalesOrderHeader.currency_code == currency_code.strip().upper()[:3])
+        _append_order_list_filters(
+            conds,
+            statuses=statuses,
+            partner_id=partner_id,
+            order_date_from=order_date_from,
+            order_date_to=order_date_to,
+            document_no=document_no,
+            currency_code=currency_code,
+            delivery_note_policy=delivery_note_policy,
+            quote_reference=quote_reference,
+        )
         stmt = stmt.where(and_(*conds))
         stmt = (
             stmt.order_by(SalesOrderHeader.order_date.desc(), SalesOrderHeader.created_at.desc())

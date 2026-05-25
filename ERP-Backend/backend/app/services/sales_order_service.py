@@ -306,6 +306,10 @@ class SalesOrderService:
             allow_package_component_price_edit=h.allow_package_component_price_edit,
             allow_cumulative_package_price_edit=h.allow_cumulative_package_price_edit,
             notes=h.notes,
+            ship_to_address_snapshot=getattr(h, "ship_to_address_snapshot", None),
+            order_title=getattr(h, "order_title", None),
+            special_case_code=getattr(h, "special_case_code", None),
+            special_case_note=getattr(h, "special_case_note", None),
             created_by=h.created_by,
             created_at=h.created_at,
             updated_at=h.updated_at,
@@ -375,6 +379,10 @@ class SalesOrderService:
             allow_package_component_price_edit=settings.allow_package_component_price_edit,
             allow_cumulative_package_price_edit=settings.allow_cumulative_package_price_edit,
             notes=data.notes.strip() if data.notes else None,
+            ship_to_address_snapshot=data.ship_to_address_snapshot.strip() if data.ship_to_address_snapshot else None,
+            order_title=(data.order_title.strip()[:200] or None) if data.order_title else None,
+            special_case_code=(data.special_case_code.strip()[:50] or None) if data.special_case_code else None,
+            special_case_note=data.special_case_note.strip() if data.special_case_note else None,
             created_by=user_id,
         )
         self._session.add(header)
@@ -801,6 +809,10 @@ class SalesOrderService:
         header.header_discount_type = data.header_discount_type
         header.header_discount_value = Decimal(str(data.header_discount_value)) if data.header_discount_value is not None else None
         header.notes = data.notes.strip() if data.notes else None
+        header.ship_to_address_snapshot = data.ship_to_address_snapshot.strip() if data.ship_to_address_snapshot else None
+        header.order_title = (data.order_title.strip()[:200] or None) if data.order_title else None
+        header.special_case_code = (data.special_case_code.strip()[:50] or None) if data.special_case_code else None
+        header.special_case_note = data.special_case_note.strip() if data.special_case_note else None
         if user_id is not None:
             header.created_by = user_id
 
@@ -1579,6 +1591,7 @@ class SalesOrderService:
         posted_credit_notes: list[FlowPostedDocumentRef] | None = None,
         linked_return_orders: list[FlowReturnOrderRef] | None = None,
         production_stats: tuple[int, int, int] | None = None,
+        source_invoice_document_no: str | None = None,
     ) -> SalesOrderFlowSummaryItem:
         lines = self._flow_quantity_lines(header)
         total_qty = sum((ln.quantity for ln in lines), start=Decimal("0"))
@@ -1604,6 +1617,10 @@ class SalesOrderService:
 
         teklif_step = "linked" if (header.quote_reference or "").strip() else "none"
 
+        pol_raw = (header.delivery_note_policy or "REQUIRED").strip().upper()
+        delivery_note_policy = pol_raw if pol_raw in ("REQUIRED", "NOT_USED") else "REQUIRED"
+        order_kind_up = (header.order_kind or "NORMAL").strip().upper() or "NORMAL"
+
         if header.status == "CANCELLED":
             siparis_step = "cancelled"
         elif header.status == "DRAFT":
@@ -1616,6 +1633,16 @@ class SalesOrderService:
         if header.status == "CANCELLED":
             teslimat_step = "not_applicable"
             fatura_step = "not_applicable"
+        elif delivery_note_policy == "NOT_USED" and order_kind_up != "RETURN":
+            teslimat_step = "not_applicable"
+            if total_qty <= 0:
+                fatura_step = "pending" if siparis_step == "active" else "not_applicable"
+            elif invoiced_sum >= total_qty:
+                fatura_step = "done"
+            elif invoiced_sum > 0 or len(posted_invoices) > 0:
+                fatura_step = "partial"
+            else:
+                fatura_step = "pending"
         elif total_qty <= 0:
             teslimat_step = "pending" if siparis_step == "active" else "not_applicable"
             fatura_step = "pending" if siparis_step == "active" else "not_applicable"
@@ -1692,9 +1719,6 @@ class SalesOrderService:
         elif header.status == "CANCELLED":
             efatura_step = "not_applicable"
 
-        pol_raw = (header.delivery_note_policy or "REQUIRED").strip().upper()
-        delivery_note_policy = pol_raw if pol_raw in ("REQUIRED", "NOT_USED") else "REQUIRED"
-
         posted_deliveries_sorted = sorted(
             posted_deliveries,
             key=lambda d: (d.delivery_date, d.created_at),
@@ -1760,7 +1784,6 @@ class SalesOrderService:
         merged_credit_note_refs.sort(key=lambda r: (r.document_date or date.min, r.id), reverse=True)
 
         total_po, _open_po, _completed_po = production_stats if production_stats else (0, 0, 0)
-        order_kind_up = (header.order_kind or "NORMAL").strip().upper() or "NORMAL"
         if header.status in ("DRAFT", "CANCELLED") or order_kind_up == "RETURN":
             production_step = "not_applicable"
         elif total_po <= 0:
@@ -1777,6 +1800,7 @@ class SalesOrderService:
             due_date=header.due_date,
             document_no=header.document_no,
             reference_no=header.reference_no,
+            notes=header.notes,
             status=header.status,
             currency_code=header.currency_code,
             grand_total_inc_vat=header_grand_total_inc_vat(header),
@@ -1804,8 +1828,14 @@ class SalesOrderService:
             posted_invoices=posted_invoice_refs,
             posted_credit_notes=merged_credit_note_refs,
             linked_return_orders=list(linked_return_orders or []),
-            order_kind=(header.order_kind or "NORMAL").strip().upper() or "NORMAL",
+            order_kind=order_kind_up,
             source_invoice_id=getattr(header, "source_invoice_id", None),
+            source_invoice_document_no=source_invoice_document_no,
+            order_line_count=len(lines),
+            order_total_qty=total_qty,
+            delivered_total_qty=delivered_sum,
+            invoiced_total_qty=invoiced_sum,
+            open_total_qty=max(total_qty - invoiced_sum, Decimal("0")),
             production_step=production_step,
             production_order_total=total_po,
             production_open_count=_open_po,
@@ -1915,28 +1945,43 @@ class SalesOrderService:
         order_date_to: date | None = None,
         document_no: str | None = None,
         currency_code: str | None = None,
+        delivery_note_policy: str | None = None,
+        quote_reference: str | None = None,
+        order_kind: str | None = None,
     ) -> list[SalesOrderFlowSummaryItem]:
         fetch_limit = min(max(limit * 2, limit), 500)
-        rows = await self._order_repo.list_orders_with_flow_relations(
-            skip=0,
-            limit=fetch_limit,
-            statuses=statuses,
-            partner_id=partner_id,
-            order_date_from=order_date_from,
-            order_date_to=order_date_to,
-            document_no=document_no,
-            currency_code=currency_code,
-        )
-        return_rows = await self._order_repo.list_return_orders_with_flow_relations(
-            skip=0,
-            limit=fetch_limit,
-            statuses=statuses,
-            partner_id=partner_id,
-            order_date_from=order_date_from,
-            order_date_to=order_date_to,
-            document_no=document_no,
-            currency_code=currency_code,
-        )
+        kind_up = (order_kind or "").strip().upper()
+        include_normal = kind_up in ("", "NORMAL")
+        include_return = kind_up in ("", "RETURN")
+
+        rows: list[SalesOrderHeader] = []
+        return_rows: list[SalesOrderHeader] = []
+        if include_normal:
+            rows = await self._order_repo.list_orders_with_flow_relations(
+                skip=0,
+                limit=fetch_limit,
+                statuses=statuses,
+                partner_id=partner_id,
+                order_date_from=order_date_from,
+                order_date_to=order_date_to,
+                document_no=document_no,
+                currency_code=currency_code,
+                delivery_note_policy=delivery_note_policy,
+                quote_reference=quote_reference,
+            )
+        if include_return:
+            return_rows = await self._order_repo.list_return_orders_with_flow_relations(
+                skip=0,
+                limit=fetch_limit,
+                statuses=statuses,
+                partner_id=partner_id,
+                order_date_from=order_date_from,
+                order_date_to=order_date_to,
+                document_no=document_no,
+                currency_code=currency_code,
+                delivery_note_policy=delivery_note_policy,
+                quote_reference=quote_reference,
+            )
         all_std_ids: list[uuid.UUID] = []
         for h in rows:
             for inv in h.invoices or []:
@@ -1958,6 +2003,17 @@ class SalesOrderService:
         po_repo = ProductionOrderRepository(self._session)
         combined_headers = rows + return_rows
         stats_map = await po_repo.list_production_status_for_sales_orders([h.id for h in combined_headers])
+
+        return_source_ids = [
+            h.source_invoice_id for h in return_rows if getattr(h, "source_invoice_id", None) is not None
+        ]
+        source_inv_docs: dict[uuid.UUID, str | None] = {}
+        if return_source_ids:
+            stmt_src = select(SalesInvoiceHeader.id, SalesInvoiceHeader.document_no).where(
+                SalesInvoiceHeader.id.in_(list({*return_source_ids})),
+            )
+            for sid, sdoc in (await self._session.execute(stmt_src)).all():
+                source_inv_docs[sid] = sdoc
 
         summaries: list[SalesOrderFlowSummaryItem] = []
         for h in rows:
@@ -1985,12 +2041,16 @@ class SalesOrderService:
                 and (inv.invoice_kind or "STANDARD").strip().upper() == "STANDARD"
             ]
             cn_refs = self._collect_flow_credit_note_refs(std_ids, cn_by_source)
+            src_doc = None
+            if h.source_invoice_id is not None:
+                src_doc = (source_inv_docs.get(h.source_invoice_id) or "").strip() or None
             summaries.append(
                 self._order_to_flow_summary(
                     h,
                     posted_credit_notes=cn_refs,
                     linked_return_orders=[],
                     production_stats=stats_map.get(h.id, (0, 0, 0)),
+                    source_invoice_document_no=src_doc,
                 ),
             )
         summaries.sort(key=lambda s: (s.order_date, s.created_at), reverse=True)

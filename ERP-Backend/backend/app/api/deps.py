@@ -53,6 +53,28 @@ _EMAIL_VERIFICATION_ALLOWED_PATHS = {
 }
 
 
+async def commit_session_before_response(
+    session: AsyncSession = Depends(get_db_session),
+) -> AsyncGenerator[None, None]:
+    """İşlem başarılıysa oturumu **yanıt istemciye gönderilmeden ÖNCE** commit eder.
+
+    FastAPI'de ``yield`` bağımlılıklarının teardown'ı varsayılan ("request") scope'ta
+    yanıt gönderildikten **SONRA** çalışır (`fastapi_inner_astack`). Bu yüzden
+    ``get_db_session``'ın commit'i geç kalıyor; istemci 200 alıp hemen attığı sonraki
+    istek henüz commit'lenmemiş satırı göremiyordu → aralıklı read-after-write 404 /
+    bayat durum 400'leri.
+
+    Bu bağımlılık router'lara ``scope="function"`` ile eklenir; teardown'ı
+    ``function`` scope'ta, yani yanıttan **önce** çalışır ve başarı durumunda commit'i
+    erken yapar. ``function`` scope bir ``request`` scope bağımlılığına (``get_db_session``)
+    bağlanabildiğinden ``DependencyScopeError`` oluşmaz. Hata durumunda commit atlanır,
+    ``get_db_session`` kendi teardown'ında rollback eder; başarıda ise oradaki ikinci
+    commit etkisiz (no-op) olur.
+    """
+    yield
+    await session.commit()
+
+
 async def get_tenant_session(
     request: Request,
     x_tenant_id: str = Header(..., description="Tenant UUID"),

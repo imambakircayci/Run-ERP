@@ -570,7 +570,7 @@ function BomEditorInner() {
           <div className="be-col-main">
             <div>
               <div className="be-page-nav">
-                <Link href="/dashboard/bom/liste" className="be-back-btn" aria-label="Geri">
+                <Link href="/dashboard/materials/paket-ve-recete" className="be-back-btn" aria-label="Geri">
                   <ArrowLeft className="h-4 w-4" />
                 </Link>
                 <div>
@@ -1314,7 +1314,7 @@ function BomEditorInner() {
               className="be-btn be-btn-sec"
               onClick={() => {
                 void load();
-                router.push('/dashboard/bom/liste');
+                router.push('/dashboard/materials/paket-ve-recete');
               }}
             >
               İptal
