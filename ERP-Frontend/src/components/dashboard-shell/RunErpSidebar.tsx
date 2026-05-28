@@ -61,6 +61,22 @@ function userRoleLabel(user: RunErpSidebarUser): string {
   return 'Kullanıcı';
 }
 
+/**
+ * Sidebar'dan tamamen gizlenen rotalar. URL'ler erişilebilir kalır
+ * (liste sayfalarındaki "Hızlı eylemler" panelinden açılırlar) ama
+ * sol menüde ayrı bir satır olarak görünmezler.
+ */
+const HIDDEN_SIDEBAR_HREFS: ReadonlySet<string> = new Set<string>([
+  // Stok süreç aksiyonları — liste sayfalarındaki "Hızlı eylemler" panelinden açılır
+  '/dashboard/stock/hareket-yeni',
+  '/dashboard/stock/sifirlama',
+  '/dashboard/stock/transfer',
+  '/dashboard/stock/depo-transfer',
+  '/dashboard/materials/mal-kabul',
+  // Stok ana sayfası — ayrı bir sidebar satırı olarak yer almasın
+  '/dashboard/stock',
+]);
+
 /** Bir top-level item için section_root altındaki çocuk rotaları çıkar. */
 function getChildrenForItem(
   item: AppRouteDefinition,
@@ -71,7 +87,8 @@ function getChildrenForItem(
       (r) =>
         r.section_root === item.href &&
         r.href !== item.href &&
-        !r.match_prefix, // dinamik [id] rotaları sidebar'da gösterme
+        !r.match_prefix && // dinamik [id] rotaları sidebar'da gösterme
+        !HIDDEN_SIDEBAR_HREFS.has(r.href),
     )
     .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'))
     .map(mapCatalogRoute);
@@ -89,12 +106,18 @@ type SubGroupDef = {
   prefixes: string[];
 };
 
-/** Her zaman açık (sabit) tutulan, kullanıcı katlayamadığı gruplar (section_root href). */
-const FIXED_OPEN_GROUPS = new Set<string>(['/dashboard/sales']);
+/**
+ * Her zaman açık (sabit) tutulan, kullanıcı katlayamadığı gruplar (section_root href).
+ *
+ * Şu an boş — tüm root grupları akordeon davranışına tabi: bir grup açılınca
+ * diğerleri otomatik kapanır. Bir grubu daima açık (akordeon dışı) tutmak için
+ * href'ini bu set'e ekleyin.
+ */
+const FIXED_OPEN_GROUPS = new Set<string>();
 
 /** Grup başlığı override'ı: kök rota label'ından farklı bir başlık göstermek için. */
 const GROUP_LABEL_OVERRIDE: Record<string, string> = {
-  '/dashboard/sales': 'Satış',
+  '/dashboard/sales': 'Satış Süreçleri',
 };
 
 const SUBGROUPS_BY_ROOT: Record<string, SubGroupDef[]> = {
@@ -107,15 +130,16 @@ const SUBGROUPS_BY_ROOT: Record<string, SubGroupDef[]> = {
   '/dashboard/materials': [
     { label: 'Depo Yönetimi', prefixes: ['/dashboard/materials/depolar'] },
     { label: 'Gruplar ve Birimler', prefixes: ['/dashboard/materials/gruplar'] },
-    // Tek rota (liste) → düz satır olarak çizilir, etiketi rota label'ı ("Malzemeler").
-    { label: 'Malzemeler', prefixes: ['/dashboard/materials/liste'] },
-    // Tek rota → "Malzemeler" gibi düz satır; etiketi rota label'ı ("Paketler ve Reçeteler").
+    // Malzeme listesi + Stok bakiyeleri + Hareket listesi artık alt-grup başlığı
+    // olmadan, doğrudan MALZEMELER ana grubu altında düz satırlar olarak çıkar
+    // (bu yüzden subgroup tanımına dahil edilmezler — topRoutes'a düşerler).
+    //
+    // Stok hareketi / sıfırlama / malzeme transferi / depolar arası transfer / mal kabul
+    // aksiyonları sidebar'dan kaldırıldı; listelerdeki "Hızlı eylemler" panelinden açılır.
+    //
+    // Tek rota → düz satır olarak çizilir, etiketi rota label'ı ("Paketler ve Reçeteler").
     // Paket / reçete oluşturma aksiyonları artık listenin hızlı eylemler panelinde.
     { label: 'Paketler ve Reçeteler', prefixes: ['/dashboard/materials/paket-ve-recete'] },
-    {
-      label: 'Stok İşlemleri',
-      prefixes: ['/dashboard/stock', '/dashboard/materials/mal-kabul'],
-    },
   ],
 };
 
@@ -228,18 +252,35 @@ export default function RunErpSidebar({
     return groups[0]?.key ?? '';
   }, [groups, isActive, pathname]);
 
-  /** Kullanıcının manuel toggle ettiği gruplar (true = açık, false = kapalı). */
+  /**
+   * Root grupları için akordeon: aynı anda en fazla bir grup açık olur
+   * (FIXED_OPEN_GROUPS her zaman açık ve bu sayıya dahil değildir).
+   *
+   * - `undefined` → kullanıcı henüz dokunmadı; aktif rota hangi grupta ise
+   *   o grup açık görünür.
+   * - `null`      → kullanıcı açık olan grubu kapattı; hiçbir grup açık değil.
+   * - `key`       → o key'li grup açık, diğer (non-fixed) gruplar kapalı.
+   */
+  const [openKey, setOpenKey] = useState<string | null | undefined>(undefined);
+
+  /** Alt-grup (örn. Kasa, Banka, POS, Çek) toggle override'ları — bağımsız davranır. */
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
   function isGroupOpen(key: string): boolean {
     if (FIXED_OPEN_GROUPS.has(key)) return true;
-    if (key in overrides) return overrides[key];
-    return key === activeGroupKey;
+    if (openKey === undefined) return key === activeGroupKey;
+    return openKey === key;
   }
 
   function toggleGroup(key: string) {
     if (FIXED_OPEN_GROUPS.has(key)) return;
-    setOverrides((prev) => ({ ...prev, [key]: !isGroupOpen(key) }));
+    setOpenKey((prev) => {
+      // İlk dokunuştan önce aktif rota hangi grupta ise o grup açık sayılır.
+      const currentOpen = prev === undefined ? activeGroupKey : prev;
+      // Açık gruba yeniden tıkla → kapat; başka gruba tıkla → o grubu aç,
+      // diğerleri otomatik kapanır.
+      return currentOpen === key ? null : key;
+    });
   }
 
   return (

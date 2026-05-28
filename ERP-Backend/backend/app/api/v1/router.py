@@ -27,6 +27,7 @@ from app.api.v1 import (
     sales_hub_kpi,
     sales_invoices,
     sales_orders,
+    sales_packages,
     sales_reports,
     sales_settings,
     stock,
@@ -99,6 +100,10 @@ api_v1_router.include_router(
 )
 api_v1_router.include_router(
     sales_orders.router, prefix="/sales/orders", tags=["Sales orders"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_packages.router, prefix="/sales/packages", tags=["Sales packages"],
     dependencies=_commit_before_response,
 )
 api_v1_router.include_router(

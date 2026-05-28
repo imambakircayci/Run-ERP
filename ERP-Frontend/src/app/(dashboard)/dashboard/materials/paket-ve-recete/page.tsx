@@ -478,8 +478,8 @@ export default function PaketVeReceteListePage() {
         isActive: p.is_active,
         version: null,
         targetLabel: null,
-        viewHref: `/dashboard/materials/duzenle/${p.id}?view=true`,
-        editHref: `/dashboard/materials/duzenle/${p.id}?tab=bom`,
+        viewHref: `/dashboard/materials/paketler/yeni?id=${p.id}&mode=view`,
+        editHref: `/dashboard/materials/paketler/yeni?id=${p.id}&mode=edit`,
       });
     }
 

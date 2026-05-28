@@ -698,6 +698,31 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         section_root="/dashboard/sales",
         end=True,
     ),
+    # Satış paketleri (set / kit) — liste → detay (görüntüle/değiştir).
+    # Sidebar'daki satış SÜREÇ belgeleriyle (teklif/sipariş/teslimat/fatura…)
+    # karışmaması için sidebar grubundan çıkarıldı (section_root=None). Rotalar
+    # kayıtlı kalır; ekran /dashboard/sales/packages adresinden erişilebilir.
+    CatalogRouteItem(
+        id="dashboard-sales-packages",
+        href="/dashboard/sales/packages",
+        label="Paketler",
+        kind="tab",
+        required=(),
+        icon="package",
+        order=68,
+        section_root=None,
+    ),
+    CatalogRouteItem(
+        id="dashboard-sales-package-detail",
+        href="/dashboard/sales/packages/[id]",
+        label="Paket detayı",
+        kind="tab",
+        required=(),
+        icon="package",
+        order=681,
+        section_root=None,
+        match_prefix="/dashboard/sales/packages/",
+    ),
     # Satış sidebar grubunda görünür: Kokpit (60) → Teklif listesi (61) → Teklif (62) ...
     CatalogRouteItem(
         id="dashboard-sales-quote-list",

@@ -34,6 +34,7 @@ from app.models.user import User
 from app.services.bom_service import BomService
 from app.services.production_service import ProductionService
 from app.services.purchase_receipt_service import PurchaseReceiptService
+from app.services.sales_package_service import SalesPackageService
 from app.services.stock_service import StockService
 from app.services.tenant_stock_settings_service import TenantStockSettingsService
 from app.services.warehouse_service import WarehouseService
@@ -125,6 +126,13 @@ def get_bom_service(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> BomService:
     return BomService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_sales_package_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> SalesPackageService:
+    return SalesPackageService(session, tenant_id=get_tenant_uuid(request))
 
 
 def get_production_service(

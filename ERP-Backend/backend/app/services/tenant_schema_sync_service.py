@@ -578,6 +578,72 @@ class TenantSchemaSyncService:
                 ),
             )
 
+            # Satış paketi (set / kit) tanımı — başlık + satırlar. Malzeme bundle'ı
+            # ve mal hareketi mekanizmasından bağımsız, salt satış tarafı tanımı.
+            await connection.execute(
+                text(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS "{s}".sales_packages (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        package_no VARCHAR(40) NOT NULL,
+                        name VARCHAR(200) NOT NULL,
+                        name_auto_generated BOOLEAN NOT NULL DEFAULT false,
+                        name_template VARCHAR(200),
+                        description TEXT,
+                        status VARCHAR(20) NOT NULL DEFAULT 'draft',
+                        currency_code VARCHAR(3) NOT NULL DEFAULT 'TRY',
+                        base_price NUMERIC(18,4),
+                        valid_from DATE,
+                        valid_to DATE,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        created_by UUID,
+                        updated_by UUID,
+                        CONSTRAINT uq_sales_packages_no UNIQUE (package_no)
+                    )
+                    """,
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_sales_packages_status ON '
+                    f'"{s}".sales_packages (status)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS "{s}".sales_package_lines (
+                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                        package_id UUID NOT NULL
+                            REFERENCES "{s}".sales_packages(id) ON DELETE CASCADE,
+                        line_no INTEGER NOT NULL,
+                        material_id UUID NOT NULL
+                            REFERENCES "{s}".material_master(id) ON DELETE RESTRICT,
+                        quantity NUMERIC(18,4) NOT NULL,
+                        uom_id UUID NOT NULL REFERENCES "{s}".units_of_measure(id),
+                        unit_price NUMERIC(18,4),
+                        discount_percent NUMERIC(5,2) NOT NULL DEFAULT 0,
+                        is_mandatory BOOLEAN NOT NULL DEFAULT true,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                    )
+                    """,
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_sales_package_lines_package_id ON '
+                    f'"{s}".sales_package_lines (package_id)',
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'CREATE INDEX IF NOT EXISTS ix_sales_package_lines_material_id ON '
+                    f'"{s}".sales_package_lines (material_id)',
+                ),
+            )
+
             await connection.execute(
                 text(
                     f'ALTER TABLE "{schema_name}".cash_journals '
