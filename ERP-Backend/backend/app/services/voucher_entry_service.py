@@ -164,14 +164,14 @@ def _validate_voucher_rules(
         if not cash_journal_id:
             raise ValueError("Kasa fişi için kasa defteri zorunludur.")
         num = (cash_trans_type_num or "").strip()
-        if num in ("0001", "0002"):
-            pass
-        elif num in ("0003", "0004", "0005", "0006"):
+        # Cari (partner) yalnızca cari-bağlı kasa türlerinde zorunludur:
+        # 0003 satıcıya ödeme, 0004 müşteri tahsilat, 0005 müşteri avans, 0006 satıcı avans,
+        # 0013 müşteri mahsup, 0014 satıcı iade alımı, 0021 satıcı mahsup.
+        # Diğer türler (0001/0002 genel hareket, 0008 perakende satış tahsilatı,
+        # 0009-0012 hizmet/kira/diğer gelir, 0015-0020 gider vb.) cari gerektirmez.
+        if num in ("0003", "0004", "0005", "0006", "0013", "0014", "0021"):
             if not partner_id:
-                raise ValueError("Bu işlem türü (0003–0006) için cari (partner) seçimi zorunludur.")
-        else:
-            if not partner_id:
-                raise ValueError("Kasa tahsilat için cari ve kasa zorunludur.")
+                raise ValueError("Bu kasa işlem türü için cari (partner) seçimi zorunludur.")
     elif voucher_type == "BANK_PAYMENT":
         num = (cash_trans_type_num or "").strip()
         has_bank = bool(bank_account_id) or _user_bank_ok()
