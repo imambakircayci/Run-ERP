@@ -13,6 +13,8 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable, assert_uom_for_material
+from app.services.partner_usage_guard import assert_partner_usable
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.warehouse import Warehouse
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
@@ -340,6 +342,7 @@ class SalesOrderService:
         partner = await self._partner_repo.get_by_id(data.partner_id)
         if not partner:
             raise ERPException(status_code=400, detail="İş ortağı bulunamadı.")
+        assert_partner_usable(partner, "sales")
         if data.warehouse_id is not None:
             wh = await self._session.get(Warehouse, data.warehouse_id)
             if wh is None:
@@ -393,9 +396,11 @@ class SalesOrderService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail="Malzeme bulunamadı.")
+            assert_material_usable(mat, "sales")
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
+            assert_uom_for_material(mat, line_in.unit_of_measure_id)
 
             vat = self._vat_for_line(mat, line_in.vat_rate)
             otv = self._otv_for_line(mat, line_in.otv_rate)
@@ -764,6 +769,7 @@ class SalesOrderService:
         partner = await self._partner_repo.get_by_id(data.partner_id)
         if not partner:
             raise ERPException(status_code=400, detail="İş ortağı bulunamadı.")
+        assert_partner_usable(partner, "sales")
         if data.warehouse_id is not None:
             wh = await self._session.get(Warehouse, data.warehouse_id)
             if wh is None:
@@ -823,9 +829,11 @@ class SalesOrderService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail="Malzeme bulunamadı.")
+            assert_material_usable(mat, "sales")
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
+            assert_uom_for_material(mat, line_in.unit_of_measure_id)
 
             vat = self._vat_for_line(mat, line_in.vat_rate)
             otv = self._otv_for_line(mat, line_in.otv_rate)
@@ -1207,7 +1215,10 @@ class SalesOrderService:
         rows = await repo.list_by_sales_order(sales_order_id)
         for o in rows:
             st = (o.status or "").strip().upper()
-            if st != "PLANNED":
+            # PLANNED + RELEASED (teyitsiz) kök ve alt emirler iptal edilir; aksi halde release
+            # sonrası açılmış RELEASED kök/alt üretim emirleri orphan kalırdı (R-4). Çocuk emirler
+            # de source_sales_order_id taşıdığından bu listede gelir ve burada kapsanır.
+            if st not in ("PLANNED", "RELEASED"):
                 continue
             if getattr(o, "confirmed_quantity", None) is not None and o.confirmed_quantity > Decimal("0"):
                 continue

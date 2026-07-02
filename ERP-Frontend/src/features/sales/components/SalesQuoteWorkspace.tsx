@@ -699,7 +699,12 @@ export function SalesQuoteWorkspace({
 
   const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
   const sortedMaterials = useMemo(
-    () => [...materials].sort((a, b) => a.material_number.localeCompare(b.material_number, 'tr')),
+    // Pasif veya satışa kapalı (sales_blocked) malzemeler satış seçicisinde listelenmez.
+    // (Backend de reddeder; bu ön-filtre kullanıcının onları hiç seçememesini sağlar.)
+    () =>
+      materials
+        .filter((m) => m.is_active !== false && !m.sales_blocked)
+        .sort((a, b) => a.material_number.localeCompare(b.material_number, 'tr')),
     [materials],
   );
 
@@ -1556,7 +1561,15 @@ export function SalesQuoteWorkspace({
   ]);
 
   return (
-    <form className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body">
+    <form
+      onSubmit={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        // Enter ile istemsiz native GET submit (sayfa reload → düzenleme kaybı) engellenir; textarea hariç.
+        const t = e.target as HTMLElement;
+        if (e.key === 'Enter' && t.tagName !== 'TEXTAREA') e.preventDefault();
+      }}
+      className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body"
+    >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-4 lg:px-5">
       <WorkspaceTopbar
         eyebrow="SATIŞ / TEKLİF"

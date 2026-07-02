@@ -46,6 +46,7 @@ import {
   orderFlowSummaryEligibleForDeliveryPicker,
 } from '@/features/sales/utils/salesOrderDeliveryComplete';
 import { loadQuoteIndex } from '@/features/sales/utils/quoteStorage';
+import { parseSalesDecimal } from '@/features/sales/utils/salesTotals';
 import { salesOrderLinesDisplayTree, visibleSalesOrderTreeRows } from '@/features/sales/utils/salesOrderLineTree';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
@@ -153,16 +154,14 @@ function orderLineUnitCode(ln: SalesOrderLineResponse, units: UnitOfMeasureRespo
 }
 
 function parseQty(raw: string): number {
-  const n = Number(String(raw).replace(',', '.').trim());
-  return Number.isFinite(n) ? n : 0;
+  // Locale-aware: "1.500,00" → 1500 (naif replace binlik noktayı temizlemez → NaN/yanlış miktar).
+  return parseSalesDecimal(raw) ?? 0;
 }
 
 /** Pozitif sayı veya boş → API için null */
 function parseOptionalMetric(raw: string): number | null {
-  const t = raw.trim();
-  if (!t) return null;
-  const n = Number(t.replace(',', '.'));
-  if (!Number.isFinite(n) || n < 0) return null;
+  const n = parseSalesDecimal(raw);
+  if (n == null || n < 0) return null;
   return n;
 }
 
@@ -198,10 +197,7 @@ function decimalStrFromApi(v: string | null | undefined): string {
 }
 
 function parseOptionalDecimalInput(raw: string): number | null {
-  const t = raw.trim().replace(/\s/g, '').replace(',', '.');
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+  return parseSalesDecimal(raw);
 }
 
 /** API ISO → datetime-local input */
@@ -829,6 +825,20 @@ export function SalesDeliveryWorkspace() {
       .filter(({ q }) => q > 0);
   }, [detail, qtyByLine, isDeliveryLineEditMode, deliveryDocQtyByOrderLineId]);
 
+  /** Açık miktarı aşan satırlar — sessiz clamp yerine submit'i engellemek için. */
+  const overCapLineIds = useMemo(() => {
+    if (!detail) return [] as string[];
+    return deliveryInputLines(detail)
+      .filter((ln) => {
+        const q = parseQty(qtyByLine[ln.id] ?? '');
+        const open = openDeliveryQty(ln);
+        const docQ = deliveryDocQtyByOrderLineId.get(ln.id) ?? 0;
+        const cap = isDeliveryLineEditMode ? docQ + open : open;
+        return q > cap + 1e-9;
+      })
+      .map((ln) => ln.id);
+  }, [detail, qtyByLine, isDeliveryLineEditMode, deliveryDocQtyByOrderLineId]);
+
   const faturaAktarToolbarHref = useMemo(() => {
     if (!detail?.id) return '';
     const did = queryDeliveryId.trim();
@@ -1235,6 +1245,11 @@ export function SalesDeliveryWorkspace() {
     if (isDeliveryDocumentView) return;
     if (!canPost || !detail) return;
 
+    if (overCapLineIds.length > 0) {
+      setError('Bazı satırlarda girilen miktar açık miktarı aşıyor (kırmızı). Lütfen düzeltin.');
+      return;
+    }
+
     if (isDeliveryLineEditMode && recordDelivery) {
       if (!linesForSubmit.length) {
         setError('En az bir satır için miktar girin.');
@@ -1362,7 +1377,15 @@ export function SalesDeliveryWorkspace() {
   return (
     <SalesWorkspaceShell className="min-h-0 bg-page-background text-text-body">
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
-        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col text-[13px] leading-normal">
+        <form
+          onSubmit={onSubmit}
+          onKeyDown={(e) => {
+            // Enter ile istemsiz teslimat (601 stok çıkışı) kesilmesini engelle; textarea/submit hariç.
+            const t = e.target as HTMLElement;
+            if (e.key === 'Enter' && t.tagName !== 'TEXTAREA' && t.getAttribute('type') !== 'submit') e.preventDefault();
+          }}
+          className="flex min-h-0 flex-1 flex-col text-[13px] leading-normal"
+        >
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain pb-4">
             <WorkspaceTopbar
               eyebrow={isReturnDeliveryOrder ? 'SATIŞ / İADE TESLİMATI' : 'SATIŞ / TESLİMAT'}
@@ -1982,7 +2005,8 @@ export function SalesDeliveryWorkspace() {
                             className={qField}
                             value={warehouseId}
                             onChange={(e) => setWarehouseId(e.target.value)}
-                            disabled={isDeliveryDocumentView}
+                            // Edit modunda depo PATCH ile gönderilmiyor → değişiklik sessizce yok sayılmasın diye kilitli (D-8).
+                            disabled={isDeliveryDocumentView || isDeliveryLineEditMode}
                           >
                             <option value="">Sipariş / varsayılan</option>
                             {warehouses.map((w) => (
@@ -1991,6 +2015,9 @@ export function SalesDeliveryWorkspace() {
                               </option>
                             ))}
                           </select>
+                          {isDeliveryLineEditMode ? (
+                            <p className="text-[11px] text-text-muted">Kayıtlı teslimatta depo değiştirilemez.</p>
+                          ) : null}
                           {!warehouseOk ? (
                             <p className="text-[11px] font-semibold text-amber-600">Sipariş deposu ile aynı depoyu seçmelisiniz.</p>
                           ) : (
@@ -2234,6 +2261,9 @@ export function SalesDeliveryWorkspace() {
                               const prevDelivered =
                                 isDeliveryDocumentView || isDeliveryLineEditMode ? Math.max(0, del - docQThis) : del;
                               const draftCap = isDeliveryLineEditMode ? docQThis + open : open;
+                              // Girilen miktar açık miktarı aşıyor mu — sessiz clamp yerine görsel uyarı.
+                              const draftQtyThis = parseQty(qtyByLine[ln.id] ?? '');
+                              const overCap = draftQtyThis > draftCap + 1e-9;
                               const strikeRow = isDeliveryDocumentView && docQThis <= 0;
                               const lineCard = ln.material_id ? materialCardById[ln.material_id] : undefined;
                               const lineBom = bomByLineKey[ln.id];
@@ -2362,19 +2392,31 @@ export function SalesDeliveryWorkspace() {
                                         —
                                       </span>
                                     ) : (
-                                      <input
-                                        className="ml-auto h-8 w-[110px] rounded-lg border-[1.5px] border-primary bg-primary-soft px-2.5 text-right font-mono text-[13px] font-semibold tabular-nums text-text-heading outline-none transition focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-50 disabled:opacity-60"
-                                        inputMode="decimal"
-                                        value={qtyByLine[ln.id] ?? ''}
-                                        onChange={(e) =>
-                                          setQtyByLine((p) => ({
-                                            ...p,
-                                            [ln.id]: e.target.value,
-                                          }))
-                                        }
-                                        disabled={draftCap <= 0}
-                                        placeholder="0"
-                                      />
+                                      <div className="ml-auto flex flex-col items-end gap-0.5">
+                                        <input
+                                          className={`h-8 w-[110px] rounded-lg border-[1.5px] px-2.5 text-right font-mono text-[13px] font-semibold tabular-nums text-text-heading outline-none transition focus:ring-2 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-50 disabled:opacity-60 ${
+                                            overCap
+                                              ? 'border-rose-500 bg-rose-50 focus:ring-rose-500/20'
+                                              : 'border-primary bg-primary-soft focus:ring-primary/20'
+                                          }`}
+                                          inputMode="decimal"
+                                          value={qtyByLine[ln.id] ?? ''}
+                                          onChange={(e) =>
+                                            setQtyByLine((p) => ({
+                                              ...p,
+                                              [ln.id]: e.target.value,
+                                            }))
+                                          }
+                                          disabled={draftCap <= 0}
+                                          placeholder="0"
+                                          title={`Açık miktar (maks): ${draftCap.toLocaleString('tr-TR')}`}
+                                        />
+                                        {overCap ? (
+                                          <span className="text-[9.5px] font-semibold text-rose-600">
+                                            maks {draftCap.toLocaleString('tr-TR')}
+                                          </span>
+                                        ) : null}
+                                      </div>
                                     )}
                                   </td>
                                   <td

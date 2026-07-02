@@ -1,12 +1,11 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Link2, Loader2, Lock, RefreshCw, Warehouse } from 'lucide-react';
+import { ArrowLeft, Link2, Loader2, Lock, Plus, RefreshCw, Warehouse } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import Input from '@/components/ui/Input';
 
 import { getTenantStockSettings, patchTenantStockSettings } from '@/features/stock/services/stockApi';
 import {
@@ -14,7 +13,7 @@ import {
   type AccountingBranch,
 } from '@/features/finance/services/accountingSetupApi';
 import { MaterialsWorkspaceBody, MaterialsWorkspaceShell } from '@/features/materials/MaterialsWorkspaceShell';
-import { createWarehouse, listWarehouses, updateWarehouse } from '@/features/stock/services/warehouseApi';
+import { listWarehouses, updateWarehouse } from '@/features/stock/services/warehouseApi';
 import type { WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
@@ -34,18 +33,11 @@ export default function DepolarPage() {
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [toggleBusy, setToggleBusy] = useState(false);
 
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [createBusy, setCreateBusy] = useState(false);
-  const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<WarehouseResponse | null>(null);
   const [deactivateBusy, setDeactivateBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
-  const [branchesLoading, setBranchesLoading] = useState(true);
-  const [createBranchId, setCreateBranchId] = useState('');
   const [listBranchFilter, setListBranchFilter] = useState('');
 
   const centralWarehouse = useMemo(() => rows.find((w) => w.is_default) ?? null, [rows]);
@@ -101,17 +93,9 @@ export default function DepolarPage() {
         setBranches(b.filter((x) => x.is_active));
       } catch {
         setBranches([]);
-      } finally {
-        setBranchesLoading(false);
       }
     })();
   }, []);
-
-  useEffect(() => {
-    if (branchesLoading || branches.length === 0) return;
-    const def = branches.find((x) => x.is_default) ?? branches[0];
-    setCreateBranchId((prev) => prev || def.id);
-  }, [branchesLoading, branches]);
 
   useEffect(() => {
     void loadSettings();
@@ -134,53 +118,6 @@ export default function DepolarPage() {
       setFormError(getAxiosErrorMessage(err as AxiosError));
     } finally {
       setToggleBusy(false);
-    }
-  };
-
-  const onCreateRequest = (e: FormEvent) => {
-    e.preventDefault();
-    if (!canManage) return;
-    setFormError('');
-    setSuccess('');
-    const c = code.trim();
-    const n = name.trim();
-    if (!c || !n) {
-      setFormError('Kod ve ad zorunludur.');
-      return;
-    }
-    if (!createBranchId.trim()) {
-      setFormError('Şube seçimi zorunludur.');
-      return;
-    }
-    setCreateConfirmOpen(true);
-  };
-
-  const runCreate = async () => {
-    if (!canManage) return;
-    setCreateConfirmOpen(false);
-    setFormError('');
-    setSuccess('');
-    const c = code.trim();
-    const n = name.trim();
-    if (!c || !n) return;
-    if (!createBranchId.trim()) return;
-    setCreateBusy(true);
-    try {
-      await createWarehouse({
-        code: c,
-        name: n,
-        branch_id: createBranchId.trim(),
-        address: address.trim() || null,
-      });
-      setSuccess('Depo oluşturuldu.');
-      setCode('');
-      setName('');
-      setAddress('');
-      await load();
-    } catch (err) {
-      setFormError(getAxiosErrorMessage(err as AxiosError));
-    } finally {
-      setCreateBusy(false);
     }
   };
 
@@ -238,10 +175,21 @@ export default function DepolarPage() {
             </div>
           </div>
         </div>
-        <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-          Yenile
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="secondary" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+            Yenile
+          </Button>
+          {canManage && (
+            <Link
+              href="/dashboard/materials/depolar/yeni"
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-br from-primary to-primary-glow px-4 text-sm font-semibold text-white shadow-[0_8px_18px_rgba(0,102,204,0.3)] transition hover:opacity-95"
+            >
+              <Plus className="h-4 w-4" />
+              Yeni Depo
+            </Link>
+          )}
+        </div>
       </div>
 
       {(formError || success) && (
@@ -363,48 +311,6 @@ export default function DepolarPage() {
         </Card>
       )}
 
-      {canManage && (
-        <Card className="rounded-2xl border-slate-200/90 p-6">
-          <h2 className="text-lg font-semibold text-text-heading mb-1">Ek depo tanımı</h2>
-          <p className="mb-4 text-xs text-text-muted">
-            Merkez depo dışında şube / ek depo eklemek için kullanın. Kod <span className="font-mono">MAIN</span> ayrılmıştır.
-          </p>
-          <form onSubmit={onCreateRequest} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5 sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-800">Şube</label>
-              <select
-                className={selectClass}
-                value={createBranchId}
-                onChange={(e) => setCreateBranchId(e.target.value)}
-                required
-                disabled={branchesLoading || branches.length === 0}
-              >
-                {branches.length === 0 ? (
-                  <option value="">{branchesLoading ? 'Yükleniyor…' : 'Şube tanımı yok'}</option>
-                ) : (
-                  branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code} — {b.name}
-                      {b.is_default ? ' (Merkez)' : ''}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-            <Input label="Kod" value={code} onChange={(e) => setCode(e.target.value)} maxLength={32} required />
-            <Input label="Ad" value={name} onChange={(e) => setName(e.target.value)} required />
-            <div className="sm:col-span-2">
-              <Input label="Adres (opsiyonel)" value={address} onChange={(e) => setAddress(e.target.value)} />
-            </div>
-            <div className="flex items-end">
-              <Button type="submit" disabled={createBusy}>
-                {createBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Kaydet'}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
-
       <Card className="overflow-hidden rounded-2xl border-slate-200/90 p-0">
         <div className="border-b border-slate-100 bg-slate-50/90 px-5 py-3 flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -504,16 +410,6 @@ export default function DepolarPage() {
           </table>
         </div>
       </Card>
-
-      <ConfirmDialog
-        open={createConfirmOpen}
-        title="Depo oluşturma onayı"
-        description="Yeni depo kaydı oluşturulacak. Onaylıyor musunuz?"
-        confirmLabel="Evet, oluştur"
-        onClose={() => setCreateConfirmOpen(false)}
-        onConfirm={() => void runCreate()}
-        loading={createBusy}
-      />
 
       <ConfirmDialog
         open={!!deactivateTarget}

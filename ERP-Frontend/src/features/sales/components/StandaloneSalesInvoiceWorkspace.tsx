@@ -163,6 +163,30 @@ function formatDecimalInput(value: string, maxFractionDigits = 2, minFractionDig
   });
 }
 
+/**
+ * Vergi oranı <select>'i için ham değeri (ör. malzeme default'undan gelen "20.00") seçenek
+ * listesindeki kanonik değere ("20") eşler. Aksi halde eşleşmeyen ham değer select'te İLK
+ * seçeneği ("0") gösterir ama hesaplama gerçek oranı kullanır → "KDV 0 görünüp %20 hesaplama" hatası.
+ */
+function taxRateSelectValue(raw: string, options: typeof TAX_RATE_OPTIONS): string {
+  const t = raw?.trim() ?? '';
+  if ((options as readonly string[]).includes(t)) return t;
+  const n = parseDecimalNullable(t);
+  if (n == null || !Number.isFinite(n)) return '0';
+  const s = String(Math.round(n * 100) / 100);
+  if ((options as readonly string[]).includes(s)) return s;
+  let best: string = options[0];
+  let bestDiff = Infinity;
+  for (const o of options) {
+    const d = Math.abs(Number(o) - n);
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
 type PartnerAddrPick = { key: string; label: string; snapshot: string };
 
 function formatAddressEmbedded(a: PartnerAddressDto): string {
@@ -258,9 +282,11 @@ function partnerDisplayName(p: PartnerResponse): string {
 const PARTNER_QUICK_INITIAL_LIMIT = 40;
 const PARTNER_QUICK_EXPAND_STEP = 40;
 
+// Türkçe sayı formatını (binlik ".", ondalık ",") doğru çözen tek parser üzerinden geçer.
+// Aksi halde "1.500,00" gibi biçimlenmiş değerler kaydederken NaN→0 olur (birim fiyat sıfırlanır,
+// miktar satırı `> 0` filtresinde elenir). Gösterimle aynı `parseDecimalNullable` mantığı kullanılır.
 function parseNum(raw: string): number {
-  const n = Number(String(raw).replace(',', '.').trim());
-  return Number.isFinite(n) ? n : 0;
+  return parseDecimalNullable(raw) ?? 0;
 }
 
 function parseNullableBodyNumber(raw: string): number | null {
@@ -406,6 +432,8 @@ export function StandaloneSalesInvoiceWorkspace() {
   /** Malzeme bazlı "paket veya BOM içeriyor mu" — alt bileşen detay butonunun görünürlüğü için. Paketler `bundle_type` ile senkron, diğerleri tek seferlik BOM lookup ile çözülür. */
   const [materialBomPresence, setMaterialBomPresence] = useState<Record<string, boolean>>({});
   const hydratingAddressFromInvoiceRef = useRef(false);
+  // Kullanıcı kur alanına dokundu mu — TCMB auto-fill, bilinçli temizlenen kuru geri yazmasın (S-2).
+  const fxRateTouchedRef = useRef(false);
 
   const materialOptions = useMemo(() => invoiceLineMaterials(materials), [materials]);
   const customers = useMemo(() => partners.filter((p) => p.roles?.is_customer), [partners]);
@@ -605,7 +633,8 @@ export function StandaloneSalesInvoiceWorkspace() {
   useEffect(() => {
     if (currencyCode === 'TRY') return;
     const auto = generalRatesByCurrency.get(currencyCode);
-    if (auto != null && auto > 0 && !exchangeRateStr.trim()) {
+    // Kullanıcı kura dokunduysa (ör. bilinçli temizlediyse) otomatik doldurma geri yazmaz.
+    if (auto != null && auto > 0 && !exchangeRateStr.trim() && !fxRateTouchedRef.current) {
       setExchangeRateStr(String(auto));
     }
   }, [currencyCode, generalRatesByCurrency, exchangeRateStr]);
@@ -1249,7 +1278,18 @@ export function StandaloneSalesInvoiceWorkspace() {
       <SalesWorkspaceBody className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-0 pt-2 sm:px-4 sm:pt-3 lg:px-5">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {freeInvoiceWorkspaceTopbar}
-          <form onSubmit={onSubmitForm} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <form
+            onSubmit={onSubmitForm}
+            onKeyDown={(e) => {
+              // Enter ile istemsiz form gönderimini engelle (alanlar arası gezinirken yanlışlıkla
+              // kaydetmesin). Textarea içindeki satır başına ve gönder butonuna izin ver.
+              const target = e.target as HTMLElement;
+              if (e.key === 'Enter' && target.tagName !== 'TEXTAREA' && target.getAttribute('type') !== 'submit') {
+                e.preventDefault();
+              }
+            }}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
             <SalesViewBannerStack items={freeInvoiceBannerItems} className="mb-1" />
 
@@ -1297,7 +1337,7 @@ export function StandaloneSalesInvoiceWorkspace() {
                         </button>
                         {partnerMenuOpen && canEdit ? (
                           <div
-                            className="absolute left-0 top-full z-30 mt-1 w-full min-w-[280px] overflow-hidden rounded-lg border border-border bg-white text-xs shadow-lg max-sm:max-w-none sm:min-w-[520px]"
+                            className="absolute left-0 top-full z-30 mt-1 w-full min-w-[min(280px,92vw)] max-w-[92vw] overflow-hidden rounded-lg border border-border bg-white text-xs shadow-lg sm:min-w-[min(520px,92vw)]"
                             role="listbox"
                             onMouseDown={(e) => e.preventDefault()}
                           >
@@ -1430,6 +1470,8 @@ export function StandaloneSalesInvoiceWorkspace() {
                         onChange={(e) => {
                           setCurrencyCode(e.target.value.toUpperCase());
                           setExchangeRateStr('');
+                          // Para birimi değişti → yeni birim için auto-fill'e tekrar izin ver.
+                          fxRateTouchedRef.current = false;
                         }}
                         disabled={!canEdit}
                         className={qField}
@@ -1472,7 +1514,10 @@ export function StandaloneSalesInvoiceWorkspace() {
                           <span className={qLabel}>Kur (TRY)</span>
                           <input
                             value={exchangeRateStr}
-                            onChange={(e) => setExchangeRateStr(e.target.value)}
+                            onChange={(e) => {
+                              fxRateTouchedRef.current = true;
+                              setExchangeRateStr(e.target.value);
+                            }}
                             disabled={!canEdit}
                             className={`${qField} tabular-nums`}
                           />
@@ -1748,7 +1793,13 @@ export function StandaloneSalesInvoiceWorkspace() {
                                             return n;
                                           });
                                           setLines((prev) =>
-                                            prev.map((x) => (x.key === ln.key ? applyMaterialDefaults({ ...x, material_id: hit.id }, hit) : x)),
+                                            prev.map((x) => {
+                                              if (x.key !== ln.key) return x;
+                                              // Aynı malzemeye yeniden eşleşince default'ları YENİDEN uygulama —
+                                              // kullanıcının elle değiştirdiği fiyat/KDV/birim ezilmesin (S-4).
+                                              if (x.material_id === hit.id) return x;
+                                              return applyMaterialDefaults({ ...x, material_id: hit.id }, hit);
+                                            }),
                                           );
                                         }
                                       }}
@@ -1798,7 +1849,7 @@ export function StandaloneSalesInvoiceWorkspace() {
                                     onBlur={() =>
                                       setLines((prev) =>
                                         prev.map((x) =>
-                                          x.key === ln.key ? { ...x, quantity: formatDecimalInput(x.quantity, 3, 0) } : x,
+                                          x.key === ln.key ? { ...x, quantity: formatDecimalInput(x.quantity, 6, 0) } : x,
                                         ),
                                       )
                                     }
@@ -1859,7 +1910,7 @@ export function StandaloneSalesInvoiceWorkspace() {
                                 <td className="px-2 py-2 align-middle">
                                   <select
                                     className={`${lineFieldClass} h-9 min-w-[72px] text-center tabular-nums`}
-                                    value={ln.vat_rate}
+                                    value={taxRateSelectValue(ln.vat_rate, TAX_RATE_OPTIONS)}
                                     onChange={(e) =>
                                       setLines((prev) => prev.map((x) => (x.key === ln.key ? { ...x, vat_rate: e.target.value } : x)))
                                     }
@@ -1929,7 +1980,7 @@ export function StandaloneSalesInvoiceWorkspace() {
                                         ÖTV %
                                         <select
                                           className={`${qField} mt-0.5 h-9 w-24 text-xs`}
-                                          value={ln.otv_rate}
+                                          value={taxRateSelectValue(ln.otv_rate, TAX_RATE_OPTIONS)}
                                           onChange={(e) =>
                                             setLines((prev) => prev.map((x) => (x.key === ln.key ? { ...x, otv_rate: e.target.value } : x)))
                                           }

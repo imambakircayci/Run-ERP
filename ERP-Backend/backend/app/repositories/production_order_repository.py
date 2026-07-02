@@ -20,7 +20,9 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(ProductionOrder, session)
 
-    async def get_by_id_with_children(self, order_id: uuid.UUID) -> ProductionOrder | None:
+    async def get_by_id_with_children(
+        self, order_id: uuid.UUID, *, for_update: bool = False,
+    ) -> ProductionOrder | None:
         stmt = (
             select(ProductionOrder)
             .options(
@@ -30,6 +32,9 @@ class ProductionOrderRepository(BaseRepository[ProductionOrder]):
             )
             .where(ProductionOrder.id == order_id)
         )
+        if for_update:
+            # ÜR-2: eşzamanlı release/confirm yarışını önlemek için emir satırını kilitle.
+            stmt = stmt.with_for_update(of=ProductionOrder)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 

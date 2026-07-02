@@ -11,6 +11,8 @@ from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable
+from app.services.partner_usage_guard import assert_partner_usable
 from app.models.finance.voucher_entry import VoucherEntryHeader
 from app.models.inventory.stock_movement import StockMovement
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
@@ -23,6 +25,7 @@ from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
 from app.repositories.material_repository import MaterialRepository
+from app.repositories.partner_repository import PartnerRepository
 from app.schemas.sales import (
     SalesCreditNoteDraftCreate,
     SalesCreditNoteDraftUpsert,
@@ -59,6 +62,14 @@ class SalesInvoiceService:
         self._tenant_id = tenant_id
         self._stock = StockService(session, tenant_id=tenant_id)
         self._mat_repo = MaterialRepository(session)
+        self._partner_repo = PartnerRepository(session)
+
+    async def _assert_partner_usable_for_sales(self, partner_id: uuid.UUID) -> None:
+        """Serbest fatura için cari guard'ı: müşteri rolü + satış bloğu + aktiflik (sales_order_service ile aynı)."""
+        partner = await self._partner_repo.get_by_id(partner_id)
+        if not partner:
+            raise ERPException(status_code=400, detail="İş ortağı bulunamadı.")
+        assert_partner_usable(partner, "sales")
 
     @staticmethod
     def _resolved_sales_delivery_ids(data: SalesInvoiceCreate) -> list[uuid.UUID]:
@@ -1517,6 +1528,7 @@ class SalesInvoiceService:
     ) -> SalesInvoiceHeader:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı girin.")
+        await self._assert_partner_usable_for_sales(data.partner_id)
         document_no = (data.document_no or "").strip()
         if not document_no:
             document_no = await self._next_auto_document_no()
@@ -1542,6 +1554,10 @@ class SalesInvoiceService:
         self._session.add(header)
         await self._session.flush()
         for li in data.lines:
+            if li.material_id is not None:
+                _gmat = await self._mat_repo.get_by_id(li.material_id)
+                if _gmat is not None:
+                    assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
             self._session.add(
                 SalesInvoiceLine(
                     header_id=header.id,
@@ -1589,6 +1605,7 @@ class SalesInvoiceService:
             raise ERPException(status_code=400, detail="Yalnızca taslak faturalar güncellenir.")
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı girin.")
+        await self._assert_partner_usable_for_sales(data.partner_id)
 
         inv.partner_id = data.partner_id
         inv.invoice_date = data.invoice_date
@@ -1611,6 +1628,10 @@ class SalesInvoiceService:
             await self._session.delete(old)
         await self._session.flush()
         for li in data.lines:
+            if li.material_id is not None:
+                _gmat = await self._mat_repo.get_by_id(li.material_id)
+                if _gmat is not None:
+                    assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
             self._session.add(
                 SalesInvoiceLine(
                     header_id=inv.id,
@@ -1656,6 +1677,7 @@ class SalesInvoiceService:
             raise ERPException(status_code=400, detail="Yalnızca taslak serbest faturalar onaylanır.")
         if not inv.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı gerekir.")
+        await self._assert_partner_usable_for_sales(inv.partner_id)
 
         wh_id = inv.warehouse_id or await self._stock.get_default_warehouse_id()
         if wh_id is None:

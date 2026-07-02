@@ -201,10 +201,10 @@ type QuickAction = {
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
-  { href: '/dashboard/stock/hareket-yeni', label: 'Stok hareketi', icon: PackagePlus, primary: true },
-  { href: '/dashboard/stock/sifirlama', label: 'Stok sıfırlama', icon: Eraser },
-  { href: '/dashboard/stock/transfer', label: 'Malzeme transferi', icon: ArrowRightLeft },
-  { href: '/dashboard/stock/depo-transfer', label: 'Depolar arası transfer', icon: ArrowLeftRight },
+  { href: '/dashboard/stock/hareket-yeni?type=IN', label: 'Stok hareketi', icon: PackagePlus, primary: true },
+  { href: '/dashboard/stock/hareket-yeni?type=COUNT', label: 'Stok sıfırlama', icon: Eraser },
+  { href: '/dashboard/stock/hareket-yeni?type=TRANSFER', label: 'Malzeme transferi', icon: ArrowRightLeft },
+  { href: '/dashboard/stock/hareket-yeni?type=TRANSFER', label: 'Depolar arası transfer', icon: ArrowLeftRight },
   { href: '/dashboard/stock/mal-kabul', label: 'Mal kabul', icon: Warehouse },
 ];
 

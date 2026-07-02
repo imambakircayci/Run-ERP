@@ -1,0 +1,163 @@
+[
+  {
+    "id": "A1",
+    "seam": "Cari↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "sales_blocked müşteriye sipariş onayı: red HTTP 400"
+  },
+  {
+    "id": "A2",
+    "seam": "Cari↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "credit_blocked müşteri onayı: red HTTP 400"
+  },
+  {
+    "id": "A3",
+    "seam": "Cari↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "kredi limiti(100) aşan 1200₺ sipariş onayı: red HTTP 400"
+  },
+  {
+    "id": "A4",
+    "seam": "Cari↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "müşteri olmayan cariye satış siparişi: red HTTP 400"
+  },
+  {
+    "id": "A5",
+    "seam": "Cari↔Satış",
+    "pol": "POS",
+    "ok": true,
+    "detail": "normal müşteri sipariş+onay OK"
+  },
+  {
+    "id": "B1",
+    "seam": "Cari↔Satınalma",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "purchasing_blocked tedarikçiden mal kabul: red HTTP 400"
+  },
+  {
+    "id": "B2",
+    "seam": "Cari↔Satınalma",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "tedarikçi olmayan cariden mal kabul: red HTTP 400"
+  },
+  {
+    "id": "C1",
+    "seam": "Stok↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "stok 5 iken 10 teslimat (negatif kapalı): red HTTP 409"
+  },
+  {
+    "id": "C2",
+    "seam": "Stok↔Satış",
+    "pol": "POS",
+    "ok": true,
+    "detail": "onay sonrası rezerve 0→20.0 (beklenen +20)"
+  },
+  {
+    "id": "C3",
+    "seam": "Stok↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "20 rezerveliyken 40 daha teslimat (kullanılabilir 30): red HTTP 409"
+  },
+  {
+    "id": "C4",
+    "seam": "Stok↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "5 sipariş satırına 50 teslimat: red HTTP 400"
+  },
+  {
+    "id": "D1",
+    "seam": "Stok↔Satınalma",
+    "pol": "POS",
+    "ok": true,
+    "detail": "mal kabul +40 (stok 0→40.0), ort.maliyet 25.0"
+  },
+  {
+    "id": "D2",
+    "seam": "Stok↔Satınalma",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "0 miktarlı mal kabul: red HTTP 422"
+  },
+  {
+    "id": "E1",
+    "seam": "Üretim↔Stok",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "bileşensiz üretim teyidi (negatif kapalı): red HTTP 400"
+  },
+  {
+    "id": "E2",
+    "seam": "Üretim↔Stok",
+    "pol": "POS",
+    "ok": true,
+    "detail": "10 mamul: bileşen 100.0→80.0 (−20), mamul 0→10.0 (+10)"
+  },
+  {
+    "id": "F1",
+    "seam": "İade↔Stok",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "10 faturalıya 20 iade: red HTTP 400"
+  },
+  {
+    "id": "F2",
+    "seam": "İade↔Stok",
+    "pol": "POS",
+    "ok": true,
+    "detail": "4 iade stoğu 90.0→94.0 (+4) + cari alacak düşer"
+  },
+  {
+    "id": "G1",
+    "seam": "Belge/Silme",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "teslimatı olan siparişi silme: red HTTP 409"
+  },
+  {
+    "id": "G2",
+    "seam": "Malzeme↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "pasifleştirilen malzemeyle yeni sipariş: red HTTP 400"
+  },
+  {
+    "id": "G3",
+    "seam": "Üretim/Durum",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "teyitli üretim emrini iptal: red HTTP 400"
+  },
+  {
+    "id": "H1",
+    "seam": "Birim↔Satış",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "KG malzemeyi LT birimiyle satış: red HTTP 400"
+  },
+  {
+    "id": "H2",
+    "seam": "Birim/Hassasiyet",
+    "pol": "EDGE",
+    "ok": true,
+    "detail": "0.125 miktar round-trip: 0.125"
+  },
+  {
+    "id": "I1",
+    "seam": "Satış↔Cari",
+    "pol": "POS",
+    "ok": true,
+    "detail": "10×100₺ KDV'li fatura → cari bakiye 1200.0 (beklenen 1200)"
+  }
+]

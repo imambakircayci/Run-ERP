@@ -51,6 +51,7 @@ import {
   lineGrossExVat,
   lineOtvAmount,
   lineVatAmount,
+  parseSalesDecimal,
 } from '@/features/sales/utils/salesTotals';
 import {
   canSendSalesInvoiceEInvoice,
@@ -158,8 +159,8 @@ function normLineId(id: string | null | undefined): string {
 }
 
 function asNumber(value: unknown): number {
-  const n = Number(String(value ?? '0').replace(',', '.').trim());
-  return Number.isFinite(n) ? n : 0;
+  // Locale-aware: kullanıcı girdisi "1.500,00" → 1500. API düz ondalık ("1234.56") değerlerinde de doğru.
+  return parseSalesDecimal(value as string) ?? 0;
 }
 
 function directLineComponentQty(line: SalesInvoiceReturnableLine): number {
@@ -598,9 +599,15 @@ function fmt(value: number, digits = 2): string {
   return value.toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** Miktar formatı: tam sayı ondalıksız, kesirli miktar (BOM/bileşen iadesi) en çok 4 ondalıkla — cap'ler
+ *  0 ondalıkla gösterilince "maks: 3" görünüp gerçek 2,5 olması yanıltıyordu (R-6). */
+function fmtQty(value: number): string {
+  return value.toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 4 });
+}
+
 function parseQty(raw: string): number {
-  const n = Number(raw.replace(',', '.').trim());
-  return Number.isFinite(n) ? n : 0;
+  // Locale-aware: "1.500,00" → 1500 (miktar + birim fiyat override). Naif replace binlik noktada NaN→0.
+  return parseSalesDecimal(raw) ?? 0;
 }
 
 function parseRate(raw: string | number | null | undefined): number | null {
@@ -681,6 +688,8 @@ export function SalesInvoiceWorkspace() {
   const [documentNo, setDocumentNo] = useState('');
   const [irsaliyeRef, setIrsaliyeRef] = useState('');
   const [note, setNote] = useState('');
+  // İade nedeni — yalnız iade/credit-note akışında; SAT-17 liste kolonu bunu bekler.
+  const [returnReason, setReturnReason] = useState('');
   const [shipIdx, setShipIdx] = useState('');
   const [billIdx, setBillIdx] = useState('');
   const [shipExtra, setShipExtra] = useState('');
@@ -1716,6 +1725,7 @@ export function SalesInvoiceWorkspace() {
         setInvoiceDate(inv.invoice_date);
         setDocumentNo(inv.document_no ?? '');
         setNote(inv.note ?? '');
+        setReturnReason(inv.return_reason ?? '');
         setShipIdx('');
         setBillIdx('');
         setShipExtra(inv.ship_to_address_snapshot ?? '');
@@ -2354,6 +2364,7 @@ export function SalesInvoiceWorkspace() {
     setDocumentNo('');
     setIrsaliyeRef('');
     setNote('');
+    setReturnReason('');
     setShipExtra('');
     setBillExtra('');
     setShipIdx('');
@@ -2437,6 +2448,7 @@ export function SalesInvoiceWorkspace() {
           invoice_date: invoiceDate,
           document_no: documentNo.trim() || null,
           note: note.trim() || null,
+          return_reason: returnReason.trim() || null,
           lines: creditLines,
         });
         const inv = await postSalesCreditNote(draft.id);
@@ -2478,6 +2490,31 @@ export function SalesInvoiceWorkspace() {
     if (overOpen) {
       setError('Girilen miktar, satırın açık miktarını aşamaz.');
       return;
+    }
+
+    // Çoklu sipariş faturası: backend tüm siparişlerde aynı müşteri/para birimi/kur/depo + NOT_USED arar.
+    // Picker bunu engelliyor ama URL re-hydrate ile uyumsuz set oluşabilir; submit öncesi son güvence.
+    if (linkedOrders.length > 0) {
+      const normCur = (c?: string | null) => ((c ?? 'TRY').trim().toUpperCase() || 'TRY');
+      const normRate = (r?: string | number | null) => {
+        if (r == null || String(r).trim() === '') return null;
+        const n = Number(String(r).replace(',', '.'));
+        return Number.isFinite(n) ? n : null;
+      };
+      const mismatch = [detail, ...linkedOrders].find(
+        (o) =>
+          (o.delivery_note_policy ?? '').toUpperCase() === 'REQUIRED' ||
+          o.partner_id !== detail.partner_id ||
+          normCur(o.currency_code) !== normCur(detail.currency_code) ||
+          normRate(o.exchange_rate) !== normRate(detail.exchange_rate) ||
+          (o.warehouse_id ?? '') !== (detail.warehouse_id ?? ''),
+      );
+      if (mismatch) {
+        setError(
+          'Çoklu sipariş faturası için tüm siparişler aynı müşteri, para birimi, döviz kuru, depo ve «Doğrudan fatura» (NOT_USED) olmalıdır.',
+        );
+        return;
+      }
     }
 
     setBusy(true);
@@ -2523,6 +2560,7 @@ export function SalesInvoiceWorkspace() {
           invoice_date: invoiceDate,
           document_no: documentNo.trim() || null,
           note: note.trim() || null,
+          return_reason: returnReason.trim() || null,
           lines: creditLines,
         });
         inv = await postSalesCreditNote(draft.id);
@@ -2911,7 +2949,15 @@ export function SalesInvoiceWorkspace() {
           {invoiceWorkspaceTopbar}
         <SalesViewBannerStack items={invoiceViewBannerItems} className="mb-3" />
 
-          <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <form
+            onSubmit={onSubmit}
+            onKeyDown={(e) => {
+              // Enter ile istemsiz fatura/credit-note POST'unu engelle; textarea/submit hariç.
+              const t = e.target as HTMLElement;
+              if (e.key === 'Enter' && t.tagName !== 'TEXTAREA' && t.getAttribute('type') !== 'submit') e.preventDefault();
+            }}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain">
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div className="min-w-0 space-y-4">
@@ -3280,6 +3326,18 @@ export function SalesInvoiceWorkspace() {
                       className={`${qField} min-h-14 resize-y py-2`}
                     />
                   </div>
+                  {isReturnTableMode ? (
+                    <div className="space-y-1">
+                      <label className={qLabel}>İade nedeni</label>
+                      <input
+                        value={returnReason}
+                        onChange={(e) => setReturnReason(e.target.value)}
+                        disabled={invoiceViewMode}
+                        placeholder="Örn. hasarlı ürün, yanlış sevkiyat, müşteri iadesi…"
+                        className={qField}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </section>
 
@@ -3537,10 +3595,10 @@ export function SalesInvoiceWorkspace() {
                                 {isParent ? 'Paket/BOM üst kalem' : 'Normal'}
                               </span>
                             </td>
-                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(ln.invoiceQuantity, 0)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmtQty(ln.invoiceQuantity)}</td>
                             <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">—</td>
-                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmt(ln.alreadyReturned, 0)}</td>
-                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--green)]">{fmt(open, 0)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmtQty(ln.alreadyReturned)}</td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--green)]">{fmtQty(open)}</td>
                             <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(ln.unitPrice)} ₺</td>
                             <td className="px-2 py-2 text-center text-[11px] font-semibold text-[var(--text-xs)]">
                               {ln.otvRate > 0 ? `%${ln.otvRate}` : '—'}
@@ -3557,10 +3615,10 @@ export function SalesInvoiceWorkspace() {
                                 value={qtyByLine[ln.key] ?? ''}
                                 onChange={(e) => setLineQty(ln.key, e.target.value)}
                                 disabled={open <= 0 || invoiceViewMode}
-                                placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                placeholder={open > 0 ? fmtQty(open) : '0'}
                                 className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
                               />
-                              {open > 0 ? <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div> : null}
+                              {open > 0 ? <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmtQty(open)}</div> : null}
                             </td>
                           </tr>
                           {isParent
@@ -3728,7 +3786,7 @@ export function SalesInvoiceWorkspace() {
                           )}
                         </button>
                       ) : null;
-                      const flowTooltip = `Sip: ${fmt(sipMi, 0)} · Tes: ${fmt(tesMi, 0)} · Fat: ${fmt(fatMi, 0)} · Açık: ${fmt(open, 0)}${
+                      const flowTooltip = `Sip: ${fmtQty(sipMi)} · Tes: ${fmtQty(tesMi)} · Fat: ${fmtQty(fatMi)} · Açık: ${fmtQty(open)}${
                         Number(ln.otv_rate) > 0 ? ` · ÖTV: %${Number(ln.otv_rate)}` : ''
                       }`;
                       const qtyInputCell = isPkgRoot ? (
@@ -3737,11 +3795,11 @@ export function SalesInvoiceWorkspace() {
                             value={qtyByLine[ln.id] ?? ''}
                             onChange={(e) => setLineQty(ln.id, e.target.value)}
                             disabled={invoiceViewMode || open <= 0}
-                            placeholder={open > 0 ? fmt(open, 0) : '0'}
+                            placeholder={open > 0 ? fmtQty(open) : '0'}
                             className={`${qField} ml-auto h-9 w-[88px] text-right tabular-nums`}
                           />
                           {open > 0 ? (
-                            <div className="mt-0.5 text-[9px] text-text-muted">paket · maks: {fmt(open, 0)}</div>
+                            <div className="mt-0.5 text-[9px] text-text-muted">paket · maks: {fmtQty(open)}</div>
                           ) : null}
                         </>
                       ) : isPkgChild ? (
@@ -3757,11 +3815,11 @@ export function SalesInvoiceWorkspace() {
                             value={qtyByLine[ln.id] ?? ''}
                             onChange={(e) => setLineQty(ln.id, e.target.value)}
                             disabled={lineDisabled || invoiceViewMode}
-                            placeholder={open > 0 ? fmt(open, 0) : '0'}
+                            placeholder={open > 0 ? fmtQty(open) : '0'}
                             className={`${qField} ml-auto h-9 w-[88px] text-right tabular-nums`}
                           />
                           {open > 0 ? (
-                            <div className="mt-0.5 text-[9px] text-text-muted">maks: {fmt(open, 0)}</div>
+                            <div className="mt-0.5 text-[9px] text-text-muted">maks: {fmtQty(open)}</div>
                           ) : null}
                         </>
                       );
@@ -3817,15 +3875,15 @@ export function SalesInvoiceWorkspace() {
                               <span className={`inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold ${typeView.tone}`}>{typeView.badge}</span>
                             )}
                           </td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(sipMi, 0)}</td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmt(tesMi, 0)}</td>
-                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmt(fatMi, 0)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmtQty(sipMi)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]">{fmtQty(tesMi)}</td>
+                          <td className="px-2 py-2 text-right font-semibold tabular-nums text-amber-700">{fmtQty(fatMi)}</td>
                           <td
                             className={`px-2 py-2 text-right font-semibold tabular-nums ${
                               open <= 0 ? 'text-[var(--text-xxs)]' : 'text-[var(--green)]'
                             }`}
                           >
-                            {fmt(open, 0)}
+                            {fmtQty(open)}
                           </td>
                           <td
                             className="px-2 py-2 text-right font-semibold tabular-nums text-[var(--text-sm)]"
@@ -3864,11 +3922,11 @@ export function SalesInvoiceWorkspace() {
                                   value={qtyByLine[ln.id] ?? ''}
                                   onChange={(e) => setLineQty(ln.id, e.target.value)}
                                   disabled={invoiceViewMode || open <= 0}
-                                  placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                  placeholder={open > 0 ? fmtQty(open) : '0'}
                                   className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
                                 />
                                 {open > 0 ? (
-                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">paket · maks: {fmt(open, 0)}</div>
+                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">paket · maks: {fmtQty(open)}</div>
                                 ) : null}
                               </>
                             ) : isPkgChild ? (
@@ -3884,11 +3942,11 @@ export function SalesInvoiceWorkspace() {
                                   value={qtyByLine[ln.id] ?? ''}
                                   onChange={(e) => setLineQty(ln.id, e.target.value)}
                                   disabled={lineDisabled || invoiceViewMode}
-                                  placeholder={open > 0 ? fmt(open, 0) : '0'}
+                                  placeholder={open > 0 ? fmtQty(open) : '0'}
                                   className="h-8 w-20 rounded-md border border-[var(--border)] bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-[var(--brand)] focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
                                 />
                                 {open > 0 ? (
-                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmt(open, 0)}</div>
+                                  <div className="mt-0.5 text-[9px] text-[var(--text-xxs)]">maks: {fmtQty(open)}</div>
                                 ) : null}
                               </>
                             )}
@@ -4023,7 +4081,7 @@ export function SalesInvoiceWorkspace() {
                                   <>
                                     <p>
                                       <span className="text-[#888]">Sip / tes / fat / açık:</span>{' '}
-                                      {fmt(sipMi, 0)} / {fmt(tesMi, 0)} / {fmt(fatMi, 0)} / {fmt(open, 0)}
+                                      {fmtQty(sipMi)} / {fmtQty(tesMi)} / {fmtQty(fatMi)} / {fmtQty(open)}
                                     </p>
                                     <p>
                                       <span className="text-[#888]">ÖTV:</span>{' '}

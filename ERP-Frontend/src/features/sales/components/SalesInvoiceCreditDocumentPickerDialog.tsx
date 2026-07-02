@@ -364,12 +364,33 @@ export function SalesInvoiceCreditDocumentPickerDialog({
     onClose();
   };
 
-  /** Satış faturasında siparişler çoklu seçilebilir (aynı müşteri kısıtı ile). */
+  /** Satış faturasında siparişler çoklu seçilebilir; backend çoklu siparişte aynı müşteri,
+   *  para birimi, döviz kuru VE depo şartını arar (aksi halde 400). UI'da alan-bazlı engelleme. */
   const salesMultiMode = pickerMode === 'sales';
-  const lockedPartnerId =
+  const lockedOrder =
     selectedOrderIds.length > 0
-      ? orders.find((o) => o.id === selectedOrderIds[0])?.partner_id ?? null
+      ? orders.find((o) => o.id === selectedOrderIds[0]) ??
+        (initialSelectedOrders ?? []).find((o) => o.id === selectedOrderIds[0]) ??
+        null
       : null;
+  const normCurrency = (c?: string | null) => ((c ?? 'TRY').trim().toUpperCase() || 'TRY');
+  const normRate = (r?: string | number | null) => {
+    if (r == null || String(r).trim() === '') return null;
+    const n = Number(String(r).replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  };
+  /** Çoklu seçimde bu sipariş ilk seçilenle birleştirilemiyorsa nedeni döner; uygunsa null. */
+  const multiOrderMismatchReason = (o: SalesOrderHeaderResponse): string | null => {
+    if (!lockedOrder || o.id === lockedOrder.id) return null;
+    if (o.partner_id !== lockedOrder.partner_id) return 'Farklı müşteri — aynı faturaya eklenemez';
+    if (normCurrency(o.currency_code) !== normCurrency(lockedOrder.currency_code))
+      return 'Farklı para birimi — aynı faturaya eklenemez';
+    if (normRate(o.exchange_rate) !== normRate(lockedOrder.exchange_rate))
+      return 'Farklı döviz kuru — aynı faturaya eklenemez';
+    if ((o.warehouse_id ?? '') !== (lockedOrder.warehouse_id ?? ''))
+      return 'Farklı depo — aynı faturaya eklenemez';
+    return null;
+  };
 
   const toggleOrderSelected = (o: SalesOrderHeaderResponse) => {
     setSelectedOrderIds((prev) =>
@@ -565,8 +586,8 @@ export function SalesInvoiceCreditDocumentPickerDialog({
                     const ret = orderIsReturn(o);
                     const multiRow = salesMultiMode && !ret;
                     const checked = selectedOrderIds.includes(o.id);
-                    const rowDisabled =
-                      multiRow && lockedPartnerId != null && o.partner_id !== lockedPartnerId;
+                    const disabledReason = multiRow ? multiOrderMismatchReason(o) : null;
+                    const rowDisabled = disabledReason != null;
                     const activateRow = () => {
                       if (rowDisabled) return;
                       if (multiRow) toggleOrderSelected(o);
@@ -625,9 +646,9 @@ export function SalesInvoiceCreditDocumentPickerDialog({
                             <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--text-xxs)]">
                               {p ? `${p.code} — ${partnerDisplayName(p)}` : o.partner_id.slice(0, 8)}
                             </div>
-                            {rowDisabled ? (
+                            {disabledReason ? (
                               <div className="mt-0.5 text-[9px] font-semibold text-amber-700">
-                                Farklı müşteri — aynı faturaya eklenemez
+                                {disabledReason}
                               </div>
                             ) : null}
                           </div>

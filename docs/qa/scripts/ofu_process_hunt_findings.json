@@ -1,0 +1,44 @@
+[
+  {
+    "id": "HUNT1",
+    "seam": "Oransal yuvarlama",
+    "pol": "INFO",
+    "ok": true,
+    "detail": "required=10.0, toplam issued=10.0, stok düşüş=10.0 (ideal 10.0); drift=0.0000"
+  },
+  {
+    "id": "HUNT8",
+    "seam": "Kısmi teyit toplam",
+    "pol": "POS",
+    "ok": true,
+    "detail": "3+4=7 teyit: issued=14.0 (beklenen 14), status=COMPLETED"
+  },
+  {
+    "id": "HUNT2",
+    "seam": "Ondalık plan birim",
+    "pol": "INFO",
+    "ok": true,
+    "detail": "planned=10.5 → birim barkod sayısı=10 (tasarım: int(10.5)=10 bekleniyor)"
+  },
+  {
+    "id": "HUNT5",
+    "seam": "MAP ağırlıklı ort.",
+    "pol": "POS",
+    "ok": true,
+    "detail": "100@10 → MAP=10.0 (10); +100@20 → MAP=15.0 (beklenen 15)"
+  },
+  {
+    "id": "HUNT6",
+    "seam": "bulk-confirm karışık",
+    "pol": "POS",
+    "ok": true,
+    "detail": "batch patlamadı=True, RELEASED→COMPLETED (COMPLETED), PLANNED→PLANNED (atlanmalı=PLANNED), teyit=1"
+  },
+  {
+    "id": "HUNT7",
+    "seam": "Çoklu depo körlüğü",
+    "pol": "INFO",
+    "ok": true,
+    "detail": "tek depo; 2. depo yaratılamadı: HTTP 422 (atlanıyor)"
+  }
+]

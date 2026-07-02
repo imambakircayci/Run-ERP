@@ -77,6 +77,17 @@ export async function postMovement(
   return data.data!;
 }
 
+/** Çok-satırlı manuel hareket: tüm satırlar backend'de TEK transaction'da basılır (all-or-nothing). */
+export async function postMovementBatch(
+  items: StockMovementCreatePayload[],
+): Promise<StockMovementResponse[]> {
+  const { data } = await api.post<APIResponse<StockMovementResponse[]>>(
+    '/api/v1/stock/movements/batch',
+    { items },
+  );
+  return data.data ?? [];
+}
+
 export async function resetBalance(
   material_id: string,
   note?: string | null,
@@ -116,4 +127,11 @@ export async function postWarehouseTransfer(
     APIResponse<{ out_movement: StockMovementResponse; in_movement: StockMovementResponse }>
   >('/api/v1/stock/warehouse-transfer', payload);
   return data.data!;
+}
+
+/** Çok-satırlı depolar arası transfer: tüm satırlar backend'de TEK transaction'da (all-or-nothing). */
+export async function postWarehouseTransferBatch(
+  items: WarehouseTransferPayload[],
+): Promise<void> {
+  await api.post('/api/v1/stock/warehouse-transfer/batch', { items });
 }

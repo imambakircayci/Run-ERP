@@ -13,9 +13,11 @@ from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.warehouse import TenantStockSettingsResponse, TenantStockSettingsUpdate
 from app.schemas.stock import (
+    StockMovementBatchRequest,
     StockMovementCreate,
     StockResetRequest,
     StockTransferRequest,
+    StockWarehouseTransferBatchRequest,
     StockWarehouseTransferRequest,
 )
 from app.services.stock_service import StockService
@@ -135,6 +137,24 @@ async def post_movement(
     )
 
 
+@router.post("/movements/batch", response_model=APIResponse)
+async def post_movements_batch(
+    body: StockMovementBatchRequest,
+    service: StockService = Depends(get_stock_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Çok-satırlı manuel hareket: tüm satırlar tek request/transaction'da; biri 4xx alırsa
+    `get_db_session` exception'da tüm batch'i rollback eder (kısmi belge oluşmaz)."""
+    disp = _user_display(current_user)
+    rows = []
+    for item in body.items:
+        row = await service.post_movement(item, user_id=current_user.id)
+        rows.append(
+            service.movement_to_response(row, created_by_display=disp).model_dump(mode="json"),
+        )
+    return APIResponse(message=f"{len(rows)} stok hareketi kaydedildi.", data=rows)
+
+
 @router.post("/warehouse-transfer", response_model=APIResponse)
 async def warehouse_transfer(
     body: StockWarehouseTransferRequest,
@@ -157,6 +177,33 @@ async def warehouse_transfer(
             "in_movement": service.movement_to_response(out303, created_by_display=disp).model_dump(mode="json"),
         },
     )
+
+
+@router.post("/warehouse-transfer/batch", response_model=APIResponse)
+async def warehouse_transfer_batch(
+    body: StockWarehouseTransferBatchRequest,
+    service: StockService = Depends(get_stock_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Çok-satırlı depolar arası transfer: tüm satırlar tek request/transaction'da (all-or-nothing)."""
+    disp = _user_display(current_user)
+    out = []
+    for item in body.items:
+        out301, out303 = await service.post_warehouse_transfer(
+            from_warehouse_id=item.from_warehouse_id,
+            to_warehouse_id=item.to_warehouse_id,
+            material_id=item.material_id,
+            quantity=item.quantity,
+            note=item.note,
+            user_id=current_user.id,
+        )
+        out.append(
+            {
+                "out_movement": service.movement_to_response(out301, created_by_display=disp).model_dump(mode="json"),
+                "in_movement": service.movement_to_response(out303, created_by_display=disp).model_dump(mode="json"),
+            },
+        )
+    return APIResponse(message=f"{len(out)} transfer tamamlandı.", data=out)
 
 
 @router.post("/reset-balance", response_model=APIResponse)

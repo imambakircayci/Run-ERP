@@ -1,0 +1,141 @@
+{
+  "steps": [
+    [
+      "Malzeme grupları (Hammadde, Mamul)",
+      true,
+      ""
+    ],
+    [
+      "Malzemeler (İplik/kg, Kumaş/m, Tişört/adet)",
+      true,
+      ""
+    ],
+    [
+      "BOM (Tişört = 1.5m kumaş + 0.2kg iplik) + aktifleştir",
+      true,
+      ""
+    ],
+    [
+      "Cariler (2 tedarikçi, 2 müşteri; biri çift rol)",
+      true,
+      ""
+    ],
+    [
+      "Satınalma iplik: SAT→SAS→Mal kabul→Fatura (100 KG)",
+      true,
+      "stok 0→100"
+    ],
+    [
+      "Satınalma kumaş: SAT→SAS→Mal kabul→Fatura (300 M)",
+      true,
+      "stok 0→300"
+    ],
+    [
+      "Üretim emri (PLANNED)",
+      true,
+      "status=PLANNED"
+    ],
+    [
+      "Serbest bırakma (RELEASED)",
+      true,
+      "status=RELEASED"
+    ],
+    [
+      "Üretim teyidi: 50 tişört (261 tüketim + 131 giriş)",
+      true,
+      "iplik 100→90, kumaş 300→225, tişört 0→50"
+    ],
+    [
+      "Satış tişört (mamul): Sipariş→Teslimat→Fatura (30 ADET)",
+      true,
+      "stok 50→20"
+    ],
+    [
+      "Satış kumaş (ticaret): Sipariş→Teslimat→Fatura (100 M)",
+      true,
+      "stok 225→125"
+    ],
+    [
+      "Satış iadesi (credit note, 5 tişört, 603 giriş)",
+      true,
+      "stok 20→25"
+    ],
+    [
+      "Satınalma iadesi (20 m kumaş, 122 çıkış)",
+      true,
+      "stok 125→105"
+    ],
+    [
+      "Cari bakiye özeti çekildi",
+      true,
+      "55 kayıt"
+    ],
+    [
+      "Muhasebe fişleri (voucher) listelendi",
+      true,
+      "50 fiş"
+    ],
+    [
+      "Stok değeri (bakiye × ort. alış) hesaplandı",
+      true,
+      "toplam ≈ 12,900.00 TRY"
+    ]
+  ],
+  "findings": [
+    [
+      "GÜÇLÜ",
+      "Master veri",
+      "Sıfırdan tenant 9 birim + 1 depo + 1 şube + 26 hareket tipiyle hazır geliyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Cari",
+      "Tek POST ile cari + rol (müşteri/tedarikçi) + adres + vergi bilgisi; çift rol destekli."
+    ],
+    [
+      "GÜÇLÜ",
+      "Satınalma",
+      "Talep→onay→sipariş→mal kabul→tedarikçi faturası tam zinciri çalışıyor; mal kabul stok 101 ile anında bakiye/değerleme güncelliyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Üretim",
+      "Tek teyit (confirm) ile BOM bileşenleri 261 ile düşülüp mamul 131 ile stoğa giriyor; oranlı tüketim (planlanan/teyit) doğru."
+    ],
+    [
+      "GÜÇLÜ",
+      "Satış",
+      "Sipariş→teslimat (601 stok çıkışı)→fatura tam zinciri; üretilen mamul satılabiliyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Ticaret",
+      "Satın alınan kumaş üretime girmeden doğrudan satılabiliyor (al-sat)."
+    ],
+    [
+      "GÜÇLÜ",
+      "Satış iadesi",
+      "Credit note iade nedeniyle oluşup mamulü 603 ile stoğa geri alıyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Satınalma iadesi",
+      "Mal kabul iadesi 122 ile stoğu düşürüp tedarikçi cari hesabını düzeltiyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Cari",
+      "Tedarikçi borcu / müşteri alacağı voucher tabanlı cari bakiye özetinden izlenebiliyor."
+    ],
+    [
+      "GÜÇLÜ",
+      "Muhasebe",
+      "Satınalma/satış/üretim/iade işlemleri otomatik muhasebe fişi (voucher) üretiyor."
+    ],
+    [
+      "ZAYIF",
+      "Stok değerleme",
+      "Ayrı bir stok DEĞERLEME uç noktası yok; değer ancak bakiye × ort. alış ile elle türetiliyor (toplam stok değeri raporu eksik olabilir)."
+    ]
+  ]
+}

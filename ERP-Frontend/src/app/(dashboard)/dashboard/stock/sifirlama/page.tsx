@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getBalance, getTenantStockSettings, resetBalance } from '@/features/stock/services/stockApi';
@@ -30,6 +31,7 @@ export default function StokSifirlamaPage() {
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -90,7 +92,7 @@ export default function StokSifirlamaPage() {
     if (materialId) void loadBalance(materialId);
   }, [warehouseId, materialId, loadBalance]);
 
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
     setSuccess('');
@@ -100,6 +102,13 @@ export default function StokSifirlamaPage() {
       setFormError('Sıfırlanacak stok yok (bakiye zaten 0).');
       return;
     }
+    setConfirmOpen(true);
+  }
+
+  async function runReset() {
+    setConfirmOpen(false);
+    if (!canPost || !materialId) return;
+    if (!balance || Number(balance.on_hand_quantity) <= 0) return;
     setSubmitting(true);
     try {
       await resetBalance(
@@ -156,7 +165,20 @@ export default function StokSifirlamaPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          const t = e.target as HTMLElement;
+          if (
+            e.key === 'Enter' &&
+            t.tagName !== 'TEXTAREA' &&
+            (t as HTMLInputElement).type !== 'submit'
+          ) {
+            e.preventDefault();
+          }
+        }}
+        className="space-y-6"
+      >
         <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
           <h2 className="text-lg font-semibold text-text-heading">Malzeme seç</h2>
 
@@ -290,6 +312,24 @@ export default function StokSifirlamaPage() {
           )}
         </Card>
       </form>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        tone="danger"
+        title="Stok sıfırlama onayı"
+        description={(() => {
+          const mat = materials.find((m) => m.id === materialId);
+          const matLabel = mat ? `${mat.material_number} — ${mat.name}` : 'Seçili malzeme';
+          const onHand = balance
+            ? Number(balance.on_hand_quantity).toLocaleString('tr-TR', { minimumFractionDigits: 2 })
+            : '0';
+          return `${matLabel} malzemesinin mevcut stoğu (elde ${onHand}) sıfırlanacak. Bu işlem 562 sayım düzeltme hareketi oluşturur ve geri alınamaz. Onaylıyor musunuz?`;
+        })()}
+        confirmLabel="Stoku sıfırla"
+        onClose={() => !submitting && setConfirmOpen(false)}
+        onConfirm={() => void runReset()}
+        loading={submitting}
+      />
     </div>
   );
 }

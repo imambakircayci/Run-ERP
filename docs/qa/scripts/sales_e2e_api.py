@@ -171,6 +171,9 @@ class Ctx:
         self.partner_b_id = customers[0]["id"]  # çoklu-sipariş aynı müşteri ister
 
         mats = data_of(self.api.get("/api/v1/materials")) or []
+        # Yalnız AKTİF + satışı bloklu olmayan malzemeler (pasif/blok guard'ı belgeye eklemeyi
+        # reddeder; liste ucu is_active filtrelemediği için pasif malzemeler de dönebiliyor).
+        mats = [m for m in mats if m.get("is_active") is not False and not m.get("sales_blocked")]
         # allow_negative_stock + stok yönetimli malzemeler (stok engeline takılmadan akış).
         neg = [m for m in mats if m.get("allow_negative_stock") and m.get("stock_management_enabled")]
         pick = neg or [m for m in mats if m.get("stock_management_enabled")] or mats

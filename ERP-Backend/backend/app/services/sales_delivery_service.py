@@ -81,6 +81,27 @@ async def _consume_reservation_for_line(
     )
     r = await session.execute(stmt)
     rows = list(r.scalars().all())
+
+    # X-4: Bu teslimat, BAŞKA siparişler için rezerve edilmiş stoğu fiziksel olarak sevk
+    # edemez. 601 bu noktada zaten eldekini düşürdü; kalan eldeki, bu satırın KENDİ açık
+    # rezervi dışındaki rezervleri (diğer siparişler) karşılamalı. Talep-rezervasyonu
+    # (enforce_available=False) eldekini aşabildiği için kapı burada (fiziksel sevk anı).
+    if rows:
+        material_id = rows[0].material_id
+        own_open = sum((res.quantity_open for res in rows), start=Decimal("0"))
+        mat_av = await stock._mat_repo.get_by_id(material_id)  # noqa: SLF001
+        if mat_av is not None and not mat_av.allow_negative_stock:
+            bal_av = await stock.fetch_balance_entity(material_id, warehouse_id=warehouse_id)
+            on_hand_now = bal_av.on_hand_quantity if bal_av else Decimal("0")
+            reserved_now = bal_av.reserved_quantity if bal_av else Decimal("0")
+            other_reserved = reserved_now - own_open
+            if on_hand_now < other_reserved:
+                raise ERPException(
+                    status_code=409,
+                    detail="Teslimat reddedildi: istenen miktar başka siparişler için rezerve edilmiş "
+                           "stoğu aşıyor (kullanılabilir stok yetersiz).",
+                )
+
     remaining = consume_qty
     for res in rows:
         if remaining <= 0:

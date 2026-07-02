@@ -1,5 +1,33 @@
 /** Satış satırları: birim fiyatlar KDV hariç (ERP kartı ile uyumlu). */
 
+/**
+ * Türkçe biçimli ("1.500,00" → 1500) veya düz ("1500.00") ondalık metni sayıya çevirir; geçersiz/boşsa null.
+ * Tüm satış ekranlarının ORTAK parser'ı — naif `Number(x.replace(',','.'))` binlik noktayı temizlemediği
+ * için "1.500,00" → NaN → 0 yapıyordu (sessiz veri kaybı). Bu fonksiyon binlik "." ayıracını doğru ele alır.
+ */
+export function parseSalesDecimal(raw: string | number | null | undefined): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (trimmed === '') return null;
+  const stripped = trimmed.replace(/\s/g, '');
+  const hasComma = stripped.includes(',');
+  const hasDot = stripped.includes('.');
+  let normalized = stripped;
+  if (hasComma && hasDot) {
+    // Türk biçimi: binlik "." sil, ondalık ","→"."
+    normalized = stripped.replace(/\./g, '').replace(',', '.');
+  } else if (hasComma) {
+    normalized = stripped.replace(',', '.');
+  } else if (stripped.split('.').length > 2) {
+    // Virgül yok + birden fazla nokta → tümü binlik ayıracı (örn. "1.234.567" → 1234567).
+    // (Tek nokta bu dala girmez; "1500.00" düz ondalık olarak Number'a bırakılır.)
+    normalized = stripped.replace(/\./g, '');
+  }
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : null;
+}
+
 export type LineMoneyInput = {
   quantity: number;
   unitPriceEx: number;

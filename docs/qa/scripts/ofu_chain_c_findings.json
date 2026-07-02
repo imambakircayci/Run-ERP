@@ -1,0 +1,51 @@
+[
+  {
+    "id": "CFIX1",
+    "seam": "Fire→261",
+    "pol": "POS",
+    "ok": true,
+    "detail": "good=8 scrap=2 → bileşen −20.0 (beklenen −20), mamul +8.0 (beklenen +8)"
+  },
+  {
+    "id": "CFIX1b",
+    "seam": "Fire kümülatif",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "toplam fire>planned ikinci teyit: red HTTP 400"
+  },
+  {
+    "id": "CFIX3",
+    "seam": "PLANNED teyit kapısı",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "release'siz PLANNED teyit: red HTTP 400"
+  },
+  {
+    "id": "CFIX2",
+    "seam": "Re-approve çift emir",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "re-approve sonrası açık emir sayısı 1→1 (artmamalı)"
+  },
+  {
+    "id": "CFIX4",
+    "seam": "İptal→üretim orphan",
+    "pol": "POS",
+    "ok": true,
+    "detail": "1 emir, 1 release; iptal sonrası açık kalan 0 (0 olmalı)"
+  },
+  {
+    "id": "PROBE1",
+    "seam": "Storno-after-sale",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "satılmış mamulde üretim storno (132 yetersiz): red HTTP 409"
+  },
+  {
+    "id": "PROBE2",
+    "seam": "Plan miktar=sipariş",
+    "pol": "POS",
+    "ok": true,
+    "detail": "7 sipariş → planlı üretim toplam 7.0 (beklenen 7)"
+  }
+]

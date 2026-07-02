@@ -1,0 +1,23 @@
+[
+  {
+    "id": "B3a",
+    "seam": "Müşteri tahsilatı yönü",
+    "pol": "POS",
+    "ok": true,
+    "detail": "fatura sonrası bakiye 1200.0 → tahsilat sonrası 0.0 (DOĞRU=0, BUG≈2400)"
+  },
+  {
+    "id": "B3b",
+    "seam": "Satıcı ödeme yönü",
+    "pol": "POS",
+    "ok": true,
+    "detail": "cari alacak sonrası -1000.0 → ödeme(dc=A) sonrası 0.0 (DOĞRU=0)"
+  },
+  {
+    "id": "B1",
+    "seam": "MAP rebuild tüketim",
+    "pol": "INFO",
+    "ok": true,
+    "detail": "canlı MAP=19.0909 (ideal~19.09,ok=True); iade(ret=False) sonrası MAP=None (tüketim yoksayılırsa ~15'e düşer=BUG)"
+  }
+]

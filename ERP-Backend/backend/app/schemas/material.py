@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.inventory_constants import MaterialType, ProcurementType
 from app.core.turkey_vat_rates import normalize_and_validate_kdv_rate
+from app.core.withholding_codes import WITHHOLDING_CODE_BY_CODE
 
 
 class MaterialCreate(BaseModel):
@@ -23,8 +24,8 @@ class MaterialCreate(BaseModel):
     sales_unit_of_measure_id: uuid.UUID | None = None
     stock_unit_of_measure_id: uuid.UUID | None = None
 
-    purchase_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
-    sales_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
+    purchase_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=Decimal("99999999999999.9999"))] = Decimal("0")
+    sales_price: Annotated[Decimal, Field(default=Decimal("0"), ge=0, le=Decimal("99999999999999.9999"))] = Decimal("0")
     currency: str = Field(default="TRY", max_length=3)
     brand: str | None = Field(None, max_length=120)
     vat_rate: Annotated[Decimal, Field(default=Decimal("20"))] = Decimal("20")
@@ -41,7 +42,7 @@ class MaterialCreate(BaseModel):
     max_stock_level: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
     critical_stock_level: Annotated[Decimal, Field(default=Decimal("0"), ge=0)] = Decimal("0")
     reorder_quantity: Annotated[Decimal | None, Field(None, ge=0)] = None
-    lead_time_days: int | None = Field(None, ge=0)
+    lead_time_days: int | None = Field(None, ge=0, le=2_147_483_647)
 
     gtin: str | None = Field(None, max_length=14)
     gl_account_code: str | None = Field(None, max_length=20)
@@ -175,6 +176,18 @@ class MaterialCreate(BaseModel):
             raise ValueError(f"package_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
         return u
 
+    @field_validator("withholding_tax_code")
+    @classmethod
+    def validate_withholding_tax_code_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        code = v.strip()
+        if code == "":
+            return None
+        if code not in WITHHOLDING_CODE_BY_CODE:
+            raise ValueError("Geçersiz tevkifat kodu (katalogda yok).")
+        return code
+
     @field_validator("country_of_origin")
     @classmethod
     def validate_country_of_origin_create(cls, v: str | None) -> str | None:
@@ -257,7 +270,7 @@ class MaterialPatch(BaseModel):
     max_stock_level: Annotated[Decimal | None, Field(None, ge=0)] = None
     critical_stock_level: Annotated[Decimal | None, Field(None, ge=0)] = None
     reorder_quantity: Annotated[Decimal | None, Field(None, ge=0)] = None
-    lead_time_days: int | None = Field(None, ge=0)
+    lead_time_days: int | None = Field(None, ge=0, le=2_147_483_647)
     gtin: str | None = Field(None, max_length=14)
     gl_account_code: str | None = Field(None, max_length=20)
     is_active: bool | None = None
@@ -366,6 +379,18 @@ class MaterialPatch(BaseModel):
         if u not in allowed:
             raise ValueError(f"package_type şu değerlerden biri olmalı: {', '.join(sorted(allowed))} veya null")
         return u
+
+    @field_validator("withholding_tax_code")
+    @classmethod
+    def validate_withholding_tax_code_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        code = v.strip()
+        if code == "":
+            return None
+        if code not in WITHHOLDING_CODE_BY_CODE:
+            raise ValueError("Geçersiz tevkifat kodu (katalogda yok).")
+        return code
 
     @field_validator("country_of_origin")
     @classmethod
