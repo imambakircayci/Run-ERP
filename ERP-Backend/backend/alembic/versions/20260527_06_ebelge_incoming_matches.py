@@ -1,7 +1,7 @@
 """ebelge_incoming_matches tablosu — gelen e-fatura ↔ satınalma eşleştirme kaydı
 
-Revision ID: 20260525_01
-Revises: 20260523_05
+Revision ID: 20260527_06
+Revises: 20260527_05
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260525_01"
-down_revision: str | None = "20260523_05"
+revision: str = "20260527_06"
+down_revision: str | None = "20260527_05"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

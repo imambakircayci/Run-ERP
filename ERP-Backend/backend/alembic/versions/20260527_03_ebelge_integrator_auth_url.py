@@ -1,7 +1,7 @@
 """ebelge_integrators.auth_url — entegratör token/login ucu (yapılandırılabilir)
 
-Revision ID: 20260523_03
-Revises: 20260523_02
+Revision ID: 20260527_03
+Revises: 20260527_02
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260523_03"
-down_revision: str | None = "20260523_02"
+revision: str = "20260527_03"
+down_revision: str | None = "20260527_02"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

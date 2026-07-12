@@ -1,7 +1,7 @@
 """ebelge_integrators (public) + ebelge_settings: integrator_id + generic kimlik alanları
 
-Revision ID: 20260523_02
-Revises: 20260523_01
+Revision ID: 20260527_02
+Revises: 20260527_01
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260523_02"
-down_revision: str | None = "20260523_01"
+revision: str = "20260527_02"
+down_revision: str | None = "20260527_01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,7 +1,7 @@
 """ebelge_serial_counters tablosu — tenant başına e-Belge seri sayaçları
 
-Revision ID: 20260523_05
-Revises: 20260523_04
+Revision ID: 20260527_05
+Revises: 20260527_04
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260523_05"
-down_revision: str | None = "20260523_04"
+revision: str = "20260527_05"
+down_revision: str | None = "20260527_04"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

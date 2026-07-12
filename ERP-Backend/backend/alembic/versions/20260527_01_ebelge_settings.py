@@ -1,7 +1,7 @@
 """ebelge_settings tablosu — tenant başına e-Belge / NES entegratör ayarları
 
-Revision ID: 20260523_01
-Revises: 20260521_02
+Revision ID: 20260527_01
+Revises: 20260526_01
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260523_01"
-down_revision: str | None = "20260521_02"
+revision: str = "20260527_01"
+down_revision: str | None = "20260526_01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

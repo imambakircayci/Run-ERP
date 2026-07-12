@@ -1,7 +1,7 @@
 """ebelge_integrators: auth_url kaldır, default_vkn ekle (NES auth = API key Bearer)
 
-Revision ID: 20260523_04
-Revises: 20260523_03
+Revision ID: 20260527_04
+Revises: 20260527_03
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260523_04"
-down_revision: str | None = "20260523_03"
+revision: str = "20260527_04"
+down_revision: str | None = "20260527_03"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
