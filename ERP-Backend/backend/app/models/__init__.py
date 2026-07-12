@@ -43,6 +43,10 @@ from app.models.partner import Partner
 from app.models.partner_address import PartnerAddress
 from app.models.partner_branch import PartnerBranch
 from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent
+from app.models.ebelge_integrator import EBelgeIntegrator
+from app.models.ebelge_incoming_match import EBelgeIncomingMatch
+from app.models.ebelge_serial_counter import EBelgeSerialCounter
+from app.models.ebelge_settings import EBelgeSettings
 from app.models.exchange_rate import ExchangeRate
 from app.models.general_bank_code import GeneralBankCode
 from app.models.partner_code_setting import PartnerCodeSetting
@@ -97,6 +101,10 @@ __all__ = [
     "ProductionConfirmation",
     "ProductionOrder",
     "ProductionOrderComponent",
+    "EBelgeIntegrator",
+    "EBelgeIncomingMatch",
+    "EBelgeSerialCounter",
+    "EBelgeSettings",
     "ExchangeRate",
     "GeneralBankCode",
     "PartnerCodeSetting",

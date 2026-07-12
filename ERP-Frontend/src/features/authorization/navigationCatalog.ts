@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  AlertTriangle,
+  Archive,
   ArrowLeftRight,
   Banknote,
   Building2,
@@ -12,6 +14,7 @@ import {
   FilePlus,
   FileSpreadsheet,
   History,
+  Inbox,
   KeyRound,
   Landmark,
   LayoutDashboard,
@@ -24,6 +27,9 @@ import {
   Plus,
   Receipt,
   RotateCcw,
+  ScrollText,
+  Search,
+  Send,
   Settings,
   Settings2,
   ShoppingCart,
@@ -99,6 +105,12 @@ const iconRegistry: Record<string, LucideIcon> = {
   'trending-up': TrendingUp,
   'file-text': FileText,
   'file-plus': FilePlus,
+  'scroll-text': ScrollText,
+  send: Send,
+  inbox: Inbox,
+  archive: Archive,
+  search: Search,
+  'alert-triangle': AlertTriangle,
 };
 
 function getRoutesSnapshot(routes?: CatalogRouteItem[]) {

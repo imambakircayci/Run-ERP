@@ -22,3 +22,11 @@ export async function signup(payload: SignupRequest): Promise<SignupResponse> {
   const { data } = await api.post<APIResponse<SignupResponse>>('/api/v1/registrations', payload);
   return data.data!;
 }
+
+export async function logoutRemote(): Promise<void> {
+  try {
+    await api.post<APIResponse<null>>('/api/v1/auth/logout', {});
+  } catch {
+    /* Sunucu yanıt vermese bile istemci oturumu kapanır */
+  }
+}

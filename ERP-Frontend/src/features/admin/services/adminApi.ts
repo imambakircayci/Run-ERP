@@ -128,6 +128,175 @@ export async function pullAdminExchangeRates(
   return data.data!;
 }
 
+/* ---- e-Belge: sağlayıcılar + entegratörler (public) + şirket atamaları (tenant) ---- */
+
+export type EBelgeProvider = {
+  code: string;
+  label: string;
+  ready: boolean;
+  base_url_test: string | null;
+  base_url_prod: string | null;
+};
+
+export type EBelgeConnTestResult = {
+  ok: boolean;
+  message: string;
+  auth_status?: number | null;
+  token_obtained?: boolean;
+  probe_status?: number | null;
+  detail?: string | null;
+};
+
+export type EBelgeIntegrator = {
+  id: string;
+  name: string;
+  provider_code: string;
+  provider_label: string | null;
+  provider_ready: boolean;
+  environment: 'test' | 'prod';
+  base_url: string | null;
+  default_vkn: string | null;
+  default_username: string | null;
+  default_sender_alias: string | null;
+  default_mailbox_alias: string | null;
+  is_active: boolean;
+  has_default_password: boolean;
+  has_default_api_key: boolean;
+  default_api_key_masked: string | null;
+  updated_at: string | null;
+};
+
+/** Gizli alanlar (default_password, default_api_key) gönderilmezse korunur. */
+export type EBelgeIntegratorInput = Partial<{
+  name: string;
+  provider_code: string;
+  environment: 'test' | 'prod';
+  base_url: string | null;
+  default_vkn: string | null;
+  default_username: string | null;
+  default_password: string;
+  default_api_key: string;
+  default_sender_alias: string | null;
+  default_mailbox_alias: string | null;
+  is_active: boolean;
+}>;
+
+export type EBelgeSettings = {
+  integrator_id: string | null;
+  environment: 'test' | 'prod';
+  vkn: string | null;
+  username: string | null;
+  sender_alias: string | null;
+  mailbox_alias: string | null;
+  einvoice_prefix: string;
+  earchive_prefix: string;
+  edespatch_prefix: string;
+  serial_year: number | null;
+  auto_send: boolean;
+  auto_accept_incoming: boolean;
+  auto_save_incoming: boolean;
+  has_api_key: boolean;
+  has_password: boolean;
+  api_key_masked: string | null;
+  updated_at: string | null;
+};
+
+/** Güncelleme gövdesi: gizli alanlar (password, api_key) gönderilmezse korunur. */
+export type EBelgeSettingsUpdate = Partial<{
+  integrator_id: string | null;
+  environment: 'test' | 'prod';
+  vkn: string | null;
+  username: string | null;
+  password: string;
+  api_key: string;
+  sender_alias: string | null;
+  mailbox_alias: string | null;
+  einvoice_prefix: string;
+  earchive_prefix: string;
+  edespatch_prefix: string;
+  serial_year: number | null;
+  auto_send: boolean;
+  auto_accept_incoming: boolean;
+  auto_save_incoming: boolean;
+}>;
+
+export async function getEbelgeProviders(token: string): Promise<EBelgeProvider[]> {
+  const { data } = await api.get<APIResponse<EBelgeProvider[]>>('/api/v1/admin/ebelge/providers', {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data ?? [];
+}
+
+export async function getEbelgeIntegrators(token: string): Promise<EBelgeIntegrator[]> {
+  const { data } = await api.get<APIResponse<EBelgeIntegrator[]>>('/api/v1/admin/ebelge/integrators', {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data ?? [];
+}
+
+export async function createEbelgeIntegrator(token: string, payload: EBelgeIntegratorInput): Promise<EBelgeIntegrator> {
+  const { data } = await api.post<APIResponse<EBelgeIntegrator>>('/api/v1/admin/ebelge/integrators', payload, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function updateEbelgeIntegrator(
+  token: string,
+  id: string,
+  payload: EBelgeIntegratorInput,
+): Promise<EBelgeIntegrator> {
+  const { data } = await api.put<APIResponse<EBelgeIntegrator>>(`/api/v1/admin/ebelge/integrators/${id}`, payload, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data.data!;
+}
+
+export async function deleteEbelgeIntegrator(token: string, id: string): Promise<void> {
+  await api.delete<APIResponse<unknown>>(`/api/v1/admin/ebelge/integrators/${id}`, {
+    headers: { 'X-System-API-Key': token },
+  });
+}
+
+export async function testEbelgeIntegrator(token: string, id: string): Promise<EBelgeConnTestResult> {
+  const { data } = await api.post<APIResponse<EBelgeConnTestResult>>(
+    `/api/v1/admin/ebelge/integrators/${id}/test-connection`,
+    {},
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function testEbelgeAssignment(token: string, tenantId: string): Promise<EBelgeConnTestResult> {
+  const { data } = await api.post<APIResponse<EBelgeConnTestResult>>(
+    `/api/v1/admin/tenants/${tenantId}/ebelge-settings/test-connection`,
+    {},
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function getEbelgeSettings(token: string, tenantId: string): Promise<EBelgeSettings> {
+  const { data } = await api.get<APIResponse<EBelgeSettings>>(
+    `/api/v1/admin/tenants/${tenantId}/ebelge-settings`,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
+export async function saveEbelgeSettings(
+  token: string,
+  tenantId: string,
+  payload: EBelgeSettingsUpdate,
+): Promise<EBelgeSettings> {
+  const { data } = await api.put<APIResponse<EBelgeSettings>>(
+    `/api/v1/admin/tenants/${tenantId}/ebelge-settings`,
+    payload,
+    { headers: { 'X-System-API-Key': token } },
+  );
+  return data.data!;
+}
+
 /* ---- Destek aracı: belge-merkezli tenant verisi ---- */
 
 export type AdminProcessStep = {

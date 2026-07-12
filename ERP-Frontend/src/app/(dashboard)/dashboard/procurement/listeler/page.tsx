@@ -1,27 +1,39 @@
 'use client';
 
-import { Suspense } from 'react';
-import { Loader2 } from 'lucide-react';
-import ProcurementProcessListsView from '@/features/procurement/ProcurementProcessListsView';
-import { useProcurementFormRemountKey } from '@/features/procurement/useProcurementFormRemountKey';
+import { Suspense, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 
-function ListelerFallback() {
+/** Eski birleşik liste rotası: `?tur=` değerine göre ayrı liste ekranına yönlendirir. */
+const TUR_ROUTE: Record<string, string> = {
+  sat: 'talepler',
+  siparis: 'siparisler',
+  mak: 'mal-kabuller',
+  fatura: 'faturalar',
+  iade: 'iadeler',
+};
+
+function ListelerRedirect() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const tur = (searchParams.get('tur') || 'sat').toLowerCase();
+    const seg = TUR_ROUTE[tur] ?? 'talepler';
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete('tur');
+    const qs = rest.toString();
+    router.replace(`/dashboard/procurement/${seg}${qs ? `?${qs}` : ''}`);
+  }, [router, searchParams]);
   return (
-    <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50/50 text-sm text-slate-500">
-      Yükleniyor…
+    <div className="flex min-h-[240px] items-center justify-center text-sm text-slate-500">
+      Yönlendiriliyor…
     </div>
   );
 }
 
-function ListelerInner() {
-  const remountSeq = useProcurementFormRemountKey('/dashboard/procurement/listeler');
-  return <ProcurementProcessListsView key={remountSeq} />;
-}
-
 export default function ProcurementListelerPage() {
   return (
-    <Suspense fallback={<ListelerFallback />}>
-      <ListelerInner />
+    <Suspense fallback={null}>
+      <ListelerRedirect />
     </Suspense>
   );
 }

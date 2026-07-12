@@ -167,6 +167,13 @@ function supplierPurchaseInvoiceRegistered(r: PurchaseReceiptHeaderResponse): bo
   return Boolean(String(r.supplier_purchase_invoice_no ?? '').trim());
 }
 
+/** Siparişsiz (serbest) mal kabul: hiçbir satır bir SAS satırına bağlı değilse fatura akışından dışlanır. */
+function isFreeReceipt(r: PurchaseReceiptHeaderResponse): boolean {
+  const lines = r.lines ?? [];
+  if (lines.length === 0) return false;
+  return lines.every((ln) => !ln.purchase_order_line_id);
+}
+
 function scopeEmptyExplanation(effMakStatus: ListelerMakDurum): string {
   switch (effMakStatus) {
     case 'acik':
@@ -872,7 +879,7 @@ export default function MalKabulReceiptListView({
                               )}
                             </button>
                           ) : null}
-                          {!isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r) ? (
+                          {!isDraftReceipt(r) && !supplierPurchaseInvoiceRegistered(r) && !isFreeReceipt(r) ? (
                             <Link
                               href={faturaOlusturHref(r)}
                               className="pr-act-btn pr-act-btn-cart pr-act-btn--fatura-inline"

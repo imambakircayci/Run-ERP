@@ -20,6 +20,8 @@ from app.schemas.security import (
     ResetPasswordRequest,
     ValidatePasswordResetTokenRequest,
 )
+from app.api.deps import get_current_user
+from app.models.user import User
 from app.services.auth_service import AuthService
 from app.services.login_tenant_resolution_service import LoginTenantResolutionService
 from app.services.security_service import SecurityService
@@ -129,3 +131,11 @@ async def reset_password(
         new_password=body.new_password,
     )
     return APIResponse(message="Şifreniz güncellendi.")
+
+
+@router.post("/logout", response_model=APIResponse)
+async def logout(
+    _current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """İstemci token'ları yerelde silmelidir. Stateless JWT için sunucuda ek iptal işlemi yok."""
+    return APIResponse(message="Çıkış kaydedildi.")

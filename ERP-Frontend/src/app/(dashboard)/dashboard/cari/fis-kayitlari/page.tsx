@@ -248,6 +248,12 @@ function CariFisleriPageInner() {
 
   /** Fiş görüntüleme: PI fişi tedarikçi alış faturası belgesine, PIR fişi iade faturası belgesine yönlenir. */
   const openVoucher = useCallback((v: VoucherEntryResponse) => {
+    /** İptal edilmiş otomatik fişlerde satınalma belgesi de silinmiş olabilir — yönlendirme yerine
+     *  yerleşik önizleme drawer'ını açarak kullanıcıyı satınalmadaki "bulunmayan belge"den koru. */
+    if (v.status === 'CANCELLED') {
+      setPreview(v);
+      return;
+    }
     /** header_text marker'ından belge id'sini ayıklar (eski kayıtlarda FK yerine marker kullanılır). */
     const markerId = (prefix: string): string => {
       const ht = (v.header_text || '').trim();

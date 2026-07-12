@@ -13,6 +13,7 @@ class NavigationRouteResponseItem(BaseModel):
     order: int
     section_root: str | None = None
     show_in_sidebar: bool = False
+    hidden_in_sidebar: bool = False
     show_in_quick_actions: bool = False
     end: bool = False
     match_prefix: str | None = None

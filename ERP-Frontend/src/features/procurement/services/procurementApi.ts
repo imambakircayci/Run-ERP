@@ -351,6 +351,34 @@ export async function createPurchaseReturn(
   return data.data!;
 }
 
+/** İade kaydı (stok 122 + cari ters) + tedarikçiye IADE e-faturası — tek işlem.
+ *  e-Fatura best-effort: başarısızsa iade yine kaydedilir, durum `einvoice`'de döner. */
+export type ReturnWithEInvoiceResult = {
+  return_receipt_id: string;
+  document_no: string | null;
+  einvoice: {
+    created: boolean;
+    uuid?: string;
+    invoice_id?: string;
+    sent?: boolean;
+    skipped?: boolean;
+    message?: string;
+    error?: string;
+  };
+};
+
+export async function createPurchaseReturnWithEInvoice(
+  payload: PurchaseReturnCreatePayload,
+  opts?: { einvoice?: boolean; asDraft?: boolean },
+): Promise<ReturnWithEInvoiceResult> {
+  const { data } = await api.post<APIResponse<ReturnWithEInvoiceResult>>(
+    '/api/v1/ebelge/returns/create-with-einvoice',
+    payload,
+    { params: { einvoice: opts?.einvoice ?? true, as_draft: opts?.asDraft ?? true } },
+  );
+  return data.data!;
+}
+
 /** İade belgesi: voucher iptal+sil → 122 hareketleri 123 ile geri al → MAP yenile → header sil. */
 export async function deletePurchaseReturn(returnReceiptId: string): Promise<void> {
   await api.delete(
@@ -530,5 +558,65 @@ export type ProcurementWorkspaceSummary = {
 
 export async function getProcurementWorkspaceSummary(): Promise<ProcurementWorkspaceSummary> {
   const { data } = await api.get<APIResponse<ProcurementWorkspaceSummary>>('/api/v1/procurement/summary');
+  return data.data!;
+}
+
+// ─────────── Satınalma raporu (sunucu tarafı toplam) ───────────
+
+export type ProcurementReportData = {
+  period: string;
+  lifecycle: {
+    requisitions: { count: number };
+    orders: { count: number; open: number; closed: number; gross: string };
+    receipts: { count: number; gross: string };
+    invoiced: { count: number; gross: string };
+    returns: { count: number; gross: string };
+  };
+  open_items: {
+    uninvoiced_receipts: { count: number; gross: string };
+    open_orders: number;
+  };
+  einvoice_match: { matched: number; created: number; total: number };
+  top_suppliers: { name: string; count: number; gross: string }[];
+  monthly_trend: { label: string; gross: string }[];
+  payables?: {
+    open_total: string;
+    supplier_count: number;
+    top: { name: string; open: string }[];
+    overdue: { count: number; amount: string };
+    due_soon: { count: number; amount: string };
+  };
+  three_way?: {
+    linked_lines: number;
+    ok_lines: number;
+    deviation_lines: number;
+    orderless_invoiced: number;
+    variance_amount: string;
+    deviations: { document_no: string; supplier: string; variance: string }[];
+  };
+  detail?: {
+    aging_buckets: Record<
+      'not_due' | 'd0_30' | 'd31_60' | 'd61_90' | 'd90_plus',
+      { count: number; amount: string }
+    >;
+    supplier_detail: {
+      name: string;
+      count: number;
+      gross: string;
+      invoiced_gross: string;
+      returns_gross: string;
+      open_payable: string;
+    }[];
+    open_receipts: { document_no: string; supplier: string; date: string | null; gross: string }[];
+    open_orders: { document_no: string; supplier: string; date: string | null; gross: string }[];
+    top_materials: { name: string; qty: string; gross: string }[];
+    monthly_detail: { label: string; receipts: string; invoiced: string; returns: string; orders: string }[];
+  };
+};
+
+export async function fetchProcurementReport(period: string): Promise<ProcurementReportData> {
+  const { data } = await api.get<APIResponse<ProcurementReportData>>('/api/v1/procurement/report', {
+    params: { period },
+  });
   return data.data!;
 }

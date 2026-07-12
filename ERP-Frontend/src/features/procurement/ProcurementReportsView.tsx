@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -32,6 +32,7 @@ import {
 import { materialTypeLabel } from '@/features/materials/materialLabels';
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { listMaterials } from '@/features/materials/services/materialApi';
+import ProcurementReportOverview from '@/features/procurement/ProcurementReportOverview';
 import type { MaterialResponse, PartnerResponse } from '@/types';
 
 /* HTML mockup paleti — birebir görsel için sabit hex değerleri. */
@@ -329,6 +330,9 @@ export default function ProcurementReportsView() {
           sub="Dönemde sipariş açılan tedarikçi"
         />
       </section>
+
+      {/* Uçtan uca yaşam döngüsü — sunucu tarafı toplam (her şeyi takip) */}
+      <ProcurementReportOverview period={period} />
 
       {/* Sekme çubuğu */}
       <div className="flex flex-wrap gap-1.5 rounded-[14px] p-1.5" style={SURFACE}>
@@ -980,6 +984,18 @@ const PRIO_META: Record<string, { label: string; color: string }> = {
   dusuk: { label: 'Düşük', color: '#94a3b8' },
 };
 
+/** Talep satırı için her bir PO'nun katkısı — çoklu PO durumunda alt satırlar için. */
+type PerOrderLineDetail = {
+  poId: string;
+  poNo: string;
+  supplier: string;
+  qty: number;
+  price: number;
+  malKabulQty: number;
+  faturaQty: number;
+  faturaPrice: number;
+};
+
 type LineDetail = {
   material: string;
   unit: string;
@@ -991,9 +1007,32 @@ type LineDetail = {
   faturaQty: number;
   faturaPrice: number;
   farkPct: number | null;
+  byOrder: PerOrderLineDetail[];
 };
 
 type ChainStep = { label: string; no: string; date: string; color: string; reached: boolean };
+
+/** Talebe bağlı bir PO ve ondan giden mal kabul/fatura — çoklu PO zincirinde her dal bir branch. */
+type PoBranch = {
+  poId: string;
+  poNo: string;
+  poDate: string;
+  poStatus: string;
+  supplierId: string;
+  supplierName: string;
+  currency: string;
+  total: number;
+  invTotal: number;
+  receipts: {
+    id: string;
+    no: string;
+    date: string;
+    invoiceNo: string;
+    invoiceDate: string | null;
+  }[];
+};
+
+type SupplierInfo = { id: string; name: string };
 
 type TalepRow = {
   r: PurchaseRequisitionHeaderResponse;
@@ -1005,6 +1044,8 @@ type TalepRow = {
   orderCount: number;
   lineCount: number;
   supplier: string;
+  suppliers: SupplierInfo[];
+  poBranches: PoBranch[];
   lines: LineDetail[];
   chain: ChainStep[];
 };
@@ -1075,16 +1116,16 @@ function TabTalepIzleme({
   materialLabel: Map<string, string>;
   loading: boolean;
 }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  /** Akordeon: aynı anda yalnız bir talep satırı açık kalır; yenisine tıklayınca önceki kapanır. */
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const TALEP_PAGE_SIZE = 12;
-  const toggle = (id: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const toggle = (id: string) => setExpanded((prev) => (prev === id ? null : id));
+  /** Sayfa değişince başka sayfadan kalan expanded id'yi temizle. */
+  const changePage = useCallback((nextPage: number) => {
+    setExpanded(null);
+    setPage(nextPage);
+  }, []);
 
   const rows = useMemo<TalepRow[]>(() => {
     /* Sipariş satırı id → mal kabul satırları (fatura bilgisi ve başlık id'siyle). */
@@ -1170,6 +1211,36 @@ function TabTalepIzleme({
           faturaTutar += fAmt;
           const sPrice = sQty > 0 ? sAmt / sQty : 0;
           const fPrice = fQty > 0 ? fPriceW / fQty : 0;
+          /* Bu talep satırına PO başına katkı — çoklu PO'da alt satırlarda gösterilir. */
+          const byOrder: PerOrderLineDetail[] = [];
+          for (const po of ordersByReq.get(r.id) ?? []) {
+            for (const ol of po.lines ?? []) {
+              if (ol.purchase_requisition_line_id !== rl.id) continue;
+              const qty = Number(ol.ordered_quantity) || 0;
+              const price = Number(ol.unit_price) || 0;
+              let mk = 0;
+              let fq = 0;
+              let fpw = 0;
+              for (const x of recByOrderLine.get(ol.id) ?? []) {
+                mk += x.qty;
+                if (x.invoiced) {
+                  fq += x.qty;
+                  fpw += x.invUnitPrice * x.qty;
+                }
+              }
+              const supId = String(po.partner_id || '');
+              byOrder.push({
+                poId: po.id,
+                poNo: po.document_no || po.id.slice(0, 8).toUpperCase(),
+                supplier: supId ? supplierName.get(supId) || 'Tedarikçi' : '—',
+                qty,
+                price,
+                malKabulQty: mk,
+                faturaQty: fq,
+                faturaPrice: fq > 0 ? fpw / fq : 0,
+              });
+            }
+          }
           lines.push({
             material: materialLabel.get(rl.material_id) || rl.material_id.slice(0, 8).toUpperCase(),
             unit: '',
@@ -1181,6 +1252,7 @@ function TabTalepIzleme({
             faturaQty: fQty,
             faturaPrice: fPrice,
             farkPct: fPrice > 0 && tPrice > 0 ? ((fPrice - tPrice) / tPrice) * 100 : null,
+            byOrder,
           });
         }
         const linked = ordersByReq.get(r.id) ?? [];
@@ -1194,6 +1266,57 @@ function TabTalepIzleme({
         const farkPct =
           anyFatura && talepTutar > 0 ? ((faturaTutar - talepTutar) / talepTutar) * 100 : null;
         const supplierId = linked.find((o) => o.partner_id)?.partner_id ?? '';
+        /* PO başına dal — çoklu PO durumunda BELGE ZİNCİRİ artık her PO için ayrı bir satır gösterir. */
+        const reqLineIdSet = new Set((r.lines ?? []).map((rl) => rl.id));
+        const poBranches: PoBranch[] = linked.map((po) => {
+          let total = 0;
+          let invTotal = 0;
+          const receiptIds = new Set<string>();
+          for (const ol of po.lines ?? []) {
+            if (!ol.purchase_requisition_line_id || !reqLineIdSet.has(ol.purchase_requisition_line_id)) continue;
+            const qty = Number(ol.ordered_quantity) || 0;
+            const price = Number(ol.unit_price) || 0;
+            total += qty * price;
+            for (const x of recByOrderLine.get(ol.id) ?? []) {
+              receiptIds.add(x.headerId);
+              if (x.invoiced) invTotal += x.invAmt;
+            }
+          }
+          const supId = String(po.partner_id || '');
+          const receipts = [...receiptIds]
+            .map((id) => receiptById.get(id))
+            .filter((rc): rc is PurchaseReceiptHeaderResponse => Boolean(rc))
+            .map((rc) => ({
+              id: rc.id,
+              no: rc.document_no || rc.id.slice(0, 8).toUpperCase(),
+              date: rc.receipt_date,
+              invoiceNo: (rc.purchase_invoice_document_no || rc.supplier_purchase_invoice_no || '').trim(),
+              invoiceDate: rc.supplier_invoice_date ?? null,
+            }));
+          return {
+            poId: po.id,
+            poNo: po.document_no || po.id.slice(0, 8).toUpperCase(),
+            poDate: po.order_date,
+            poStatus: po.status,
+            supplierId: supId,
+            supplierName: supId ? supplierName.get(supId) || 'Tedarikçi' : '',
+            currency: po.currency_code || 'TRY',
+            total,
+            invTotal,
+            receipts,
+          };
+        });
+        /* Talebe bağlı PO'ların tedarikçileri (benzersiz, sıralı). */
+        const suppliers: SupplierInfo[] = (() => {
+          const seen = new Set<string>();
+          const out: SupplierInfo[] = [];
+          for (const b of poBranches) {
+            if (!b.supplierId || seen.has(b.supplierId)) continue;
+            seen.add(b.supplierId);
+            out.push({ id: b.supplierId, name: b.supplierName });
+          }
+          return out;
+        })();
         const linkedReceipts = [...linkedReceiptIds]
           .map((id) => receiptById.get(id))
           .filter((rc): rc is PurchaseReceiptHeaderResponse => Boolean(rc));
@@ -1246,6 +1369,8 @@ function TabTalepIzleme({
           orderCount: linked.length,
           lineCount: r.lines?.length ?? 0,
           supplier: supplierId ? supplierName.get(supplierId) || 'Tedarikçi' : '',
+          suppliers,
+          poBranches,
           lines,
           chain,
         };
@@ -1362,7 +1487,7 @@ function TabTalepIzleme({
                     const pct = x.farkPct;
                     const prio = PRIO_META[String(x.r.priority || 'normal')] ?? PRIO_META.normal;
                     const stageLabel = TALEP_STAGES[STAGE_INDEX[x.stage] ?? 0].label;
-                    const open = expanded.has(x.r.id);
+                    const open = expanded === x.r.id;
                     const rowBg = i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff';
                     return (
                       <Fragment key={x.r.id}>
@@ -1394,17 +1519,32 @@ function TabTalepIzleme({
                             </div>
                           </td>
                           <td style={cellSt}>
-                            {x.supplier ? (
-                              <div className="flex items-center gap-2">
-                                <Avatar title={x.supplier} size={24} />
-                                <span className="text-[12.5px]" style={{ color: C.ink2 }}>
-                                  {x.supplier}
-                                </span>
-                              </div>
-                            ) : (
+                            {x.suppliers.length === 0 ? (
                               <span className="text-[12px]" style={{ color: C.ink4 }}>
                                 Sipariş bekliyor
                               </span>
+                            ) : x.suppliers.length === 1 ? (
+                              <div className="flex items-center gap-2">
+                                <Avatar title={x.suppliers[0].name} size={24} />
+                                <span className="text-[12.5px]" style={{ color: C.ink2 }}>
+                                  {x.suppliers[0].name}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2" title={x.suppliers.map((s) => s.name).join(', ')}>
+                                <Avatar title={x.suppliers[0].name} size={24} />
+                                <div className="flex flex-col">
+                                  <span className="text-[12.5px] font-medium" style={{ color: C.ink2 }}>
+                                    {x.suppliers[0].name}
+                                  </span>
+                                  <span
+                                    className="inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-[1px] text-[10.5px] font-semibold"
+                                    style={{ background: C.warningSoft, color: '#a16207' }}
+                                  >
+                                    +{x.suppliers.length - 1} tedarikçi
+                                  </span>
+                                </div>
+                              </div>
                             )}
                           </td>
                           <td style={cellSt}>
@@ -1491,7 +1631,7 @@ function TabTalepIzleme({
                     className="inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
                     style={{ borderColor: C.borderSoft, background: '#fff' }}
                     disabled={safePage <= 0}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    onClick={() => changePage(Math.max(0, safePage - 1))}
                     aria-label="Önceki sayfa"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -1504,7 +1644,7 @@ function TabTalepIzleme({
                     className="inline-flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40"
                     style={{ borderColor: C.borderSoft, background: '#fff' }}
                     disabled={safePage >= totalPages - 1}
-                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    onClick={() => changePage(Math.min(totalPages - 1, safePage + 1))}
                     aria-label="Sonraki sayfa"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -1528,48 +1668,171 @@ function TabTalepIzleme({
   );
 }
 
-/* Genişletilen talep satırı — belge zinciri + kalem kalem yaşam döngüsü. */
+/* Genişletilen talep satırı — belge zinciri + kalem kalem yaşam döngüsü.
+ * Çoklu PO: talep birden fazla siparişe bölündüyse her PO için ayrı bir dal gösterilir
+ * (PO + tedarikçi + tarih + tutar → ona bağlı MAK ve faturalar). */
 function TalepDetayPanel({ row }: { row: TalepRow }) {
   const money2 = (n: number) =>
     `₺${n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const isMultiPo = row.poBranches.length >= 2;
+  const singleMaterial = row.lines.length === 1;
+  /** PO başına o PO'nun kapsadığı malzeme satırları — tedarikçi kartında listelenir. */
+  const linesByPo = new Map<string, Array<{ material: string; qty: number; price: number }>>();
+  for (const ln of row.lines) {
+    for (const bo of ln.byOrder) {
+      const arr = linesByPo.get(bo.poId) ?? [];
+      arr.push({ material: ln.material, qty: bo.qty, price: bo.price });
+      linesByPo.set(bo.poId, arr);
+    }
+  }
   return (
     <div className="px-[18px] py-3.5">
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
-        Belge zinciri
+        {isMultiPo
+          ? `Siparişler — ${row.poBranches.length} ayrı sipariş${
+              row.suppliers.length >= 2 ? ` · ${row.suppliers.length} tedarikçi` : ''
+            }`
+          : 'Belge zinciri'}
       </div>
-      <div className="mb-4 flex flex-wrap items-center gap-1.5">
-        {row.chain.map((c, i) => (
-          <Fragment key={`${c.label}-${c.no}-${i}`}>
-            {i > 0 ? <ChevronRight className="h-3.5 w-3.5" style={{ color: C.ink4 }} aria-hidden /> : null}
-            <div
-              className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
-              style={{ borderColor: C.borderSoft, background: '#fff' }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: 999, background: c.color }} />
-              <div>
-                <div className="text-[9.5px] font-semibold uppercase tracking-wide" style={{ color: C.ink4 }}>
-                  {c.label}
+      {!isMultiPo ? (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          {row.chain.map((c, i) => (
+            <Fragment key={`${c.label}-${c.no}-${i}`}>
+              {i > 0 ? <ChevronRight className="h-3.5 w-3.5" style={{ color: C.ink4 }} aria-hidden /> : null}
+              <div
+                className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
+                style={{ borderColor: C.borderSoft, background: '#fff' }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: 999, background: c.color }} />
+                <div>
+                  <div className="text-[9.5px] font-semibold uppercase tracking-wide" style={{ color: C.ink4 }}>
+                    {c.label}
+                  </div>
+                  <div className="font-mono text-[12px] font-semibold" style={{ color: C.ink }}>
+                    {c.no}
+                  </div>
                 </div>
-                <div className="font-mono text-[12px] font-semibold" style={{ color: C.ink }}>
-                  {c.no}
+                <span className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                  {fmtTalepDate(c.date)}
+                </span>
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      ) : (
+        <div className="mb-4 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          {row.poBranches.map((b) => {
+            const poLines = linesByPo.get(b.poId) ?? [];
+            const hasMak = b.receipts.length > 0;
+            const invoiceReceipts = b.receipts.filter((rc) => rc.invoiceNo);
+            return (
+              <div
+                key={b.poId}
+                className="rounded-[12px] border bg-white p-3.5"
+                style={{ borderColor: C.borderSoft }}
+              >
+                <div className="flex items-start gap-2.5">
+                  <Avatar title={b.supplierName || '—'} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-semibold leading-tight" style={{ color: C.ink }}>
+                      {b.supplierName || '—'}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px]" style={{ color: C.ink3 }}>
+                      {b.poNo} · {fmtTalepDate(b.poDate)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-mono text-[13.5px] font-semibold leading-tight" style={{ color: C.ink }}>
+                      {b.total.toLocaleString('tr-TR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </div>
+                    <div
+                      className="mt-0.5 font-mono text-[10.5px] uppercase tracking-wide"
+                      style={{ color: C.ink4 }}
+                    >
+                      {b.currency}
+                    </div>
+                  </div>
+                </div>
+                {poLines.length > 0 ? (
+                  <div className="mt-2.5 space-y-1 border-t pt-2" style={{ borderColor: C.borderSoft }}>
+                    {poLines.map((pl, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-baseline justify-between gap-2 text-[12px]"
+                      >
+                        <span className="truncate" style={{ color: C.ink2 }}>
+                          {pl.material}
+                        </span>
+                        <span className="whitespace-nowrap font-mono" style={{ color: C.ink3 }}>
+                          {fmtQty(pl.qty)} × ₺
+                          {pl.price.toLocaleString('tr-TR', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {hasMak ? (
+                    b.receipts.map((rc) => (
+                      <span
+                        key={`mk-${rc.id}`}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium"
+                        style={{ background: C.successSoft, color: '#15803d' }}
+                        title={`Mal kabul · ${fmtTalepDate(rc.date)}`}
+                      >
+                        ✓ {rc.no}
+                      </span>
+                    ))
+                  ) : (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      style={{ background: C.warningSoft, color: '#a16207' }}
+                    >
+                      Mal kabul bekliyor
+                    </span>
+                  )}
+                  {invoiceReceipts.length > 0
+                    ? invoiceReceipts.map((rc) => (
+                        <span
+                          key={`inv-${rc.id}`}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium"
+                          style={{ background: C.primarySoft, color: '#1d4ed8' }}
+                          title={`Fatura · ${fmtTalepDate(rc.invoiceDate || rc.date)}`}
+                        >
+                          ◆ {rc.invoiceNo}
+                        </span>
+                      ))
+                    : hasMak ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                          style={{ background: C.warningSoft, color: '#a16207' }}
+                        >
+                          Fatura bekliyor
+                        </span>
+                      ) : null}
                 </div>
               </div>
-              <span className="font-mono text-[11px]" style={{ color: C.ink3 }}>
-                {fmtTalepDate(c.date)}
-              </span>
-            </div>
-          </Fragment>
-        ))}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
-      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
-        Kalem detayı — talepten faturaya
-      </div>
-      <div
-        className="overflow-hidden rounded-[10px] border"
-        style={{ borderColor: C.borderSoft, background: '#fff' }}
-      >
-        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12.5 }}>
+      {!(isMultiPo && singleMaterial) ? (
+        <>
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: C.ink3 }}>
+            Kalem detayı — talepten faturaya
+          </div>
+          <div
+            className="overflow-hidden rounded-[10px] border"
+            style={{ borderColor: C.borderSoft, background: '#fff' }}
+          >
+            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12.5 }}>
           <thead>
             <tr>
               {['Malzeme', 'Talep', 'Sipariş', 'Mal kabul', 'Fatura', 'Fiyat farkı'].map((h, i) => (
@@ -1580,74 +1843,127 @@ function TalepDetayPanel({ row }: { row: TalepRow }) {
             </tr>
           </thead>
           <tbody>
-            {row.lines.map((ln, i) => (
-              <tr key={i} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
-                <td style={{ ...cellSt, fontWeight: 500, color: C.ink }}>{ln.material}</td>
-                <td style={{ ...cellSt, textAlign: 'center' }}>
-                  <div className="font-mono" style={{ color: C.ink2 }}>
-                    {fmtQty(ln.talepQty)}
-                  </div>
-                  <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
-                    × {money2(ln.talepPrice)}
-                  </div>
-                </td>
-                <td style={{ ...cellSt, textAlign: 'center' }}>
-                  {ln.siparisQty > 0 ? (
-                    <>
+            {row.lines.map((ln, i) => {
+              const bg = i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff';
+              const subBg = 'rgba(241,245,255,0.55)';
+              const split = ln.byOrder.length >= 2;
+              const showSubRows = split && !singleMaterial;
+              return (
+                <Fragment key={i}>
+                  <tr style={{ background: bg }}>
+                    <td style={{ ...cellSt, fontWeight: 500, color: C.ink }}>{ln.material}</td>
+                    <td style={{ ...cellSt, textAlign: 'center' }}>
                       <div className="font-mono" style={{ color: C.ink2 }}>
-                        {fmtQty(ln.siparisQty)}
+                        {fmtQty(ln.talepQty)}
                       </div>
                       <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
-                        × {money2(ln.siparisPrice)}
+                        × {money2(ln.talepPrice)}
                       </div>
-                    </>
-                  ) : (
-                    <span style={{ color: C.ink4 }}>—</span>
-                  )}
-                </td>
-                <td style={{ ...cellSt, textAlign: 'center' }}>
-                  {ln.malKabulQty > 0 ? (
-                    <span className="font-mono" style={{ color: C.ink2 }}>
-                      {fmtQty(ln.malKabulQty)}
-                    </span>
-                  ) : (
-                    <span style={{ color: C.ink4 }}>—</span>
-                  )}
-                </td>
-                <td style={{ ...cellSt, textAlign: 'center' }}>
-                  {ln.faturaQty > 0 ? (
-                    <>
-                      <div className="font-mono" style={{ color: C.ink2 }}>
-                        {fmtQty(ln.faturaQty)}
-                      </div>
-                      <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
-                        × {money2(ln.faturaPrice)}
-                      </div>
-                    </>
-                  ) : (
-                    <span style={{ color: C.ink4 }}>—</span>
-                  )}
-                </td>
-                <td style={{ ...cellSt, textAlign: 'right' }}>
-                  {ln.farkPct == null ? (
-                    <span style={{ color: C.ink4 }}>—</span>
-                  ) : (
-                    <span
-                      className="font-mono text-[12px] font-bold"
-                      style={{
-                        color: ln.farkPct > 0.5 ? C.error : ln.farkPct < -0.5 ? C.success : C.ink3,
-                      }}
-                    >
-                      {ln.farkPct > 0 ? '+' : ''}
-                      {ln.farkPct.toFixed(1)}%
-                    </span>
-                  )}
-                </td>
-              </tr>
-            ))}
+                    </td>
+                    <td style={{ ...cellSt, textAlign: 'center' }}>
+                      {ln.siparisQty > 0 ? (
+                        <>
+                          <div className="font-mono" style={{ color: C.ink2 }}>
+                            {fmtQty(ln.siparisQty)}
+                          </div>
+                          <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                            × {money2(ln.siparisPrice)}
+                            {split ? ' · ağr. ort.' : ''}
+                          </div>
+                        </>
+                      ) : (
+                        <span style={{ color: C.ink4 }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ ...cellSt, textAlign: 'center' }}>
+                      {ln.malKabulQty > 0 ? (
+                        <span className="font-mono" style={{ color: C.ink2 }}>
+                          {fmtQty(ln.malKabulQty)}
+                        </span>
+                      ) : (
+                        <span style={{ color: C.ink4 }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ ...cellSt, textAlign: 'center' }}>
+                      {ln.faturaQty > 0 ? (
+                        <>
+                          <div className="font-mono" style={{ color: C.ink2 }}>
+                            {fmtQty(ln.faturaQty)}
+                          </div>
+                          <div className="font-mono text-[11px]" style={{ color: C.ink3 }}>
+                            × {money2(ln.faturaPrice)}
+                          </div>
+                        </>
+                      ) : (
+                        <span style={{ color: C.ink4 }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ ...cellSt, textAlign: 'right' }}>
+                      {ln.farkPct == null ? (
+                        <span style={{ color: C.ink4 }}>—</span>
+                      ) : (
+                        <span
+                          className="font-mono text-[12px] font-bold"
+                          style={{
+                            color: ln.farkPct > 0.5 ? C.error : ln.farkPct < -0.5 ? C.success : C.ink3,
+                          }}
+                        >
+                          {ln.farkPct > 0 ? '+' : ''}
+                          {ln.farkPct.toFixed(1)}%
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                  {showSubRows
+                    ? ln.byOrder.map((bo) => (
+                        <tr key={`${i}-${bo.poId}`} style={{ background: subBg }}>
+                          <td style={{ ...cellSt, paddingLeft: 26, color: C.ink3, fontSize: 11.5 }}>
+                            <span style={{ color: C.ink4 }}>↳</span> {bo.supplier}
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'center', color: C.ink4 }}>—</td>
+                          <td style={{ ...cellSt, textAlign: 'center' }}>
+                            <div className="font-mono text-[11.5px]" style={{ color: C.ink2 }}>
+                              {fmtQty(bo.qty)}
+                            </div>
+                            <div className="font-mono text-[10.5px]" style={{ color: C.ink3 }}>
+                              × {money2(bo.price)} · <span className="font-mono">{bo.poNo}</span>
+                            </div>
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'center' }}>
+                            {bo.malKabulQty > 0 ? (
+                              <span className="font-mono text-[11.5px]" style={{ color: C.ink2 }}>
+                                {fmtQty(bo.malKabulQty)}
+                              </span>
+                            ) : (
+                              <span style={{ color: C.ink4 }}>—</span>
+                            )}
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'center' }}>
+                            {bo.faturaQty > 0 ? (
+                              <>
+                                <div className="font-mono text-[11.5px]" style={{ color: C.ink2 }}>
+                                  {fmtQty(bo.faturaQty)}
+                                </div>
+                                <div className="font-mono text-[10.5px]" style={{ color: C.ink3 }}>
+                                  × {money2(bo.faturaPrice)}
+                                </div>
+                              </>
+                            ) : (
+                              <span style={{ color: C.ink4 }}>—</span>
+                            )}
+                          </td>
+                          <td style={{ ...cellSt, textAlign: 'right', color: C.ink4 }}>—</td>
+                        </tr>
+                      ))
+                    : null}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
+        </>
+      ) : null}
     </div>
   );
 }

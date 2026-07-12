@@ -238,6 +238,7 @@ export interface CatalogRouteItem {
   order: number;
   section_root?: string | null;
   show_in_sidebar: boolean;
+  hidden_in_sidebar?: boolean;
   show_in_quick_actions: boolean;
   end: boolean;
   match_prefix?: string | null;

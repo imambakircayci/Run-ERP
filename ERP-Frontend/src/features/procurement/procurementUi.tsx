@@ -24,18 +24,19 @@ export function procurementCreatorDisplayCell(r: {
 
 /** Satınalma talepleri (SAT) hub ve alt rotalar. */
 export const PROCUREMENT_TALEP_HUB_HREF = '/dashboard/procurement/talep';
-/** Birleşik liste sayfasının yolu (sorgusuz); `buildListelerHref` ve benzeri birleştirmeler bunu kullanır. */
+/** Eski birleşik liste sayfasının yolu (sorgusuz); `buildListelerHref` geriye dönük uyum için kullanır. */
 export const PROCUREMENT_LISTELER_PATH = '/dashboard/procurement/listeler';
-/** Tüm süreç listeleri tek ekranda (üst çubukta SAT / SAS / MAK / fatura kırılımı); varsayılan sekme Talep. */
-export const PROCUREMENT_LISTELER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat`;
-export const PROCUREMENT_TALEP_LISTE_HREF = PROCUREMENT_LISTELER_HREF;
+/** Ayrı liste ekranları — her belge türü kendi rotasında (tabsız). */
+export const PROCUREMENT_TALEP_LISTE_HREF = '/dashboard/procurement/talepler';
+/** Geriye dönük genel "belge listesi" bağlantısı; talepler ekranına yönlenir. */
+export const PROCUREMENT_LISTELER_HREF = PROCUREMENT_TALEP_LISTE_HREF;
 /** Eski rota uyumluluğu: önceki “onay bekleyenler” bağlantıları siparişe hazır listesine yönlenir. */
-export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=sat&durum=approved`;
+export const PROCUREMENT_TALEP_ONAY_BEKLEYENLER_HREF = `${PROCUREMENT_TALEP_LISTE_HREF}?durum=approved`;
 export const PROCUREMENT_TALEP_YENI_HREF = `${PROCUREMENT_TALEP_HUB_HREF}/yeni`;
 
 /** Satın alma siparişi (SAS) — talep modülüyle aynı yapı: özet / liste / yeni. */
 export const PROCUREMENT_SIPARIS_HUB_HREF = '/dashboard/procurement/siparis';
-export const PROCUREMENT_SIPARIS_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=siparis`;
+export const PROCUREMENT_SIPARIS_LISTE_HREF = '/dashboard/procurement/siparisler';
 export const PROCUREMENT_SIPARIS_YENI_HREF = `${PROCUREMENT_SIPARIS_HUB_HREF}/yeni`;
 /**
  * Aynı rota içinde yeni sipariş formunun sıfırlanması için tek seferlik parametre.
@@ -57,7 +58,7 @@ export function procurementSiparisYeniHrefWithFreshQuery(extra?: Record<string, 
 }
 /** Mal kabul (MAK) — sipariş modülüyle aynı yapı: özet / liste / yeni. */
 export const PROCUREMENT_MAK_HREF = '/dashboard/procurement/mal-kabul';
-export const PROCUREMENT_MAK_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=mak`;
+export const PROCUREMENT_MAK_LISTE_HREF = '/dashboard/procurement/mal-kabuller';
 export const PROCUREMENT_MAK_YENI_HREF = `${PROCUREMENT_MAK_HREF}/yeni`;
 
 /** İşlenmiş mal kabul — yeni giriş ekranında `?mak=` ile forma doldurulur (liste göz ikonu). */
@@ -66,7 +67,7 @@ export function procurementMakGoruntuleHref(receiptId: string): string {
 }
 /** Tedarikçi alış faturası — oluşturma ve MAK referans belge listesi. */
 export const PROCUREMENT_FATURA_HREF = '/dashboard/procurement/fatura';
-export const PROCUREMENT_FATURA_LISTE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=fatura`;
+export const PROCUREMENT_FATURA_LISTE_HREF = '/dashboard/procurement/faturalar';
 export const PROCUREMENT_FATURA_YENI_HREF = `${PROCUREMENT_FATURA_HREF}/yeni`;
 /**
  * Liste / satır: kesinleşmiş tedarikçi alış faturası kaydını MAK başlığı id ile salt okunur açmak.
@@ -83,7 +84,7 @@ export const PROCUREMENT_FATURA_OLUSTUR_HREF = `${PROCUREMENT_FATURA_HREF}/olust
 export const PROCUREMENT_FATURA_IADE_HREF = `${PROCUREMENT_FATURA_HREF}/iade`;
 /** Boş yeni iade faturası formu; kaynak SAF kullanıcı tarafından seçilir. */
 export const PROCUREMENT_FATURA_IADE_YENI_HREF = `${PROCUREMENT_FATURA_IADE_HREF}?new=1`;
-export const PROCUREMENT_LISTELER_IADE_HREF = `${PROCUREMENT_LISTELER_PATH}?tur=iade`;
+export const PROCUREMENT_LISTELER_IADE_HREF = '/dashboard/procurement/iadeler';
 /** Verilen kaynak SAF id ile iade ekranını açar. */
 export function procurementFaturaIadeHref(sourceReceiptId: string): string {
   return `${PROCUREMENT_FATURA_IADE_HREF}?source=${encodeURIComponent(sourceReceiptId)}`;

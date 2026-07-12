@@ -19,6 +19,7 @@ export type NavGroupKey =
   | 'config'
   | 'satinalma'
   | 'satis'
+  | 'ebelge'
   | 'uretim'
   | 'malzeme'
   | 'sistem'
@@ -39,8 +40,9 @@ const GROUP_DEFS: Record<NavGroupKey, { label: string; order: number }> = {
   config:    { label: 'Yapılandırma',      order: 4 },
   satinalma: { label: 'Satınalma',         order: 5 },
   satis:     { label: 'Satış',             order: 6 },
-  uretim:    { label: 'Üretim',            order: 7 },
-  malzeme:   { label: 'Malzeme & BOM',     order: 8 },
+  ebelge:    { label: 'e-Belge',           order: 7 },
+  uretim:    { label: 'Üretim',            order: 8 },
+  malzeme:   { label: 'Malzeme & BOM',     order: 9 },
   sistem:    { label: 'Sistem',            order: 10 },
   diger:     { label: 'Diğer',             order: 99 },
 };
@@ -53,6 +55,7 @@ export function classifyHref(href: string): NavGroupKey {
   if (href === '/dashboard/accounting/subeler' || href.startsWith('/dashboard/accounting/subeler/')) return 'config';
   if (href.startsWith('/dashboard/procurement')) return 'satinalma';
   if (href.startsWith('/dashboard/sales')) return 'satis';
+  if (href.startsWith('/dashboard/e-belge')) return 'ebelge';
   if (href.startsWith('/dashboard/production')) return 'uretim';
   if (
     href.startsWith('/dashboard/materials') ||

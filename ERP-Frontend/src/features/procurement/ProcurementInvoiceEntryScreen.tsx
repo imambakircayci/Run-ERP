@@ -608,10 +608,17 @@ export default function ProcurementInvoiceEntryScreen() {
       setBranches(brs);
       setVatRateOptions(vats);
       if (makParam && posted.some((r) => r.id === makParam)) {
-        if (lastAppliedMakFromUrlRef.current !== makParam) {
+        const selected = posted.find((r) => r.id === makParam);
+        const selectedLines = selected?.lines ?? [];
+        // Siparişsiz MAK fatura akışına alınamaz; URL ile gelse bile bloğa al.
+        const isFree =
+          selectedLines.length > 0 && selectedLines.every((ln) => !ln.purchase_order_line_id);
+        if (isFree) {
+          setSaveError('Bu mal kabul siparişe bağlı değil; satınalma faturası kesilemez.');
+          lastAppliedMakFromUrlRef.current = null;
+        } else if (lastAppliedMakFromUrlRef.current !== makParam) {
           lastAppliedMakFromUrlRef.current = makParam;
           setMakRef(makParam);
-          const selected = posted.find((r) => r.id === makParam);
           const groupId = selected?.supplier_purchase_invoice_group_id?.trim();
           const ids = groupId
             ? posted
@@ -825,6 +832,11 @@ export default function ProcurementInvoiceEntryScreen() {
     return postedReceipts.filter((r) => {
       const draftSelected = makDraftIds.includes(r.id);
       if (!draftSelected && (r.supplier_purchase_invoice_no ?? '').trim()) return false;
+      /* Siparişsiz (serbest) MAK'lar fatura akışında seçilemez — tüm satırlar SAS'a bağsızsa hariç tut. */
+      if (!draftSelected) {
+        const lines = r.lines ?? [];
+        if (lines.length > 0 && lines.every((ln) => !ln.purchase_order_line_id)) return false;
+      }
       if (
         anchor &&
         !draftSelected &&

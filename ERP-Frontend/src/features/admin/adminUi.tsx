@@ -173,6 +173,103 @@ export function AdminAvatar({ name, size = 34 }: { name: string; size?: number }
   );
 }
 
+/** Tüm admin formlarında ortak, odak halkalı şık input/select sınıfı. */
+export const ADMIN_INPUT_CLASS =
+  'h-10 w-full rounded-[10px] border border-slate-200 bg-slate-50 px-3 text-[13px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100 disabled:opacity-60';
+
+/** Etiket + (opsiyonel) ipucu ile form alanı sarmalayıcı. */
+export function AdminField({
+  label,
+  hint,
+  full,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  full?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${full ? 'sm:col-span-2' : ''}`}>
+      <label className="text-[12px] font-semibold" style={{ color: C.ink2 }}>
+        {label}
+      </label>
+      {children}
+      {hint ? (
+        <span className="text-[11px]" style={{ color: C.ink4 }}>
+          {hint}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Birincil gradyan buton (kaydet/sorgula vb.). */
+export function AdminPrimaryButton({
+  children,
+  onClick,
+  disabled,
+  type = 'button',
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  type?: 'button' | 'submit';
+}) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[13px] font-semibold text-white transition hover:brightness-[1.05] disabled:opacity-60"
+      style={{ background: `linear-gradient(90deg, ${C.primary}, #0052a3)`, boxShadow: '0 4px 12px rgba(0,102,204,0.24)' }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** İkincil (çerçeveli) buton. */
+export function AdminGhostButton({
+  children,
+  onClick,
+  disabled,
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex items-center justify-center gap-2 rounded-[10px] border px-4 py-2.5 text-[13px] font-semibold transition hover:bg-slate-50 disabled:opacity-60"
+      style={{ borderColor: C.borderSoft, color: C.ink2 }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Provider / tip rozeti (yumuşak renk). */
+export function AdminBadge({ tone = 'info', children }: { tone?: 'info' | 'neutral' | 'success' | 'warning'; children: ReactNode }) {
+  const map = {
+    info: { bg: C.primarySoft, fg: C.primaryStrong },
+    neutral: { bg: C.neutralSoft, fg: C.ink3 },
+    success: { bg: C.successSoft, fg: '#15803d' },
+    warning: { bg: C.warningSoft, fg: '#a16207' },
+  }[tone];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-[3px] text-[11px] font-semibold"
+      style={{ background: map.bg, color: map.fg, whiteSpace: 'nowrap' }}
+    >
+      {children}
+    </span>
+  );
+}
+
 /** Aktif / pasif vb. durum etiketi. */
 export function AdminStatusPill({ tone, children }: { tone: 'success' | 'danger' | 'neutral'; children: ReactNode }) {
   const map = {

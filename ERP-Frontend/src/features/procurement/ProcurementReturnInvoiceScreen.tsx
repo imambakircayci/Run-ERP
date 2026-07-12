@@ -37,7 +37,7 @@ import {
   PROCUREMENT_LISTELER_IADE_HREF,
 } from '@/features/procurement/procurementUi';
 import {
-  createPurchaseReturn,
+  createPurchaseReturnWithEInvoice,
   getPurchaseReceipt,
   getReturnableSource,
   listPurchaseReceipts,
@@ -575,6 +575,9 @@ export default function ProcurementReturnInvoiceScreen() {
     safiNo: string;
     /** Yalnız eski RETURN (ayrı MIA) kayıtlarında dolu */
     miaNo?: string;
+    /** Tedarikçiye iade e-faturası durumu (tek işlemde oluşturuldu) */
+    einvoiceText?: string;
+    einvoiceOk?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -873,23 +876,28 @@ export default function ProcurementReturnInvoiceScreen() {
           quantity: parseNum(r.return_qty_input) || 0,
         }))
         .filter((x) => x.quantity > 0);
-      const created = await createPurchaseReturn({
+      // TEK İŞLEM: iade kaydı (stok 122 + cari ters) + tedarikçiye IADE e-faturası (taslak).
+      const created = await createPurchaseReturnWithEInvoice({
         source_purchase_receipt_id: source.source_purchase_receipt_id,
         source_purchase_receipt_ids: selectedSourceIds,
         receipt_date: receiptDate,
         invoice_date: invoiceDate,
         supplier_purchase_invoice_no: supplierInvoiceNo.trim(),
         supplier_invoice_doc_kind: 'INVOICE_RETURN',
-        // Vade ve ödeme koşulu iade ekranında girilmez; backend
-        // tedarikçi cari iade fişinin (borç) vade alanını boş geçer.
         payment_term_days: null,
         due_date: null,
         lines: linesPayload,
       });
-      const mia = created.document_no?.trim();
+      const ev = created.einvoice;
+      const einvoiceText = ev?.created
+        ? ev.sent
+          ? 'Tedarikçiye iade e-faturası GİB’e gönderildi.'
+          : 'Tedarikçiye iade e-faturası taslağı oluşturuldu (e-Belge’den gönderebilirsiniz).'
+        : `İade e-faturası oluşturulamadı: ${ev?.message || ev?.error || 'bilinmeyen sebep'} — e-Belge ekranından tekrar deneyebilirsiniz.`;
       setSuccessPayload({
-        safiNo: created.purchase_invoice_document_no?.trim() || '—',
-        ...(mia ? { miaNo: mia } : {}),
+        safiNo: created.document_no?.trim() || '—',
+        einvoiceText,
+        einvoiceOk: Boolean(ev?.created),
       });
     } catch (e) {
       const msg = getAxiosErrorMessage(e as AxiosError, 'İade faturası oluşturulamadı.');
@@ -1124,12 +1132,26 @@ export default function ProcurementReturnInvoiceScreen() {
     const onBanner = placement === 'banner';
     const nodes: ReactNode[] = [];
     if (browseOnly) {
+      if (viewReceiptId) {
+        nodes.push(
+          <Link
+            key="iade-efatura"
+            href={`/dashboard/e-belge/yeni?source-return=${encodeURIComponent(viewReceiptId)}`}
+            prefetch={false}
+            style={prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md')}
+            title="Bu iade için tedarikçiye giden IADE e-faturası oluştur"
+          >
+            <FileText className="h-3.5 w-3.5" strokeWidth={2} />
+            Tedarikçiye İADE e-Faturası
+          </Link>,
+        );
+      }
       nodes.push(
         <Link
           key="yeni"
           href={PROCUREMENT_FATURA_IADE_YENI_HREF}
           prefetch={false}
-          style={prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md')}
+          style={prmBtnStyle(onBanner ? 'bannerSecondary' : 'secondary', 'md')}
         >
           <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
           Yeni iade faturası
@@ -2593,14 +2615,21 @@ export default function ProcurementReturnInvoiceScreen() {
         onClose={handleSuccessClose}
         title="İade faturası oluşturuldu"
         badge="SAFI"
-        message="Kayıt tamamlandı; stok ve cari fiş güncellendi."
+        message={
+          successPayload?.einvoiceOk
+            ? 'Kayıt tamamlandı; stok (122) ve cari fiş güncellendi, tedarikçiye iade e-faturası oluşturuldu.'
+            : 'Kayıt tamamlandı; stok (122) ve cari fiş güncellendi.'
+        }
         documentNo={successPayload?.safiNo ?? '—'}
         documentNoLabel="SAFI belge numarası"
-        extraLines={
-          successPayload?.miaNo
+        extraLines={[
+          ...(successPayload?.miaNo
             ? [{ label: 'Mal kabul iade (MIA, legacy)', value: successPayload.miaNo }]
-            : undefined
-        }
+            : []),
+          ...(successPayload?.einvoiceText
+            ? [{ label: 'İade e-Faturası', value: successPayload.einvoiceText }]
+            : []),
+        ]}
       />
     </div>
   );

@@ -512,6 +512,7 @@ export function PurchaseOrderCreateScreen() {
   const [formError, setFormError] = useState('');
   const [orderDocSuccess, setOrderDocSuccess] = useState<{ documentNo: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
   const [talepMismatchDialogOpen, setTalepMismatchDialogOpen] = useState(false);
   const poFromUrlAppliedRef = useRef(false);
   const skipTalepMismatchGuardRef = useRef(false);
@@ -519,6 +520,8 @@ export function PurchaseOrderCreateScreen() {
   const [viewingSavedPoId, setViewingSavedPoId] = useState<string | null>(null);
   /** Görüntülenen kayıtlı sipariş silinebilir mi? (açık, teslimsiz, faturasız, post-MAK'sız) */
   const [canDeleteSavedPo, setCanDeleteSavedPo] = useState(false);
+  /** Görüntülenen sipariş silinince serbest moda dönecek taslak mal kabul satırı var mı? */
+  const [savedPoHasDraftReceipt, setSavedPoHasDraftReceipt] = useState(false);
   const [deletingPo, setDeletingPo] = useState(false);
   const [deletePoConfirmOpen, setDeletePoConfirmOpen] = useState(false);
   /** Kayıtlı sipariş + bağlı talep(ler): görüntülemede talep ile satır karşılaştırması (çoklu SAT’ta tüm başlıklar). */
@@ -924,6 +927,7 @@ export function PurchaseOrderCreateScreen() {
         if (cancelled) return;
         setViewingSavedPoId(urlPoHeaderId);
         setCanDeleteSavedPo(purchaseOrderDeletable(po));
+        setSavedPoHasDraftReceipt(po.has_purchase_receipt === true && po.has_posted_purchase_receipt !== true);
         setPartnerId(po.partner_id ?? '');
         setBranchId(po.branch_id ?? '');
         setOrderDate((po.order_date || '').slice(0, 10) || todayIsoDate());
@@ -974,6 +978,7 @@ export function PurchaseOrderCreateScreen() {
           setFormError(getAxiosErrorMessage(e as AxiosError));
           setViewingSavedPoId(null);
           setCanDeleteSavedPo(false);
+          setSavedPoHasDraftReceipt(false);
           setSavedPoLinkedRefs([]);
           setBundledSatIds([]);
           setSelectedReqId('');
@@ -992,6 +997,7 @@ export function PurchaseOrderCreateScreen() {
     if (!viewingSavedPoId) return;
     setViewingSavedPoId(null);
     setCanDeleteSavedPo(false);
+    setSavedPoHasDraftReceipt(false);
     setPartnerId('');
     setSelectedReqId('');
     setBundledSatIds([]);
@@ -1676,8 +1682,8 @@ export function PurchaseOrderCreateScreen() {
       nodes.push(
         <button
           key="kaydet"
-          type="submit"
-          form="po-create-form"
+          type="button"
+          onClick={() => setCreateConfirmOpen(true)}
           style={{ ...prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md'), opacity: primaryDisabled ? 0.55 : 1 }}
           disabled={primaryDisabled}
         >
@@ -2839,7 +2845,13 @@ export function PurchaseOrderCreateScreen() {
         tone="danger"
         badge="Satın alma siparişi"
         title="Siparişi silin"
-        message="Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        message={
+          savedPoHasDraftReceipt
+            ? 'Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz.\n\n' +
+              'Uyarı: Bu siparişe bağlı taslak (post edilmemiş) mal kabul satırları var; sipariş silinince ' +
+              'o satırların sipariş bağlantısı kopar ve serbest mal kabule dönüşür.'
+            : 'Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+        }
         cancelLabel="Vazgeç"
         confirmLabel="Siparişi sil"
         confirmLoading={deletingPo}
@@ -2868,6 +2880,25 @@ export function PurchaseOrderCreateScreen() {
           'SAT ile tam uyumlu olmayan bir sipariş kaydı oluşturulacaktır.\n\n' +
           'Devam etmek istiyor musunuz?'
         }
+      />
+      <ProcurementConfirmDialog
+        open={createConfirmOpen}
+        tone="positive"
+        badge="Satın alma siparişi"
+        title="Satın alma siparişi oluştur"
+        message={'Seçili talep(ler)den satın alma siparişi (SAS) oluşturulacak. Devam edilsin mi?'}
+        cancelLabel="Vazgeç"
+        confirmLabel="Siparişi oluştur"
+        confirmLoading={submitting}
+        closeOnBackdrop={!submitting}
+        onCancel={() => {
+          if (submitting) return;
+          setCreateConfirmOpen(false);
+        }}
+        onConfirm={() => {
+          setCreateConfirmOpen(false);
+          formRef.current?.requestSubmit();
+        }}
       />
       <ProcurementDocumentSuccessDialog
         open={!!orderDocSuccess}

@@ -88,7 +88,8 @@ function getChildrenForItem(
         r.section_root === item.href &&
         r.href !== item.href &&
         !r.match_prefix && // dinamik [id] rotaları sidebar'da gösterme
-        !HIDDEN_SIDEBAR_HREFS.has(r.href),
+        !HIDDEN_SIDEBAR_HREFS.has(r.href) &&
+        !r.hidden_in_sidebar, // erişilebilir ama menüde gizli rotalar (örn. oluşturma ekranları)
     )
     .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'tr'))
     .map(mapCatalogRoute);
@@ -214,10 +215,12 @@ export default function RunErpSidebar({
   const groups = useMemo<SidebarGroup[]>(() => {
     return items.map((item) => {
       const children = getChildrenForItem(item, allRoutes);
-      // Satınalma ve Malzeme bölümlerinde kök satır gösterilmez: grup yalnızca
-      // başlık + alt ekranlardan (alt-gruplardan) oluşur.
+      // Satınalma, Malzeme ve e-Belge bölümlerinde kök satır gösterilmez: grup
+      // yalnızca başlık + alt ekranlardan (alt-gruplardan) oluşur.
       const hideRootRow =
-        (item.href === '/dashboard/procurement' || item.href === '/dashboard/materials') &&
+        (item.href === '/dashboard/procurement' ||
+          item.href === '/dashboard/materials' ||
+          item.href === '/dashboard/e-belge') &&
         children.length > 0;
       const routes = hideRootRow
         ? children

@@ -917,7 +917,14 @@ export default function PurchaseOrderListView({
         tone="danger"
         badge="Satın alma siparişi"
         title="Siparişi silin"
-        message="Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz."
+        message={
+          deleteTargetId != null &&
+          orders.find((o) => o.id === deleteTargetId)?.has_purchase_receipt === true
+            ? 'Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz.\n\n' +
+              'Uyarı: Bu siparişe bağlı taslak (post edilmemiş) mal kabul satırları var; sipariş silinince ' +
+              'o satırların sipariş bağlantısı kopar ve serbest mal kabule dönüşür.'
+            : 'Bu satın alma siparişi kalıcı olarak silinecektir. Bu işlem geri alınamaz.'
+        }
         cancelLabel="Vazgeç"
         confirmLabel="Siparişi sil"
         confirmLoading={deleteTargetId != null && deletingId === deleteTargetId}

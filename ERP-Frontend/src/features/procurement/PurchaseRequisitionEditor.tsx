@@ -644,6 +644,11 @@ function EditorInner() {
     [lines],
   );
 
+  /** Seçili para biriminin sembolü; bilinmeyenler için kodun kendisi. */
+  const currencySymbol = (
+    { TRY: '₺', USD: '$', EUR: '€', GBP: '£' } as Record<string, string>
+  )[currencyCode] ?? currencyCode;
+
   const validLineCount = useMemo(
     () =>
       lines.filter((l) => {
@@ -750,6 +755,41 @@ function EditorInner() {
     }
   }, [doSave, router, urlId]);
 
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+
+  /** Önce doğrula, sonra onay diyaloğunu aç (kaydetmeden önce kullanıcı onayı). */
+  const requestSubmitReq = useCallback(() => {
+    setReqNotice(null);
+    if (!requestDate?.trim()) {
+      setReqNotice({ ok: false, text: 'Talep tarihi girilmelidir.' });
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(requestDate.trim())) {
+      setReqNotice({ ok: false, text: 'Talep tarihi geçerli bir tarih olmalıdır (Yıl-Ay-Gün).' });
+      return;
+    }
+    if (!branchId.trim()) {
+      setReqNotice({ ok: false, text: 'Şube seçilmelidir.' });
+      return;
+    }
+    if (hasLocationError) {
+      setReqNotice({
+        ok: false,
+        text: 'Bazı satırlarda malzeme, seçili şube/depo ile uyumlu değil. Kırmızı işaretli satırları düzeltin.',
+      });
+      return;
+    }
+    if (!buildPayload(lines, requestDate, notes, headerContext)) {
+      setReqNotice({
+        ok: false,
+        text:
+          'En az bir satırda malzeme, ölçü birimi, birim fiyat (sıfır veya üzeri) ve sıfırdan büyük miktar girilmelidir.',
+      });
+      return;
+    }
+    setSubmitConfirmOpen(true);
+  }, [requestDate, branchId, hasLocationError, lines, notes, headerContext]);
+
   const sendForApproval = useCallback(async () => {
     setReqNotice(null);
     if (!requestDate?.trim()) {
@@ -808,6 +848,7 @@ function EditorInner() {
       setReqNotice({ ok: false, text: getAxiosErrorMessage(e as AxiosError) });
     } finally {
       setSubmittingReq(false);
+      setSubmitConfirmOpen(false);
     }
   }, [lines, notes, requisitionId, requestDate, headerContext, branchId, hasLocationError]);
 
@@ -923,7 +964,7 @@ function EditorInner() {
           key="hazirla"
           type="button"
           style={{ ...prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md'), opacity: primaryDisabled ? 0.55 : 1 }}
-          onClick={() => void sendForApproval()}
+          onClick={() => requestSubmitReq()}
           disabled={primaryDisabled}
         >
           {submittingReq ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
@@ -936,7 +977,7 @@ function EditorInner() {
           key="olustur"
           type="button"
           style={{ ...prmBtnStyle(onBanner ? 'bannerPrimary' : 'primary', 'md'), opacity: primaryDisabled ? 0.55 : 1 }}
-          onClick={() => void sendForApproval()}
+          onClick={() => requestSubmitReq()}
           disabled={primaryDisabled}
         >
           {submittingReq ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
@@ -1342,7 +1383,7 @@ function EditorInner() {
                                 whiteSpace: 'nowrap',
                               }}
                             >
-                              {amt.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TRY
+                              {amt.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currencyCode}
                             </td>
                             <td
                               style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)', width: 44, textAlign: 'center' }}
@@ -1378,7 +1419,7 @@ function EditorInner() {
                           Tahmini Toplam
                         </td>
                         <td style={{ padding: '9px 10px', textAlign: 'right', fontSize: 14, fontWeight: 700, color: 'var(--pm-primary-strong)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                          {grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TRY
+                          {grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currencyCode}
                         </td>
                         <td />
                       </tr>
@@ -1471,7 +1512,7 @@ function EditorInner() {
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                ₺{grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {currencySymbol}{grandTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 3 }}>
                 {lines.length} satır · {validLineCount} geçerli kalem · KDV hariç
@@ -1551,6 +1592,26 @@ function EditorInner() {
           setError('');
           if (reqNotice && !reqNotice.ok) setReqNotice(null);
         }}
+      />
+      <ProcurementConfirmDialog
+        open={submitConfirmOpen}
+        tone="positive"
+        badge="Satın alma talebi"
+        title={requisitionId ? 'Talebi siparişe hazırla' : 'Satın alma talebi oluştur'}
+        message={
+          requisitionId
+            ? 'Talep güncellenip onaylanarak siparişe hazır duruma getirilecek. Devam edilsin mi?'
+            : 'Satın alma talebi oluşturulup onaylanacak ve siparişe hazır duruma getirilecek. Devam edilsin mi?'
+        }
+        cancelLabel="Vazgeç"
+        confirmLabel={requisitionId ? 'Siparişe hazırla' : 'Talebi oluştur'}
+        confirmLoading={submittingReq}
+        closeOnBackdrop={!submittingReq}
+        onCancel={() => {
+          if (submittingReq) return;
+          setSubmitConfirmOpen(false);
+        }}
+        onConfirm={() => void sendForApproval()}
       />
       <ProcurementConfirmDialog
         open={deleteConfirmOpen}

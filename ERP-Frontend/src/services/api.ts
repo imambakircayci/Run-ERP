@@ -47,6 +47,7 @@ function refreshEndpointURL(): string {
 function shouldAttemptRefresh401(urlPath: string): boolean {
   if (urlPath.includes('/api/v1/auth/refresh')) return false;
   if (urlPath.includes('/api/v1/auth/login')) return false;
+  if (urlPath.includes('/api/v1/auth/logout')) return false;
   return true;
 }
 

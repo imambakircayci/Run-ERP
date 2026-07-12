@@ -44,6 +44,7 @@ _bearer_scheme = HTTPBearer()
 _PASSWORD_SETUP_ALLOWED_PATHS = {
     "/api/v1/users/me",
     "/api/v1/users/me/change-password",
+    "/api/v1/auth/logout",
 }
 _EMAIL_VERIFICATION_ALLOWED_PATHS = {
     "/api/v1/users/me",
@@ -51,6 +52,7 @@ _EMAIL_VERIFICATION_ALLOWED_PATHS = {
     "/api/v1/users/me/verify-email",
     "/api/v1/users/me/email-change/send-verification",
     "/api/v1/users/me/email-change/confirm",
+    "/api/v1/auth/logout",
 }
 
 

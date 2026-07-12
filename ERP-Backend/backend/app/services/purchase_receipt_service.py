@@ -189,6 +189,16 @@ class PurchaseReceiptService:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir satır girilmelidir.")
 
+        # Karışık MAK (en az bir satır SAS bağlı) ise header partner zorunludur; aksi halde aşağıdaki
+        # po_hdr.partner_id != None karşılaştırması yanıltıcı "farklı cari" hatasıyla patlar.
+        if data.partner_id is None and any(
+            ln.purchase_order_line_id is not None for ln in data.lines
+        ):
+            raise ERPException(
+                status_code=400,
+                detail="Sipariş satırına bağlanan mal kabul için tedarikçi (cari) zorunludur.",
+            )
+
         # Siparişsiz mal kabulde tedarikçi seçilmeyebilir; seçildiyse tedarikçi rolü doğrulanır.
         if data.partner_id is not None:
             partner = await self._partner_repo.get_by_id(data.partner_id)
@@ -205,7 +215,7 @@ class PurchaseReceiptService:
             document_no=data.document_no.strip() if data.document_no else None,
             reference_no=data.reference_no.strip() if data.reference_no else None,
             status="draft",
-            currency_code=data.currency_code.strip().upper(),
+            currency_code=req_cur,
             created_by=user_id,
         )
         self._session.add(header)
@@ -581,8 +591,13 @@ class PurchaseReceiptService:
         body: RegisterSupplierPurchaseInvoice,
         *,
         user_id: uuid.UUID | None = None,
+        allow_orderless: bool = False,
     ) -> PurchaseReceiptHeader:
-        """Tedarikçi fatura no + PARTNER_CREDIT cari fişi (satış faturasındaki PARTNER_DEBIT ile simetrik)."""
+        """Tedarikçi fatura no + PARTNER_CREDIT cari fişi (satış faturasındaki PARTNER_DEBIT ile simetrik).
+
+        ``allow_orderless``: gelen e-fatura akışlarında (sıfırdan MAK+SAF oluşturma /
+        mutabakat) mal kabul siparişe bağlı olmayabilir; bu akışlarda siparişsiz kontrolü atlanır.
+        """
         inv_no = body.supplier_purchase_invoice_no.strip()
         if not inv_no:
             raise ERPException(status_code=400, detail="Fatura numarası zorunludur.")
@@ -612,6 +627,17 @@ class PurchaseReceiptService:
                 )
             if (target.kind or RECEIPT_KIND_STANDARD).upper() != RECEIPT_KIND_STANDARD:
                 raise ERPException(status_code=400, detail="Yalnız standart mal kabul belgeleri faturaya bağlanabilir.")
+            # Siparişsiz (serbest) mal kabul fatura akışına girmemeli: tüm satırlar SAS bağsızsa reddet.
+            # İstisna: gelen e-fatura akışları (allow_orderless) — e-faturadan oluşan MAK siparişsiz olabilir.
+            target_lines = target.lines or []
+            if not allow_orderless and target_lines and all(ln.purchase_order_line_id is None for ln in target_lines):
+                raise ERPException(
+                    status_code=400,
+                    detail=(
+                        "Siparişsiz mal kabul belgesine tedarikçi faturası kesilemez; "
+                        f"belge {target.document_no or target.id} satınalma siparişine bağlı değil."
+                    ),
+                )
             if target.partner_id is None:
                 raise ERPException(status_code=400, detail="Seçilen mal kabulde tedarikçi (cari) tanımlı değil.")
             if partner_id is None:
@@ -657,16 +683,36 @@ class PurchaseReceiptService:
         if (await self._session.execute(existing_stmt)).scalar_one_or_none() is not None:
             if is_multi_receipt_invoice:
                 raise ERPException(status_code=409, detail="Bu mal kabul grubu için tedarikçi faturası zaten kayıtlı.")
-            if not (header.supplier_purchase_invoice_no or "").strip():
+            existing_no = (header.supplier_purchase_invoice_no or "").strip()
+            # Aynı no ile çağrı idempotent; FARKLI no ile çağrı sessizce yutulmaz, 409 döner.
+            if existing_no and existing_no.lower() != inv_no.lower():
+                raise ERPException(
+                    status_code=409,
+                    detail=(
+                        f"Bu mal kabule zaten «{existing_no}» numaralı tedarikçi faturası kayıtlı. "
+                        "Farklı bir fatura numarası girmek için önce mevcut faturayı kaldırın."
+                    ),
+                )
+            if not existing_no:
                 header.supplier_purchase_invoice_no = inv_no
                 await self._session.flush()
             await self.ensure_saf_document_number(header)
             out = await self._header_repo.get_with_lines(header_id)
             return out or header
 
-        if (header.supplier_purchase_invoice_no or "").strip():
+        existing_no = (header.supplier_purchase_invoice_no or "").strip()
+        if existing_no:
             if is_multi_receipt_invoice:
                 raise ERPException(status_code=409, detail="Seçilen mal kabullerden biri zaten faturalanmış.")
+            # Voucher bulunmasa da header'da fatura no varsa: farklı no ile gelen istek sessizce yutulmamalı.
+            if existing_no.lower() != inv_no.lower():
+                raise ERPException(
+                    status_code=409,
+                    detail=(
+                        f"Bu mal kabule zaten «{existing_no}» numaralı tedarikçi faturası kayıtlı. "
+                        "Farklı bir fatura numarası girmek için önce mevcut faturayı kaldırın."
+                    ),
+                )
             await self.ensure_saf_document_number(header)
             out = await self._header_repo.get_with_lines(header_id)
             return out or header
@@ -767,14 +813,8 @@ class PurchaseReceiptService:
                 detail="Cari fişi için toplam tutar sıfır veya negatif; mal kabul satırlarını kontrol edin.",
             )
 
-        # Matrah-ağırlıklı efektif oranlar (karışık oranlı belgelerde tek bir özet oran üretir).
-        if taxable_total > Decimal("0"):
-            effective_vat_rate = (vat_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
-            effective_otv_rate = (otv_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
-        else:
-            effective_vat_rate = None
-            effective_otv_rate = None
-        taxable_amount_q = taxable_total.quantize(Decimal("0.01")) if taxable_total > 0 else None
+        # Voucher header'a aktarılan matrah ve oranlar her grup için ayrıca hesaplanır (aşağıdaki for döngüsü).
+        # Buradaki toplamlar yalnız `gross > 0` validasyonu için kullanılır.
 
         default_branch = await AccountingSetupService(self._session).get_default_branch()
         if not default_branch:
@@ -1397,7 +1437,7 @@ class PurchaseReceiptService:
             if sid in per_request:
                 raise ERPException(
                     status_code=400,
-                    detail="Aynı kaynak satır birden fazla iade satırına eklenemiş olmalıdır.",
+                    detail="Aynı kaynak satır birden fazla iade satırında yer alamaz.",
                 )
             if sid not in src_lines_by_id:
                 raise ERPException(
@@ -1629,13 +1669,7 @@ class PurchaseReceiptService:
                 detail="İade fişi için toplam tutar sıfır veya negatif; satırları kontrol edin.",
             )
 
-        if taxable_total > Decimal("0"):
-            effective_vat_rate = (vat_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
-            effective_otv_rate = (otv_total / taxable_total * Decimal("100")).quantize(Decimal("0.01"))
-        else:
-            effective_vat_rate = None
-            effective_otv_rate = None
-        taxable_amount_q = taxable_total.quantize(Decimal("0.01")) if taxable_total > 0 else None
+        # İade voucher'ı her grup için ayrı taxable/vat/otv hesaplar; yukarıdaki toplamlar yalnız `gross > 0` validasyonu için.
 
         default_branch = await AccountingSetupService(self._session).get_default_branch()
         if not default_branch:

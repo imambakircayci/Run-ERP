@@ -38,6 +38,7 @@ def _build_catalog_response(
                 order=item.order,
                 section_root=item.section_root,
                 show_in_sidebar=item.show_in_sidebar,
+                hidden_in_sidebar=item.hidden_in_sidebar,
                 show_in_quick_actions=item.show_in_quick_actions,
                 end=item.end,
                 match_prefix=item.match_prefix,

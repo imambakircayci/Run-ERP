@@ -9,7 +9,9 @@ import {
   CircleDollarSign,
   Database,
   LayoutDashboard,
+  Link2,
   LogOut,
+  ScrollText,
   Settings2,
   SlidersHorizontal,
   X,
@@ -40,6 +42,14 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
     routes: [{ href: '/admin/tables', label: 'Tablo Görüntüleyici', icon: Database }],
   },
   {
+    key: 'ebelge',
+    label: 'e-Belge Yönetimi',
+    routes: [
+      { href: '/admin/e-belge', label: 'Entegratörler', icon: ScrollText },
+      { href: '/admin/e-belge/atamalar', label: 'Şirket Atamaları', icon: Link2 },
+    ],
+  },
+  {
     key: 'uyarlamalar',
     label: 'Uyarlamalar',
     routes: [
@@ -54,6 +64,7 @@ function isRouteActive(pathname: string, href: string): boolean {
   const h = href.replace(/\/$/, '') || '/';
   if (h === '/admin') return p === '/admin';
   if (h === '/admin/settings') return p === '/admin/settings';
+  if (h === '/admin/e-belge') return p === '/admin/e-belge';
   return p === h || p.startsWith(`${h}/`);
 }
 

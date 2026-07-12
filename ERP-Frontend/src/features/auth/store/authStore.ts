@@ -77,20 +77,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: () => {
-    useAuthorizationStore.getState().clearCatalog();
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('tenantId');
-    localStorage.removeItem(MUST_CHANGE_KEY);
-    localStorage.removeItem(EMAIL_VERIFIED_KEY);
-    set({
-      token: null,
-      refreshToken: null,
-      tenantId: null,
-      user: null,
-      mustChangePassword: false,
-      emailVerified: false,
-    });
+    void (async () => {
+      try {
+        const { logoutRemote } = await import('@/features/auth/services/authApi');
+        await logoutRemote();
+      } catch {
+        /* */
+      }
+      useAuthorizationStore.getState().clearCatalog();
+      localStorage.removeItem('token');
+      localStorage.removeItem('refreshToken');
+      localStorage.removeItem('tenantId');
+      localStorage.removeItem(MUST_CHANGE_KEY);
+      localStorage.removeItem(EMAIL_VERIFIED_KEY);
+      set({
+        token: null,
+        refreshToken: null,
+        tenantId: null,
+        user: null,
+        mustChangePassword: false,
+        emailVerified: false,
+      });
+    })();
   },
 
   hydrate: () => {

@@ -732,6 +732,8 @@ type MakSasVersusSiparisSummary = {
   siparisSatirisiz: number;
   /** Satırda pol id var ama `poOrders` içinde satır bulunamadı. */
   polBulunamadi: number;
+  /** Sipariş fazlası teslim: toplam teslim (kalan + bu mak) sipariş miktarını aşan satır sayısı. */
+  siparisFazlasi: number;
 };
 
 function makSasVersusSiparisSummary(
@@ -746,6 +748,7 @@ function makSasVersusSiparisSummary(
   let malzemeBirimFarki = 0;
   let siparisSatirisiz = 0;
   let polBulunamadi = 0;
+  let siparisFazlasi = 0;
   for (const l of drafts) {
     if (!l.material_id || !l.unit_of_measure_id) continue;
     const pid = l.purchase_order_line_id?.trim();
@@ -792,6 +795,15 @@ function makSasVersusSiparisSummary(
       Number.isFinite(usrUp) &&
       Math.abs(usrUp - poUnit) > eps;
 
+    // Sipariş fazlası teslim: yeni belgede toplam teslim (kalan + girilen) sipariş miktarını aşar;
+    // kesinleşmiş görünümde `received` zaten bu mak'ı içerdiğinden doğrudan ord ile kıyaslanır.
+    if (usrQ != null && Number.isFinite(usrQ) && usrQ > 0 && Number.isFinite(ord)) {
+      const totalReceived = postedViewReadOnly ? recPr : recPr + usrQ;
+      if (Number.isFinite(totalReceived) && totalReceived - ord > eps) {
+        siparisFazlasi++;
+      }
+    }
+
     if (qtyDiff) miktarFarki++;
     if (priceDiff) fiyatFarki++;
   }
@@ -801,7 +813,7 @@ function makSasVersusSiparisSummary(
     malzemeBirimFarki > 0 ||
     siparisSatirisiz > 0 ||
     polBulunamadi > 0;
-  return { uyumsuz, miktarFarki, fiyatFarki, malzemeBirimFarki, siparisSatirisiz, polBulunamadi };
+  return { uyumsuz, miktarFarki, fiyatFarki, malzemeBirimFarki, siparisSatirisiz, polBulunamadi, siparisFazlasi };
 }
 
 /** Teslim miktarı = siparişte kalan; birim fiyat = sipariş satırı (VH). Ön yüz `poForSas` anlığı. */
@@ -935,6 +947,27 @@ export default function MalKabulScreen({
       );
     });
   }, [multiWh, warehousesForBranch, postedViewReadOnly]);
+
+  /** Vergi sütunlarının görünürlüğü: SAS modunda her zaman; serbest modda yalnız görüntülenen
+   * eski kayıtta sıfır-olmayan vergi varsa göster (yeni serbest MAK'lar vergi tutmaz). */
+  const showTaxColumns = useMemo(() => {
+    if (receiptMode !== 'free') return true;
+    if (!postedViewReadOnly) return false;
+    return lines.some((l) => {
+      const v = Number(l.vat_rate_percent);
+      const e = Number(l.additional_tax_rate_percent);
+      return (Number.isFinite(v) && v > 0) || (Number.isFinite(e) && e > 0);
+    });
+  }, [receiptMode, postedViewReadOnly, lines]);
+
+  /** SAS uyumsuzluk özeti — onay diyaloğu metnini zenginleştirmek için (özellikle sipariş fazlası teslim). */
+  const sasMismatch = useMemo(
+    () =>
+      receiptMode === 'sas'
+        ? makSasVersusSiparisSummary(lines, poForSas, postedViewReadOnly)
+        : null,
+    [receiptMode, lines, poForSas, postedViewReadOnly],
+  );
 
   const draftTotals = useMemo(() => {
     let net = 0;
@@ -2379,7 +2412,11 @@ export default function MalKabulScreen({
 
             <PrmFormCard
               title="Mal Kabul Kalemleri"
-              subtitle="Vergi hariç net birim fiyat; KDV ve ÖTV ile satır toplamları ayrı sütunlarda."
+              subtitle={
+                showTaxColumns
+                  ? 'Vergi hariç net birim fiyat; KDV ve ÖTV ile satır toplamları ayrı sütunlarda.'
+                  : 'Siparişsiz mal kabul — vergi tutulmaz; yalnızca birim fiyat ve satır toplamı.'
+              }
               icon={<ListChecks className="h-[15px] w-[15px]" strokeWidth={2} />}
               right={
                 !postedViewReadOnly ? (
@@ -2491,7 +2528,9 @@ export default function MalKabulScreen({
                   >
                     <thead>
                       <tr>
-                        {['#', 'Malzeme', 'Giriş Deposu', 'Birim', 'Miktar', 'B. Fiyat', 'Net', 'KDV %', 'ÖTV %', 'Satır Toplam', ''].map(
+                        {(showTaxColumns
+                          ? ['#', 'Malzeme', 'Giriş Deposu', 'Birim', 'Miktar', 'B. Fiyat', 'Net', 'KDV %', 'ÖTV %', 'Satır Toplam', '']
+                          : ['#', 'Malzeme', 'Giriş Deposu', 'Birim', 'Miktar', 'B. Fiyat', 'Net', 'Satır Toplam', '']).map(
                           (h, i) => (
                             <th
                               key={i}
@@ -2724,73 +2763,77 @@ export default function MalKabulScreen({
                               >
                                 {mat ? fmtMoney(mat.net) : '—'}
                               </td>
-                              <td style={{ ...cellTd, width: 110 }}>
-                                <ProcurementSearchableSelect
-                                  value={vatKeySel}
-                                  onChange={(v) => updateLine(line.key, { vat_rate_percent: v })}
-                                  options={vatOpts.map((o) => {
-                                    const k = canonicalVatRateKey(o.rate_percent);
-                                    return {
-                                      value: k,
-                                      title: vatOptionListDisplayText(o),
-                                      subtitle: o.label,
-                                    };
-                                  })}
-                                  placeholder="KDV %"
-                                  searchPlaceholder="Oran veya açıklama ara…"
-                                  disabled={loadingRefs || postedViewReadOnly}
-                                  debounceMs={0}
-                                  triggerTitle={vatRowTitle || undefined}
-                                  presentation="modal"
-                                  modalTitle="KDV oranı"
-                                  modalSubtitle="Satır için geçerli KDV yüzdesi"
-                                  triggerAppearance="picker"
-                                  aria-label={`Satır ${idx + 1} KDV oranı`}
-                                  className="w-full min-w-0 max-w-full"
-                                  compact
-                                  listMaxHeight="min(20rem, 52vh)"
-                                />
-                              </td>
-                              <td style={{ ...cellTd, width: 84 }}>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={line.additional_tax_rate_percent}
-                                  onChange={(e) =>
-                                    updateLine(line.key, {
-                                      additional_tax_rate_percent: sanitizeTrDecimalInput(e.target.value),
-                                    })
-                                  }
-                                  onFocus={(e) => selectAllIfNumericZero(e, line.additional_tax_rate_percent)}
-                                  onKeyDown={(e) =>
-                                    onLoneZeroDigitKeyDown(
-                                      e,
-                                      line.additional_tax_rate_percent,
-                                      sanitizeTrDecimalInput,
-                                      (next) => updateLine(line.key, { additional_tax_rate_percent: next }),
-                                    )
-                                  }
-                                  onBlur={() =>
-                                    updateLine(line.key, {
-                                      additional_tax_rate_percent: formatDecimal(
-                                        line.additional_tax_rate_percent,
-                                        2,
-                                      ),
-                                    })
-                                  }
-                                  readOnly={postedViewReadOnly}
-                                  disabled={postedViewReadOnly}
-                                  placeholder="0"
-                                  aria-label={`Satır ${idx + 1} özel tüketim oranı (%)`}
-                                  style={{
-                                    ...prmCellInput,
-                                    textAlign: 'right',
-                                    fontVariantNumeric: 'tabular-nums',
-                                    fontWeight: 600,
-                                    opacity: postedViewReadOnly ? 0.6 : 1,
-                                  }}
-                                />
-                              </td>
+                              {showTaxColumns ? (
+                                <>
+                                  <td style={{ ...cellTd, width: 110 }}>
+                                    <ProcurementSearchableSelect
+                                      value={vatKeySel}
+                                      onChange={(v) => updateLine(line.key, { vat_rate_percent: v })}
+                                      options={vatOpts.map((o) => {
+                                        const k = canonicalVatRateKey(o.rate_percent);
+                                        return {
+                                          value: k,
+                                          title: vatOptionListDisplayText(o),
+                                          subtitle: o.label,
+                                        };
+                                      })}
+                                      placeholder="KDV %"
+                                      searchPlaceholder="Oran veya açıklama ara…"
+                                      disabled={loadingRefs || postedViewReadOnly}
+                                      debounceMs={0}
+                                      triggerTitle={vatRowTitle || undefined}
+                                      presentation="modal"
+                                      modalTitle="KDV oranı"
+                                      modalSubtitle="Satır için geçerli KDV yüzdesi"
+                                      triggerAppearance="picker"
+                                      aria-label={`Satır ${idx + 1} KDV oranı`}
+                                      className="w-full min-w-0 max-w-full"
+                                      compact
+                                      listMaxHeight="min(20rem, 52vh)"
+                                    />
+                                  </td>
+                                  <td style={{ ...cellTd, width: 84 }}>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={line.additional_tax_rate_percent}
+                                      onChange={(e) =>
+                                        updateLine(line.key, {
+                                          additional_tax_rate_percent: sanitizeTrDecimalInput(e.target.value),
+                                        })
+                                      }
+                                      onFocus={(e) => selectAllIfNumericZero(e, line.additional_tax_rate_percent)}
+                                      onKeyDown={(e) =>
+                                        onLoneZeroDigitKeyDown(
+                                          e,
+                                          line.additional_tax_rate_percent,
+                                          sanitizeTrDecimalInput,
+                                          (next) => updateLine(line.key, { additional_tax_rate_percent: next }),
+                                        )
+                                      }
+                                      onBlur={() =>
+                                        updateLine(line.key, {
+                                          additional_tax_rate_percent: formatDecimal(
+                                            line.additional_tax_rate_percent,
+                                            2,
+                                          ),
+                                        })
+                                      }
+                                      readOnly={postedViewReadOnly}
+                                      disabled={postedViewReadOnly}
+                                      placeholder="0"
+                                      aria-label={`Satır ${idx + 1} özel tüketim oranı (%)`}
+                                      style={{
+                                        ...prmCellInput,
+                                        textAlign: 'right',
+                                        fontVariantNumeric: 'tabular-nums',
+                                        fontWeight: 600,
+                                        opacity: postedViewReadOnly ? 0.6 : 1,
+                                      }}
+                                    />
+                                  </td>
+                                </>
+                              ) : null}
                               <td
                                 style={{
                                   ...cellTd,
@@ -2945,19 +2988,21 @@ export default function MalKabulScreen({
                           >
                             {fmtMoney(draftTotals.net)}
                           </td>
-                          <td
-                            colSpan={2}
-                            style={{
-                              padding: '9px 10px',
-                              textAlign: 'right',
-                              fontSize: 10.5,
-                              color: 'var(--pm-ink-3)',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            <div>KDV {fmtMoney(draftTotals.vat)}</div>
-                            <div>ÖTV {fmtMoney(draftTotals.extra)}</div>
-                          </td>
+                          {showTaxColumns ? (
+                            <td
+                              colSpan={2}
+                              style={{
+                                padding: '9px 10px',
+                                textAlign: 'right',
+                                fontSize: 10.5,
+                                color: 'var(--pm-ink-3)',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              <div>KDV {fmtMoney(draftTotals.vat)}</div>
+                              <div>ÖTV {fmtMoney(draftTotals.extra)}</div>
+                            </td>
+                          ) : null}
                           <td
                             style={{
                               padding: '9px 10px',
@@ -3060,8 +3105,10 @@ export default function MalKabulScreen({
                   : `${fmtMoney(draftTotals.gross)} ${displayCurrency}`}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--pm-ink-3)', marginTop: 3 }}>
-                {validLineCount} geçerli kalem · Net {fmtMoney(draftTotals.net)} · KDV {fmtMoney(draftTotals.vat)} ·
-                ÖTV {fmtMoney(draftTotals.extra)}
+                {validLineCount} geçerli kalem · Net {fmtMoney(draftTotals.net)}
+                {showTaxColumns
+                  ? ` · KDV ${fmtMoney(draftTotals.vat)} · ÖTV ${fmtMoney(draftTotals.extra)}`
+                  : ''}
               </div>
             </div>
 
@@ -3181,7 +3228,11 @@ export default function MalKabulScreen({
         title="Sipariş ile mal kabul uyumsuz"
         cancelLabel="Vazgeç"
         confirmLabel="Devam et"
-        message="Sipariş ile mal kabul kalemleri uyuşmamaktadır. Devam etmek istiyor musunuz?"
+        message={
+          (sasMismatch && sasMismatch.siparisFazlasi > 0
+            ? `Dikkat: ${sasMismatch.siparisFazlasi} satırda sipariş fazlası teslim alınıyor (toplam teslim, sipariş miktarını aşıyor).\n\n`
+            : '') + 'Sipariş ile mal kabul kalemleri uyuşmamaktadır. Devam etmek istiyor musunuz?'
+        }
       />
       <ProcurementConfirmDialog
         open={postConfirmOpen}

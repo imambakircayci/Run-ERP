@@ -183,8 +183,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     pathNorm === '/dashboard/finance-management/pos/tanimlar';
   /** Şube yönetimi: HTML mock'a göre tam ekran tasarımı, sayfa kendi padding'ini verir. */
   const subeWorkspace = pathNorm === '/dashboard/accounting/subeler';
+  /** e-Belge yönetimi: kendi banner/gutter'ını veren tam genişlik çalışma alanı. */
+  const eBelgeWorkspace =
+    pathNorm === '/dashboard/e-belge' || pathNorm.startsWith('/dashboard/e-belge/');
   const fullWidthWorkspace =
     materialsWorkspace ||
+    eBelgeWorkspace ||
     salesWorkspace ||
     cariFisListWorkspace ||
     cariWorkspace ||

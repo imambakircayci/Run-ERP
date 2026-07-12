@@ -218,7 +218,12 @@ const KPI_TONE_CLASS: Record<KpiTone, string> = {
 
 type StatusChip = { id: string; label: string; count?: number };
 
-export default function ProcurementProcessListsView() {
+export default function ProcurementProcessListsView({
+  fixedTur,
+}: {
+  /** Ayrı liste ekranı: tür kilitlenir, üst tür sekme şeridi gizlenir. */
+  fixedTur?: ProcurementListTur;
+} = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /**
@@ -253,6 +258,7 @@ export default function ProcurementProcessListsView() {
 
   /** Eski `durum=submitted` yer imleri artık kullanılmıyor; adresi normalize et. */
   useEffect(() => {
+    if (fixedTur) return;
     if ((durumRaw || '').toLowerCase() !== 'submitted') return;
     void router.replace(
       buildListelerHref({
@@ -264,10 +270,10 @@ export default function ProcurementProcessListsView() {
       }),
       { scroll: false },
     );
-  }, [durumRaw, turFromUrl, siraFromUrl, sasFromUrl, makDurumFromUrl, router]);
+  }, [fixedTur, durumRaw, turFromUrl, siraFromUrl, sasFromUrl, makDurumFromUrl, router]);
 
   const [tabFlash, setTabFlash] = useState<ProcurementListTur | null>(null);
-  const tur = tabFlash !== null && tabFlash !== turFromUrl ? tabFlash : turFromUrl;
+  const tur = fixedTur ?? (tabFlash !== null && tabFlash !== turFromUrl ? tabFlash : turFromUrl);
   useEffect(() => {
     if (tabFlash === null) return;
     if (tabFlash === turFromUrl) setTabFlash(null);
@@ -275,6 +281,7 @@ export default function ProcurementProcessListsView() {
 
   /** Eski veya yer imi `/listeler` adreslerinde `tur` yoksa; varsayılanı Talep olarak URL’ye yansıt. */
   useEffect(() => {
+    if (fixedTur) return;
     if (turRaw?.trim()) return;
     void router.replace(
       buildListelerHref({
@@ -285,7 +292,7 @@ export default function ProcurementProcessListsView() {
       }),
       { scroll: false },
     );
-  }, [turRaw, durumFromUrl, siraFromUrl, router]);
+  }, [fixedTur, turRaw, durumFromUrl, siraFromUrl, router]);
 
   const defDr = useMemo(() => procurementDefaultDateRange(), []);
   const [dateFrom, setDateFrom] = useState(defDr.dateFrom);
@@ -315,6 +322,8 @@ export default function ProcurementProcessListsView() {
       sas?: ListelerSas;
       makDurum?: ListelerMakDurum;
     }) => {
+      // Ayrı liste ekranında URL tab navigasyonu yok; yerel filtre state'i listeyi sürer.
+      if (fixedTur) return;
       const t = patch.tur ?? tur;
       const nextSatDurum: 'all' | 'converted' | 'approved' =
         patch.satDurum !== undefined ? patch.satDurum : durumUi;
@@ -333,7 +342,7 @@ export default function ProcurementProcessListsView() {
         { scroll: false },
       );
     },
-    [router, tur, durumUi, siraUi, sasUi, makDurumUi],
+    [fixedTur, router, tur, durumUi, siraUi, sasUi, makDurumUi],
   );
 
   const listelerTabHref = useCallback(
@@ -954,17 +963,23 @@ export default function ProcurementProcessListsView() {
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-0.5">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-700 shadow-sm">
-              <PanelTop className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              {fixedTur ? (
+                <ActiveIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              ) : (
+                <PanelTop className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              )}
             </div>
             <div>
               <h2
                 id="proc-segments-heading"
                 className="text-xs font-bold tracking-tight text-slate-900 sm:text-[13px]"
               >
-                Belge türü
+                {fixedTur ? 'Kayıtlar' : 'Belge türü'}
               </h2>
               <p className="line-clamp-1 text-[10px] text-slate-500 sm:text-[11px]">
-                Sekmeyi seçin; altında doğrudan ALV liste açılır.
+                {fixedTur
+                  ? 'Listeyi üstteki arama, durum ve tarih filtreleriyle daraltın.'
+                  : 'Sekmeyi seçin; altında doğrudan ALV liste açılır.'}
               </p>
             </div>
           </div>
@@ -988,6 +1003,7 @@ export default function ProcurementProcessListsView() {
             </button>
           </div>
         </div>
+        {!fixedTur ? (
         <div
           className="pr-listeler-tabs relative z-20 grid w-full max-w-full min-w-0 grid-cols-2 gap-1 rounded-2xl border border-slate-200/90 bg-white/80 p-1 shadow-sm ring-1 ring-white/80 sm:grid-cols-5"
           role="tablist"
@@ -1025,6 +1041,7 @@ export default function ProcurementProcessListsView() {
             );
           })}
         </div>
+        ) : null}
       </section>
 
       <div className="pr-listeler-list-slot min-h-0 min-w-0 rounded-[18px] border border-slate-200/80 bg-white/80 p-1.5 shadow-[0_14px_42px_-32px_rgba(15,23,42,0.48)] ring-1 ring-white/80">
