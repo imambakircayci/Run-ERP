@@ -50,7 +50,18 @@ export function SalesFlowActionPopup({ open, message, tone = 'success', actions 
             <div className="mt-3 flex flex-wrap gap-2">
               {actions.map((action) =>
                 action.href ? (
-                  <Link key={`${action.label}:${action.href}`} href={action.href}>
+                  // Aynı route'a (ör. /dashboard/sales/siparis?id=...) yapılan client-side
+                  // gezinmede çalışma alanı bileşeni unmount OLMADIĞINDAN popup state'i
+                  // sıfırlanmıyordu; `fixed inset-0` overlay ekranı kapatıp "donma"ya yol
+                  // açıyordu. onNavigate ile gezinme başlarken popup'ı kapatıyoruz.
+                  <Link
+                    key={`${action.label}:${action.href}`}
+                    href={action.href}
+                    onNavigate={() => {
+                      action.onClick?.();
+                      onClose();
+                    }}
+                  >
                     <Button type="button" size="sm" variant={action.variant ?? 'secondary'}>
                       {action.label}
                     </Button>

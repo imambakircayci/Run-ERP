@@ -22,7 +22,7 @@ class StockBalanceResponse(BaseModel):
 class StockMovementCreate(BaseModel):
     movement_type: str = Field(..., min_length=3, max_length=3)
     material_id: uuid.UUID
-    quantity: Decimal = Field(..., gt=0)
+    quantity: Decimal = Field(..., gt=0, le=Decimal("99999999999999.9999"))
     unit_of_measure_id: uuid.UUID
     warehouse_id: uuid.UUID | None = Field(
         None,
@@ -47,7 +47,7 @@ class StockResetRequest(BaseModel):
 class StockTransferRequest(BaseModel):
     source_material_id: uuid.UUID
     target_material_id: uuid.UUID
-    quantity: Decimal = Field(..., gt=0)
+    quantity: Decimal = Field(..., gt=0, le=Decimal("99999999999999.9999"))
     warehouse_id: uuid.UUID | None = Field(
         None,
         description="Her iki malzeme için aynı depo; boşsa merkez depo.",
@@ -59,8 +59,18 @@ class StockWarehouseTransferRequest(BaseModel):
     from_warehouse_id: uuid.UUID
     to_warehouse_id: uuid.UUID
     material_id: uuid.UUID
-    quantity: Decimal = Field(..., gt=0)
+    quantity: Decimal = Field(..., gt=0, le=Decimal("99999999999999.9999"))
     note: str | None = None
+
+
+class StockMovementBatchRequest(BaseModel):
+    """Çok-satırlı manuel hareket: tüm satırlar TEK transaction'da basılır (all-or-nothing)."""
+    items: list[StockMovementCreate] = Field(..., min_length=1, max_length=200)
+
+
+class StockWarehouseTransferBatchRequest(BaseModel):
+    """Çok-satırlı depolar arası transfer: tüm satırlar TEK transaction'da basılır (all-or-nothing)."""
+    items: list[StockWarehouseTransferRequest] = Field(..., min_length=1, max_length=200)
 
 
 class StockMovementResponse(BaseModel):

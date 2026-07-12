@@ -34,6 +34,7 @@ from app.models.user import User
 from app.services.bom_service import BomService
 from app.services.production_service import ProductionService
 from app.services.purchase_receipt_service import PurchaseReceiptService
+from app.services.sales_package_service import SalesPackageService
 from app.services.stock_service import StockService
 from app.services.tenant_stock_settings_service import TenantStockSettingsService
 from app.services.warehouse_service import WarehouseService
@@ -51,6 +52,28 @@ _EMAIL_VERIFICATION_ALLOWED_PATHS = {
     "/api/v1/users/me/email-change/send-verification",
     "/api/v1/users/me/email-change/confirm",
 }
+
+
+async def commit_session_before_response(
+    session: AsyncSession = Depends(get_db_session),
+) -> AsyncGenerator[None, None]:
+    """İşlem başarılıysa oturumu **yanıt istemciye gönderilmeden ÖNCE** commit eder.
+
+    FastAPI'de ``yield`` bağımlılıklarının teardown'ı varsayılan ("request") scope'ta
+    yanıt gönderildikten **SONRA** çalışır (`fastapi_inner_astack`). Bu yüzden
+    ``get_db_session``'ın commit'i geç kalıyor; istemci 200 alıp hemen attığı sonraki
+    istek henüz commit'lenmemiş satırı göremiyordu → aralıklı read-after-write 404 /
+    bayat durum 400'leri.
+
+    Bu bağımlılık router'lara ``scope="function"`` ile eklenir; teardown'ı
+    ``function`` scope'ta, yani yanıttan **önce** çalışır ve başarı durumunda commit'i
+    erken yapar. ``function`` scope bir ``request`` scope bağımlılığına (``get_db_session``)
+    bağlanabildiğinden ``DependencyScopeError`` oluşmaz. Hata durumunda commit atlanır,
+    ``get_db_session`` kendi teardown'ında rollback eder; başarıda ise oradaki ikinci
+    commit etkisiz (no-op) olur.
+    """
+    yield
+    await session.commit()
 
 
 async def get_tenant_session(
@@ -103,6 +126,13 @@ def get_bom_service(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> BomService:
     return BomService(session, tenant_id=get_tenant_uuid(request))
+
+
+def get_sales_package_service(
+    request: Request,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> SalesPackageService:
+    return SalesPackageService(session, tenant_id=get_tenant_uuid(request))
 
 
 def get_production_service(

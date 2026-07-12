@@ -16,6 +16,7 @@ from app.schemas.production import (
     ProductionOrderConfirm,
     ProductionOrderCreateManual,
 )
+from app.schemas.production_scheduling import ProductionScheduleRequest, ProductionScheduleResponse
 from app.services.production_service import ProductionService
 
 router = APIRouter()
@@ -200,6 +201,31 @@ async def confirm_production_order(
 ) -> APIResponse:
     res = await service.confirm_order(order_id, body, user_id=current_user.id)
     return APIResponse(message="Üretim teyitlendi; stok hareketleri oluşturuldu.", data=res.model_dump(mode="json"))
+
+
+@router.post("/{order_id}/schedule", response_model=APIResponse)
+async def schedule_production_order(
+    order_id: uuid.UUID,
+    body: ProductionScheduleRequest,
+    service: ProductionService = Depends(get_production_service),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """ÜR-7: Üretim emrini bir iş merkezine sonlu-kapasite ile ileri çizelgeler."""
+    sched = await service.schedule_order(order_id, body.work_center_id, body.start_date)
+    return APIResponse(message="Üretim emri çizelgelendi.",
+                       data=ProductionScheduleResponse.model_validate(sched).model_dump(mode="json"))
+
+
+@router.post("/{order_id}/confirm-reversal", response_model=APIResponse)
+async def reverse_production_confirmation(
+    order_id: uuid.UUID,
+    service: ProductionService = Depends(get_production_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """ÜR-5: Üretim teyit storno — yanlış teyidi geri alır (262/132), emri RELEASED'a döndürür."""
+    res = await service.reverse_confirmations(order_id, user_id=current_user.id)
+    return APIResponse(message="Üretim teyidi geri alındı (storno); stok hareketleri tersine çevrildi.",
+                       data=res.model_dump(mode="json"))
 
 
 @router.post("/{order_id}/cancel", response_model=APIResponse)

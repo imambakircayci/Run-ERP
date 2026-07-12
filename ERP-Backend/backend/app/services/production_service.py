@@ -6,19 +6,22 @@ import secrets
 import uuid
 from collections import defaultdict
 from typing import Any
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable
 from app.core.inventory_constants import ProcurementType
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.models.inventory.material_master import MaterialMaster
 from app.models.inventory.material_supplier import MaterialSupplier
 from app.models.partner import Partner
 from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent, ProductionOrderUnit
+from app.models.production.production_schedule import ProductionSchedule
+from app.models.production.work_center import WorkCenter
 from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.repositories.bom_header_repository import BomHeaderRepository
@@ -88,11 +91,14 @@ class ProductionService:
         sales_order_line_id: uuid.UUID,
         material_id: uuid.UUID,
     ) -> Decimal:
+        # COMPLETED emir de ihtiyacı KARŞILAMIŞ sayılır → "have"e dahil edilir; aksi halde
+        # üretim tamamlandıktan sonra plan re-approve edildiğinde have=0 olup aynı ihtiyaç için
+        # ikinci bir PLANNED emir (over-production/orphan) açılır. Yalnız CANCELLED hariç tutulur.
         stmt = select(func.coalesce(func.sum(ProductionOrder.planned_quantity), 0)).where(
             ProductionOrder.source_sales_order_id == sales_order_id,
             ProductionOrder.source_sales_order_line_id == sales_order_line_id,
             ProductionOrder.material_id == material_id,
-            ProductionOrder.status.not_in(("COMPLETED", "CANCELLED")),
+            ProductionOrder.status != "CANCELLED",
         )
         raw = await self._session.execute(stmt)
         val = raw.scalar_one()
@@ -499,6 +505,8 @@ class ProductionService:
                 status_code=400,
                 detail="Dinamik paket mamuller için bu üretim emri akışı kullanılamaz.",
             )
+        # Pasif / üretime kapalı (production_blocked) mamul üretim emrine giremez.
+        assert_material_usable(mat, "production")
 
     async def create_manual(
         self,
@@ -1367,7 +1375,7 @@ class ProductionService:
         return created_po, created_pr, skipped, requirements
 
     async def release_order(self, order_id: uuid.UUID, *, user_id: uuid.UUID | None) -> ProductionOrderReleaseResult:
-        order = await self._repo.get_by_id_with_children(order_id)
+        order = await self._repo.get_by_id_with_children(order_id, for_update=True)
         if not order:
             raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
         if order.status in ("COMPLETED", "CANCELLED"):
@@ -1425,19 +1433,34 @@ class ProductionService:
         order: ProductionOrder,
         finished_qty: Decimal,
         *,
+        consumed_qty: Decimal | None = None,
         user_id: uuid.UUID | None,
     ) -> None:
         if order.planned_quantity <= 0:
             raise ERPException(status_code=400, detail="Planlanan miktar geçersiz.")
 
         wh_id = order.warehouse_id
-        fac = finished_qty / order.planned_quantity
+        # ÜR-6: Bileşen tüketimi (261) iyi ürün + fire üzerinden hesaplanır — fire üretmek için
+        # de hammadde harcanır. Mamul girişi (131) ise yalnız iyi ürün (finished_qty) kadardır.
+        consume_qty = finished_qty if consumed_qty is None else consumed_qty
+        # Yuvarlama kayması düzeltmesi: tüketim, teyit-başına bağımsız quantize edilirse
+        # (required × this/planned) ardışık kısmi teyitlerde 4-hane yuvarlama birikir
+        # (örn. required=10, planned=3 → 3.3333×3 = 9.9999, COMPLETED'da bileşen eksik
+        # tüketilir). Bunun yerine "şimdiye kadarki KÜMÜLATİF tüketim oranı"nın quantize'ı
+        # hedef alınır; bu teyitin hareketi = hedef − şimdiye kadar çıkılan. Böylece son
+        # teyitte bileşen tam tüketilir (fire yoksa issued == required).
+        prior_consumed = self._quantize_qty(
+            (order.confirmed_quantity or Decimal("0")) + (order.scrap_quantity or Decimal("0")),
+        )
+        cumulative_consumed = self._quantize_qty(prior_consumed + consume_qty)
+        cum_fac = cumulative_consumed / order.planned_quantity
         movements: list[
             tuple[str, uuid.UUID, Decimal, uuid.UUID, uuid.UUID | None, str | None, uuid.UUID | None],
         ] = []
 
         for c in order.components:
-            need = self._quantize_qty(c.required_quantity * fac)
+            target_issued = self._quantize_qty(c.required_quantity * cum_fac)
+            need = self._quantize_qty(target_issued - (c.issued_quantity or Decimal("0")))
             if need <= 0:
                 continue
             leaf_mat = await self._mat_repo.get_by_id(c.component_material_id)
@@ -1495,13 +1518,21 @@ class ProductionService:
         *,
         user_id: uuid.UUID | None,
     ) -> ProductionOrderResponse:
-        order = await self._repo.get_by_id_with_children(order_id)
+        order = await self._repo.get_by_id_with_children(order_id, for_update=True)
         if not order:
             raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
         if order.status == "CANCELLED":
             raise ERPException(status_code=400, detail="İptal edilmiş emir teyit edilemez.")
         if order.status == "COMPLETED":
             raise ERPException(status_code=400, detail="Emir zaten tamamlanmış.")
+        # Durum makinesi: teyit yalnız serbest bırakılmış (release) emirlerde yapılabilir.
+        # PLANNED emir doğrudan teyit edilirse release MRP'si (alt emir/SAT türetme) ve
+        # kritik bileşen yeterlilik kapısı tamamen baypas edilir.
+        if order.status not in ("RELEASED", "PARTIALLY_CONFIRMED"):
+            raise ERPException(
+                status_code=400,
+                detail="Önce emir serbest bırakılmalı (release); planlı emir doğrudan teyit edilemez.",
+            )
 
         unit_barcode_norm: str | None = (body.unit_barcode or "").strip() or None
 
@@ -1524,9 +1555,30 @@ class ProductionService:
                 detail=f"Teyit miktarı kalanı aşamaz. Kalan: {rem}",
             )
 
-        await self._post_confirm_movements(order, qty, user_id=user_id)
+        # ÜR-6: fire/ıskarta — iyi ürün 131 ile girer, fire ayrı izlenir; ancak bileşen
+        # tüketimi (261) iyi ürün + fire üzerinden basılır (fire için de hammadde harcanır).
+        scrap = self._quantize_qty(getattr(body, "scrap_quantity", None) or Decimal("0"))
+        new_scrap_total = self._quantize_qty((order.scrap_quantity or Decimal("0")) + scrap)
+        # B4: fire KÜMÜLATİF üst sınırı — toplam fire planlanan miktarı aşamaz (teyit-başına değil).
+        if new_scrap_total > order.planned_quantity:
+            raise ERPException(
+                status_code=400,
+                detail=(
+                    f"Toplam fire miktarı planlanan miktarı ({order.planned_quantity}) aşamaz. "
+                    f"Mevcut fire: {self._quantize_qty(order.scrap_quantity or Decimal('0'))}"
+                ),
+            )
+
+        await self._post_confirm_movements(
+            order,
+            qty,
+            consumed_qty=self._quantize_qty(qty + scrap),
+            user_id=user_id,
+        )
 
         order.confirmed_quantity = self._quantize_qty(order.confirmed_quantity + qty)
+        if scrap > 0:
+            order.scrap_quantity = new_scrap_total
         conf = ProductionConfirmation(
             id=uuid.uuid4(),
             production_order_id=order.id,
@@ -1556,6 +1608,47 @@ class ProductionService:
             raise ERPException(status_code=500, detail="Emir yeniden yüklenemedi.")
         return await self._order_to_response(reloaded)
 
+    async def reverse_confirmations(
+        self,
+        order_id: uuid.UUID,
+        *,
+        user_id: uuid.UUID | None,
+    ) -> ProductionOrderResponse:
+        """ÜR-5: Üretim teyit STORNO — yanlış teyidi geri alır. 262 (bileşen iadesi) + 132
+        (mamul çıkışı) ile stok hareketlerini tersine çevirir, emri RELEASED'a döndürür.
+        Mamul zaten satıldı/teslim edildiyse 132 eldeki yetersizlikten 409 ile durur."""
+        order = await self._repo.get_by_id_with_children(order_id, for_update=True)
+        if not order:
+            raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
+        if (order.confirmed_quantity or Decimal("0")) <= 0:
+            raise ERPException(status_code=400, detail="Teyit edilmemiş emir için storno yapılamaz.")
+        if order.status not in ("PARTIALLY_CONFIRMED", "COMPLETED"):
+            raise ERPException(status_code=400, detail="Yalnızca teyitli (kısmi/tam) emir storno edilebilir.")
+
+        # Stok hareketlerini tersine çevir (sevk edilmiş mamulde 409 ile durur).
+        await self._stock.reverse_production_movements(reference_id=order.id, user_id=user_id)
+
+        # Emir durumunu sıfırla.
+        order.confirmed_quantity = Decimal("0")
+        order.scrap_quantity = Decimal("0")
+        order.completed_at = None
+        order.status = "RELEASED"
+        for c in order.components:
+            c.issued_quantity = Decimal("0")
+        for conf in list(order.confirmations):
+            await self._session.delete(conf)
+        for u in order.units:
+            if (u.status or "").upper() == "CONFIRMED":
+                u.status = "PENDING"
+                u.confirmed_at = None
+                u.confirmed_by = None
+
+        await self._session.flush()
+        reloaded = await self._repo.get_by_id_with_children(order.id)
+        if not reloaded:
+            raise ERPException(status_code=500, detail="Emir yeniden yüklenemedi.")
+        return await self._order_to_response(reloaded)
+
     async def bulk_confirm_remaining(
         self,
         body: ProductionBulkConfirm,
@@ -1570,7 +1663,9 @@ class ProductionService:
             rem = self._quantize_qty(o.planned_quantity - o.confirmed_quantity)
             if rem <= 0:
                 continue
-            if o.status in ("CANCELLED", "COMPLETED"):
+            # Yalnız serbest bırakılmış emirler teyit edilebilir; PLANNED/CANCELLED/COMPLETED
+            # sessizce atlanır (confirm_order PLANNED'da 400 atar, toplu işlemi bozmamak için).
+            if o.status not in ("RELEASED", "PARTIALLY_CONFIRMED"):
                 continue
             res = await self.confirm_order(
                 oid,
@@ -1581,7 +1676,7 @@ class ProductionService:
         return out
 
     async def cancel_order(self, order_id: uuid.UUID) -> ProductionOrderResponse:
-        order = await self._repo.get_by_id_with_children(order_id)
+        order = await self._repo.get_by_id_with_children(order_id, for_update=True)
         if not order:
             raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
         if order.confirmed_quantity > 0:
@@ -1593,3 +1688,135 @@ class ProductionService:
         await self._session.flush()
         await self._session.refresh(order)
         return await self._order_to_response(order)
+
+    # ──────────────── ÜR-7 · İş merkezi + sonlu-kapasite çizelgeleme ────────────────
+    async def create_work_center(self, data) -> WorkCenter:
+        existing = (
+            await self._session.execute(select(WorkCenter).where(WorkCenter.code == data.code.strip()))
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise ERPException(status_code=409, detail="Bu iş merkezi kodu zaten kullanılıyor.")
+        wc = WorkCenter(
+            code=data.code.strip(),
+            name=data.name.strip(),
+            daily_capacity=data.daily_capacity,
+            description=(data.description.strip() if data.description else None),
+            is_active=data.is_active,
+        )
+        self._session.add(wc)
+        await self._session.flush()
+        await self._session.refresh(wc)
+        return wc
+
+    async def list_work_centers(self) -> list[WorkCenter]:
+        rows = (
+            await self._session.execute(select(WorkCenter).order_by(WorkCenter.code.asc()))
+        ).scalars().all()
+        return list(rows)
+
+    async def update_work_center(self, work_center_id: uuid.UUID, data) -> WorkCenter:
+        wc = await self._session.get(WorkCenter, work_center_id)
+        if not wc:
+            raise ERPException(status_code=404, detail="İş merkezi bulunamadı.")
+        if data.name is not None:
+            wc.name = data.name.strip()
+        if data.daily_capacity is not None:
+            wc.daily_capacity = data.daily_capacity
+        if data.description is not None:
+            wc.description = data.description.strip() or None
+        if data.is_active is not None:
+            wc.is_active = data.is_active
+        await self._session.flush()
+        await self._session.refresh(wc)
+        return wc
+
+    @staticmethod
+    def _day_loads(start: date, total_qty: Decimal, cap: Decimal) -> dict[date, Decimal]:
+        """Bir emrin miktarını günlük kapasiteye göre günlere dağıtır (her gün cap, son gün kalan)."""
+        loads: dict[date, Decimal] = {}
+        remaining = total_qty
+        d = start
+        guard = 0
+        while remaining > 0 and guard < 100000:
+            take = cap if remaining >= cap else remaining
+            loads[d] = take
+            remaining -= take
+            d = d + timedelta(days=1)
+            guard += 1
+        return loads
+
+    async def _existing_loads_for_wc(
+        self, work_center_id: uuid.UUID, cap: Decimal, *, exclude_order_id: uuid.UUID | None = None,
+    ) -> dict[date, Decimal]:
+        """İş merkezindeki diğer çizelgelerin günlük yükünü toplar."""
+        stmt = select(ProductionSchedule).where(ProductionSchedule.work_center_id == work_center_id)
+        if exclude_order_id is not None:
+            stmt = stmt.where(ProductionSchedule.production_order_id != exclude_order_id)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        agg: dict[date, Decimal] = {}
+        for r in rows:
+            for d, ld in self._day_loads(r.scheduled_start, r.planned_load, cap).items():
+                agg[d] = agg.get(d, Decimal("0")) + ld
+        return agg
+
+    async def schedule_order(
+        self, order_id: uuid.UUID, work_center_id: uuid.UUID, start_date: date,
+    ) -> ProductionSchedule:
+        """Üretim emrini bir iş merkezine sonlu-kapasite ile ileri çizelgeler; kapasite aşımında 409."""
+        order = await self._repo.get_by_id_with_children(order_id)
+        if not order:
+            raise ERPException(status_code=404, detail="Üretim emri bulunamadı.")
+        if (order.status or "").upper() in ("CANCELLED", "COMPLETED"):
+            raise ERPException(status_code=400, detail="İptal/tamamlanmış emir çizelgelenemez.")
+        wc = await self._session.get(WorkCenter, work_center_id)
+        if not wc or not wc.is_active:
+            raise ERPException(status_code=400, detail="Geçerli (aktif) bir iş merkezi seçilmelidir.")
+        cap = wc.daily_capacity
+        if cap <= 0:
+            raise ERPException(status_code=400, detail="İş merkezi günlük kapasitesi pozitif olmalıdır.")
+
+        qty = order.planned_quantity
+        order_loads = self._day_loads(start_date, qty, cap)
+        existing = await self._existing_loads_for_wc(work_center_id, cap, exclude_order_id=order_id)
+        for d, ld in sorted(order_loads.items()):
+            if existing.get(d, Decimal("0")) + ld > cap:
+                raise ERPException(
+                    status_code=409,
+                    detail=f"İş merkezi kapasitesi aşıldı ({d.isoformat()}: kapasite {cap}, "
+                           f"mevcut yük {existing.get(d, Decimal('0'))}). Farklı başlangıç tarihi/iş merkezi seçin.",
+                )
+        end_date = max(order_loads) if order_loads else start_date
+
+        sched = (
+            await self._session.execute(
+                select(ProductionSchedule).where(ProductionSchedule.production_order_id == order_id),
+            )
+        ).scalar_one_or_none()
+        if sched is None:
+            sched = ProductionSchedule(production_order_id=order_id)
+            self._session.add(sched)
+        sched.work_center_id = work_center_id
+        sched.scheduled_start = start_date
+        sched.scheduled_end = end_date
+        sched.planned_load = qty
+        await self._session.flush()
+        await self._session.refresh(sched)
+        return sched
+
+    async def work_center_load(
+        self, work_center_id: uuid.UUID, date_from: date, date_to: date,
+    ) -> dict:
+        wc = await self._session.get(WorkCenter, work_center_id)
+        if not wc:
+            raise ERPException(status_code=404, detail="İş merkezi bulunamadı.")
+        if date_to < date_from:
+            raise ERPException(status_code=400, detail="Bitiş tarihi başlangıçtan önce olamaz.")
+        cap = wc.daily_capacity
+        loads = await self._existing_loads_for_wc(work_center_id, cap)
+        days = []
+        d = date_from
+        while d <= date_to:
+            ld = loads.get(d, Decimal("0"))
+            days.append({"day": d, "load": ld, "capacity": cap, "available": cap - ld})
+            d = d + timedelta(days=1)
+        return {"work_center_id": work_center_id, "daily_capacity": cap, "days": days}

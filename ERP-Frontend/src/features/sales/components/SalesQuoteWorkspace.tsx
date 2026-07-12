@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Eye,
   Loader2,
   Pencil,
   Plus,
@@ -45,9 +46,12 @@ import {
 } from '@/features/sales/utils/salesTotals';
 import { computeSalesProfitabilityRows, materialListPriceInDocumentCurrency, sumProfitabilityTry } from '@/features/sales/utils/salesProfitability';
 import { workspaceLinesDisplayTree, visibleWorkspaceTreeRows, mergeWorkspaceLinesWithOrderMetrics } from '@/features/sales/utils/salesOrderLineTree';
-import { findMaterialByComboInput, normalizeMaterialComboQuery } from '@/features/sales/utils/salesMaterialCombo';
 import {
-  createSalesOrderFromQuote,
+  MATERIAL_COMBO_MIN_CHARS,
+  filterMaterialsByComboInput,
+  normalizeMaterialComboQuery,
+} from '@/features/sales/utils/salesMaterialCombo';
+import {
   getGeneralExchangeRatesByDate,
   getSalesOrder,
   listSalesDeliveries,
@@ -55,7 +59,6 @@ import {
   type SalesOrderFlowSummaryItem,
 } from '@/features/sales/services/salesApi';
 import { findFlowSummaryByQuoteRef, normalizeQuoteRefKey } from '@/features/sales/utils/salesFlowDocumentResolve';
-import { buildSalesOrderFromQuotePayload, normalizeSalesCurrencyCode } from '@/features/sales/utils/salesOrderFromQuotePayload';
 import {
   applyQuoteSnapshot,
   emptyQuoteLine,
@@ -75,13 +78,10 @@ import {
 } from '@/features/sales/utils/quoteStorage';
 import { printQuoteDocument, type QuotePrintLineRow } from '@/features/sales/utils/quotePrint';
 import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
-import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
-import type { AxiosError } from 'axios';
 import {
   reserveNextQuoteNumber,
-  reserveNextOrderNumber,
   bumpDocumentSequenceFromExisting,
 } from '@/features/sales/utils/documentNumbering';
 import { StatusPill } from '@/features/sales/components/workspace/StatusPill';
@@ -90,13 +90,13 @@ import { WorkspaceFooter } from '@/features/sales/components/workspace/Workspace
 import { SALES_FOOTER_PRIMARY_LINK } from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
 import {
   SalesFooterListLink,
+  SalesFooterMetric,
   SalesFooterPrintPdfButton,
   SalesFooterProfitabilityButton,
   WorkspaceFooterActionsSection,
   WorkspaceFooterTotalsSection,
 } from '@/features/sales/components/workspace/SalesFooterPresetButtons';
 import { SalesFlowLinks, type SalesFlowNavMode } from '@/features/sales/components/workspace/SalesFlowLinks';
-import { SalesWorkspaceFlowModalTrigger } from '@/features/sales/components/workspace/SalesWorkspaceFlowModalTrigger';
 import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
 import { SalesViewBannerStack } from '@/features/sales/components/workspace/SalesViewBannerStack';
 import {
@@ -121,14 +121,13 @@ import type {
 const PARTNER_QUICK_INITIAL_LIMIT = 40;
 const PARTNER_QUICK_EXPAND_STEP = 40;
 
-/** Mockup benzeri kompakt alanlar */
+/** Mockup (asset_08) Field/Card stilleri ile birebir */
 const qField =
-  'w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-text-body outline-none transition-[border,box-shadow] focus:border-primary/50 focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)] disabled:opacity-60';
-const qLabel = 'text-[10px] font-bold uppercase tracking-[0.06em] text-text-muted';
-const qCard = 'overflow-hidden rounded-xl border border-border bg-white shadow-[0_10px_28px_rgba(15,23,42,0.06)]';
-const qCardHead = 'flex items-center justify-between border-b border-border bg-gradient-to-r from-primary-soft/70 via-white to-white px-4 py-2.5';
-const qCardHeadTitle = 'text-[10px] font-bold uppercase tracking-[0.09em] text-primary/80';
-const qSep = 'my-3.5 h-px bg-border';
+  'h-9 w-full rounded-lg border border-border bg-[#f1f5f9] px-3 text-[13px] text-text-heading shadow-[inset_0_1px_1px_rgba(15,23,42,0.03)] outline-none transition-[border,box-shadow,background] focus:border-primary/50 focus:bg-white focus:shadow-[0_0_0_3px_rgba(0,102,204,0.12)] disabled:opacity-60';
+const qLabel = 'text-[11px] font-medium tracking-[0.02em] text-text-body';
+const qCard = 'overflow-hidden rounded-[14px] border border-border bg-white shadow-[var(--shadow-soft)]';
+const qCardHead = 'flex items-center gap-3 border-b border-border-soft bg-slate-50/50 px-[18px] py-3';
+const qCardHeadTitle = 'text-[13.5px] font-semibold text-text-heading';
 const CURRENCY_OPTIONS = ['TRY', 'USD', 'EUR', 'GBP'] as const;
 const TAX_RATE_OPTIONS = ['0', '1', '8', '10', '18', '20'] as const;
 const MAX_EXCHANGE_RATE_FALLBACK_DAYS = 7;
@@ -236,16 +235,18 @@ type LineBomState =
   | { status: 'dynamic'; message: string }
   | { status: 'tree'; tree: BomTreeNode; bomCode: string };
 
-type LineDraft = QuoteWorkspaceLineDraft;
-
+/** Alt bileşen düzenleme taslağı — BOM bileşenlerinin adet & birim tutarı düzenlenebilir. */
 type BomComponentPriceDraft = {
   material_id: string;
   material_number: string;
   material_name: string;
-  quantity: number;
+  quantity: string;
   unit_label: string;
   unit_price: string;
 };
+
+type LineDraft = QuoteWorkspaceLineDraft;
+
 
 type Props = {
   loadingRefs: boolean;
@@ -296,9 +297,14 @@ export function SalesQuoteWorkspace({
   const warehouseSelectRef = useRef<HTMLSelectElement | null>(null);
   const partnerComboWrapRef = useRef<HTMLDivElement | null>(null);
   const partnerComboInputRef = useRef<HTMLInputElement | null>(null);
+  /** Siparişe aktar doğrulamasında eksik alanı odakla/görünür yap. */
+  const deliveryPolicyRef = useRef<HTMLButtonElement | null>(null);
+  const exchangeRateRef = useRef<HTMLInputElement | null>(null);
+  const linesSectionRef = useRef<HTMLDivElement | null>(null);
   const [partnerMenuOpen, setPartnerMenuOpen] = useState(false);
   const [partnerQuery, setPartnerQuery] = useState('');
   const [partnerQuickVisibleCount, setPartnerQuickVisibleCount] = useState(PARTNER_QUICK_INITIAL_LIMIT);
+  const [prevPartnerQuery, setPrevPartnerQuery] = useState('');
   const [partnerAdvPickOpen, setPartnerAdvPickOpen] = useState(false);
   const [voucherBalance, setVoucherBalance] = useState<{
     borc: string;
@@ -330,19 +336,23 @@ export function SalesQuoteWorkspace({
   const [addressSelectionIndex, setAddressSelectionIndex] = useState('');
   const [addressDetailText, setAddressDetailText] = useState('');
   const [addressOptions, setAddressOptions] = useState<Array<{ key: string; label: string; snapshot: string }>>([]);
-  const [convertingOrder, setConvertingOrder] = useState(false);
   const [quoteLinkedFlow, setQuoteLinkedFlow] = useState<SalesOrderFlowSummaryItem | null>(null);
   const [quoteFlowFirstDeliveryId, setQuoteFlowFirstDeliveryId] = useState<string | null>(null);
   const [quoteFlowResolving, setQuoteFlowResolving] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>([emptyQuoteLine()]);
   const [materialSearchByLine, setMaterialSearchByLine] = useState<Record<string, string>>({});
+  /** Malzeme canlı arama: hangi satırın açılır listesi açık (3+ karakter sonrası). */
+  const [materialMenuOpenKey, setMaterialMenuOpenKey] = useState<string | null>(null);
   const [materialShOpen, setMaterialShOpen] = useState(false);
   const materialShLineRef = useRef<string | null>(null);
   const [expandedLineKeys, setExpandedLineKeys] = useState<Record<string, boolean>>({});
   const [bomByLineKey, setBomByLineKey] = useState<Record<string, LineBomState>>({});
+  /** Satır bazlı BOM alt-bileşen düzenleme taslakları (adet + birim tutar). */
   const [bomComponentDraftsByLineKey, setBomComponentDraftsByLineKey] = useState<
     Record<string, BomComponentPriceDraft[]>
   >({});
+  /** Malzeme bazlı "paket veya BOM içeriyor mu" — alt bileşen detay butonunun görünürlüğü için. Paketler `bundle_type` ile senkron, diğerleri tek seferlik BOM lookup ile çözülür. */
+  const [materialBomPresence, setMaterialBomPresence] = useState<Record<string, boolean>>({});
 
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
@@ -403,8 +413,10 @@ export function SalesQuoteWorkspace({
     const lookupRef =
       normalizeQuoteRefKey(documentNo) || normalizeQuoteRefKey(referenceNo);
     if (!partnerId.trim() || !lookupRef) {
+      /* eslint-disable react-hooks/set-state-in-effect -- geçersiz girişte (boş cari/ref) async ile dolan akış state'ini temizle; türetilemez */
       setQuoteLinkedFlow(null);
       setQuoteFlowFirstDeliveryId(null);
+      /* eslint-enable react-hooks/set-state-in-effect */
       return;
     }
     let cancelled = false;
@@ -497,6 +509,8 @@ export function SalesQuoteWorkspace({
     const active = branches.filter((b) => b.is_active);
     if (!active.length) return;
     const def = active.find((b) => b.is_default) ?? [...active].sort((a, b) => a.sort_order - b.sort_order)[0];
+    // Async yüklenen şubelerden varsayılanı seç; kullanıcı boş seçeneğe düşürünce de geri yaz (reaktif sync, türetilemez).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (def) setBranchId(def.id);
   }, [branches, initialQuoteId, branchId]);
 
@@ -508,14 +522,18 @@ export function SalesQuoteWorkspace({
     const needPick = !warehouseId.trim() || !list.some((w) => w.id === warehouseId);
     if (needPick) {
       const pick = list.find((w) => w.is_default) ?? list[0];
+      // Şube değişince / depo prop'u geç gelince o şubenin varsayılan deposunu seç (reaktif sync, türetilemez).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (pick) setWarehouseId(pick.id);
     }
   }, [branchId, warehouses, warehouseId]);
 
   useEffect(() => {
     if (!orderDate) {
+      /* eslint-disable react-hooks/set-state-in-effect -- tarih boşken async ile dolan kur state'ini temizle; türetilemez */
       setGeneralRatesData(null);
       setGeneralRatesError('');
+      /* eslint-enable react-hooks/set-state-in-effect */
       return;
     }
     let cancelled = false;
@@ -550,9 +568,11 @@ export function SalesQuoteWorkspace({
 
   useEffect(() => {
     if (!partnerId) {
+      /* eslint-disable react-hooks/set-state-in-effect -- cari boşken async ile dolan cari/adres state'ini temizle; türetilemez */
       setPartnerDetail(null);
       setAddressSelectionIndex('');
       setAddressOptions([]);
+      /* eslint-enable react-hooks/set-state-in-effect */
       return;
     }
     let cancelled = false;
@@ -605,8 +625,10 @@ export function SalesQuoteWorkspace({
 
   useEffect(() => {
     if (!partnerId.trim()) {
+      /* eslint-disable react-hooks/set-state-in-effect -- cari boşken async ile dolan bakiye state'ini temizle; türetilemez */
       setVoucherBalance(null);
       setBalanceLoading(false);
+      /* eslint-enable react-hooks/set-state-in-effect */
       return;
     }
     let cancelled = false;
@@ -636,9 +658,13 @@ export function SalesQuoteWorkspace({
     };
   }, [partnerId]);
 
-  useEffect(() => {
+  // Arama metni değişince "daha fazla göster" sayacını başa al. Effect yerine
+  // render sırasında önceki-değer karşılaştırması (React'in önerdiği kalıp) —
+  // cascading render yok, set-state-in-effect uyarısı oluşmaz.
+  if (partnerQuery !== prevPartnerQuery) {
+    setPrevPartnerQuery(partnerQuery);
     setPartnerQuickVisibleCount(PARTNER_QUICK_INITIAL_LIMIT);
-  }, [partnerQuery]);
+  }
 
   useEffect(() => {
     if (!partnerMenuOpen) return;
@@ -660,6 +686,8 @@ export function SalesQuoteWorkspace({
     const p = customers.find((x) => x.id === partnerId);
     const term = Number(p?.customer?.sales_term_days ?? partnerDetail?.customer?.sales_term_days ?? 0);
     if (!Number.isFinite(term) || term < 0) return;
+    // Termin = sipariş tarihi + cari vade gün sayısı; async yüklenen partnerDetail'e bağlı, elle düzenleme korunur (reaktif sync).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDueDate(addDaysToIso(orderDate, Math.floor(term)));
   }, [readOnlyByMode, status, dueDateManual, customers, orderDate, partnerDetail?.customer?.sales_term_days, partnerId]);
 
@@ -671,7 +699,12 @@ export function SalesQuoteWorkspace({
 
   const materialById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
   const sortedMaterials = useMemo(
-    () => [...materials].sort((a, b) => a.material_number.localeCompare(b.material_number, 'tr')),
+    // Pasif veya satışa kapalı (sales_blocked) malzemeler satış seçicisinde listelenmez.
+    // (Backend de reddeder; bu ön-filtre kullanıcının onları hiç seçememesini sağlar.)
+    () =>
+      materials
+        .filter((m) => m.is_active !== false && !m.sales_blocked)
+        .sort((a, b) => a.material_number.localeCompare(b.material_number, 'tr')),
     [materials],
   );
 
@@ -739,6 +772,7 @@ export function SalesQuoteWorkspace({
   const canAutoUseGeneralRate = selectedCurrencyGeneralRate != null && selectedCurrencyGeneralRate > 0;
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- döviz/kur senkronizasyonu: TRY'de sıfırla, aksi halde async yüklenen genel kuru otomatik uygula (manuel düzenleme korunur); türetilemez */
     if (selectedCurrencyCode === 'TRY' || selectedCurrencyCode === 'TL') {
       if (exchangeRateToTry) setExchangeRateToTry('');
       if (manualExchangeRate) setManualExchangeRate(false);
@@ -753,6 +787,7 @@ export function SalesQuoteWorkspace({
       ? `Genel kur (${generalRatesData.resolved_date}${generalRatesData.used_fallback ? ', fallback' : ''})`
       : 'Genel kur';
     setExchangeNote((prev) => (prev === nextNote ? prev : nextNote));
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, [
     canAutoUseGeneralRate,
     exchangeRateToTry,
@@ -885,143 +920,6 @@ export function SalesQuoteWorkspace({
     referenceNo,
   ]);
 
-  const convertQuoteToOrder = async () => {
-    const vu = quoteValidUntil.trim();
-    if (vu) {
-      const d = new Date();
-      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (vu < today) {
-        setFormError('Teklif geçerlilik tarihi dolmuş; siparişe aktarılamaz.');
-        setSuccess('');
-        return;
-      }
-    }
-    if (!branchId.trim()) {
-      setFormError('Şube seçimi zorunlu.');
-      setSuccess('');
-      branchSelectRef.current?.focus();
-      return;
-    }
-    if (!warehouseId.trim()) {
-      setFormError('Depo seçimi zorunlu.');
-      setSuccess('');
-      warehouseSelectRef.current?.focus();
-      return;
-    }
-    if (!partnerId.trim()) {
-      setFormError('Müşteri seçimi zorunlu.');
-      setSuccess('');
-      partnerComboInputRef.current?.focus();
-      return;
-    }
-    if (!deliveryPolicy) {
-      setFormError('İrsaliye politikası seçin.');
-      setSuccess('');
-      return;
-    }
-    const currentNo = documentNo.trim();
-    if (!currentNo) {
-      setFormError('Önce teklifi kaydedin. Belge numarası kaydetme anında üretilir.');
-      setSuccess('');
-      return;
-    }
-    if (!/^1\d{7}$/.test(currentNo)) {
-      setFormError('Teklif numarası geçersiz. Teklifi tekrar kaydedin.');
-      setSuccess('');
-      return;
-    }
-    const cc = normalizeSalesCurrencyCode(currency);
-    if (cc !== 'TRY') {
-      const r = parseNum(exchangeRateToTry);
-      if (r == null || r <= 0) {
-        setFormError('TRY dışı para biriminde kur (1 birim döviz = ? TRY) zorunludur.');
-        setSuccess('');
-        return;
-      }
-    }
-    const payloadLines = lines
-      .filter((l) => l.material_id && l.unit_of_measure_id && isWorkspaceLinePayloadRow(l))
-      .map((l) => {
-        const up = l.unit_price.trim();
-        const vatRaw = l.vat_rate.trim();
-        const otvRaw = l.otv_rate.trim();
-        const pDisc = l.line_discount_percent.trim();
-        const aDisc = l.line_discount_amount.trim();
-        return {
-          material_id: l.material_id,
-          unit_of_measure_id: l.unit_of_measure_id,
-          quantity: parseNum(l.quantity) ?? 0,
-          unit_price: up === '' ? null : parseNum(up),
-          line_discount_percent: pDisc === '' ? null : parseNum(pDisc),
-          line_discount_amount: aDisc === '' ? null : parseNum(aDisc),
-          vat_rate: vatRaw === '' ? null : parseNum(vatRaw),
-          otv_rate: otvRaw === '' ? null : parseNum(otvRaw),
-        };
-      });
-    if (!payloadLines.length) {
-      setFormError('En az bir geçerli satır girin.');
-      setSuccess('');
-      return;
-    }
-    for (const pl of payloadLines) {
-      if (!Number.isFinite(pl.quantity) || pl.quantity <= 0) {
-        setFormError('Miktarlar pozitif olmalıdır.');
-        setSuccess('');
-        return;
-      }
-    }
-    const hdv = headerDiscountValue.trim();
-    const addrBlock = addressDetailText.trim()
-      ? `Teklif teslimat adresi:\n${addressDetailText.trim()}`
-      : '';
-    const mergedNotes = [notes.trim(), addrBlock].filter(Boolean).join('\n\n').trim() || null;
-    const specParts = [
-      specialCaseCode !== 'NONE' ? `Özel durum: ${specialCaseCode}` : '',
-      specialCaseNote.trim() ? `Özel durum notu: ${specialCaseNote.trim()}` : '',
-      exchangeNote.trim() ? `Kur notu: ${exchangeNote.trim()}` : '',
-    ].filter(Boolean);
-    const notesPayload = [mergedNotes, ...specParts].filter(Boolean).join('\n').trim() || null;
-
-    setFormError('');
-    setSuccess('');
-    setConvertingOrder(true);
-    try {
-      const resolvedOrderNo = reserveNextOrderNumber();
-      bumpDocumentSequenceFromExisting('order', resolvedOrderNo);
-      const ord = await createSalesOrderFromQuote(
-        buildSalesOrderFromQuotePayload({
-          partner_id: partnerId,
-          order_date: orderDate,
-          due_date: dueDate.trim() ? dueDate : null,
-          currency_code: cc,
-          exchange_rate: cc !== 'TRY' ? parseNum(exchangeRateToTry) : null,
-          exchange_rate_date: cc !== 'TRY' ? orderDate : null,
-          document_no: resolvedOrderNo,
-          reference_no: referenceNo.trim() || currentNo,
-          delivery_note_policy: deliveryPolicy,
-          warehouse_id: warehouseId.trim() ? warehouseId : null,
-          header_discount_type: headerDiscountType,
-          header_discount_value: hdv === '' ? null : Number(hdv.replace(',', '.')),
-          notes: notesPayload,
-          lines: payloadLines,
-          quote_reference: currentNo,
-          quote_date: orderDate,
-        }),
-      );
-      bumpDocumentSequenceFromExisting('quote', currentNo);
-      const list = loadQuoteIndex();
-      const rec = list.find((r) => r.id === quoteId);
-      if (rec) {
-        upsertQuote({ ...rec, status: 'CONVERTED', updated_at: new Date().toISOString() });
-      }
-      router.push(`/dashboard/sales/siparis?id=${encodeURIComponent(ord.id)}`);
-    } catch (err) {
-      setFormError(getAxiosErrorMessage(err as AxiosError));
-    } finally {
-      setConvertingOrder(false);
-    }
-  };
-
   const applyFromRecord = useCallback((rec: SavedQuoteRecord) => {
     setQuoteId(rec.id);
     setQuoteName(rec.name);
@@ -1105,6 +1003,7 @@ export function SalesQuoteWorkspace({
   }, []);
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- yerel kayıttan teklif yükleme / yeni taslağa sıfırlama: id (URL) değişince dış veriyi state'e taşır, türetilemez */
     const id = initialQuoteId?.trim() || null;
     if (id) {
       const rec = loadQuoteIndex().find((r) => r.id === id);
@@ -1123,6 +1022,7 @@ export function SalesQuoteWorkspace({
       setSuccess('Yeni teklif taslağı.');
     }
     urlIdPrevRef.current = undefined;
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, [initialQuoteId, applyFromRecord, resetToNewDraft]);
 
   const loadBomForLine = useCallback(
@@ -1142,12 +1042,9 @@ export function SalesQuoteWorkspace({
               material_id: child.material_id,
               material_number: child.material_number ?? '—',
               material_name: child.material_name ?? '—',
-              quantity: parseNum(child.quantity) ?? 0,
+              quantity: formatDecimalInput(String(parseNum(child.quantity) ?? 0), 4, 0),
               unit_label: unitLabel,
-            unit_price: masterPrice.toLocaleString('tr-TR', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            }),
+              unit_price: masterPrice.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
             };
           });
           setBomComponentDraftsByLineKey((prev) => ({ ...prev, [lineKey]: directRows }));
@@ -1157,12 +1054,12 @@ export function SalesQuoteWorkspace({
           }));
           return;
         }
+        setBomComponentDraftsByLineKey((prev) => {
+          const n = { ...prev };
+          delete n[lineKey];
+          return n;
+        });
         if (mat?.bundle_type === 'DYNAMIC') {
-          setBomComponentDraftsByLineKey((prev) => {
-            const next = { ...prev };
-            delete next[lineKey];
-            return next;
-          });
           setBomByLineKey((p) => ({
             ...p,
             [lineKey]: {
@@ -1173,18 +1070,8 @@ export function SalesQuoteWorkspace({
           }));
           return;
         }
-        setBomComponentDraftsByLineKey((prev) => {
-          const next = { ...prev };
-          delete next[lineKey];
-          return next;
-        });
         setBomByLineKey((p) => ({ ...p, [lineKey]: { status: 'none' } }));
       } catch {
-        setBomComponentDraftsByLineKey((prev) => {
-          const next = { ...prev };
-          delete next[lineKey];
-          return next;
-        });
         setBomByLineKey((p) => ({
           ...p,
           [lineKey]: { status: 'error', message: 'BOM / paket bilgisi yüklenemedi.' },
@@ -1194,26 +1081,41 @@ export function SalesQuoteWorkspace({
     [materialById, units],
   );
 
-  const updateBomComponentUnitPrice = (lineKey: string, materialId: string, rawValue: string) => {
+  const updateBomComponentDraftField = (
+    lineKey: string,
+    materialId: string,
+    field: 'quantity' | 'unit_price',
+    rawValue: string,
+  ) => {
     const sanitized = sanitizeDecimalInput(rawValue);
     setBomComponentDraftsByLineKey((prev) => {
       const rows = prev[lineKey] ?? [];
       return {
         ...prev,
+        [lineKey]: rows.map((row) => (row.material_id === materialId ? { ...row, [field]: sanitized } : row)),
+      };
+    });
+  };
+
+  const blurBomComponentDraftField = (lineKey: string, materialId: string, field: 'quantity' | 'unit_price') => {
+    setBomComponentDraftsByLineKey((prev) => {
+      const rows = prev[lineKey] ?? [];
+      return {
+        ...prev,
         [lineKey]: rows.map((row) =>
-          row.material_id === materialId ? { ...row, unit_price: sanitized } : row,
+          row.material_id === materialId
+            ? { ...row, [field]: formatDecimalInput(row[field], field === 'quantity' ? 4 : 2, field === 'quantity' ? 0 : 2) }
+            : row,
         ),
       };
     });
   };
 
+  /** Alt bileşen taslağındaki adet × birim tutar toplamını üst kalemin birim fiyatına yazar. */
   const applyBomDraftToParentLine = (lineKey: string) => {
     const rows = bomComponentDraftsByLineKey[lineKey] ?? [];
     if (!rows.length) return;
-    const total = rows.reduce((sum, row) => {
-      const up = parseNum(row.unit_price) ?? 0;
-      return sum + row.quantity * up;
-    }, 0);
+    const total = rows.reduce((sum, row) => sum + (parseNum(row.quantity) ?? 0) * (parseNum(row.unit_price) ?? 0), 0);
     updateLine(lineKey, { unit_price: formatAmountInput(String(total)) });
   };
 
@@ -1292,8 +1194,7 @@ export function SalesQuoteWorkspace({
     setFlowPopup({
       message: isVersionedChange ? 'Teklif güncellendi.' : 'Teklif kaydedildi.',
       actions: [
-        { label: 'Teklifi aç', href: `/dashboard/sales/teklif?id=${encodeURIComponent(rec.id)}&mode=view` },
-        { label: 'Siparişe aktar', href: `/dashboard/sales/siparis?quoteId=${encodeURIComponent(rec.id)}`, variant: 'primary' },
+        { label: 'Teklifi aç', href: `/dashboard/sales/teklif?id=${encodeURIComponent(rec.id)}&mode=view`, variant: 'primary' },
       ],
     });
   };
@@ -1472,10 +1373,6 @@ export function SalesQuoteWorkspace({
   const canDeleteQuote = canDeletePersisted && !isConverted;
   const showQuoteActions = canDeletePersisted;
   const hasQuoteNumber = /^1\d{7}$/.test(documentNo.trim());
-  const canConvertToOrder = showQuoteActions && hasQuoteNumber;
-  /** Sunucuda sipariş bulunduysa veya yerel durum CONVERTED ise tekrar «Siparişe aktar» gösterilmez. */
-  const hasLinkedSalesOrder = Boolean(quoteLinkedFlow) || isConverted;
-  const showConvertToOrderButton = !readOnly && canConvertToOrder && !hasLinkedSalesOrder;
   const quoteViewBannerItems = useMemo(() => {
     const items: { id: string; tone: 'info' | 'warning' | 'success' | 'error'; content: string }[] = [];
     if (formError) items.push({ id: 'error', tone: 'error', content: formError });
@@ -1510,6 +1407,10 @@ export function SalesQuoteWorkspace({
   );
   const profitabilityTotals = useMemo(() => sumProfitabilityTry(profitabilityRows), [profitabilityRows]);
   /** Alış fiyatının altında satılan (zarar) kalemler — kaydet uyarısı için. */
+  // Deps (= [profitabilityRows]) gövdeyle birebir doğru; React Compiler `filter`'ın
+  // dependency dizisinden eleman alias'lamasını çözemediği için memo'yu "koruyamıyor".
+  // Manuel memo kalsın: kararlı kimlik (dialog prop'u) için gerekli, çalışma zamanında doğru.
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const lossRows = useMemo(
     () => profitabilityRows.filter((r) => r.profitTry != null && r.profitTry < 0),
     [profitabilityRows],
@@ -1521,6 +1422,60 @@ export function SalesQuoteWorkspace({
     [workspaceLineTreeRows, expandedLineKeys],
   );
 
+  /** Paket üst kalemleri varsayılan AÇIK gelsin (alt malzeme/bileşenler görünür). Kullanıcının elle kapattığı korunur. */
+  useEffect(() => {
+    const pkgKeys = workspaceLineTreeRows
+      .filter((r) => r.isPackageRoot && (r.packageChildCount ?? 0) > 0)
+      .map((r) => r.line.key);
+    if (pkgKeys.length === 0) return;
+    // Yeni gelen paket köklerini varsayılan AÇIK işaretle; kullanıcının elle kapattığı korunur (funct. updater ile birleştirme).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setExpandedLineKeys((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of pkgKeys) {
+        if (!(k in next)) {
+          next[k] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [workspaceLineTreeRows]);
+
+  /** Paket olmayan satır malzemeleri için BOM varlığını tek seferlik tara (alt bileşen detay butonu görünürlüğü). Paketler `bundle_type` ile zaten senkron çözülür. */
+  useEffect(() => {
+    const probeIds = Array.from(
+      new Set(
+        lines
+          .filter((l) => l.line_kind !== 'PACKAGE_COMPONENT' && (l.material_id ?? '').trim())
+          .map((l) => (l.material_id as string).trim()),
+      ),
+    ).filter((id) => !(id in materialBomPresence) && !materialById.get(id)?.bundle_type);
+    if (!probeIds.length) return;
+    let cancelled = false;
+    void (async () => {
+      const resolved: Array<[string, boolean]> = [];
+      for (const id of probeIds) {
+        try {
+          const boms = await listBomsByMaterial(id);
+          resolved.push([id, boms.length > 0]);
+        } catch {
+          resolved.push([id, false]);
+        }
+      }
+      if (cancelled) return;
+      setMaterialBomPresence((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of resolved) next[k] = v;
+        return next;
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [lines, materialById, materialBomPresence]);
+
   const quoteFlowRow = useMemo(() => {
     const rt = returnToTeklif;
     const quoteStep: SalesFlowNavMode = { kind: 'current' };
@@ -1529,29 +1484,37 @@ export function SalesQuoteWorkspace({
     if (quoteLinkedFlow) {
       orderStep = {
         kind: 'href',
+        state: 'created',
         href: `/dashboard/sales/siparis?id=${encodeURIComponent(quoteLinkedFlow.id)}&mode=view&returnTo=${encodeURIComponent(rt)}`,
-      };
-    } else if (showConvertToOrderButton) {
-      orderStep = {
-        kind: 'button',
-        label: 'Sipariş oluştur',
-        onClick: () => void convertQuoteToOrder(),
-        disabled: dis || convertingOrder,
       };
     } else {
       orderStep = {
         kind: 'disabled',
-        title: 'Teklifi kaydedip sipariş numarası aldıktan sonra sipariş oluşturulabilir',
+        title: 'Sipariş, Sipariş listesi ekranından oluşturulur',
       };
     }
 
     let deliveryStep: SalesFlowNavMode;
     if (quoteLinkedFlow) {
-      const href =
-        quoteFlowFirstDeliveryId && quoteLinkedFlow.posted_delivery_count > 0
-          ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&deliveryId=${encodeURIComponent(quoteFlowFirstDeliveryId)}&mode=view&returnTo=${encodeURIComponent(rt)}`
-          : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&returnTo=${encodeURIComponent(rt)}`;
-      deliveryStep = { kind: 'href', href };
+      const deliveryCreated = quoteLinkedFlow.posted_delivery_count > 0;
+      const directInvoice =
+        (quoteLinkedFlow.delivery_note_policy ?? 'REQUIRED').trim().toUpperCase() === 'NOT_USED';
+      if (deliveryCreated) {
+        const href =
+          quoteFlowFirstDeliveryId
+            ? `/dashboard/sales/teslimat?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&deliveryId=${encodeURIComponent(quoteFlowFirstDeliveryId)}&mode=view&returnTo=${encodeURIComponent(rt)}`
+            : `/dashboard/sales/teslimat?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&returnTo=${encodeURIComponent(rt)}`;
+        deliveryStep = { kind: 'href', href, state: 'created' };
+      } else if (directInvoice) {
+        // Doğrudan fatura (irsaliyesiz): teslimat adımı kullanılmaz → pasif.
+        deliveryStep = { kind: 'disabled', title: 'Doğrudan fatura: bu siparişte teslimat (irsaliye) kullanılmaz' };
+      } else {
+        deliveryStep = {
+          kind: 'href',
+          state: 'next',
+          href: `/dashboard/sales/teslimat?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&returnTo=${encodeURIComponent(rt)}`,
+        };
+      }
     } else {
       deliveryStep = { kind: 'disabled', title: 'Önce sipariş oluşturulmalı' };
     }
@@ -1560,64 +1523,100 @@ export function SalesQuoteWorkspace({
     if (quoteLinkedFlow?.latest_posted_invoice_id) {
       invoiceStep = {
         kind: 'href',
+        state: 'created',
         href: `/dashboard/sales/fatura?invoiceId=${encodeURIComponent(quoteLinkedFlow.latest_posted_invoice_id)}&returnTo=${encodeURIComponent(rt)}`,
       };
     } else if (quoteLinkedFlow) {
       invoiceStep = {
         kind: 'href',
+        state: 'next',
         href: `/dashboard/sales/fatura?orderId=${encodeURIComponent(quoteLinkedFlow.id)}&returnTo=${encodeURIComponent(rt)}`,
       };
     } else {
       invoiceStep = { kind: 'disabled', title: 'Sipariş olmadan fatura kesilemez' };
     }
 
-    let creditStep: SalesFlowNavMode;
-    if (quoteLinkedFlow) {
-      creditStep = {
-        kind: 'href',
-        href: `/dashboard/sales/fatura?returnOrderId=${encodeURIComponent(quoteLinkedFlow.id)}&returnTo=${encodeURIComponent(rt)}`,
-      };
-    } else {
-      creditStep = { kind: 'disabled', title: 'Siparişe bağlandıktan sonra satış iadesi açılabilir' };
-    }
+    // Satış iadesi yalnızca fatura ekranında ve fatura numarası dolu iken seçilebilir.
+    const creditStep: SalesFlowNavMode = {
+      kind: 'disabled',
+      label: 'Satış iadesi',
+      title: 'Satış iadesi yalnızca fatura ekranından, kayıtlı (numaralı) fatura üzerinden açılır',
+    };
 
     return (
-      <SalesWorkspaceFlowModalTrigger>
-        <SalesFlowLinks
-          quote={quoteStep}
-          order={orderStep}
-          delivery={deliveryStep}
-          invoice={invoiceStep}
-          credit={creditStep}
-          trailingSlot={quoteFlowResolving ? <Loader2 className="h-4 w-4 animate-spin text-text-muted" aria-hidden /> : null}
-        />
-      </SalesWorkspaceFlowModalTrigger>
+      <SalesFlowLinks
+        quote={quoteStep}
+        order={orderStep}
+        delivery={deliveryStep}
+        invoice={invoiceStep}
+        credit={creditStep}
+        trailingSlot={quoteFlowResolving ? <Loader2 className="h-4 w-4 animate-spin text-text-muted" aria-hidden /> : null}
+      />
     );
   }, [
     returnToTeklif,
     quoteLinkedFlow,
     quoteFlowFirstDeliveryId,
-    showConvertToOrderButton,
-    dis,
-    convertingOrder,
     quoteFlowResolving,
-    convertQuoteToOrder,
   ]);
 
   return (
-    <form className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body">
+    <form
+      onSubmit={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        // Enter ile istemsiz native GET submit (sayfa reload → düzenleme kaybı) engellenir; textarea hariç.
+        const t = e.target as HTMLElement;
+        if (e.key === 'Enter' && t.tagName !== 'TEXTAREA') e.preventDefault();
+      }}
+      className="flex h-full min-h-0 flex-col text-[13px] leading-normal text-text-body"
+    >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-4 lg:px-5">
       <WorkspaceTopbar
+        eyebrow="SATIŞ / TEKLİF"
         title="Satış teklifi"
         subtitle="Teklif kaydı, müşteri ve satırlar. Sonraki belge adımları üst şeritteki akıştan izlenir."
         backHref="/dashboard/sales/teklif-listesi"
         backLabel="Teklif listesine dön"
-        badges={
+        statusPills={
           <>
             <StatusPill label={QUOTE_STATUS_LABELS[status]} tone={quoteStatusTone(status)} />
-            <StatusPill label={currency.toUpperCase()} />
+            <StatusPill label={currency.toUpperCase()} tone="info" />
             {documentNo ? <StatusPill label={`Belge: ${documentNo}`} /> : null}
           </>
+        }
+        utilityActions={
+          documentNo ? (
+            <>
+              <Link
+                href={`/dashboard/sales/teklif?id=${encodeURIComponent(quoteId)}&mode=view`}
+                title="Görüntüle"
+                aria-label="Görüntüle"
+                className={cn(
+                  'grid h-8 w-8 place-items-center rounded-lg border transition',
+                  readOnly
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border bg-white text-text-muted hover:bg-primary-soft hover:text-primary',
+                )}
+              >
+                <Eye className="h-4 w-4" />
+              </Link>
+              {!isConverted ? (
+                <Link
+                  href={`/dashboard/sales/teklif?id=${encodeURIComponent(quoteId)}`}
+                  title="Değiştir"
+                  aria-label="Değiştir"
+                  className={cn(
+                    'grid h-8 w-8 place-items-center rounded-lg border transition',
+                    !readOnly
+                      ? 'border-primary bg-primary-soft text-primary'
+                      : 'border-border bg-white text-text-muted hover:bg-primary-soft hover:text-primary',
+                  )}
+                >
+                  <Pencil className="h-4 w-4" />
+                </Link>
+              ) : null}
+            </>
+          ) : undefined
         }
         flowLinks={quoteFlowRow}
         className="mb-4"
@@ -1645,14 +1644,14 @@ export function SalesQuoteWorkspace({
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_260px] lg:items-start">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-4">
           <div className={qCard}>
             <div className={qCardHead}>
               <span className={qCardHeadTitle}>Müşteri &amp; teklif bilgileri</span>
             </div>
-            <div className="space-y-4 p-4">
-              <div className="flex flex-col gap-1">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-3.5 p-[18px] lg:grid-cols-4">
+              <div className="flex flex-col gap-1 lg:col-span-4">
                 <span className={qLabel}>Teklif başlığı (listede görünür)</span>
                 <input
                   type="text"
@@ -1663,7 +1662,7 @@ export function SalesQuoteWorkspace({
                   disabled={dis}
                 />
               </div>
-              <div className="rounded-xl border-2 border-primary/40 bg-primary-soft/40 p-3">
+              <div className="rounded-xl border-2 border-primary/40 bg-primary-soft/40 p-3 lg:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-primary">İrsaliye politikası (siparişe aktarımda) *</span>
                   {!deliveryPolicy ? (
@@ -1672,6 +1671,7 @@ export function SalesQuoteWorkspace({
                 </div>
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <button
+                    ref={deliveryPolicyRef}
                     type="button"
                     onClick={() => setDeliveryPolicy('REQUIRED')}
                     disabled={dis}
@@ -1699,8 +1699,7 @@ export function SalesQuoteWorkspace({
                   </button>
                 </div>
               </div>
-              <div className={qSep} />
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="contents">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Şube *</span>
                   <select
@@ -1744,8 +1743,7 @@ export function SalesQuoteWorkspace({
                   ) : null}
                 </div>
               </div>
-              <div className={qSep} />
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="contents">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Teklif / sipariş tarihi</span>
                   <input
@@ -1786,9 +1784,8 @@ export function SalesQuoteWorkspace({
                 <span className={qLabel}>Referans</span>
                 <input className={qField} value={referenceNo} onChange={(e) => setReferenceNo(e.target.value)} disabled={dis} />
               </div>
-              <div className={qSep} />
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="flex flex-col gap-1">
+              <div className="contents">
+                <div className="flex flex-col gap-1 lg:col-span-2">
                   <span className={qLabel}>Müşteri *</span>
                   <div className="relative flex gap-2" ref={partnerComboWrapRef}>
                     <div className="relative min-w-0 flex-1">
@@ -1889,16 +1886,8 @@ export function SalesQuoteWorkspace({
                       Müşteri seçimini temizle
                     </button>
                   ) : null}
-                  {partnerDetail ? (
-                    <PartnerInsightCard
-                      partnerDetail={partnerDetail}
-                      customerRole={customerRole}
-                      voucherBalance={voucherBalance}
-                      balanceLoading={balanceLoading}
-                    />
-                  ) : null}
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1 lg:col-span-2">
                   <span className={qLabel}>Kayıtlı adres seç</span>
                   {partnerDetail && addressOptions.length > 0 ? (
                     <select
@@ -1916,18 +1905,30 @@ export function SalesQuoteWorkspace({
                   ) : (
                     <p className="text-[11px] text-[#888]">Önce müşteri seçin; adres yoksa aşağıya yazın.</p>
                   )}
-                  <span className={`${qLabel} mt-2`}>Adres detayı</span>
+                </div>
+              </div>
+              <div className="contents">
+                <div className="flex flex-col gap-1 lg:col-span-2">
+                  <span className={qLabel}>Adres detayı</span>
                   <textarea
-                    className={`${qField} min-h-[120px] resize-y leading-relaxed`}
+                    className={`${qField} h-auto min-h-[110px] resize-y leading-relaxed`}
                     value={addressDetailText}
                     onChange={(e) => setAddressDetailText(e.target.value)}
                     placeholder="Seçilen adres veya serbest metin."
                     disabled={dis}
                   />
                 </div>
+                <div className="flex flex-col gap-1 lg:col-span-2">
+                  <span className={qLabel}>Genel notlar</span>
+                  <textarea
+                    className={`${qField} h-auto min-h-[110px] resize-y leading-relaxed`}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    disabled={dis}
+                  />
+                </div>
               </div>
-              <div className={qSep} />
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="contents">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Para birimi</span>
                   <select
@@ -1962,6 +1963,7 @@ export function SalesQuoteWorkspace({
                     ) : null}
                   </div>
                   <input
+                    ref={exchangeRateRef}
                     className={qField}
                     value={exchangeRateToTry}
                     onChange={(e) => setExchangeRateToTry(sanitizeDecimalInput(e.target.value))}
@@ -1995,8 +1997,7 @@ export function SalesQuoteWorkspace({
                 <span className={qLabel}>Kur notu / kaynak</span>
                 <input className={qField} value={exchangeNote} onChange={(e) => setExchangeNote(e.target.value)} disabled={dis} />
               </div>
-              <div className={qSep} />
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="contents">
                 <div className="flex flex-col gap-1">
                   <span className={qLabel}>Başlık iskontosu</span>
                   <select
@@ -2050,18 +2051,22 @@ export function SalesQuoteWorkspace({
                   placeholder="Örn. müşteri öncelikli sevk"
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <span className={qLabel}>Genel notlar</span>
-                <textarea className={`${qField} min-h-[72px]`} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={dis} />
-              </div>
             </div>
           </div>
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-4">
+          {partnerDetail ? (
+            <PartnerInsightCard
+              partnerDetail={partnerDetail}
+              customerRole={customerRole}
+              voucherBalance={voucherBalance}
+              balanceLoading={balanceLoading}
+            />
+          ) : null}
           <div className={qCard}>
             <div className={qCardHead}>
-              <span className={qCardHeadTitle}>Özet</span>
+              <span className={qCardHeadTitle}>Toplam</span>
             </div>
             <div className="space-y-0 p-4">
               <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
@@ -2129,9 +2134,11 @@ export function SalesQuoteWorkspace({
         </div>
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-xl border border-primary/25 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-gradient-to-b from-slate-50 to-slate-100 px-4 py-2.5">
-          <span className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-slate-600">Teklif kalemleri</span>
+      <div ref={linesSectionRef} className="mt-4 overflow-hidden rounded-[14px] border border-border bg-white shadow-[var(--shadow-soft)]">
+        <div className="flex flex-wrap items-center gap-3 border-b border-border-soft bg-slate-50/50 px-[18px] py-3">
+          <span className="text-[13.5px] font-semibold text-text-heading">Teklif kalemleri</span>
+          <span className="font-mono text-[11px] text-text-muted">{filledLineCount} kalem</span>
+          <span className="flex-1" />
           {!readOnly ? (
             <button
               type="button"
@@ -2155,17 +2162,12 @@ export function SalesQuoteWorkspace({
               <tr>
                 <th className="w-8 border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">#</th>
                 <th className="border-b-2 border-slate-200 px-2 py-2 text-left text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Malzeme</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-left text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Tür</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Sip. Mik.</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Teslim</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Faturalanan</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Açık</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Birim fiyat</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">ÖTV%</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">KDV%</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">İsk%</th>
-                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Satır tutar</th>
                 <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Miktar</th>
+                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Birim</th>
+                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Birim fiyat</th>
+                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">İskonto</th>
+                <th className="border-b-2 border-slate-200 px-2 py-2 text-center text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">KDV</th>
+                <th className="border-b-2 border-slate-200 px-2 py-2 text-right text-[9.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500">Satır toplam</th>
                 <th className="w-10 border-b-2 border-slate-200 px-0 py-2" />
               </tr>
             </thead>
@@ -2203,15 +2205,23 @@ export function SalesQuoteWorkspace({
                 const lineBom = bomByLineKey[line.key];
                 const isComponent = line.line_kind === 'PACKAGE_COMPONENT';
                 const rowDis = dis || isComponent;
+                const isPkgRootWithChildren = rowPkgRoot && (pkgChildN ?? 0) > 0;
+                const matIsPackage = Boolean(mat?.bundle_type);
+                const matHasBom =
+                  matIsPackage ||
+                  (line.material_id ? materialBomPresence[line.material_id] === true : false) ||
+                  lineBom?.status === 'tree';
+                const showSubComponentButton =
+                  rowDepth === 0 && !isComponent && (isPkgRootWithChildren || matHasBom);
+                const subComponentButtonTitle = isPkgRootWithChildren
+                  ? `Paket üst kalemi — ${pkgChildN} alt kalem`
+                  : matIsPackage
+                    ? 'Paket alt bileşen detayı'
+                    : 'BOM alt bileşen detayı';
                 const billableRowsCount = lines.filter(
                   (l) =>
                     isWorkspaceLinePayloadRow(l) && l.material_id?.trim() && l.unit_of_measure_id?.trim(),
                 ).length;
-                const sipQtyDisp = qty;
-                const delQtyDisp = parseNum(line.delivered_quantity ?? '') ?? 0;
-                const invQtyDisp = parseNum(line.invoiced_quantity ?? '') ?? 0;
-                const openInvDisp = Math.max(0, sipQtyDisp - invQtyDisp);
-                const deliveredRatioDisp = sipQtyDisp > 0 ? Math.min(100, (delQtyDisp / sipQtyDisp) * 100) : 0;
                 const isPkgRootBill = rowPkgRoot && (pkgChildN ?? 0) > 0;
                 const qtyForMoneyNorm = isPkgRootBill ? 0 : qty;
                 const grossNorm = lineGrossExVat(qtyForMoneyNorm, unitEx);
@@ -2220,14 +2230,11 @@ export function SalesQuoteWorkspace({
                   parseNum(line.line_discount_percent),
                   parseNum(line.line_discount_amount),
                 );
-                const otvAmtNorm = lineOtvAmount(netNorm, otvP);
-                const vatAmtNorm = lineVatAmount(netNorm + otvAmtNorm, vatP);
-                const lineIncNorm = netNorm + otvAmtNorm + vatAmtNorm;
                 return (
                   <Fragment key={line.key}>
                     <tr
                       className={cn(
-                        'border-b border-slate-200 transition-colors hover:bg-[#faf9ff]',
+                        'group/qline border-b border-slate-200 transition-colors hover:bg-[#faf9ff]',
                         isComponent && 'bg-slate-50/70',
                         rowPkgRoot && (pkgChildN ?? 0) > 0 && 'bg-sky-50/40',
                       )}
@@ -2242,167 +2249,194 @@ export function SalesQuoteWorkspace({
                           {rowDepth > 0 ? (
                             <span className="mr-0.5 shrink-0 pt-2 text-[10px] text-slate-500">↳</span>
                           ) : null}
-                          {rowDepth === 0 ? (
+                          {showSubComponentButton ? (
                             <button
                               type="button"
-                              className="mr-1 mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-primary transition hover:bg-slate-50 disabled:opacity-50"
+                              className="mr-1 mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-white text-primary transition hover:bg-primary-soft disabled:opacity-50"
                               onClick={() => toggleLineExpand(line.key)}
                               aria-expanded={open}
                               disabled={loadingRefs}
-                              title={
-                                rowPkgRoot && (pkgChildN ?? 0) > 0
-                                  ? `Paket üst kalemi — ${pkgChildN} alt kalem`
-                                  : 'Satır detayı'
-                              }
+                              title={subComponentButtonTitle}
                             >
                               {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                             </button>
                           ) : null}
                           <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 items-center gap-1">
-                              <input
-                                className={`${qField} h-9 min-w-0 flex-1 text-xs`}
-                                value={materialSearchByLine[line.key] ?? (line.material_id ? `${mat?.material_number ?? ''} — ${mat?.name ?? ''}` : '')}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  if (!normalizeMaterialComboQuery(raw)) {
-                                    setMaterialSearchByLine((prev) => {
-                                      const n = { ...prev };
-                                      delete n[line.key];
-                                      return n;
-                                    });
-                                    updateLine(line.key, { material_id: '' });
-                                    return;
-                                  }
-                                  setMaterialSearchByLine((prev) => ({ ...prev, [line.key]: raw }));
-                                  const hit = findMaterialByComboInput(sortedMaterials, raw);
-                                  if (hit) {
-                                    setMaterialSearchByLine((prev) => {
-                                      const n = { ...prev };
-                                      delete n[line.key];
-                                      return n;
-                                    });
-                                    updateLine(line.key, { material_id: hit.id });
-                                  }
-                                }}
-                                placeholder={isComponent ? 'Paket bileşeni' : 'Kod veya ad (SH ile liste)'}
-                                title={
-                                  isComponent
-                                    ? 'Paket bileşeni kayıttan gelir; düzenlemek için üst paket satırını kullanın.'
-                                    : undefined
-                                }
-                                disabled={rowDis}
-                              />
-                              <button
-                                type="button"
-                                className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-primary/45 bg-primary-soft px-2 text-[10px] font-bold tracking-tight text-primary hover:bg-primary-soft disabled:opacity-50"
-                                onClick={() => openMaterialSearchHelp(line.key)}
-                                disabled={rowDis}
-                                title="Malzeme arama yardımı — listeden seç"
-                              >
-                                SH
-                              </button>
-                            </div>
-                            {mat ? (
-                              <div className="mt-0.5 font-mono text-[10px] text-slate-500">{mat.material_number ?? '—'}</div>
-                            ) : null}
-                            <div className="mt-1 h-[3px] w-20 overflow-hidden rounded bg-slate-200">
-                              <div className="h-full rounded bg-sky-500" style={{ width: `${deliveredRatioDisp}%` }} />
-                            </div>
-                            {rowPkgRoot && (pkgChildN ?? 0) > 0 ? (
-                              <div className="mt-0.5 text-[9px] font-bold text-slate-500">({pkgChildN} alt kalem)</div>
-                            ) : null}
+                            {rowDis ? (
+                              <div className="flex flex-col gap-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={cn(
+                                      'font-mono text-[11.5px] font-semibold',
+                                      isComponent ? 'text-slate-500' : 'text-primary',
+                                    )}
+                                  >
+                                    {mat?.material_number ?? '—'}
+                                  </span>
+                                  {rowPkgRoot && (pkgChildN ?? 0) > 0 ? (
+                                    <span className="inline-flex items-center rounded bg-primary-soft px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.06em] text-primary-strong">
+                                      Paket
+                                    </span>
+                                  ) : null}
+                                  {isComponent ? (
+                                    <span className="text-[9px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                                      Bileşen
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <span
+                                  className={cn(
+                                    'text-[12.5px] leading-snug',
+                                    isComponent ? 'text-text-muted' : 'text-text-heading',
+                                  )}
+                                >
+                                  {mat?.name ?? '—'}
+                                </span>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="relative flex min-w-0 items-center gap-1">
+                                  <input
+                                    className={`${qField} h-9 min-w-0 flex-1 text-xs`}
+                                    value={materialSearchByLine[line.key] ?? (line.material_id ? `${mat?.material_number ?? ''} — ${mat?.name ?? ''}` : '')}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      setMaterialMenuOpenKey(line.key);
+                                      if (!normalizeMaterialComboQuery(raw)) {
+                                        setMaterialSearchByLine((prev) => {
+                                          const n = { ...prev };
+                                          delete n[line.key];
+                                          return n;
+                                        });
+                                        updateLine(line.key, { material_id: '' });
+                                        return;
+                                      }
+                                      setMaterialSearchByLine((prev) => ({ ...prev, [line.key]: raw }));
+                                      const nq = normalizeMaterialComboQuery(raw);
+                                      const exact = sortedMaterials.find(
+                                        (m) => normalizeMaterialComboQuery(`${m.material_number} ${m.name}`) === nq,
+                                      );
+                                      if (exact) {
+                                        setMaterialSearchByLine((prev) => {
+                                          const n = { ...prev };
+                                          delete n[line.key];
+                                          return n;
+                                        });
+                                        updateLine(line.key, { material_id: exact.id });
+                                        setMaterialMenuOpenKey(null);
+                                      }
+                                    }}
+                                    onFocus={() => setMaterialMenuOpenKey(line.key)}
+                                    onBlur={() => {
+                                      window.setTimeout(
+                                        () => setMaterialMenuOpenKey((k) => (k === line.key ? null : k)),
+                                        160,
+                                      );
+                                    }}
+                                    placeholder={`Kod/ad yazın (${MATERIAL_COMBO_MIN_CHARS}+ harf)`}
+                                    disabled={rowDis}
+                                    autoComplete="off"
+                                  />
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary/45 bg-primary-soft text-primary transition hover:bg-primary/15 disabled:opacity-50"
+                                    onClick={() => openMaterialSearchHelp(line.key)}
+                                    disabled={rowDis}
+                                    title="Malzeme arama — listeden seç"
+                                    aria-label="Malzeme arama"
+                                  >
+                                    <Search className="h-4 w-4" aria-hidden />
+                                  </button>
+                                  {materialMenuOpenKey === line.key && !rowDis ? (
+                                    <div
+                                      className="absolute left-0 top-full z-30 mt-1 max-h-60 w-full min-w-[300px] overflow-auto rounded-lg border border-border bg-white text-xs shadow-lg"
+                                      role="listbox"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                    >
+                                      {(() => {
+                                        const q = materialSearchByLine[line.key] ?? '';
+                                        if (normalizeMaterialComboQuery(q).length < MATERIAL_COMBO_MIN_CHARS) {
+                                          return (
+                                            <p className="px-3 py-2 text-[11px] text-text-muted">
+                                              Aramak için en az {MATERIAL_COMBO_MIN_CHARS} karakter yazın…
+                                            </p>
+                                          );
+                                        }
+                                        const matches = filterMaterialsByComboInput(sortedMaterials, q);
+                                        if (matches.length === 0) {
+                                          return <p className="px-3 py-2 text-[11px] text-text-muted">Eşleşen malzeme yok.</p>;
+                                        }
+                                        return matches.map((m) => (
+                                          <button
+                                            key={m.id}
+                                            type="button"
+                                            className="flex w-full flex-col items-start gap-0.5 border-b border-border-soft px-3 py-1.5 text-left last:border-b-0 hover:bg-primary-soft"
+                                            onClick={() => {
+                                              updateLine(line.key, { material_id: m.id });
+                                              setMaterialSearchByLine((prev) => {
+                                                const n = { ...prev };
+                                                delete n[line.key];
+                                                return n;
+                                              });
+                                              setMaterialMenuOpenKey(null);
+                                            }}
+                                          >
+                                            <span className="font-mono text-[11px] font-semibold text-primary">{m.material_number}</span>
+                                            <span className="text-text-body">{m.name}</span>
+                                          </button>
+                                        ));
+                                      })()}
+                                    </div>
+                                  ) : null}
+                                </div>
+                                {rowPkgRoot && (pkgChildN ?? 0) > 0 ? (
+                                  <div className="mt-0.5 text-[9px] font-bold text-slate-500">({pkgChildN} alt kalem)</div>
+                                ) : null}
+                              </>
+                            )}
                           </div>
                         </div>
                       </td>
-                      <td className="px-2 py-2 align-middle">
-                        {rowPkgRoot && (pkgChildN ?? 0) > 0 ? (
-                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-extrabold bg-primary text-white">
-                            Paket üst kalem
-                          </span>
-                        ) : mat ? (
-                          <span
-                            className="inline-flex max-w-[88px] truncate rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 ring-1 ring-slate-200"
-                            title={materialTypeLabel(mat.material_type)}
-                          >
-                            {materialTypeLabel(mat.material_type)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 text-right text-xs font-semibold tabular-nums text-slate-900">
-                        {sipQtyDisp.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}
-                      </td>
-                      <td className="px-2 py-2 text-right text-xs font-semibold tabular-nums text-slate-800">
-                        {delQtyDisp > 0 || (line.delivered_quantity ?? '').trim() !== ''
-                          ? delQtyDisp.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
-                          : '—'}
-                      </td>
-                      <td className="px-2 py-2 text-right text-xs font-semibold tabular-nums text-amber-700">
-                        {invQtyDisp > 0 || (line.invoiced_quantity ?? '').trim() !== ''
-                          ? invQtyDisp.toLocaleString('tr-TR', { maximumFractionDigits: 4 })
-                          : '—'}
-                      </td>
-                      <td
-                        className={cn(
-                          'px-2 py-2 text-right text-xs font-semibold tabular-nums',
-                          openInvDisp <= 0 ? 'text-slate-400' : 'text-emerald-700',
-                        )}
-                      >
-                        {openInvDisp.toLocaleString('tr-TR', { maximumFractionDigits: 4 })}
-                      </td>
+                      {/* MİKTAR */}
                       <td className="px-2 py-2 text-right">
                         <input
-                          className={`${qField} h-8 text-right text-xs font-semibold tabular-nums`}
-                          value={line.unit_price}
-                          onChange={(e) => updateLine(line.key, { unit_price: sanitizeDecimalInput(e.target.value) })}
+                          className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-right text-xs font-semibold tabular-nums text-text-heading outline-none transition focus:border-primary focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:border-transparent disabled:bg-transparent disabled:px-1 disabled:shadow-none"
+                          value={line.quantity}
+                          onChange={(e) => updateLine(line.key, { quantity: sanitizeDecimalInput(e.target.value) })}
                           onBlur={() =>
                             updateLine(line.key, {
-                              unit_price: formatDecimalInput(
-                                lines.find((l) => l.key === line.key)?.unit_price ?? '',
-                                2,
-                                2,
-                              ),
+                              quantity: formatDecimalInput(lines.find((l) => l.key === line.key)?.quantity ?? '', 2),
                             })
                           }
                           disabled={rowDis}
                           inputMode="decimal"
                         />
                       </td>
-                      <td className="px-2 py-2 align-middle">
-                        <select
-                          className={`${qField} h-8 min-w-[4.25rem] text-center text-xs tabular-nums`}
-                          value={taxRateSelectValue(line.otv_rate, TAX_RATE_OPTIONS)}
-                          onChange={(e) => updateLine(line.key, { otv_rate: e.target.value })}
-                          disabled={rowDis}
-                          title="ÖTV %"
-                        >
-                          {TAX_RATE_OPTIONS.map((rate) => (
-                            <option key={`qt-otv-${rate}`} value={rate}>
-                              {rate === '0' ? '—' : `%${rate}`}
-                            </option>
-                          ))}
-                        </select>
+                      {/* BİRİM */}
+                      <td className="px-2 py-2 text-center align-middle">
+                        <span className="text-[11px] font-medium text-text-muted">
+                          {units.find((u) => u.id === line.unit_of_measure_id)?.code ?? '—'}
+                        </span>
                       </td>
-                      <td className="px-2 py-2 align-middle">
-                        <select
-                          className={`${qField} h-8 min-w-[4.25rem] text-center text-xs tabular-nums`}
-                          value={taxRateSelectValue(line.vat_rate, TAX_RATE_OPTIONS)}
-                          onChange={(e) => updateLine(line.key, { vat_rate: e.target.value })}
-                          disabled={rowDis}
-                          title="KDV %"
-                        >
-                          {TAX_RATE_OPTIONS.map((rate) => (
-                            <option key={`qt-vat-${rate}`} value={rate}>
-                              %{rate}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-2 align-middle">
+                      {/* BİRİM FİYAT */}
+                      <td className="px-2 py-2 text-right">
                         <input
-                          className={`${qField} h-8 text-center text-xs tabular-nums`}
+                          className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-right text-xs tabular-nums text-text-heading outline-none transition focus:border-primary focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:border-transparent disabled:bg-transparent disabled:px-1 disabled:shadow-none"
+                          value={line.unit_price}
+                          onChange={(e) => updateLine(line.key, { unit_price: sanitizeDecimalInput(e.target.value) })}
+                          onBlur={() =>
+                            updateLine(line.key, {
+                              unit_price: formatDecimalInput(lines.find((l) => l.key === line.key)?.unit_price ?? '', 2, 2),
+                            })
+                          }
+                          disabled={rowDis}
+                          inputMode="decimal"
+                        />
+                      </td>
+                      {/* İSKONTO */}
+                      <td className="px-2 py-2 text-center align-middle">
+                        <input
+                          className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-center text-xs tabular-nums text-amber-700 outline-none transition placeholder:text-slate-300 focus:border-primary focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:border-transparent disabled:bg-transparent disabled:px-1 disabled:shadow-none"
                           value={line.line_discount_percent}
                           onChange={(e) => updateLine(line.key, { line_discount_percent: sanitizeDecimalInput(e.target.value) })}
                           onBlur={() =>
@@ -2416,52 +2450,60 @@ export function SalesQuoteWorkspace({
                           }
                           disabled={rowDis}
                           inputMode="decimal"
+                          placeholder="—"
                         />
                       </td>
+                      {/* KDV */}
+                      <td className="px-2 py-2 text-center align-middle">
+                        <select
+                          className="h-8 w-full rounded-md border border-slate-300 bg-white px-1 text-center text-xs tabular-nums text-text-body outline-none transition focus:border-primary focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:border-transparent disabled:bg-transparent disabled:shadow-none"
+                          value={taxRateSelectValue(line.vat_rate, TAX_RATE_OPTIONS)}
+                          onChange={(e) => updateLine(line.key, { vat_rate: e.target.value })}
+                          disabled={rowDis}
+                          title="KDV %"
+                        >
+                          {TAX_RATE_OPTIONS.map((rate) => (
+                            <option key={`qt-vat-${rate}`} value={rate}>
+                              %{rate}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      {/* SATIR TOPLAM (KDV hariç) */}
                       <td
                         className={cn(
                           'px-2 py-2 text-right text-xs tabular-nums',
-                          qtyForMoneyNorm > 0 ? 'font-bold text-primary' : 'text-[11px] text-slate-500',
+                          isComponent
+                            ? 'italic text-slate-400'
+                            : qtyForMoneyNorm > 0
+                              ? 'font-bold text-text-heading'
+                              : 'text-[11px] text-slate-500',
                         )}
                       >
                         {isPkgRootBill ? (
-                          <span className="text-[9px] font-semibold text-slate-500">Alt satırlar (stok / tutar)</span>
+                          <span className="text-[9px] font-semibold text-slate-500">Alt satırlar</span>
                         ) : (
-                          formatMoneyTr(lineIncNorm, currency)
+                          `${formatMoneyTr(netNorm, currency)} ₺`
                         )}
                       </td>
-                      <td className="px-2 py-2 text-right">
-                        <input
-                          className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-right text-xs font-semibold tabular-nums outline-none focus:border-primary focus:shadow-[0_0_0_2px_rgba(0,102,204,0.12)] disabled:cursor-not-allowed disabled:bg-slate-100"
-                          value={line.quantity}
-                          onChange={(e) => updateLine(line.key, { quantity: sanitizeDecimalInput(e.target.value) })}
-                          onBlur={() =>
-                            updateLine(line.key, {
-                              quantity: formatDecimalInput(
-                                lines.find((l) => l.key === line.key)?.quantity ?? '',
-                                3,
-                              ),
-                            })
-                          }
-                          disabled={rowDis}
-                          inputMode="decimal"
-                        />
-                      </td>
+                      {/* Sil (yalnızca düzenleme kipinde, satır üzerine gelince) */}
                       <td className="px-0 py-2 text-center align-middle">
-                        <button
-                          type="button"
-                          className="mx-auto flex h-7 w-7 items-center justify-center rounded-md text-[#ccc] hover:bg-[#FCEBEB] hover:text-[#A32D2D] disabled:opacity-30"
-                          onClick={() => removeLine(line.key)}
-                          disabled={isComponent || billableRowsCount <= 1 || dis}
-                          title="Satırı kaldır"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {!isComponent && !readOnly ? (
+                          <button
+                            type="button"
+                            className="mx-auto flex h-7 w-7 items-center justify-center rounded-md text-[#ccc] opacity-0 transition hover:bg-[#FCEBEB] hover:text-[#A32D2D] disabled:opacity-30 group-hover/qline:opacity-100"
+                            onClick={() => removeLine(line.key)}
+                            disabled={billableRowsCount <= 1 || dis}
+                            title="Satırı kaldır"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                     {open && mat ? (
                       <tr className="border-b border-[#ebebeb] bg-[#fafafa]">
-                        <td colSpan={14} className="px-4 py-3 text-[11px] text-[#444]">
+                        <td colSpan={9} className="px-4 py-3 text-[11px] text-[#444]">
                           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                             <p>
                               <span className="text-[#888]">Malzeme türü:</span>{' '}
@@ -2515,7 +2557,7 @@ export function SalesQuoteWorkspace({
                                     <div className="rounded-lg border border-border bg-slate-50/40 p-2.5">
                                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                                         <p className="text-[11px] font-semibold text-text-heading">
-                                          Alt kalem adet / tutar düzenleme
+                                          Alt kalem adet / tutar düzenleme · BOM {lineBom.bomCode}
                                         </p>
                                         <Button
                                           type="button"
@@ -2528,7 +2570,7 @@ export function SalesQuoteWorkspace({
                                         </Button>
                                       </div>
                                       <div className="overflow-x-auto">
-                                        <table className="w-full min-w-[560px] text-[11px]">
+                                        <table className="w-full min-w-[640px] text-[11px]">
                                           <thead>
                                             <tr className="border-b border-border text-left text-text-muted">
                                               <th className="px-2 py-1.5">Alt kalem</th>
@@ -2539,42 +2581,44 @@ export function SalesQuoteWorkspace({
                                           </thead>
                                           <tbody>
                                             {(bomComponentDraftsByLineKey[line.key] ?? []).map((c) => {
-                                              const unitPrice = parseNum(c.unit_price) ?? 0;
-                                              const lineTotal = c.quantity * unitPrice;
+                                              const cQty = parseNum(c.quantity) ?? 0;
+                                              const cPrice = parseNum(c.unit_price) ?? 0;
+                                              const cTotal = cQty * cPrice;
                                               return (
                                                 <tr key={c.material_id} className="border-b border-border/60">
                                                   <td className="px-2 py-1.5">
-                                                    {c.material_number} - {c.material_name}
+                                                    <span className="font-mono font-semibold text-text-heading">{c.material_number}</span> -{' '}
+                                                    {c.material_name}
                                                   </td>
-                                                  <td className="px-2 py-1.5 text-right tabular-nums">
-                                                    {c.quantity.toLocaleString('tr-TR', { maximumFractionDigits: 4 })} {c.unit_label}
+                                                  <td className="px-2 py-1.5">
+                                                    <div className="flex items-center justify-end gap-1">
+                                                      <input
+                                                        className={`${qField} h-8 w-24 text-right`}
+                                                        value={c.quantity}
+                                                        onChange={(e) =>
+                                                          updateBomComponentDraftField(line.key, c.material_id, 'quantity', e.target.value)
+                                                        }
+                                                        onBlur={() => blurBomComponentDraftField(line.key, c.material_id, 'quantity')}
+                                                        disabled={dis}
+                                                        inputMode="decimal"
+                                                      />
+                                                      <span className="shrink-0 text-[10px] text-text-muted">{c.unit_label}</span>
+                                                    </div>
                                                   </td>
                                                   <td className="px-2 py-1.5">
                                                     <input
-                                                      className={`${qField} h-8 text-right`}
+                                                      className={`${qField} h-8 w-28 text-right`}
                                                       value={c.unit_price}
                                                       onChange={(e) =>
-                                                        updateBomComponentUnitPrice(line.key, c.material_id, e.target.value)
+                                                        updateBomComponentDraftField(line.key, c.material_id, 'unit_price', e.target.value)
                                                       }
-                                                      onBlur={() =>
-                                                        updateBomComponentUnitPrice(
-                                                          line.key,
-                                                          c.material_id,
-                                                          formatDecimalInput(
-                                                            (bomComponentDraftsByLineKey[line.key] ?? []).find(
-                                                              (row) => row.material_id === c.material_id,
-                                                            )?.unit_price ?? '',
-                                                            2,
-                                                            2,
-                                                          ),
-                                                        )
-                                                      }
+                                                      onBlur={() => blurBomComponentDraftField(line.key, c.material_id, 'unit_price')}
                                                       disabled={dis}
                                                       inputMode="decimal"
                                                     />
                                                   </td>
                                                   <td className="px-2 py-1.5 text-right tabular-nums font-medium text-text-heading">
-                                                    {formatMoneyTr(lineTotal, currency)}
+                                                    {formatMoneyTr(cTotal, currency)}
                                                   </td>
                                                 </tr>
                                               );
@@ -2583,7 +2627,9 @@ export function SalesQuoteWorkspace({
                                         </table>
                                       </div>
                                     </div>
-                                  ) : null
+                                  ) : (
+                                    <p className="text-xs text-[#888]">Bu BOM kaydında alt kalem tanımlı değil.</p>
+                                  )
                                 ) : null}
                                 {lineBom?.status === 'dynamic' ? (
                                   <p className="text-xs leading-relaxed">{lineBom.message}</p>
@@ -2659,24 +2705,18 @@ export function SalesQuoteWorkspace({
         <WorkspaceFooterTotalsSection
           metrics={
             <>
-              <span>
-                Net: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.netExAfterHeader, currency)}</strong>
-              </span>
-              <span>
-                ÖTV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.otvTotal, currency)}</strong>
-              </span>
-              <span>
-                KDV: <strong className="tabular-nums text-[#111]">{formatMoneyTr(totalsInput.vatTotal, currency)}</strong>
-              </span>
-              <span className="font-semibold text-primary">
-                Genel:{' '}
-                <strong className="tabular-nums text-primary-strong">{formatMoneyTr(totalsInput.grandIncVat, currency)}</strong>{' '}
-                {currency.toUpperCase()}
-              </span>
+              <SalesFooterMetric label="Net" value={formatMoneyTr(totalsInput.netExAfterHeader, currency)} />
+              <SalesFooterMetric label="ÖTV" value={formatMoneyTr(totalsInput.otvTotal, currency)} />
+              <SalesFooterMetric label="KDV" value={formatMoneyTr(totalsInput.vatTotal, currency)} />
+              <SalesFooterMetric
+                label="Genel"
+                value={formatMoneyTr(totalsInput.grandIncVat, currency)}
+                currency={currency.toUpperCase()}
+                highlight
+                last={tryEquivalent == null}
+              />
               {tryEquivalent != null ? (
-                <span className="text-[11px] text-[#666]">
-                  ≈ TRY <span className="font-semibold tabular-nums text-primary">{formatMoneyTr(tryEquivalent, 'TRY')}</span>
-                </span>
+                <SalesFooterMetric label="≈ TRY" value={formatMoneyTr(tryEquivalent, 'TRY')} last />
               ) : null}
             </>
           }

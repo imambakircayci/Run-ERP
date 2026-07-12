@@ -29,6 +29,34 @@ export function isWorkspaceLinePayloadRow(l: QuoteWorkspaceLineDraft): boolean {
   return l.line_kind !== 'PACKAGE_COMPONENT';
 }
 
+/** tr-format ("1.234,56") veya ham ("1234.56") sayıyı çözer. */
+function parseSnapshotNum(s: string): number | null {
+  const raw = (s ?? '').trim();
+  if (raw === '') return null;
+  const stripped = raw.replace(/\s/g, '');
+  const hasComma = stripped.includes(',');
+  const hasDot = stripped.includes('.');
+  let normalized = stripped;
+  if (hasComma && hasDot) {
+    normalized = stripped.replace(/\./g, '').replace(',', '.');
+  } else if (hasComma) {
+    normalized = stripped.replace(',', '.');
+  } else if (stripped.split('.').length > 2) {
+    const parts = stripped.split('.');
+    const decimal = parts.pop() ?? '';
+    normalized = `${parts.join('')}.${decimal}`;
+  }
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Görüntü değerini virgül sonrası en çok 2 haneye getirir; çözülemezse aynen bırakır. */
+function format2Decimals(value: string, minFractionDigits = 0): string {
+  const parsed = parseSnapshotNum(value);
+  if (parsed == null) return value ?? '';
+  return parsed.toLocaleString('tr-TR', { minimumFractionDigits: minFractionDigits, maximumFractionDigits: 2 });
+}
+
 export function todayIsoDate(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -161,8 +189,10 @@ export function applyQuoteSnapshot(s: QuoteSnapshot, setters: QuoteSnapshotApply
           key: l.key?.trim() || randomUUID(),
           material_id: l.material_id,
           unit_of_measure_id: l.unit_of_measure_id,
-          quantity: l.quantity,
-          unit_price: l.unit_price,
+          quantity:
+            (l.line_kind ?? 'NORMAL') === 'PACKAGE_COMPONENT' ? l.quantity : format2Decimals(l.quantity),
+          unit_price:
+            (l.line_kind ?? 'NORMAL') === 'PACKAGE_COMPONENT' ? l.unit_price : format2Decimals(l.unit_price, 2),
           line_discount_percent: l.line_discount_percent,
           line_discount_amount: l.line_discount_amount,
           vat_rate: l.vat_rate,

@@ -68,6 +68,11 @@ class SalesOrderHeader(TenantBase):
     allow_cumulative_package_price_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Önceden bu üç bilgi `notes` içine birleştiriliyordu; artık ayrı saklanır (Genel notlar temiz kalsın).
+    ship_to_address_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    order_title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    special_case_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    special_case_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

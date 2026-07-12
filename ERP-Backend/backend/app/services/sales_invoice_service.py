@@ -11,6 +11,8 @@ from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable
+from app.services.partner_usage_guard import assert_partner_usable
 from app.models.finance.voucher_entry import VoucherEntryHeader
 from app.models.inventory.stock_movement import StockMovement
 from app.models.sales.sales_delivery_header import SalesDeliveryHeader
@@ -23,6 +25,7 @@ from app.models.sales.sales_order_header import SalesOrderHeader
 from app.models.sales.sales_order_line import SalesOrderLine
 from app.models.sales.sales_stock_reservation import SalesStockReservation
 from app.repositories.material_repository import MaterialRepository
+from app.repositories.partner_repository import PartnerRepository
 from app.schemas.sales import (
     SalesCreditNoteDraftCreate,
     SalesCreditNoteDraftUpsert,
@@ -59,6 +62,14 @@ class SalesInvoiceService:
         self._tenant_id = tenant_id
         self._stock = StockService(session, tenant_id=tenant_id)
         self._mat_repo = MaterialRepository(session)
+        self._partner_repo = PartnerRepository(session)
+
+    async def _assert_partner_usable_for_sales(self, partner_id: uuid.UUID) -> None:
+        """Serbest fatura için cari guard'ı: müşteri rolü + satış bloğu + aktiflik (sales_order_service ile aynı)."""
+        partner = await self._partner_repo.get_by_id(partner_id)
+        if not partner:
+            raise ERPException(status_code=400, detail="İş ortağı bulunamadı.")
+        assert_partner_usable(partner, "sales")
 
     @staticmethod
     def _resolved_sales_delivery_ids(data: SalesInvoiceCreate) -> list[uuid.UUID]:
@@ -1353,9 +1364,12 @@ class SalesInvoiceService:
                         detail="Fatura miktarı seçilen teslimatlardaki teslim miktarını aşamaz.",
                     )
 
+            # Kullanıcı fatura ekranında birim fiyatı değiştirebilir; verilmişse override kullanılır.
+            eff_unit_price = li.unit_price if li.unit_price is not None else ol.unit_price
+
             line_net, line_tax, line_total = self._line_amount_breakdown_for_voucher(
                 quantity=li.quantity,
-                unit_price=ol.unit_price,
+                unit_price=eff_unit_price,
                 discount_percent=ol.line_discount_percent,
                 discount_amount=ol.line_discount_amount,
                 otv_rate=ol.otv_rate,
@@ -1425,7 +1439,7 @@ class SalesInvoiceService:
                 material_type_snapshot=ol.material_type_snapshot,
                 unit_of_measure_id=ol.unit_of_measure_id,
                 quantity=li.quantity,
-                unit_price=ol.unit_price,
+                unit_price=eff_unit_price,
                 line_discount_percent=ol.line_discount_percent,
                 line_discount_amount=ol.line_discount_amount,
                 vat_rate=ol.vat_rate,
@@ -1434,12 +1448,12 @@ class SalesInvoiceService:
             )
             self._session.add(inv_line)
             await self._session.flush()
-            if ol.unit_price is not None:
+            if eff_unit_price is not None:
                 await record_sales_order_line_price_event(
                     self._session,
                     material_id=ol.material_id,
                     effective_date=data.invoice_date,
-                    unit_price=Decimal(str(ol.unit_price)),
+                    unit_price=Decimal(str(eff_unit_price)),
                     currency_code=(ol_order.currency_code or "TRY").strip().upper()[:3],
                     quantity=li.quantity,
                     entry_kind="sales_invoice_line",
@@ -1514,6 +1528,7 @@ class SalesInvoiceService:
     ) -> SalesInvoiceHeader:
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı girin.")
+        await self._assert_partner_usable_for_sales(data.partner_id)
         document_no = (data.document_no or "").strip()
         if not document_no:
             document_no = await self._next_auto_document_no()
@@ -1539,6 +1554,10 @@ class SalesInvoiceService:
         self._session.add(header)
         await self._session.flush()
         for li in data.lines:
+            if li.material_id is not None:
+                _gmat = await self._mat_repo.get_by_id(li.material_id)
+                if _gmat is not None:
+                    assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
             self._session.add(
                 SalesInvoiceLine(
                     header_id=header.id,
@@ -1586,6 +1605,7 @@ class SalesInvoiceService:
             raise ERPException(status_code=400, detail="Yalnızca taslak faturalar güncellenir.")
         if not data.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı girin.")
+        await self._assert_partner_usable_for_sales(data.partner_id)
 
         inv.partner_id = data.partner_id
         inv.invoice_date = data.invoice_date
@@ -1608,6 +1628,10 @@ class SalesInvoiceService:
             await self._session.delete(old)
         await self._session.flush()
         for li in data.lines:
+            if li.material_id is not None:
+                _gmat = await self._mat_repo.get_by_id(li.material_id)
+                if _gmat is not None:
+                    assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
             self._session.add(
                 SalesInvoiceLine(
                     header_id=inv.id,
@@ -1653,6 +1677,7 @@ class SalesInvoiceService:
             raise ERPException(status_code=400, detail="Yalnızca taslak serbest faturalar onaylanır.")
         if not inv.lines:
             raise ERPException(status_code=400, detail="En az bir fatura satırı gerekir.")
+        await self._assert_partner_usable_for_sales(inv.partner_id)
 
         wh_id = inv.warehouse_id or await self._stock.get_default_warehouse_id()
         if wh_id is None:
@@ -2084,6 +2109,110 @@ class SalesInvoiceService:
                     order.status = "CONFIRMED"
 
         await self._session.flush()
+
+    async def _assert_invoice_replaceable(self, invoice: SalesInvoiceHeader) -> None:
+        """Yerinde güncelleme kilidi: e-Fatura gönderilmiş VEYA (standart faturaya iade kesilmiş) ise değiştirilemez.
+
+        İade faturalarında (CREDIT_NOTE) yalnız e-Fatura kilidi uygulanır.
+        """
+        if (invoice.e_invoice_uuid or "").strip() or (invoice.e_invoice_status or "").strip().upper() in (
+            "SENT",
+            "ACCEPTED",
+        ):
+            raise ERPException(status_code=400, detail="E-fatura süreçli belgeler değiştirilemez.")
+        if (invoice.invoice_kind or "STANDARD").strip().upper() == "STANDARD":
+            credit_exists = (
+                await self._session.execute(
+                    select(SalesInvoiceHeader.id)
+                    .where(
+                        SalesInvoiceHeader.source_invoice_id == invoice.id,
+                        SalesInvoiceHeader.invoice_kind == "CREDIT_NOTE",
+                        SalesInvoiceHeader.status == "POSTED",
+                    )
+                    .limit(1)
+                )
+            ).first()
+            if credit_exists is not None:
+                raise ERPException(
+                    status_code=400,
+                    detail="İade faturası kesilmiş satış faturası değiştirilemez; önce iade faturasını silin.",
+                )
+
+    async def replace_and_post(
+        self,
+        invoice_id: uuid.UUID,
+        data: SalesInvoiceCreate,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> SalesInvoiceHeader:
+        """Sipariş bazlı kayıtlı satış faturasını yerinde günceller: eski stok/cari geri al → aynı belge no ile yeniden oluştur (tek transaction)."""
+        invoice = (
+            await self._session.execute(select(SalesInvoiceHeader).where(SalesInvoiceHeader.id == invoice_id))
+        ).scalar_one_or_none()
+        if not invoice:
+            raise ERPException(status_code=404, detail="Fatura bulunamadı.")
+        if (invoice.status or "").strip().upper() != "POSTED":
+            raise ERPException(status_code=400, detail="Yalnızca kayıtlı (POSTED) faturalar güncellenir.")
+        if (invoice.invoice_kind or "STANDARD").strip().upper() != "STANDARD":
+            raise ERPException(status_code=400, detail="İade faturaları bu uçla güncellenmez.")
+        await self._assert_invoice_replaceable(invoice)
+        old_doc = (invoice.document_no or "").strip()
+        await self.delete_and_rollback(invoice_id, user_id=user_id)
+        data2 = data.model_copy(update={"document_no": old_doc}) if old_doc else data
+        return await self.create_and_post(data2, user_id=user_id)
+
+    async def replace_standalone(
+        self,
+        invoice_id: uuid.UUID,
+        data: SalesInvoiceStandaloneUpsert,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> SalesInvoiceHeader:
+        """Kayıtlı serbest (siparişsiz, standart) faturayı yerinde günceller: rollback → aynı belge no ile yeniden oluştur + onayla."""
+        invoice = (
+            await self._session.execute(select(SalesInvoiceHeader).where(SalesInvoiceHeader.id == invoice_id))
+        ).scalar_one_or_none()
+        if not invoice:
+            raise ERPException(status_code=404, detail="Fatura bulunamadı.")
+        if invoice.sales_order_id is not None:
+            raise ERPException(status_code=400, detail="Siparişe bağlı faturalar bu uçla güncellenmez.")
+        if (invoice.invoice_kind or "STANDARD").strip().upper() != "STANDARD":
+            raise ERPException(status_code=400, detail="İade faturaları bu uçla güncellenmez; credit-note/replace kullanın.")
+        if (invoice.status or "").strip().upper() != "POSTED":
+            raise ERPException(
+                status_code=400,
+                detail="Bu uç yalnızca kayıtlı serbest faturalar içindir; taslak için /standalone kullanın.",
+            )
+        await self._assert_invoice_replaceable(invoice)
+        old_doc = (invoice.document_no or "").strip()
+        await self.delete_and_rollback(invoice_id, user_id=user_id)
+        data2 = data.model_copy(update={"document_no": old_doc}) if old_doc else data
+        draft = await self.create_standalone_draft(data2, user_id=user_id)
+        return await self.post_standalone_invoice(draft.id, user_id=user_id)
+
+    async def replace_credit_note(
+        self,
+        invoice_id: uuid.UUID,
+        data: SalesCreditNoteDraftCreate,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> SalesInvoiceHeader:
+        """Kayıtlı iade faturasını (CREDIT_NOTE) yerinde günceller: rollback → aynı belge no ile yeniden oluştur + onayla. Kilit yalnız e-Fatura."""
+        invoice = (
+            await self._session.execute(select(SalesInvoiceHeader).where(SalesInvoiceHeader.id == invoice_id))
+        ).scalar_one_or_none()
+        if not invoice:
+            raise ERPException(status_code=404, detail="İade faturası bulunamadı.")
+        if (invoice.invoice_kind or "STANDARD").strip().upper() != "CREDIT_NOTE":
+            raise ERPException(status_code=400, detail="Belge bir iade faturası değil.")
+        if (invoice.status or "").strip().upper() != "POSTED":
+            raise ERPException(status_code=400, detail="Yalnızca kayıtlı iade faturaları güncellenir.")
+        await self._assert_invoice_replaceable(invoice)
+        old_doc = (invoice.document_no or "").strip()
+        await self.delete_and_rollback(invoice_id, user_id=user_id)
+        data2 = data.model_copy(update={"document_no": old_doc}) if old_doc else data
+        draft = await self.create_credit_note_draft(data2, user_id=user_id)
+        return await self.post_credit_note(draft.id, user_id=user_id)
 
     async def mark_e_invoice_sent(self, invoice_id: uuid.UUID) -> SalesInvoiceHeader:
         """e-Fatura entegrasyonu öncesi: gönderim zamanı ve yerel UUID ile işaretle."""

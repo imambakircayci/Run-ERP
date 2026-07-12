@@ -65,6 +65,16 @@ async def test_post_standalone_invoice_calls_stock_601_and_partner_voucher(monke
 
     svc = SalesInvoiceService(session, tenant_id=tenant_id)
     svc._mat_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(stock_management_enabled=True))  # type: ignore[method-assign]
+    # Cari kullanım kapısı (assert_partner_usable, "sales"): aktif + müşteri rolü + satış bloğu yok.
+    svc._partner_repo.get_by_id = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(
+            status="ACTIVE",
+            is_customer=True,
+            customer_json={},
+            code="C1",
+            legal_name="Müşteri 1",
+        ),
+    )
     svc._stock.post_sales_delivery_601 = AsyncMock()  # type: ignore[method-assign]
 
     voucher_mock = AsyncMock()

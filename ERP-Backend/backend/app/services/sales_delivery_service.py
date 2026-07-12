@@ -81,6 +81,27 @@ async def _consume_reservation_for_line(
     )
     r = await session.execute(stmt)
     rows = list(r.scalars().all())
+
+    # X-4: Bu teslimat, BAŞKA siparişler için rezerve edilmiş stoğu fiziksel olarak sevk
+    # edemez. 601 bu noktada zaten eldekini düşürdü; kalan eldeki, bu satırın KENDİ açık
+    # rezervi dışındaki rezervleri (diğer siparişler) karşılamalı. Talep-rezervasyonu
+    # (enforce_available=False) eldekini aşabildiği için kapı burada (fiziksel sevk anı).
+    if rows:
+        material_id = rows[0].material_id
+        own_open = sum((res.quantity_open for res in rows), start=Decimal("0"))
+        mat_av = await stock._mat_repo.get_by_id(material_id)  # noqa: SLF001
+        if mat_av is not None and not mat_av.allow_negative_stock:
+            bal_av = await stock.fetch_balance_entity(material_id, warehouse_id=warehouse_id)
+            on_hand_now = bal_av.on_hand_quantity if bal_av else Decimal("0")
+            reserved_now = bal_av.reserved_quantity if bal_av else Decimal("0")
+            other_reserved = reserved_now - own_open
+            if on_hand_now < other_reserved:
+                raise ERPException(
+                    status_code=409,
+                    detail="Teslimat reddedildi: istenen miktar başka siparişler için rezerve edilmiş "
+                           "stoğu aşıyor (kullanılabilir stok yetersiz).",
+                )
+
     remaining = consume_qty
     for res in rows:
         if remaining <= 0:
@@ -302,6 +323,10 @@ class SalesDeliveryService:
         delivery_date_from: date | None = None,
         delivery_date_to: date | None = None,
         document_no: str | None = None,
+        reference_no: str | None = None,
+        order_document_no: str | None = None,
+        transport_method: str | None = None,
+        sales_order_kind: str | None = None,
         status: str | None = None,
     ) -> list[SalesDeliveryListItem]:
         stmt = (
@@ -311,10 +336,13 @@ class SalesDeliveryService:
                 selectinload(SalesDeliveryHeader.sales_order).selectinload(SalesOrderHeader.lines),
             )
         )
+        join_order = partner_id is not None or (order_document_no and order_document_no.strip()) or (
+            sales_order_kind and sales_order_kind.strip()
+        )
+        if join_order:
+            stmt = stmt.join(SalesOrderHeader, SalesOrderHeader.id == SalesDeliveryHeader.sales_order_id)
         if partner_id is not None:
-            stmt = stmt.join(SalesOrderHeader, SalesOrderHeader.id == SalesDeliveryHeader.sales_order_id).where(
-                SalesOrderHeader.partner_id == partner_id,
-            )
+            stmt = stmt.where(SalesOrderHeader.partner_id == partner_id)
         if sales_order_id is not None:
             stmt = stmt.where(SalesDeliveryHeader.sales_order_id == sales_order_id)
         if delivery_date_from is not None:
@@ -323,6 +351,21 @@ class SalesDeliveryService:
             stmt = stmt.where(SalesDeliveryHeader.delivery_date <= delivery_date_to)
         if document_no is not None and document_no.strip():
             stmt = stmt.where(SalesDeliveryHeader.document_no.ilike(f"%{document_no.strip()}%"))
+        if reference_no is not None and reference_no.strip():
+            stmt = stmt.where(SalesDeliveryHeader.reference_no.ilike(f"%{reference_no.strip()}%"))
+        if transport_method is not None and transport_method.strip():
+            stmt = stmt.where(SalesDeliveryHeader.transport_method == transport_method.strip().upper())
+        if order_document_no is not None and order_document_no.strip():
+            if not join_order:
+                stmt = stmt.join(SalesOrderHeader, SalesOrderHeader.id == SalesDeliveryHeader.sales_order_id)
+                join_order = True
+            stmt = stmt.where(SalesOrderHeader.document_no.ilike(f"%{order_document_no.strip()}%"))
+        if sales_order_kind is not None and sales_order_kind.strip():
+            kind = sales_order_kind.strip().upper()
+            if kind in ("NORMAL", "RETURN"):
+                if not join_order:
+                    stmt = stmt.join(SalesOrderHeader, SalesOrderHeader.id == SalesDeliveryHeader.sales_order_id)
+                stmt = stmt.where(SalesOrderHeader.order_kind == kind)
         if status is not None and status.strip():
             stmt = stmt.where(SalesDeliveryHeader.status == status.strip().upper())
         stmt = stmt.order_by(
@@ -406,6 +449,15 @@ class SalesDeliveryService:
                     document_no=h.document_no,
                     reference_no=h.reference_no,
                     transport_method=h.transport_method,
+                    driver_name=h.driver_name,
+                    driver_phone=h.driver_phone,
+                    vehicle_plate=h.vehicle_plate,
+                    vehicle_type=h.vehicle_type,
+                    package_count=h.package_count,
+                    gross_weight_kg=h.gross_weight_kg,
+                    volume_m3=h.volume_m3,
+                    ship_to_address_snapshot=h.ship_to_address_snapshot,
+                    estimated_arrival_at=h.estimated_arrival_at,
                     status=h.status,
                     warehouse_id=h.warehouse_id,
                     delivered_line_count=ln_count,
@@ -501,6 +553,7 @@ class SalesDeliveryService:
             package_count=h.package_count,
             gross_weight_kg=h.gross_weight_kg,
             volume_m3=h.volume_m3,
+            estimated_arrival_at=h.estimated_arrival_at,
             warehouse_id=h.warehouse_id,
             created_by=h.created_by,
             created_at=h.created_at,
@@ -601,6 +654,7 @@ class SalesDeliveryService:
             package_count=data.package_count,
             gross_weight_kg=data.gross_weight_kg,
             volume_m3=data.volume_m3,
+            estimated_arrival_at=data.estimated_arrival_at,
             warehouse_id=wh_id,
             created_by=user_id,
         )
@@ -1110,6 +1164,8 @@ class SalesDeliveryService:
             h.gross_weight_kg = data.gross_weight_kg
         if "volume_m3" in fs:
             h.volume_m3 = data.volume_m3
+        if "estimated_arrival_at" in fs:
+            h.estimated_arrival_at = data.estimated_arrival_at
 
         if "lines" in fs:
             assert new_by is not None

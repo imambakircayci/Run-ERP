@@ -62,6 +62,10 @@ class SalesOrderCreate(BaseModel):
     header_discount_type: Literal["none", "percent", "amount"] = "none"
     header_discount_value: Decimal | None = None
     notes: str | None = None
+    ship_to_address_snapshot: str | None = None
+    order_title: str | None = None
+    special_case_code: str | None = None
+    special_case_note: str | None = None
     lines: list[SalesOrderLineInput]
 
     @field_validator("currency_code", mode="before")
@@ -142,6 +146,10 @@ class SalesOrderHeaderResponse(BaseModel):
     allow_package_component_price_edit: bool
     allow_cumulative_package_price_edit: bool
     notes: str | None
+    ship_to_address_snapshot: str | None = None
+    order_title: str | None = None
+    special_case_code: str | None = None
+    special_case_note: str | None = None
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -173,6 +181,7 @@ class SalesDeliveryCreate(BaseModel):
     package_count: Decimal | None = Field(default=None, ge=0)
     gross_weight_kg: Decimal | None = Field(default=None, ge=0)
     volume_m3: Decimal | None = Field(default=None, ge=0)
+    estimated_arrival_at: datetime | None = None
     lines: list[SalesDeliveryLineInput]
 
 
@@ -192,6 +201,7 @@ class SalesDeliveryPatch(BaseModel):
     package_count: Decimal | None = Field(default=None, ge=0)
     gross_weight_kg: Decimal | None = Field(default=None, ge=0)
     volume_m3: Decimal | None = Field(default=None, ge=0)
+    estimated_arrival_at: datetime | None = None
     lines: list[SalesDeliveryLineInput] | None = None
 
 
@@ -223,6 +233,7 @@ class SalesDeliveryHeaderResponse(BaseModel):
     package_count: Decimal | None = None
     gross_weight_kg: Decimal | None = None
     volume_m3: Decimal | None = None
+    estimated_arrival_at: datetime | None = None
     warehouse_id: uuid.UUID | None
     created_by: uuid.UUID | None
     created_at: datetime
@@ -244,6 +255,15 @@ class SalesDeliveryListItem(BaseModel):
     document_no: str | None
     reference_no: str | None = None
     transport_method: str | None = None
+    driver_name: str | None = None
+    driver_phone: str | None = None
+    vehicle_plate: str | None = None
+    vehicle_type: str | None = None
+    package_count: Decimal | None = None
+    gross_weight_kg: Decimal | None = None
+    volume_m3: Decimal | None = None
+    ship_to_address_snapshot: str | None = None
+    estimated_arrival_at: datetime | None = None
     status: str
     warehouse_id: uuid.UUID | None
     delivered_line_count: int = Field(ge=0)
@@ -279,6 +299,8 @@ class SalesDeliveryDetailResponse(SalesDeliveryHeaderResponse):
 class SalesInvoiceLineInput(BaseModel):
     sales_order_line_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
+    # Opsiyonel birim fiyat override'ı; verilmezse sipariş satırının fiyatı kullanılır.
+    unit_price: Decimal | None = Field(default=None, ge=0)
 
 
 class SalesInvoiceStandaloneLineInput(BaseModel):
@@ -484,6 +506,14 @@ class SalesInvoiceListItem(BaseModel):
     )
     invoice_kind: str = "STANDARD"
     source_invoice_id: uuid.UUID | None = None
+    source_invoice_document_no: str | None = Field(
+        default=None,
+        description="İade faturasında (CREDIT_NOTE) kaynak satış faturasının belge no'su.",
+    )
+    return_reason: str | None = Field(
+        default=None,
+        description="İade faturasında iade nedeni (varsa).",
+    )
     return_coverage: str = Field(
         default="NONE",
         description="POSTED STANDARD için: NONE | PARTIAL | FULL (kayıtlı iade kapsamı).",
@@ -492,6 +522,17 @@ class SalesInvoiceListItem(BaseModel):
         default=Decimal("0"),
         ge=0,
         description="POSTED STANDARD: kaynak satırlara göre kalan iade edilebilir tutar (belge para birimi, KDV dahil yaklaşık).",
+    )
+    due_date: date | None = None
+    warehouse_id: uuid.UUID | None = None
+    grand_total_inc_vat: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+        description="Fatura satırlarından KDV+ÖTV dahil genel tutar (belge para birimi).",
+    )
+    sales_delivery_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        description="Bağlı irsaliye kimlikleri (link sırası; legacy sales_delivery_id dahil).",
     )
 
 
@@ -568,6 +609,7 @@ class SalesOrderFlowSummaryItem(BaseModel):
     due_date: date | None = None
     document_no: str | None = None
     reference_no: str | None = None
+    notes: str | None = Field(default=None, description="Sipariş genel notu/açıklaması (liste ekranı).")
     status: str
     currency_code: str
     grand_total_inc_vat: Decimal = Field(
@@ -635,6 +677,15 @@ class SalesOrderFlowSummaryItem(BaseModel):
         default=None,
         description="Kaynak satış faturası (yalnızca RETURN siparişi).",
     )
+    source_invoice_document_no: str | None = Field(
+        default=None,
+        description="RETURN siparişinde kaynak satış faturasının belge no'su.",
+    )
+    order_line_count: int = Field(default=0, ge=0, description="Stok/miktar takibi yapılan satır sayısı (NORMAL+PACKAGE_ROOT).")
+    order_total_qty: Decimal = Field(default=Decimal("0"), ge=0, description="Sipariş toplam miktarı (paket eşdeğeri).")
+    delivered_total_qty: Decimal = Field(default=Decimal("0"), ge=0, description="Teslim edilen toplam miktar (paket eşdeğeri).")
+    invoiced_total_qty: Decimal = Field(default=Decimal("0"), ge=0, description="Faturalanan toplam miktar (paket eşdeğeri).")
+    open_total_qty: Decimal = Field(default=Decimal("0"), ge=0, description="Açık miktar (sipariş − faturalanan, min 0).")
 
 
 class DocumentFlowReportQtyRef(BaseModel):

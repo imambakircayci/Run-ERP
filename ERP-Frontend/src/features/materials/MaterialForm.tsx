@@ -64,6 +64,7 @@ import type {
 } from '@/types';
 import type { AxiosError } from 'axios';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { parseDecimalFlexible } from '@/utils/amountInput';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import {
   Activity,
@@ -168,6 +169,12 @@ function parseJsonObject(raw: string): Record<string, unknown> | null | undefine
   }
 }
 
+/** Stok seviyesi / tutar: TR binlik+ondalık güvenli ayrıştırma, geçersizse `fallback`. */
+function decimalOrFallback(s: string, fallback = 0): number {
+  const n = parseDecimalFlexible(s);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function optionalIntString(s: string): number | null | undefined {
   const t = s.trim();
   if (t === '') return undefined;
@@ -178,7 +185,8 @@ function optionalIntString(s: string): number | null | undefined {
 function optionalDecimalString(s: string): number | string | null | undefined {
   const t = s.trim();
   if (t === '') return undefined;
-  const n = Number(t.replace(',', '.'));
+  // Binlik nokta + ondalık virgül (TR) güvenli ayrıştırma: `1.500,5` → 1500.5
+  const n = parseDecimalFlexible(t);
   return Number.isFinite(n) ? n : null;
 }
 
@@ -1337,11 +1345,11 @@ export default function MaterialForm({
           batch_tracking_enabled: isService ? false : batchTracking,
           serial_tracking_enabled: isService ? false : serialTracking,
           allow_negative_stock: isService ? false : allowNegative,
-          min_stock_level: Number(minStock) || 0,
-          max_stock_level: Number(maxStock) || 0,
-          critical_stock_level: Number(criticalStock) || 0,
-          reorder_quantity: reorderQty.trim() === '' ? undefined : Number(reorderQty),
-          lead_time_days: leadTimeDays.trim() === '' ? undefined : Number(leadTimeDays),
+          min_stock_level: decimalOrFallback(minStock),
+          max_stock_level: decimalOrFallback(maxStock),
+          critical_stock_level: decimalOrFallback(criticalStock),
+          reorder_quantity: reorderQty.trim() === '' ? undefined : decimalOrFallback(reorderQty),
+          lead_time_days: optionalIntString(leadTimeDays),
           gtin: gtin.trim() || undefined,
           gl_account_code: glAccountCode.trim() || undefined,
           is_active: isActive,
@@ -1383,11 +1391,11 @@ export default function MaterialForm({
           batch_tracking_enabled: isService ? false : batchTracking,
           serial_tracking_enabled: isService ? false : serialTracking,
           allow_negative_stock: isService ? false : allowNegative,
-          min_stock_level: Number(minStock) || 0,
-          max_stock_level: Number(maxStock) || 0,
-          critical_stock_level: Number(criticalStock) || 0,
-          reorder_quantity: reorderQty.trim() === '' ? null : Number(reorderQty),
-          lead_time_days: leadTimeDays.trim() === '' ? null : Number(leadTimeDays),
+          min_stock_level: decimalOrFallback(minStock),
+          max_stock_level: decimalOrFallback(maxStock),
+          critical_stock_level: decimalOrFallback(criticalStock),
+          reorder_quantity: reorderQty.trim() === '' ? null : decimalOrFallback(reorderQty),
+          lead_time_days: leadTimeDays.trim() === '' ? null : optionalIntString(leadTimeDays) ?? null,
           gtin: gtin.trim() || null,
           gl_account_code: glAccountCode.trim() || null,
           is_active: isActive,
@@ -1494,7 +1502,7 @@ export default function MaterialForm({
       <div className="rounded-t-2xl border border-b-0 border-border bg-white">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
           <Link
-            href="/dashboard/materials"
+            href="/dashboard/materials/liste"
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white text-text-body transition hover:bg-primary-soft hover:text-primary"
             aria-label="Geri"
           >

@@ -27,10 +27,21 @@ def _reset_search_path(dbapi_connection, connection_record) -> None:  # noqa: AN
 
     Bir önceki isteğin tenant search_path'inin sonraki
     isteklere sızmasını önler.
+
+    DİKKAT: asyncpg adaptöründe çıplak ``cursor.execute(...)`` çağrısı örtük
+    bir transaction başlatır. Bunu commit ETMEZSEK bağlantı havuza
+    ``idle in transaction`` durumunda döner ve eski bir MVCC snapshot'ını
+    dondurur; bu snapshot'ı paylaşan sonraki istekler yeni commit'lenmiş
+    satırları GÖREMEZ (aralıklı HTTP 404 "bulunamadı" / bayat durum okuması).
+    Bu yüzden SET'i çalıştırıp transaction'ı kapatıyoruz. Not: ``SET`` (LOCAL
+    değil) ROLLBACK ile geri alındığından mutlaka COMMIT ile kalıcılaştırılır.
     """
     cursor = dbapi_connection.cursor()
-    cursor.execute("SET search_path TO public")
-    cursor.close()
+    try:
+        cursor.execute("SET search_path TO public")
+    finally:
+        cursor.close()
+    dbapi_connection.commit()
 
 
 AsyncSessionFactory = async_sessionmaker(

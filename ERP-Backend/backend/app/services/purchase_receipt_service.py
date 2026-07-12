@@ -11,6 +11,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable
+from app.services.partner_usage_guard import assert_partner_usable
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import (
     INVOICE_DOC_PREFIX_RETURN,
@@ -192,11 +194,8 @@ class PurchaseReceiptService:
             partner = await self._partner_repo.get_by_id(data.partner_id)
             if not partner:
                 raise ERPException(status_code=400, detail="Tedarikçi (iş ortağı) bulunamadı.")
-            if not partner.is_supplier:
-                raise ERPException(
-                    status_code=400,
-                    detail="Mal kabul için yalnızca cari kartında tedarikçi rolü tanımlı iş ortakları seçilebilir.",
-                )
+            # Tedarikçi rolü + satınalma bloğu + aktiflik (X-3): paylaşılan cari kapısı.
+            assert_partner_usable(partner, "purchase")
 
         req_cur = (data.currency_code or "TRY").strip().upper()[:3] or "TRY"
 
@@ -222,6 +221,7 @@ class PurchaseReceiptService:
             mat_line = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat_line:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
+            assert_material_usable(mat_line, "purchase", line_label=f"Satır {i}")
             if getattr(mat_line, "bundle_type", None) == "DYNAMIC":
                 raise ERPException(
                     status_code=400,

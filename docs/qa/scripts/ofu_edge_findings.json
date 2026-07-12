@@ -1,0 +1,149 @@
+[
+  {
+    "id": "N1",
+    "cat": "Durum",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "DRAFT siparişe teslimat: red 400"
+  },
+  {
+    "id": "N2",
+    "cat": "Durum",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "REQUIRED'da teslimatsız fatura: red 400"
+  },
+  {
+    "id": "N3",
+    "cat": "Durum",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "zaten onaylı siparişi tekrar onayla: red 400"
+  },
+  {
+    "id": "N4",
+    "cat": "Durum",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "iptal edilmiş siparişe teslimat: red 400"
+  },
+  {
+    "id": "K1",
+    "cat": "Kombinasyon",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "10 siparişe 6+6 teslimat: red 400"
+  },
+  {
+    "id": "K3",
+    "cat": "Kombinasyon",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "aynı teslimatı çift faturala: red 400"
+  },
+  {
+    "id": "K2",
+    "cat": "Kombinasyon",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "teslim 10'a 6+6 fatura: red 400"
+  },
+  {
+    "id": "C1",
+    "cat": "Kur",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "TRY+USD çoklu-sipariş tek fatura: red 400"
+  },
+  {
+    "id": "U1",
+    "cat": "UOM/Satınalma",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "KG malzemeyi LT ile mal kabul: red 400"
+  },
+  {
+    "id": "U2",
+    "cat": "UOM/Stok",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "KG malzemeye LT stok hareketi: red 400"
+  },
+  {
+    "id": "M1",
+    "cat": "Mid-flow",
+    "pol": "EDGE",
+    "ok": true,
+    "detail": "pasifleşen malzemenin AÇIK siparişi teslim edildi (mevcut belge korunur — kabul edilebilir)"
+  },
+  {
+    "id": "M2",
+    "cat": "Mid-flow",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "pasif malzemeyle yeni sipariş: red 400"
+  },
+  {
+    "id": "B1",
+    "cat": "BOM",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "mamul kendi bileşeni (self-referans BOM): red 400"
+  },
+  {
+    "id": "B2",
+    "cat": "Üretim",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "10 planlıya 15 teyit: red 400"
+  },
+  {
+    "id": "B3",
+    "cat": "Üretim",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "zaten RELEASED emri tekrar release: red 400"
+  },
+  {
+    "id": "B4",
+    "cat": "Üretim",
+    "pol": "EDGE",
+    "ok": true,
+    "detail": "aşırı fire reddedildi (400)"
+  },
+  {
+    "id": "S1",
+    "cat": "Stok",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "malzemeyi kendine transfer (kaynak=hedef): red 400"
+  },
+  {
+    "id": "S2",
+    "cat": "Stok",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "negatif miktar stok girişi: red 422"
+  },
+  {
+    "id": "S3",
+    "cat": "Stok/Rezerv",
+    "pol": "EDGE",
+    "ok": true,
+    "detail": "rezervli stok sıfırlama reddedildi (409) — güvenli"
+  },
+  {
+    "id": "R1",
+    "cat": "İade zinciri",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "10 faturalıya 6+6 iade (çoklu CN): red 400"
+  },
+  {
+    "id": "R2",
+    "cat": "İade zinciri",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "tam iade sonrası ekstra iade: red 400"
+  }
+]

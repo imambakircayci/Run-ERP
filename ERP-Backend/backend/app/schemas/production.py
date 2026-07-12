@@ -120,6 +120,8 @@ class ProductionOrderCreateManual(BaseModel):
 
 class ProductionOrderConfirm(BaseModel):
     quantity: Decimal = Field(..., gt=0)
+    scrap_quantity: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("99999999999999.9999"),
+                                    description="Bu teyitte oluşan fire/ıskarta (iyi ürün dışı) miktarı.")
     note: str | None = Field(None, max_length=2000)
     unit_barcode: str | None = Field(None, max_length=80, description="Verilirse ilgili birim teyit edilir; quantity o birim miktarına ayarlanır.")
 

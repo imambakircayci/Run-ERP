@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DuplicateRecordError, ERPException
+from app.services.material_usage_guard import assert_material_usable
 from app.models.inventory.bom_header import BomHeader
 from app.models.inventory.bom_line import BomLine
 from app.models.inventory.bom_revision_log import BomRevisionLog
@@ -120,6 +121,7 @@ class BomService:
         mat = await self._material_repo.get_by_id(data.material_id)
         if not mat:
             raise ERPException(status_code=404, detail="Mamul malzeme bulunamadı.")
+        assert_material_usable(mat, "production")
         await self._validate_uom(data.base_unit_id)
         await self._validate_lines(data.material_id, data.lines)
 

@@ -4,20 +4,21 @@ import { useState, useEffect, useMemo, useCallback, useRef, type FormEvent } fro
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
-import { ArrowLeft, ChevronDown, ChevronUp, Dices, Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Dices, Eye, Loader2, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
 
-import { activateBom, createBom } from '@/features/bom/services/bomApi';
+import { activateBom, createBom, listBomsByMaterial, patchBom } from '@/features/bom/services/bomApi';
 import type { MaterialNumberCategory } from '@/features/materials/materialNumberCategory';
-import { createMaterial, getNextMaterialNumber, listMaterials } from '@/features/materials/services/materialApi';
+import { createMaterial, getMaterial, getNextMaterialNumber, listMaterials, patchMaterial } from '@/features/materials/services/materialApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import type {
   APIResponse,
+  BomHeaderResponse,
   ExchangeRateDatePayload,
   MaterialResponse,
   TurkeyVatRateOption,
@@ -132,10 +133,24 @@ function canonicalVatRateKey(raw: string): string {
   return Number.isFinite(n) ? String(n) : raw.trim();
 }
 
-export default function PackageMaterialWizard() {
+type WizardMode = 'new' | 'view' | 'edit';
+
+export default function PackageMaterialWizard({
+  existingMaterialId = null,
+  mode: initialMode = 'new',
+}: {
+  existingMaterialId?: string | null;
+  mode?: WizardMode;
+} = {}) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const canAccess = true;
+
+  const [mode, setMode] = useState<WizardMode>(initialMode);
+  const readOnly = mode === 'view';
+  const isExisting = Boolean(existingMaterialId);
+  const [existingLoading, setExistingLoading] = useState<boolean>(isExisting);
+  const [existingBomId, setExistingBomId] = useState<string | null>(null);
 
   const [bundleKind, setBundleKind] = useState<'STATIC' | 'DYNAMIC'>('STATIC');
   const [materialNumber, setMaterialNumber] = useState('');
@@ -306,6 +321,7 @@ export default function PackageMaterialWizard() {
   }, [branchesLoading, branchCatalog, allBranchesPkg]);
 
   useEffect(() => {
+    if (isExisting) return; // mevcut paket düzenlemesinde otomatik kod tahsisi yapılmaz
     if (!categoryForNumber || manualNumber) return;
     let c = false;
     void (async () => {
@@ -319,7 +335,84 @@ export default function PackageMaterialWizard() {
     return () => {
       c = true;
     };
-  }, [categoryForNumber, manualNumber]);
+  }, [categoryForNumber, manualNumber, isExisting]);
+
+  // Mevcut paketi yükle (view/edit modu).
+  useEffect(() => {
+    if (!existingMaterialId) return;
+    let cancelled = false;
+    setExistingLoading(true);
+    void (async () => {
+      try {
+        const [mat, boms] = await Promise.all([
+          getMaterial(existingMaterialId),
+          listBomsByMaterial(existingMaterialId).catch(() => [] as BomHeaderResponse[]),
+        ]);
+        if (cancelled) return;
+        // Paket alanları
+        setBundleKind((mat.bundle_type === 'DYNAMIC' ? 'DYNAMIC' : 'STATIC') as 'STATIC' | 'DYNAMIC');
+        setMaterialNumber(mat.material_number);
+        setManualNumber(true);
+        setName(mat.name);
+        setDescription(mat.description ?? '');
+        setInternalNote(mat.internal_note ?? '');
+        setBaseUnitId(mat.base_unit_of_measure_id || '');
+        setCurrency(mat.currency || 'TRY');
+        setVatRate(String(parseDecimalInput(mat.vat_rate)));
+        setOtvRate(String(parseDecimalInput(mat.special_consumption_tax_rate)));
+        setSalesDiscountRate(String(parseDecimalInput(mat.sales_discount_rate ?? '0')));
+        setMinStock(String(parseDecimalInput(mat.min_stock_level)));
+        setMaxStock(String(parseDecimalInput(mat.max_stock_level)));
+        setCriticalStock(String(parseDecimalInput(mat.critical_stock_level)));
+        if (mat.assembly_duration != null && mat.assembly_duration !== '') {
+          setAssemblyDuration(String(parseDecimalInput(mat.assembly_duration)));
+        }
+        const au = mat.assembly_duration_unit;
+        if (au === 'HOUR' || au === 'MINUTE' || au === 'DAY') setAssemblyUnit(au);
+        if (mat.lead_time_days != null) setLeadTimeDays(String(mat.lead_time_days));
+        if (typeof mat.all_branches === 'boolean') setAllBranchesPkg(mat.all_branches);
+        if (Array.isArray(mat.branch_ids)) setBranchIdsPkg(mat.branch_ids);
+        // BOM satırları (aktif olanı tercih et)
+        const activeBom = boms.find((b) => b.is_active) ?? boms[0] ?? null;
+        if (activeBom) {
+          setExistingBomId(activeBom.id);
+          setLines(
+            activeBom.lines
+              .slice()
+              .sort((a, b) => a.line_number - b.line_number)
+              .map((l) => ({
+                key: `l-${l.id}`,
+                component_material_id: l.component_material_id,
+                quantity: numFromApi(l.quantity),
+                unit_price: numFromApi(l.unit_price_snapshot),
+                unit_of_measure_id: l.unit_of_measure_id,
+                scrap_rate: numFromApi(l.scrap_rate),
+                is_critical: Boolean(l.is_critical),
+                note: l.note ?? '',
+                expanded: false,
+              })),
+          );
+        }
+        // Net satış fiyatı: header'da kayıtlı sales_price ile satır toplamı arasındaki fark
+        const headerSales = parseDecimalInput(mat.sales_price);
+        const linesSum = activeBom
+          ? activeBom.lines.reduce((acc, l) => {
+              const q = parseDecimalInput(l.quantity);
+              const p = parseDecimalInput(l.unit_price_snapshot ?? '0');
+              return acc + q * p;
+            }, 0)
+          : 0;
+        setPriceAdjustment(headerSales - linesSum);
+      } catch {
+        // sessiz başarısızlık — kullanıcı yeni paket gibi başlar
+      } finally {
+        if (!cancelled) setExistingLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [existingMaterialId]);
 
   async function refreshNumber() {
     if (!categoryForNumber) return;
@@ -451,6 +544,74 @@ export default function PackageMaterialWizard() {
           ? Math.max(0, Number(assemblyDuration) || 0)
           : null;
 
+      const bomLinesPayload = lines.map((l, i) => {
+        const scrap = Math.min(Math.max(Number(l.scrap_rate) || 0, 0), 100);
+        const snap = parseDecimalInput(l.unit_price);
+        return {
+          line_number: i + 1,
+          component_material_id: l.component_material_id,
+          quantity: l.quantity,
+          unit_of_measure_id: l.unit_of_measure_id,
+          scrap_rate: String(scrap),
+          is_critical: l.is_critical,
+          note: l.note.trim() || null,
+          unit_price_snapshot: snap > 0 ? snap.toFixed(4) : null,
+        };
+      });
+
+      // === EDIT MODE: mevcut paket + aktif BOM güncellenir ===
+      if (mode === 'edit' && existingMaterialId) {
+        await patchMaterial(existingMaterialId, {
+          name: name.trim(),
+          description: description.trim() || null,
+          purchase_unit_of_measure_id: baseUnitId,
+          sales_unit_of_measure_id: baseUnitId,
+          stock_unit_of_measure_id: baseUnitId,
+          purchase_price: bundleKind === 'DYNAMIC' ? 0 : headerNetNum,
+          sales_price: headerNetNum,
+          currency: currency.trim().toUpperCase() || 'TRY',
+          vat_rate: vat,
+          special_consumption_tax_rate: otv,
+          sales_discount_rate: disc,
+          stock_management_enabled: stockOn,
+          min_stock_level: stockOn ? Math.max(0, Number(minStock) || 0) : 0,
+          max_stock_level: stockOn ? Math.max(0, Number(maxStock) || 0) : 0,
+          critical_stock_level: stockOn ? Math.max(0, Number(criticalStock) || 0) : 0,
+          lead_time_days: lead ?? undefined,
+          assembly_duration: stockOn ? assemblyDur : null,
+          assembly_duration_unit: stockOn && assemblyDur != null && assemblyDur > 0 ? assemblyUnit : null,
+          internal_note: internalNote.trim() || null,
+          all_branches: allBranchesPkg,
+          branch_ids: allBranchesPkg ? [] : branchIdsPkg,
+        });
+
+        if (existingBomId) {
+          await patchBom(existingBomId, {
+            name: `${name.trim()} — Reçete`,
+            base_unit_id: baseUnitId,
+            lines: bomLinesPayload,
+          });
+        } else {
+          const bom = await createBom({
+            material_id: existingMaterialId,
+            bom_code: `${materialNumber.trim()}-R1`.slice(0, 40),
+            name: `${name.trim()} — Reçete`,
+            description: null,
+            version: 1,
+            base_quantity: '1',
+            base_unit_id: baseUnitId,
+            lines: bomLinesPayload,
+          });
+          await activateBom(bom.id);
+          setExistingBomId(bom.id);
+        }
+
+        setSuccess('Paket güncellendi.');
+        setMode('view');
+        return;
+      }
+
+      // === NEW MODE: yeni paket malzemesi + BOM ===
       const created = await createMaterial({
         material_number: materialNumber.trim(),
         name: name.trim(),
@@ -484,35 +645,20 @@ export default function PackageMaterialWizard() {
         branch_ids: allBranchesPkg ? [] : branchIdsPkg,
       });
 
-      const bomPayload = {
+      const bom = await createBom({
         material_id: created.id,
         bom_code: `${created.material_number}-R1`.slice(0, 40),
         name: `${name.trim()} — Reçete`,
-        description: null as string | null,
+        description: null,
         version: 1,
         base_quantity: '1',
         base_unit_id: baseUnitId,
-        lines: lines.map((l, i) => {
-          const scrap = Math.min(Math.max(Number(l.scrap_rate) || 0, 0), 100);
-          const snap = parseDecimalInput(l.unit_price);
-          return {
-            line_number: i + 1,
-            component_material_id: l.component_material_id,
-            quantity: l.quantity,
-            unit_of_measure_id: l.unit_of_measure_id,
-            scrap_rate: String(scrap),
-            is_critical: l.is_critical,
-            note: l.note.trim() || null,
-            unit_price_snapshot: snap > 0 ? snap.toFixed(4) : null,
-          };
-        }),
-      };
-
-      const bom = await createBom(bomPayload);
+        lines: bomLinesPayload,
+      });
       await activateBom(bom.id);
 
       setSuccess('Paket malzemesi ve BOM oluşturuldu (aktif).');
-      router.replace(`/dashboard/materials/duzenle/${created.id}?tab=bom`);
+      router.replace(`/dashboard/materials/paket-ve-recete`);
     } catch (err) {
       const ax = err as AxiosError<APIResponse>;
       setFormError(ax.response?.data?.message ?? 'Kayıt tamamlanamadı.');
@@ -543,16 +689,22 @@ export default function PackageMaterialWizard() {
           {/* Top bar */}
           <div className="sticky top-0 z-40 -mx-1 mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/95 px-3 py-2.5 shadow-sm backdrop-blur sm:-mx-0">
             <Link
-              href="/dashboard/materials/paketler"
+              href="/dashboard/materials/paket-ve-recete"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-text-body hover:bg-primary-soft hover:text-primary transition-colors"
               aria-label="Geri"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-text-muted">Malzemeler / Paketler</div>
+              <div className="text-[11px] text-text-muted">Malzemeler / Paketler ve Reçeteler</div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-bold text-text-heading sm:text-lg">Yeni paket / set malzeme</h1>
+                <h1 className="text-base font-bold text-text-heading sm:text-lg">
+                  {mode === 'new'
+                    ? 'Yeni paket / set malzeme'
+                    : mode === 'edit'
+                      ? 'Paket düzenle'
+                      : 'Paket görüntüle'}
+                </h1>
                 <span
                   className={cn(
                     'rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
@@ -565,16 +717,52 @@ export default function PackageMaterialWizard() {
                 </span>
               </div>
             </div>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              disabled={!canSave || submitting || loadingRefs}
-              onClick={() => formRef.current?.requestSubmit()}
-            >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              <span className="ml-1 hidden sm:inline">Oluştur</span>
-            </Button>
+            {isExisting && (
+              <div className="flex items-center gap-1 rounded-lg border border-border bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMode('view')}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition',
+                    mode === 'view'
+                      ? 'bg-primary text-white shadow-sm'
+                      : 'text-text-body hover:bg-slate-50',
+                  )}
+                  aria-label="Görüntüle"
+                  title="Görüntüle"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Görüntüle</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('edit')}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition',
+                    mode === 'edit'
+                      ? 'bg-primary text-white shadow-sm'
+                      : 'text-text-body hover:bg-slate-50',
+                  )}
+                  aria-label="Düzenle"
+                  title="Düzenle"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Düzenle</span>
+                </button>
+              </div>
+            )}
+            {!readOnly && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={!canSave || submitting || loadingRefs || existingLoading}
+                onClick={() => formRef.current?.requestSubmit()}
+              >
+                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                <span className="ml-1 hidden sm:inline">{mode === 'edit' ? 'Kaydet' : 'Oluştur'}</span>
+              </Button>
+            )}
           </div>
 
           <div
@@ -600,6 +788,7 @@ export default function PackageMaterialWizard() {
           <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
             <div className="min-w-0 flex-1 space-y-6">
               <form ref={formRef} id="pkg-wizard-form" onSubmit={onSubmit} className="space-y-6">
+                <fieldset disabled={readOnly} className="contents">
                 {/* 1 Paket tipi */}
                 <Card className="rounded-2xl border-slate-200/90 p-6 space-y-4">
                   <div className="flex items-center gap-2">
@@ -1109,11 +1298,20 @@ export default function PackageMaterialWizard() {
                   )}
                 </Card>
 
-                <div className="flex justify-end gap-2 pb-4 xl:hidden">
-                  <Button type="submit" disabled={submitting || loadingRefs}>
-                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Paketi ve BOM’u oluştur'}
-                  </Button>
-                </div>
+                {!readOnly && (
+                  <div className="flex justify-end gap-2 pb-4 xl:hidden">
+                    <Button type="submit" disabled={submitting || loadingRefs || existingLoading}>
+                      {submitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : mode === 'edit' ? (
+                        'Değişiklikleri kaydet'
+                      ) : (
+                        'Paketi ve BOM’u oluştur'
+                      )}
+                    </Button>
+                  </div>
+                )}
+                </fieldset>
               </form>
             </div>
 
@@ -1293,17 +1491,25 @@ export default function PackageMaterialWizard() {
               </div>
               <div className="flex gap-2">
                 <Link
-                  href="/dashboard/materials/paketler"
+                  href="/dashboard/materials/paket-ve-recete"
                   className={cn(
                     'inline-flex h-8 items-center justify-center rounded-md border border-primary/15 bg-white/80 px-3 text-sm font-medium text-primary shadow-[0_10px_24px_rgba(8,31,72,0.08)] transition-all hover:border-primary/30 hover:bg-primary-soft/80',
                   )}
                 >
-                  İptal
+                  {readOnly ? 'Geri' : 'İptal'}
                 </Link>
-                <Button type="submit" form="pkg-wizard-form" variant="primary" size="sm" disabled={!canSave || submitting || loadingRefs}>
-                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span className="ml-1">Oluştur</span>
-                </Button>
+                {!readOnly && (
+                  <Button
+                    type="submit"
+                    form="pkg-wizard-form"
+                    variant="primary"
+                    size="sm"
+                    disabled={!canSave || submitting || loadingRefs || existingLoading}
+                  >
+                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    <span className="ml-1">{mode === 'edit' ? 'Kaydet' : 'Oluştur'}</span>
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -1312,9 +1518,13 @@ export default function PackageMaterialWizard() {
 
       <ConfirmDialog
         open={createConfirmOpen}
-        title="Paket oluşturma onayı"
-        description="Malzeme kartı ve aktif BOM kaydı oluşturulacak. Onaylıyor musunuz?"
-        confirmLabel="Evet, oluştur"
+        title={mode === 'edit' ? 'Paket güncelleme onayı' : 'Paket oluşturma onayı'}
+        description={
+          mode === 'edit'
+            ? 'Paket malzeme kartı ve aktif BOM güncellenecek. Onaylıyor musunuz?'
+            : 'Malzeme kartı ve aktif BOM kaydı oluşturulacak. Onaylıyor musunuz?'
+        }
+        confirmLabel={mode === 'edit' ? 'Evet, kaydet' : 'Evet, oluştur'}
         onClose={() => !submitting && setCreateConfirmOpen(false)}
         onConfirm={() => void performCreate()}
         loading={submitting}

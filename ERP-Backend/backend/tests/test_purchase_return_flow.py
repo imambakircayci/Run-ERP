@@ -60,17 +60,22 @@ def _make_source_saf(
         lines.append(
             SimpleNamespace(
                 id=lid,
+                header_id=src_id,
                 line_no=line_no,
                 material_id=mid,
                 unit_of_measure_id=uid,
                 quantity=qty,
                 unit_price=up,
+                supplier_invoice_unit_price=None,
                 line_amount=(qty * up).quantize(Decimal("0.0001")),
                 vat_rate_percent=vat,
                 additional_tax_rate_percent=otv,
+                supplier_invoice_vat_rate_percent=None,
+                supplier_invoice_additional_tax_rate_percent=None,
                 purchase_order_line_id=None,
                 stock_movement_id=uuid.uuid4(),
                 source_purchase_receipt_line_id=None,
+                branch_id=None,
                 warehouse_id=warehouse_id,
             )
         )
@@ -81,8 +86,11 @@ def _make_source_saf(
         kind=kind,
         currency_code="TRY",
         supplier_purchase_invoice_no=supplier_invoice_no,
+        supplier_purchase_invoice_group_id=None,
+        supplier_purchase_invoice_primary_receipt_id=None,
         supplier_invoice_date=date(2026, 5, 1),
         receipt_date=date(2026, 5, 1),
+        created_at=None,
         document_no="MAK-2026-000001",
         purchase_invoice_document_no="SAF-2026-000001",
         lines=lines,
@@ -293,7 +301,23 @@ def _patch_service_for_return(
     cumulative: dict[uuid.UUID, Decimal] | None = None,
     existing_returns: list[SimpleNamespace] | None = None,
 ) -> None:
-    svc._header_repo.get_with_lines = AsyncMock(return_value=src)  # type: ignore[method-assign]
+    # Çoklu-kaynak iade akışı: oluşturulan RETURN_INV başlığı flush sonrası
+    # `get_with_lines` ile yeniden yüklenir. Mock; kaynak id için src, aksi halde
+    # session'a eklenmiş son RETURN_INV başlığını döndürür.
+    async def _get_with_lines(hid):  # noqa: ANN001
+        if hid == src.id:
+            return src
+        for call in reversed(svc._session.add.call_args_list):  # type: ignore[attr-defined]
+            obj = call.args[0]
+            if getattr(obj, "kind", None) == RECEIPT_KIND_RETURN_INVOICE_ONLY:
+                return obj
+        return src
+
+    svc._header_repo.get_with_lines = AsyncMock(side_effect=_get_with_lines)  # type: ignore[method-assign]
+    svc._header_repo.list_by_ids_with_lines = AsyncMock(return_value=[src])  # type: ignore[method-assign]
+    svc._wh_repo.get_by_id = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(id=uuid.uuid4(), is_active=True, branch_id=None),
+    )
     svc._header_repo.cumulative_returned_qty_by_source_line = AsyncMock(  # type: ignore[method-assign]
         return_value=cumulative or {},
     )
@@ -553,7 +577,7 @@ async def test_delete_return_cancels_voucher_reverses_122_and_deletes_header(
     )
 
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
-    svc._voucher_id_for_supplier_purchase_return_invoice = AsyncMock(return_value=voucher_id)  # type: ignore[method-assign]
+    svc._voucher_ids_for_supplier_purchase_return_invoice = AsyncMock(return_value=[voucher_id])  # type: ignore[method-assign]
     svc._stock.reverse_purchase_return_122 = AsyncMock()  # type: ignore[method-assign]
     svc._refresh_material_purchase_aggregates = AsyncMock()  # type: ignore[method-assign]
 
@@ -656,11 +680,13 @@ async def test_delete_supplier_purchase_invoice_blocks_when_active_returns_exist
         kind=RECEIPT_KIND_STANDARD,
         supplier_purchase_invoice_no="SUP-1",
         purchase_invoice_document_no="SAF-2026-1",
+        supplier_purchase_invoice_group_id=None,
+        supplier_purchase_invoice_primary_receipt_id=None,
         lines=[],
     )
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
     svc._header_repo.has_active_returns = AsyncMock(return_value=True)  # type: ignore[method-assign]
-    svc._voucher_id_for_supplier_purchase_invoice = AsyncMock(return_value=uuid.uuid4())  # type: ignore[method-assign]
+    svc._voucher_ids_for_supplier_purchase_invoice = AsyncMock(return_value=[uuid.uuid4()])  # type: ignore[method-assign]
 
     with pytest.raises(ERPException) as exc:
         await svc.delete_supplier_purchase_invoice(receipt_id)

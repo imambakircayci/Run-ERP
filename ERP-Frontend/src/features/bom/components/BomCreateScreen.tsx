@@ -70,7 +70,9 @@ function BomCreateInner() {
 
   const [finishedMaterialId, setFinishedMaterialId] = useState('');
   const [version, setVersion] = useState('1');
-  const [status, setStatus] = useState('DRAFT');
+  // Yeni BOM varsayılan olarak ACTIVE (aktif) açılır: üretim tipli malzemenin BOM'u
+  // hemen üretim/sipariş onayında kullanılabilsin. Kullanıcı gerekirse Taslak'a çevirebilir.
+  const [status, setStatus] = useState('ACTIVE');
   const [baseQty, setBaseQty] = useState('1');
   const [baseUnitId, setBaseUnitId] = useState('');
   const [validFrom, setValidFrom] = useState('');
@@ -323,7 +325,7 @@ function BomCreateInner() {
           <div className="be-col-main">
             <div>
               <div className="be-page-nav">
-                <Link href="/dashboard/bom/liste" className="be-back-btn" aria-label="Geri">
+                <Link href="/dashboard/materials/paket-ve-recete" className="be-back-btn" aria-label="Geri">
                   <ArrowLeft className="h-4 w-4" />
                 </Link>
                 <div>
@@ -720,7 +722,7 @@ function BomCreateInner() {
           {derivedBomCode.trim() ? ` · ${derivedBomCode.trim()}` : ''} · {lineCount} bileşen
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <Link href="/dashboard/bom/liste" className="be-btn be-btn-sec" style={{ textDecoration: 'none' }}>
+          <Link href="/dashboard/materials/paket-ve-recete" className="be-btn be-btn-sec" style={{ textDecoration: 'none' }}>
             İptal
           </Link>
           <button type="submit" className="be-btn be-btn-primary" disabled={submitting || loadingRefs} form="bom-create-form">

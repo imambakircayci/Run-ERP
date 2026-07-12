@@ -6,14 +6,16 @@ import { ChevronRight } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import { cn } from '@/utils/cn';
 import {
+  SALES_FLOW_NAV_CREATED_CLASS,
   SALES_FLOW_NAV_CURRENT_CLASS,
   SALES_FLOW_NAV_DISABLED_CLASS,
-  SALES_FLOW_NAV_LINK_CLASS,
+  SALES_FLOW_NAV_NEXT_CLASS,
 } from '@/features/sales/components/workspace/salesFlowNavClasses';
 
 export type SalesFlowNavMode =
   | { kind: 'current'; label?: string }
-  | { kind: 'href'; href: string; label?: string }
+  /** state: 'created' → yaratılmış belge (yeşil); 'next'/boş → bir sonraki belge (renksiz) */
+  | { kind: 'href'; href: string; label?: string; state?: 'created' | 'next' }
   | { kind: 'disabled'; title?: string; label?: string }
   | { kind: 'button'; label: string; onClick: () => void; disabled?: boolean };
 
@@ -48,7 +50,10 @@ function renderStep(mode: SalesFlowNavMode, defaultLabel: string) {
       );
     case 'href':
       return (
-        <Link href={mode.href} className={SALES_FLOW_NAV_LINK_CLASS}>
+        <Link
+          href={mode.href}
+          className={mode.state === 'created' ? SALES_FLOW_NAV_CREATED_CLASS : SALES_FLOW_NAV_NEXT_CLASS}
+        >
           {label}
         </Link>
       );
@@ -64,7 +69,7 @@ function renderStep(mode: SalesFlowNavMode, defaultLabel: string) {
           type="button"
           variant="secondary"
           size="sm"
-          className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-semibold"
+          className="h-8 shrink-0 rounded-full px-3 text-xs font-medium"
           disabled={mode.disabled}
           onClick={mode.onClick}
         >

@@ -334,9 +334,18 @@ export function buildPayload(
   };
 }
 
-/** Satınalma süreçlerinde yeni satır seçiminde dinamik paket (`bundle_type === DYNAMIC`) listelenmez. */
+/**
+ * Satınalma süreçlerinde yeni satır seçiminde listelenmeyen malzemeler:
+ * - dinamik paket (`bundle_type === DYNAMIC`),
+ * - pasif (`is_active === false`),
+ * - satınalmaya kapalı (`purchase_blocked`).
+ * (Backend de pasif/bloklu malzemeyi reddeder; bu ön-filtre kullanıcının onları hiç seçememesini sağlar.)
+ */
 export function isProcurementMaterialSelectable(m: MaterialResponse): boolean {
-  return String(m.bundle_type ?? '').toUpperCase() !== 'DYNAMIC';
+  if (String(m.bundle_type ?? '').toUpperCase() === 'DYNAMIC') return false;
+  if (m.is_active === false) return false;
+  if (m.purchase_blocked) return false;
+  return true;
 }
 
 function canonUuid(raw: string | null | undefined): string {

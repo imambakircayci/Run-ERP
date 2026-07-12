@@ -7,6 +7,11 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Input from '@/components/ui/Input';
+import {
+  parseNum,
+  sanitizeTrDecimalInput,
+  formatDecimal,
+} from '@/features/procurement/purchaseRequisitionFormUtils';
 
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getTenantStockSettings, postWarehouseTransfer } from '@/features/stock/services/stockApi';
@@ -86,6 +91,11 @@ export default function DepoTransferPage() {
       setFormError('Kaynak depo, hedef depo, malzeme ve miktar zorunludur.');
       return;
     }
+    const qty = parseNum(quantity);
+    if (qty == null || qty <= 0) {
+      setFormError('Geçerli bir miktar girin (0’dan büyük olmalı).');
+      return;
+    }
     if (fromId === toId) {
       setFormError('Kaynak ve hedef depo farklı olmalıdır.');
       return;
@@ -95,14 +105,15 @@ export default function DepoTransferPage() {
 
   async function runTransfer() {
     setTransferConfirmOpen(false);
-    if (!canPost || !fromId || !toId || !materialId || !quantity.trim() || fromId === toId) return;
+    const qty = parseNum(quantity);
+    if (!canPost || !fromId || !toId || !materialId || qty == null || qty <= 0 || fromId === toId) return;
     setSubmitting(true);
     try {
       await postWarehouseTransfer({
         from_warehouse_id: fromId,
         to_warehouse_id: toId,
         material_id: materialId,
-        quantity: quantity.trim(),
+        quantity: String(qty),
         note: note.trim() || null,
       });
       setSuccess('Transfer tamamlandı (301 çıkış + 303 giriş).');
@@ -217,8 +228,10 @@ export default function DepoTransferPage() {
             </div>
             <Input
               label="Miktar"
+              inputMode="decimal"
               value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
+              onChange={(e) => setQuantity(sanitizeTrDecimalInput(e.target.value))}
+              onBlur={() => setQuantity(formatDecimal(quantity, 4))}
               disabled={!multiWh}
               required
             />

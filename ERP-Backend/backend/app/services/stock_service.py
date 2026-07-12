@@ -349,6 +349,51 @@ class StockService:
         )
         return await self._post_movement_internal(body, user_id=user_id)
 
+    async def reverse_production_movements(
+        self,
+        *,
+        reference_id: uuid.UUID,
+        user_id: uuid.UUID | None = None,
+    ) -> list[StockMovement]:
+        """Bir üretim emrinin tüm ters çevrilmemiş 261/131 hareketlerini 262/132 ile geri alır
+        (ÜR-5 teyit storno). 132 mamul çıkışı eldeki stoğu kontrol eder; mamul zaten
+        satıldı/teslim edildiyse 409 ile durur (sevk edilmiş üretim geri alınamaz)."""
+        stmt = (
+            select(StockMovement)
+            .where(
+                StockMovement.reference_id == reference_id,
+                StockMovement.reference_type == "PRODUCTION_ORDER",
+                StockMovement.movement_type.in_(["261", "131"]),
+            )
+            .order_by(StockMovement.created_at.asc())
+        )
+        origs = list((await self._session.execute(stmt)).scalars().all())
+        reverse_code = {"261": "262", "131": "132"}
+        out: list[StockMovement] = []
+        for orig in origs:
+            # Zaten ters çevrilmişse (bağlı 262/132 varsa) atla.
+            dup = (
+                await self._session.execute(
+                    select(StockMovement.id).where(StockMovement.reversed_movement_id == orig.id),
+                )
+            ).first()
+            if dup is not None:
+                continue
+            body = StockMovementCreate(
+                movement_type=reverse_code[orig.movement_type],
+                material_id=orig.material_id,
+                quantity=orig.quantity,
+                unit_of_measure_id=orig.unit_of_measure_id,
+                warehouse_id=orig.warehouse_id,
+                reference_type=orig.reference_type,
+                reference_id=orig.reference_id,
+                bom_header_id=getattr(orig, "bom_header_id", None),
+                reversed_movement_id=orig.id,
+                note=None,
+            )
+            out.append(await self._post_movement_internal(body, user_id=user_id))
+        return out
+
     async def post_purchase_return_122(
         self,
         *,
@@ -697,6 +742,15 @@ class StockService:
         balance = await self._bal_repo.get_by_material_and_warehouse(material_id, wh_id)
         if not balance or balance.on_hand_quantity <= 0:
             return None
+
+        # S3: Açık rezerv (onaylı sipariş) varken stoğu sıfırlamak rezerve>eldeki tutarsızlığı
+        # (hayalet rezervasyon) yaratır. Önce siparişler teslim/iptal edilmeli.
+        if balance.reserved_quantity and balance.reserved_quantity > 0:
+            raise ERPException(
+                status_code=409,
+                detail=f"Stok sıfırlanamaz: bu malzemede {balance.reserved_quantity} birim açık rezerv "
+                       "(onaylı sipariş) var. Önce ilgili siparişleri teslim edin veya iptal edin.",
+            )
 
         mat = await self._mat_repo.get_by_id(material_id)
         if not mat:

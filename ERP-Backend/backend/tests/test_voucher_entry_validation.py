@@ -41,6 +41,7 @@ def test_validate_cash_receipt_by_kasa_fis_tip() -> None:
         counter_bank_account_id=None,
         expense_settlement_type=None,
         virman_from_bank=None,
+        dc_indicator="B",
         cash_trans_type_num="0001",
     )
     _validate_voucher_rules(
@@ -51,6 +52,7 @@ def test_validate_cash_receipt_by_kasa_fis_tip() -> None:
         counter_bank_account_id=None,
         expense_settlement_type=None,
         virman_from_bank=None,
+        dc_indicator="B",
         cash_trans_type_num="0003",
     )
     _validate_voucher_rules(
@@ -61,6 +63,7 @@ def test_validate_cash_receipt_by_kasa_fis_tip() -> None:
         counter_bank_account_id=None,
         expense_settlement_type=None,
         virman_from_bank=None,
+        dc_indicator="B",
         cash_trans_type_num="0008",
     )
     with pytest.raises(ValueError, match="cari"):
@@ -72,6 +75,7 @@ def test_validate_cash_receipt_by_kasa_fis_tip() -> None:
             counter_bank_account_id=None,
             expense_settlement_type=None,
             virman_from_bank=None,
+            dc_indicator="B",
             cash_trans_type_num="0003",
         )
     with pytest.raises(ValueError, match="kasa defteri"):
@@ -83,7 +87,21 @@ def test_validate_cash_receipt_by_kasa_fis_tip() -> None:
             counter_bank_account_id=None,
             expense_settlement_type=None,
             virman_from_bank=None,
+            dc_indicator="B",
             cash_trans_type_num="0001",
+        )
+    # 2026-06-30 fix: dc_indicator (B/A) zorunlu — null kasa fişi bakiyede görünmez olurdu.
+    with pytest.raises(ValueError, match="yön göstergesi"):
+        _validate_voucher_rules(
+            "CASH_RECEIPT",
+            partner_id=pid,
+            cash_journal_id=cid,
+            bank_account_id=None,
+            counter_bank_account_id=None,
+            expense_settlement_type=None,
+            virman_from_bank=None,
+            dc_indicator=None,
+            cash_trans_type_num="0004",
         )
 
 

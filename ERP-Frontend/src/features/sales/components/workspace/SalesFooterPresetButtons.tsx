@@ -4,7 +4,45 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { BarChart3, List, Printer } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import { cn } from '@/utils/cn';
 import { SALES_FOOTER_LIST_LINK } from '@/features/sales/components/workspace/salesWorkspaceFooterClasses';
+
+/** Footer metrik çipi — mockup DocFooter `Metric` ile birebir (mono etiket + değer + dikey ayraç). */
+export function SalesFooterMetric({
+  label,
+  value,
+  currency,
+  highlight,
+  last,
+}: {
+  label: string;
+  value: ReactNode;
+  currency?: string;
+  highlight?: boolean;
+  last?: boolean;
+}) {
+  return (
+    <div className={cn('inline-flex flex-col px-3.5 leading-[1.1]', !last && 'border-r border-border-soft')}>
+      <span
+        className={cn(
+          'mb-[3px] font-mono text-[9px] font-bold uppercase tracking-[0.10em]',
+          highlight ? 'text-primary-strong' : 'text-text-muted',
+        )}
+      >
+        {label}
+      </span>
+      <span
+        className={cn(
+          'whitespace-nowrap font-mono',
+          highlight ? 'text-[14.5px] font-bold text-primary-strong' : 'text-[12.5px] font-semibold text-text-heading',
+        )}
+      >
+        {value}
+        {currency ? <span className="ml-1 text-[10px] font-semibold tracking-[0.04em] text-text-muted">{currency}</span> : null}
+      </span>
+    </div>
+  );
+}
 
 export function SalesFooterPrintPdfButton({
   onClick,

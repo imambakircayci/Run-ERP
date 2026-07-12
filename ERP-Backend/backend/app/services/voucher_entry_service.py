@@ -129,6 +129,7 @@ def _validate_voucher_rules(
     counter_bank_account_id: uuid.UUID | None,
     expense_settlement_type: str | None,
     virman_from_bank: bool | None,
+    dc_indicator: str | None = None,
     cash_trans_type_num: str | None = None,
     user_bank_company_code: str | None = None,
     user_bank_bankcode: str | None = None,
@@ -163,18 +164,26 @@ def _validate_voucher_rules(
     elif voucher_type == "CASH_RECEIPT":
         if not cash_journal_id:
             raise ValueError("Kasa fişi için kasa defteri zorunludur.")
+        # Yön göstergesi zorunlu: kasa bakiyesi de cari bakiyesi de dc_indicator'a bağlı;
+        # null bırakılırsa tutar her iki defterde de 0 katkı verir (para kaydı görünmez olur).
+        if dc_indicator not in ("B", "A"):
+            raise ValueError("Kasa fişi için borç/alacak yön göstergesi (B/A) zorunludur.")
         num = (cash_trans_type_num or "").strip()
-        if num in ("0001", "0002"):
-            pass
-        elif num in ("0003", "0004", "0005", "0006"):
+        # Cari (partner) yalnızca cari-bağlı kasa türlerinde zorunludur:
+        # 0003 satıcıya ödeme, 0004 müşteri tahsilat, 0005 müşteri avans, 0006 satıcı avans,
+        # 0013 müşteri mahsup, 0014 satıcı iade alımı, 0021 satıcı mahsup.
+        # Diğer türler (0001/0002 genel hareket, 0008 perakende satış tahsilatı,
+        # 0009-0012 hizmet/kira/diğer gelir, 0015-0020 gider vb.) cari gerektirmez.
+        if num in ("0003", "0004", "0005", "0006", "0013", "0014", "0021"):
             if not partner_id:
-                raise ValueError("Bu işlem türü (0003–0006) için cari (partner) seçimi zorunludur.")
-        else:
-            if not partner_id:
-                raise ValueError("Kasa tahsilat için cari ve kasa zorunludur.")
+                raise ValueError("Bu kasa işlem türü için cari (partner) seçimi zorunludur.")
     elif voucher_type == "BANK_PAYMENT":
         num = (cash_trans_type_num or "").strip()
         has_bank = bool(bank_account_id) or _user_bank_ok()
+        # Yön göstergesi zorunlu (0007 bankalar-arası hariç): banka ve cari bakiyesi dc'ye
+        # bağlı; null → tutar defterde görünmez.
+        if num != "0007" and dc_indicator not in ("B", "A"):
+            raise ValueError("Banka fişi için borç/alacak yön göstergesi (B/A) zorunludur.")
         if num in ("0001", "0002"):
             if not has_bank:
                 raise ValueError("Banka fişi için banka satırı veya GL banka hesabı zorunludur.")
@@ -559,6 +568,7 @@ class VoucherEntryService:
             counter_bank_account_id=body.counter_bank_account_id,
             expense_settlement_type=body.expense_settlement_type,
             virman_from_bank=body.virman_from_bank,
+            dc_indicator=body.dc_indicator,
             cash_trans_type_num=body.cash_trans_type_num,
             user_bank_company_code=body.user_bank_company_code,
             user_bank_bankcode=body.user_bank_bankcode,
@@ -1052,7 +1062,11 @@ class VoucherEntryService:
 
         - Saf cari fişi: PARTNER_DEBIT → borç, PARTNER_CREDIT → alacak.
         - PARTNER_VIRMAN: borç cari → borç, alacak cari → alacak (aynı tutar, fiş başlığı TRY — iki BSEG satırı çifte toplanmaz).
-        - Kasa/banka/gider fişinde cari seçiliyse: dc_indicator B → borç, A → alacak.
+        - Kasa/banka/gider fişinde cari seçiliyse: cari bacağı kasa/banka bacağının AYNASIDIR
+          (zıt işaret). dc_indicator kasa/banka kenarını gösterir (B=para girişi/tahsilat,
+          A=para çıkışı/ödeme); dolayısıyla cari kenar B → ALACAK (tahsilat borcu kapatır),
+          A → BORÇ (ödeme tedarikçi alacağını kapatır). (2026-06-30 fix: önceden aynı işaret
+          kullanılıyordu → tahsilat/ödeme cari bakiyeyi ters yöne hareket ettiriyordu.)
         Toplamlar şirket para biriminde (TRY); döviz belgede `amount_local` × `fx_rate` ile çevrilir.
         CB/CA: tutar satır toplamı (net+KDV) veya başlık. PI / PI iade: başlık brütü (satır KDV çarpanı yok).
         PARTNER_VIRMAN: yalnız başlık TRY (satır toplamı 2× olur).
@@ -1067,7 +1081,7 @@ class VoucherEntryService:
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(list(_cari_types)),
                     VoucherEntryHeader.partner_id.isnot(None),
-                    VoucherEntryHeader.dc_indicator == "B",
+                    VoucherEntryHeader.dc_indicator == "A",
                 ),
                 movement_try,
             ),
@@ -1079,7 +1093,7 @@ class VoucherEntryService:
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(list(_cari_types)),
                     VoucherEntryHeader.partner_id.isnot(None),
-                    VoucherEntryHeader.dc_indicator == "A",
+                    VoucherEntryHeader.dc_indicator == "B",
                 ),
                 movement_try,
             ),
@@ -1198,7 +1212,7 @@ class VoucherEntryService:
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(list(_cari_types)),
                     VoucherEntryHeader.partner_id.isnot(None),
-                    VoucherEntryHeader.dc_indicator == "B",
+                    VoucherEntryHeader.dc_indicator == "A",
                 ),
                 movement_try,
             ),
@@ -1217,7 +1231,7 @@ class VoucherEntryService:
                 and_(
                     VoucherEntryHeader.voucher_type.notin_(list(_cari_types)),
                     VoucherEntryHeader.partner_id.isnot(None),
-                    VoucherEntryHeader.dc_indicator == "A",
+                    VoucherEntryHeader.dc_indicator == "B",
                 ),
                 movement_try,
             ),
@@ -1327,7 +1341,7 @@ class VoucherEntryService:
                     and_(
                         VoucherEntryHeader.voucher_type.notin_(list(_PARTNER_FAMILY_TYPES)),
                         VoucherEntryHeader.partner_id.isnot(None),
-                        VoucherEntryHeader.dc_indicator == "B",
+                        VoucherEntryHeader.dc_indicator == "A",
                     ),
                     movement_try,
                 ),
@@ -1340,7 +1354,7 @@ class VoucherEntryService:
                     and_(
                         VoucherEntryHeader.voucher_type.notin_(list(_PARTNER_FAMILY_TYPES)),
                         VoucherEntryHeader.partner_id.isnot(None),
-                        VoucherEntryHeader.dc_indicator == "A",
+                        VoucherEntryHeader.dc_indicator == "B",
                     ),
                     movement_try,
                 ),

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 460" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#475569"/>
+    </marker>
+    <style>
+      .box{rx:12;ry:12;stroke-width:1.5}
+      .t{fill:#0f172a;font-weight:700;font-size:15px}
+      .s{fill:#475569;font-size:12px}
+      .mv{fill:#1d4ed8;font-weight:700;font-size:12px}
+      .lbl{fill:#334155;font-size:12.5px;font-weight:600}
+    </style>
+  </defs>
+
+  <text x="40" y="40" class="t" font-size="20">OFU Tekstil — Uçtan Uca İş Akışı</text>
+  <text x="40" y="62" class="s">İplik + kumaş satın al → tişört üret → tişört &amp; kumaş sat → iadeler → muhasebe. Mavi etiketler stok hareket kodlarıdır.</text>
+
+  <!-- Row 1: Setup -->
+  <rect x="40" y="90" width="200" height="62" class="box" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="56" y="116" class="t">1 · Kuruluş</text>
+  <text x="56" y="136" class="s">Cari · Malzeme · BOM</text>
+
+  <rect x="290" y="90" width="220" height="62" class="box" fill="#ecfeff" stroke="#a5f3fc"/>
+  <text x="306" y="116" class="t">2 · Satınalma</text>
+  <text x="306" y="136" class="s">Talep→Sipariş→Mal kabul→Fatura</text>
+  <text x="306" y="150" class="mv" font-size="11">101 giriş</text>
+
+  <rect x="560" y="90" width="200" height="62" class="box" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="576" y="116" class="t">3 · Üretim</text>
+  <text x="576" y="136" class="s">BOM ile tişört üret</text>
+  <text x="576" y="150" class="mv" font-size="11">261 tüketim · 131 giriş</text>
+
+  <rect x="810" y="90" width="210" height="62" class="box" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="826" y="116" class="t">4 · Satış</text>
+  <text x="826" y="136" class="s">Sipariş→Teslimat→Fatura</text>
+  <text x="826" y="150" class="mv" font-size="11">601 çıkış</text>
+
+  <line x1="240" y1="121" x2="288" y2="121" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="510" y1="121" x2="558" y2="121" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="760" y1="121" x2="808" y2="121" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Row 2: returns + finance -->
+  <rect x="290" y="220" width="220" height="62" class="box" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="306" y="246" class="t">5 · Satınalma İadesi</text>
+  <text x="306" y="266" class="s">Mal kabul iadesi</text>
+  <text x="430" y="266" class="mv" font-size="11">122 çıkış</text>
+
+  <rect x="810" y="220" width="210" height="62" class="box" fill="#fef2f2" stroke="#fecaca"/>
+  <text x="826" y="246" class="t">6 · Satış İadesi</text>
+  <text x="826" y="266" class="s">Credit note</text>
+  <text x="930" y="266" class="mv" font-size="11">603 giriş</text>
+
+  <rect x="430" y="350" width="320" height="66" class="box" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="450" y="378" class="t">7 · Mali Kontrol (otomatik)</text>
+  <text x="450" y="398" class="s">Cari bakiye · Muhasebe fişi (voucher) · Stok değeri</text>
+
+  <line x1="400" y1="152" x2="400" y2="218" stroke="#475569" stroke-width="2" marker-end="url(#arr)" stroke-dasharray="4 3"/>
+  <line x1="915" y1="152" x2="915" y2="218" stroke="#475569" stroke-width="2" marker-end="url(#arr)" stroke-dasharray="4 3"/>
+  <line x1="400" y1="282" x2="520" y2="348" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="915" y1="282" x2="700" y2="348" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="650" y1="152" x2="610" y2="348" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- Stock summary chip -->
+  <rect x="40" y="220" width="200" height="196" class="box" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="56" y="244" class="lbl">Stok izi (sonuç)</text>
+  <text x="56" y="270" class="s">İplik: 100 → 90 kg</text>
+  <text x="56" y="292" class="s">Kumaş: 300 → 105 m</text>
+  <text x="56" y="314" class="s">Tişört: 0 → 25 adet</text>
+  <line x1="56" y1="330" x2="224" y2="330" stroke="#e2e8f0"/>
+  <text x="56" y="354" class="lbl">Cari (₺, KDV dahil)</text>
+  <text x="56" y="378" class="s">Müşteri alacak: +21.900</text>
+  <text x="56" y="398" class="s">Tedarikçi borç: −32.880</text>
+</svg>

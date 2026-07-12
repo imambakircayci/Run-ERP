@@ -5,7 +5,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.exc import MissingGreenlet
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session, get_tenant_uuid
@@ -28,6 +28,7 @@ from app.schemas.sales import (
 )
 from app.services.sales_invoice_service import SalesInvoiceService
 from app.services.sales_return_invoice_service import SalesReturnInvoiceService
+from app.services.sales_hub_kpi_service import _invoice_header_grand_inc_vat
 
 router = APIRouter()
 
@@ -56,6 +57,24 @@ def _collect_invoice_delivery_document_nos(
             if raw and raw not in seen:
                 seen.add(raw)
                 ordered.append(raw)
+        return ordered
+    except MissingGreenlet:
+        return []
+
+
+def _collect_invoice_delivery_ids(inv: SalesInvoiceHeader) -> list[uuid.UUID]:
+    """Fatura satırı için bağlı irsaliye kimlikleri (çoklu link + legacy tek teslimat)."""
+    try:
+        ordered: list[uuid.UUID] = []
+        seen: set[uuid.UUID] = set()
+        links = sorted(inv.invoice_delivery_links or [], key=lambda x: x.created_at)
+        for ln in links:
+            if ln.sales_delivery_id in seen:
+                continue
+            seen.add(ln.sales_delivery_id)
+            ordered.append(ln.sales_delivery_id)
+        if inv.sales_delivery_id is not None and inv.sales_delivery_id not in seen:
+            ordered.insert(0, inv.sales_delivery_id)
         return ordered
     except MissingGreenlet:
         return []
@@ -258,6 +277,48 @@ async def post_sales_credit_note(
     )
 
 
+@router.put("/{invoice_id}/replace", response_model=APIResponse)
+async def replace_sales_invoice(
+    invoice_id: uuid.UUID,
+    body: SalesInvoiceCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Sipariş bazlı kayıtlı satış faturasını yerinde günceller (rollback + aynı belge no ile yeniden oluştur)."""
+    row = await svc.replace_and_post(invoice_id, body, user_id=current_user.id)
+    loaded = await _load_invoice_full(session, row.id)
+    return APIResponse(message="Satış faturası güncellendi.", data=_invoice_to_response(loaded))
+
+
+@router.put("/{invoice_id}/standalone/replace", response_model=APIResponse)
+async def replace_standalone_invoice(
+    invoice_id: uuid.UUID,
+    body: SalesInvoiceStandaloneUpsert,
+    session: AsyncSession = Depends(get_tenant_session),
+    svc: SalesInvoiceService = Depends(get_sales_invoice_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Kayıtlı serbest faturayı yerinde günceller (rollback + aynı belge no ile yeniden oluştur + onayla)."""
+    row = await svc.replace_standalone(invoice_id, body, user_id=current_user.id)
+    loaded = await _load_invoice_full(session, row.id)
+    return APIResponse(message="Serbest fatura güncellendi.", data=_invoice_to_response(loaded))
+
+
+@router.put("/{invoice_id}/credit-note/replace", response_model=APIResponse)
+async def replace_sales_credit_note(
+    invoice_id: uuid.UUID,
+    body: SalesCreditNoteDraftCreate,
+    session: AsyncSession = Depends(get_tenant_session),
+    svc: SalesReturnInvoiceService = Depends(get_sales_return_invoice_service),
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Kayıtlı iade faturasını yerinde günceller (rollback + aynı belge no ile yeniden oluştur + onayla). Kilit yalnız e-Fatura."""
+    row = await svc.replace_credit_note(invoice_id, body, user_id=current_user.id)
+    loaded = await _load_invoice_full(session, row.id)
+    return APIResponse(message="İade faturası güncellendi.", data=_invoice_to_response(loaded))
+
+
 @router.get("", response_model=APIResponse)
 async def list_sales_invoices(
     skip: int = 0,
@@ -269,6 +330,12 @@ async def list_sales_invoices(
     order_document_no: str | None = Query(None, description="Sipariş belge no (içerir)"),
     invoice_date_from: date | None = None,
     invoice_date_to: date | None = None,
+    due_date_from: date | None = Query(None, description="Vade tarihi (başlangıç)"),
+    due_date_to: date | None = Query(None, description="Vade tarihi (bitiş)"),
+    currency_code: str | None = Query(None, description="Para birimi (3 harf)"),
+    warehouse_id: uuid.UUID | None = Query(None, description="Stok çıkış deposu"),
+    e_invoice_status: str | None = Query(None, description="e-Fatura durumu (içerir veya tam eşleşme)"),
+    source_invoice_document_no: str | None = Query(None, description="Kaynak fatura belge no (iade, içerir)"),
     sales_order_id: uuid.UUID | None = Query(None, description="Siparişe bağlı faturaları süz"),
     session: AsyncSession = Depends(get_tenant_session),
     svc: SalesInvoiceService = Depends(get_sales_invoice_service),
@@ -281,6 +348,7 @@ async def list_sales_invoices(
             SalesInvoiceHeader.sales_order_id == SalesOrderHeader.id,
         )
         .options(
+            selectinload(SalesInvoiceHeader.lines),
             selectinload(SalesInvoiceHeader.invoice_delivery_links).selectinload(
                 SalesInvoiceDeliveryLink.delivery,
             ),
@@ -308,6 +376,27 @@ async def list_sales_invoices(
         stmt = stmt.where(SalesInvoiceHeader.invoice_date >= invoice_date_from)
     if invoice_date_to is not None:
         stmt = stmt.where(SalesInvoiceHeader.invoice_date <= invoice_date_to)
+    if due_date_from is not None:
+        stmt = stmt.where(SalesInvoiceHeader.due_date >= due_date_from)
+    if due_date_to is not None:
+        stmt = stmt.where(SalesInvoiceHeader.due_date <= due_date_to)
+    if currency_code and currency_code.strip():
+        stmt = stmt.where(SalesInvoiceHeader.currency_code == currency_code.strip().upper()[:3])
+    if warehouse_id is not None:
+        stmt = stmt.where(SalesInvoiceHeader.warehouse_id == warehouse_id)
+    if e_invoice_status and e_invoice_status.strip():
+        frag = f"%{e_invoice_status.strip()}%"
+        stmt = stmt.where(SalesInvoiceHeader.e_invoice_status.ilike(frag))
+    if source_invoice_document_no and source_invoice_document_no.strip():
+        SourceInvoice = aliased(SalesInvoiceHeader)
+        frag = f"%{source_invoice_document_no.strip()}%"
+        stmt = stmt.join(
+            SourceInvoice,
+            SalesInvoiceHeader.source_invoice_id == SourceInvoice.id,
+        ).where(
+            SourceInvoice.document_no.isnot(None),
+            SourceInvoice.document_no.ilike(frag),
+        )
     if sales_order_id is not None:
         stmt = stmt.where(SalesInvoiceHeader.sales_order_id == sales_order_id)
     stmt = (
@@ -328,6 +417,17 @@ async def list_sales_invoices(
         dr = await session.execute(stmt_d)
         for did, doc in dr.all():
             extra_docs[did] = doc
+
+    # İade faturalarının kaynak satış faturası belge no'ları (CREDIT_NOTE → source).
+    src_inv_ids = {inv.source_invoice_id for inv, _ord in paired if inv.source_invoice_id is not None}
+    src_inv_docs: dict[uuid.UUID, str | None] = {}
+    if src_inv_ids:
+        stmt_s = select(SalesInvoiceHeader.id, SalesInvoiceHeader.document_no).where(
+            SalesInvoiceHeader.id.in_(src_inv_ids),
+        )
+        sr = await session.execute(stmt_s)
+        for sid, sdoc in sr.all():
+            src_inv_docs[sid] = sdoc
 
     cov_ids = [
         inv.id
@@ -355,8 +455,16 @@ async def list_sales_invoices(
                 status=inv.status,
                 invoice_kind=(inv.invoice_kind or "STANDARD").strip().upper(),
                 source_invoice_id=inv.source_invoice_id,
+                source_invoice_document_no=(
+                    src_inv_docs.get(inv.source_invoice_id) if inv.source_invoice_id else None
+                ),
+                return_reason=inv.return_reason,
                 return_coverage=rc,
                 returnable_amount_local=ram,
+                due_date=inv.due_date,
+                warehouse_id=inv.warehouse_id,
+                grand_total_inc_vat=_invoice_header_grand_inc_vat(inv),
+                sales_delivery_ids=_collect_invoice_delivery_ids(inv),
                 e_invoice_uuid=inv.e_invoice_uuid,
                 e_invoice_status=inv.e_invoice_status,
                 e_invoice_sent_at=inv.e_invoice_sent_at,

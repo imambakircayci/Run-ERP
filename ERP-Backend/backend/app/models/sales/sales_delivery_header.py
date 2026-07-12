@@ -41,6 +41,7 @@ class SalesDeliveryHeader(TenantBase):
     package_count: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     gross_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     volume_m3: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    estimated_arrival_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("warehouses.id", ondelete="SET NULL"),

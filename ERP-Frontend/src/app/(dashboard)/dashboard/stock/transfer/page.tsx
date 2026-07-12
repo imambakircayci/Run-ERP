@@ -115,6 +115,14 @@ export default function MalzemeTransferiPage() {
     [multiWh, warehouseId],
   );
 
+  const availableQty = sourceBalance ? Number(sourceBalance.available_quantity) : null;
+  const requestedQty = quantity.trim() ? Number(quantity) : null;
+  const overCap =
+    availableQty != null &&
+    requestedQty != null &&
+    Number.isFinite(requestedQty) &&
+    requestedQty > availableQty;
+
   const loadSourceBalance = useCallback(
     async (id: string) => {
       if (!id) {
@@ -179,6 +187,15 @@ export default function MalzemeTransferiPage() {
     if (!targetMaterialId) { setFormError('Hedef malzeme seçin.'); return; }
     if (sourceMaterialId === targetMaterialId) { setFormError('Kaynak ve hedef malzeme aynı olamaz.'); return; }
     if (!quantity.trim() || Number(quantity) <= 0) { setFormError('Geçerli bir miktar girin.'); return; }
+    if (overCap) {
+      setFormError(
+        `Transfer miktarı kaynaktaki kullanılabilir stoktan fazla (eldeki ${availableQty?.toLocaleString(
+          'tr-TR',
+          { minimumFractionDigits: 2 },
+        )}). Daha düşük bir miktar girin.`,
+      );
+      return;
+    }
 
     setTransferConfirmOpen(true);
   }
@@ -383,6 +400,13 @@ export default function MalzemeTransferiPage() {
               </div>
             )}
           </div>
+          {overCap && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900" role="alert">
+              Transfer miktarı kaynaktaki kullanılabilir stoktan fazla (eldeki{' '}
+              {availableQty?.toLocaleString('tr-TR', { minimumFractionDigits: 2 })}, transfer{' '}
+              {requestedQty?.toLocaleString('tr-TR', { minimumFractionDigits: 2 })}). Daha düşük bir miktar girin.
+            </p>
+          )}
           <div className="space-y-1.5">
             <label htmlFor="transfer-note" className="block text-sm font-semibold text-slate-800">
               Not (opsiyonel)
@@ -400,7 +424,7 @@ export default function MalzemeTransferiPage() {
             <div className="flex justify-end pt-2">
               <Button
                 type="submit"
-                disabled={submitting || loadingRefs || !sourceMaterialId || !targetMaterialId || !quantity}
+                disabled={submitting || loadingRefs || !sourceMaterialId || !targetMaterialId || !quantity || overCap}
               >
                 {submitting ? (
                   <>
@@ -418,7 +442,15 @@ export default function MalzemeTransferiPage() {
       <ConfirmDialog
         open={transferConfirmOpen}
         title="Malzeme transferi onayı"
-        description="Kaynak malzemeden belirtilen miktar hedef malzemeye aktarılacak. Onaylıyor musunuz?"
+        description={
+          availableQty != null && requestedQty != null
+            ? `Kaynak malzemeden ${requestedQty.toLocaleString('tr-TR', {
+                minimumFractionDigits: 2,
+              })} adet hedef malzemeye aktarılacak (eldeki ${availableQty.toLocaleString('tr-TR', {
+                minimumFractionDigits: 2,
+              })}). Onaylıyor musunuz?`
+            : 'Kaynak malzemeden belirtilen miktar hedef malzemeye aktarılacak. Onaylıyor musunuz?'
+        }
         confirmLabel="Transferi yap"
         onClose={() => !submitting && setTransferConfirmOpen(false)}
         onConfirm={() => void runTransfer()}

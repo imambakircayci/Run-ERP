@@ -9,6 +9,7 @@ from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
+from app.services.material_usage_guard import assert_material_usable
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import PR_STATUS_APPROVED, PR_STATUS_DRAFT, PR_STATUS_SUBMITTED
 from app.models.finance.branch import Branch
@@ -141,6 +142,7 @@ class PurchaseRequisitionService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
+            assert_material_usable(mat, "purchase", line_label=f"Satır {i}")
             if not await self._mat_repo.is_material_in_branch(mat, br_id):
                 raise ERPException(
                     status_code=400,
@@ -263,6 +265,7 @@ class PurchaseRequisitionService:
             mat = await self._mat_repo.get_by_id(line_in.material_id)
             if not mat:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
+            assert_material_usable(mat, "purchase", line_label=f"Satır {i}")
             if not await self._mat_repo.is_material_in_branch(mat, br_id):
                 raise ERPException(
                     status_code=400,

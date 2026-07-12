@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.api.deps import commit_session_before_response
 from app.api.v1 import (
     accounting_setup,
     admin,
@@ -18,6 +19,7 @@ from app.api.v1 import (
     pos,
     procurement_workspace,
     production_orders,
+    work_centers,
     purchase_orders,
     purchase_receipts,
     purchase_requisitions,
@@ -26,6 +28,7 @@ from app.api.v1 import (
     sales_hub_kpi,
     sales_invoices,
     sales_orders,
+    sales_packages,
     sales_reports,
     sales_settings,
     stock,
@@ -40,6 +43,10 @@ from app.api.v1 import (
 )
 
 api_v1_router = APIRouter(prefix="/api/v1")
+
+# Yazma uçlarında oturumu yanıt gönderilmeden ÖNCE commit etmek için (read-after-write
+# yarışını önler). scope="function" → teardown yanıttan önce çalışır. Bkz. deps.py.
+_commit_before_response = [Depends(commit_session_before_response, scope="function")]
 
 api_v1_router.include_router(health.router, tags=["Health"])
 api_v1_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
@@ -65,6 +72,11 @@ api_v1_router.include_router(bom.router, prefix="/bom", tags=["BOM"])
 api_v1_router.include_router(checks.router, prefix="/checks", tags=["Checks"])
 api_v1_router.include_router(pos.router, prefix="/pos", tags=["POS"])
 api_v1_router.include_router(
+    work_centers.router,
+    prefix="/production/work-centers",
+    tags=["Production"],
+)
+api_v1_router.include_router(
     production_orders.router,
     prefix="/production",
     tags=["Production"],
@@ -84,12 +96,34 @@ api_v1_router.include_router(
 api_v1_router.include_router(
     procurement_workspace.router, prefix="/procurement", tags=["Procurement workspace"],
 )
-api_v1_router.include_router(sales_settings.router, prefix="/sales/settings", tags=["Sales settings"])
-api_v1_router.include_router(sales_hub_kpi.router, prefix="/sales", tags=["Sales hub"])
-api_v1_router.include_router(sales_orders.router, prefix="/sales/orders", tags=["Sales orders"])
-api_v1_router.include_router(sales_reports.router, prefix="/sales/reports", tags=["Sales reports"])
-api_v1_router.include_router(sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"])
-api_v1_router.include_router(sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"])
+api_v1_router.include_router(
+    sales_settings.router, prefix="/sales/settings", tags=["Sales settings"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_hub_kpi.router, prefix="/sales", tags=["Sales hub"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_orders.router, prefix="/sales/orders", tags=["Sales orders"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_packages.router, prefix="/sales/packages", tags=["Sales packages"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_reports.router, prefix="/sales/reports", tags=["Sales reports"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_deliveries.router, prefix="/sales/deliveries", tags=["Sales deliveries"],
+    dependencies=_commit_before_response,
+)
+api_v1_router.include_router(
+    sales_invoices.router, prefix="/sales/invoices", tags=["Sales invoices"],
+    dependencies=_commit_before_response,
+)
 api_v1_router.include_router(
     accounting_setup.router, prefix="/accounting", tags=["Accounting setup"],
 )

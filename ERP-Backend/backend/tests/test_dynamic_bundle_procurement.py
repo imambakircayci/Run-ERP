@@ -50,7 +50,7 @@ async def test_mal_kabul_taslak_dinamik_paket_satir_reddedilir() -> None:
         return SimpleNamespace(is_supplier=True)
 
     async def get_wh(_: uuid.UUID):
-        return SimpleNamespace(id=wid, is_active=True)
+        return SimpleNamespace(id=wid, is_active=True, branch_id=None)
 
     svc._partner_repo.get_by_id = get_partner  # type: ignore[method-assign]
     svc._wh_repo.get_by_id = get_wh  # type: ignore[method-assign]
@@ -66,6 +66,7 @@ async def test_mal_kabul_taslak_dinamik_paket_satir_reddedilir() -> None:
                 unit_of_measure_id=uid,
                 quantity=Decimal("1"),
                 unit_price=Decimal("10"),
+                warehouse_id=wid,
             )
         ],
     )
@@ -114,6 +115,7 @@ async def test_create_and_post_calls_create_draft_then_post() -> None:
                 unit_of_measure_id=uid,
                 quantity=Decimal("1"),
                 unit_price=Decimal("1"),
+                warehouse_id=wid,
             )
         ],
     )

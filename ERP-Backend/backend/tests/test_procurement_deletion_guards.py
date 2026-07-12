@@ -133,11 +133,14 @@ async def test_delete_supplier_invoice_clears_flag_and_deletes_voucher(monkeypat
         kind="STANDARD",
         supplier_purchase_invoice_no="SUP-001",
         purchase_invoice_document_no="SAF-2026-0001",
+        supplier_purchase_invoice_group_id=None,
+        supplier_purchase_invoice_primary_receipt_id=None,
+        supplier_invoice_date=None,
         lines=[],
     )
     svc._header_repo.get_with_lines = AsyncMock(return_value=header)  # type: ignore[method-assign]
     svc._header_repo.has_active_returns = AsyncMock(return_value=False)  # type: ignore[method-assign]
-    svc._voucher_id_for_supplier_purchase_invoice = AsyncMock(return_value=voucher_id)  # type: ignore[method-assign]
+    svc._voucher_ids_for_supplier_purchase_invoice = AsyncMock(return_value=[voucher_id])  # type: ignore[method-assign]
 
     cancel_mock = AsyncMock()
     delete_mock = AsyncMock()

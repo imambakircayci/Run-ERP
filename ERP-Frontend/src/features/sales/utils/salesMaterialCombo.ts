@@ -25,3 +25,24 @@ export function findMaterialByComboInput<T extends { id: string; material_number
     return label.includes(q);
   });
 }
+
+/** Canlı arama (livesearch): en az 3 karakterden sonra eşleşen malzemeleri döndürür. */
+export const MATERIAL_COMBO_MIN_CHARS = 3;
+
+export function filterMaterialsByComboInput<T extends { id: string; material_number: string; name: string }>(
+  materials: T[],
+  raw: string,
+  limit = 30,
+): T[] {
+  const q = normalizeMaterialComboQuery(raw);
+  if (q.length < MATERIAL_COMBO_MIN_CHARS) return [];
+  const out: T[] = [];
+  for (const m of materials) {
+    const label = normalizeMaterialComboQuery(`${m.material_number} ${m.name}`);
+    if (label.includes(q)) {
+      out.push(m);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}

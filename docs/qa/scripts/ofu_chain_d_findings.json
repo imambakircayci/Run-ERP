@@ -1,0 +1,51 @@
+[
+  {
+    "id": "D1",
+    "seam": "BOM snapshot izolasyon",
+    "pol": "POS",
+    "ok": true,
+    "detail": "açık emir bileşen ihtiyacı v2 sonrası 20.0→20.0 (20 kalmalı, snapshot)"
+  },
+  {
+    "id": "D2",
+    "seam": "Yeni emir yeni reçete",
+    "pol": "POS",
+    "ok": true,
+    "detail": "v2 sonrası yeni emir bileşen ihtiyacı 50.0 (beklenen 50)"
+  },
+  {
+    "id": "IND1",
+    "seam": "BOM döngü engeli",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "A→B→A döngüsü: red HTTP 400"
+  },
+  {
+    "id": "IND2",
+    "seam": "Manuel hareket kapısı",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "101 manuel giriş (yalnız süreç üretir): red HTTP 400"
+  },
+  {
+    "id": "IND3",
+    "seam": "Üretim iptal durum makinesi",
+    "pol": "POS",
+    "ok": true,
+    "detail": "PLANNED iptal=True, RELEASED iptal=True, COMPLETED iptal red=True"
+  },
+  {
+    "id": "IND4",
+    "seam": "Dinamik paket üretim",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "DYNAMIC bundle mamul üretim emri: red HTTP 400"
+  },
+  {
+    "id": "IND5",
+    "seam": "BOM yok üretim",
+    "pol": "NEG",
+    "ok": true,
+    "detail": "etkin BOM olmadan üretim emri: red HTTP 400"
+  }
+]
