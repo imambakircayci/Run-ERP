@@ -213,6 +213,8 @@ async def _ensure_partner_roles_for_fis(
     p = await session.get(Partner, partner_id)
     if not p:
         raise ValueError("Partner bulunamadı.")
+    if (getattr(p, "status", "ACTIVE") or "ACTIVE").strip().upper() != "ACTIVE":
+        raise ValueError("Cari pasif (aktif değil); finans fişine eklenemez.")
     if voucher_type == "SUPPLIER_PURCHASE_INVOICE" and not p.is_supplier:
         raise ValueError("Satınalma faturası alacak fişi için cari kartında tedarikçi rolü olmalıdır.")
     if voucher_type == "SUPPLIER_PURCHASE_RETURN_INVOICE" and not p.is_supplier:
@@ -391,6 +393,8 @@ class VoucherEntryService:
         ba = await self._session.get(BankAccount, bank_account_id)
         if not ba or not ba.is_active:
             raise ValueError(f"{label} bulunamadı veya pasif.")
+        if ba.gl_account_id is None:
+            return
         gl = await self._session.get(GlAccount, ba.gl_account_id)
         if not gl or not gl.is_active:
             raise ValueError(f"{label} için hesap planı kaydı bulunamadı veya pasif.")
@@ -552,6 +556,8 @@ class VoucherEntryService:
             cp = await self._session.get(Partner, body.counterparty_partner_id)
             if not cp:
                 raise ValueError("Alacak cari bulunamadı.")
+            if (getattr(cp, "status", "ACTIVE") or "ACTIVE").strip().upper() != "ACTIVE":
+                raise ValueError("Alacak cari pasif (aktif değil); finans fişine eklenemez.")
         _validate_money(body.total_money)
         await self._validate_currency_against_sources(
             currency_code=body.total_money.currency_code,

@@ -52,7 +52,8 @@ export type PartnerEditorFormProps = {
 type CariType = 'musteri' | 'tedarikci' | 'personel';
 
 type FormState = {
-  type: CariType;
+  /** Çoklu rol: müşteri + tedarikçi (firma) birlikte olabilir; personel şahıs olduğundan tek başına. */
+  roles: { musteri: boolean; tedarikci: boolean; personel: boolean };
   // Identification
   title: string;
   code: string;
@@ -92,6 +93,7 @@ type FormState = {
   iban: string;
   bankAccount: string;
   paymentTerm: string;
+  purchaseTerm: string;
   discountRate: string;
   limit: string;
   /** ISO 4217 — utils/currencies.ts içindeki listenin tüm code'larından biri. */
@@ -102,7 +104,7 @@ type FormState = {
 };
 
 const INITIAL_FORM: FormState = {
-  type: 'musteri',
+  roles: { musteri: true, tedarikci: false, personel: false },
   title: '',
   code: '',
   tax: '',
@@ -116,7 +118,7 @@ const INITIAL_FORM: FormState = {
   phone: '', phone2: '', email: '', website: '',
   contactPerson: '', contactRole: '', contactPhone: '', contactEmail: '',
   country: 'TR', city: 'İstanbul', district: '', postalCode: '', address: '',
-  iban: '', bankAccount: '', paymentTerm: '30', discountRate: '0', limit: '',
+  iban: '', bankAccount: '', paymentTerm: '30', purchaseTerm: '30', discountRate: '0', limit: '',
   currency: 'TRY', openingBalance: '0', openingType: 'B', notes: '',
 };
 
@@ -242,17 +244,15 @@ function RowKV({ label, value, mono, bold, danger }: { label: string; value: Rea
 /** Mevcut partner verisinden form state üretir (edit modu için). */
 function partnerToFormState(p: PartnerResponse): FormState {
   const isPerson = p.partner_type === 'PERSON';
-  const role: CariType = p.roles.is_personnel
-    ? 'personel'
-    : p.roles.is_supplier && !p.roles.is_customer
-      ? 'tedarikci'
-      : 'musteri';
   const addr = p.addresses?.[0];
   const contact = p.contacts?.[0];
   const bank = p.supplier?.bank_accounts?.[0];
-  const term = p.customer?.sales_term_days ?? p.supplier?.purchase_term_days ?? 30;
   return {
-    type: role,
+    roles: {
+      musteri: Boolean(p.roles.is_customer),
+      tedarikci: Boolean(p.roles.is_supplier),
+      personel: Boolean(p.roles.is_personnel),
+    },
     title: p.legal_name ?? '',
     code: p.code ?? '',
     tax: !isPerson ? (p.tax_id ?? '') : '',
@@ -286,7 +286,8 @@ function partnerToFormState(p: PartnerResponse): FormState {
     address: addr?.line1 ?? '',
     iban: bank?.iban ?? '',
     bankAccount: bank?.account_name ?? '',
-    paymentTerm: String(term),
+    paymentTerm: String(p.customer?.sales_term_days ?? 30),
+    purchaseTerm: String(p.supplier?.purchase_term_days ?? 30),
     discountRate: String(p.customer?.default_discount_rate ?? 0),
     limit: p.credit_limit ? String(p.credit_limit) : '',
     currency: p.credit_limit_currency || 'TRY',
@@ -312,31 +313,65 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
     setForm((f) => ({ ...f, [k]: v }));
   }, []);
 
+  const isPersonel = form.roles.personel;
+  const isCustomer = form.roles.musteri;
+  const isSupplier = form.roles.tedarikci;
+  const hasAnyRole = isCustomer || isSupplier || isPersonel;
+
+  /** Edit'te partner_type değişemez: personel bir şahıs (PERSON), firma bir kurumdur (ORGANIZATION).
+   *  Bu yüzden düzenlemede personel rolü eklenemez/çıkarılamaz; bir personel kaydına da firma rolü
+   *  eklenemez. Bir firma kaydında ise müşteri ↔ tedarikçi rolleri genişletilebilir. */
+  const initialIsPersonel = Boolean(isEdit && initialPartner?.roles.is_personnel);
+  const roleDisabled = useCallback(
+    (t: CariType): boolean => {
+      if (!isEdit) return false;
+      if (t === 'personel') return true;
+      return initialIsPersonel;
+    },
+    [isEdit, initialIsPersonel],
+  );
+
+  /** Rol seçimi: personel müşteri/tedarikçi ile birlikte seçilemez; müşteri + tedarikçi birlikte olabilir. */
+  const toggleRole = useCallback(
+    (r: CariType) => {
+      if (roleDisabled(r)) return;
+      setForm((f) => {
+        if (r === 'personel') {
+          return { ...f, roles: { musteri: false, tedarikci: false, personel: !f.roles.personel } };
+        }
+        return { ...f, roles: { ...f.roles, personel: false, [r]: !f.roles[r] } };
+      });
+    },
+    [roleDisabled],
+  );
+
+  /** Kozmetik (banner/önizleme rengi-ikonu) için baskın tip. */
+  const primaryType: CariType = isPersonel ? 'personel' : isSupplier && !isCustomer ? 'tedarikci' : 'musteri';
+
   /** Suggested next code from backend (sadece create modunda). */
   useEffect(() => {
     if (isEdit) {
       setSuggestedCode('');
       return;
     }
-    const groupCode = form.type === 'musteri' ? 'M' : form.type === 'tedarikci' ? 'T' : 'P';
+    const groupCode = isPersonel ? 'P' : isSupplier && !isCustomer ? 'T' : 'M';
     let cancelled = false;
     getNextPartnerCode(groupCode)
       .then((r) => { if (!cancelled) setSuggestedCode(r.next_partner_code || ''); })
       .catch(() => { if (!cancelled) setSuggestedCode(''); });
     return () => { cancelled = true; };
-  }, [form.type, isEdit]);
+  }, [isPersonel, isCustomer, isSupplier, isEdit]);
 
   /** Personel için ad+soyad birleşik title (effect değil, derived). */
-  const derivedTitle = form.type === 'personel'
+  const derivedTitle = isPersonel
     ? `${form.firstName} ${form.lastName}`.trim()
     : form.title;
 
-  const isPersonel = form.type === 'personel';
-  const valid = isPersonel
+  const valid = hasAnyRole && (isPersonel
     ? Boolean(form.firstName.trim() && form.lastName.trim() && form.tc.length >= 11 && form.position.trim())
-    : Boolean(form.title.trim() && form.tax.trim().length >= 10);
+    : Boolean(form.title.trim() && form.tax.trim().length >= 10));
 
-  const typeConfig = TYPE_META[form.type];
+  const typeConfig = TYPE_META[primaryType];
   const TypeIcon = typeConfig.icon;
 
   async function handleSubmit(e?: FormEvent) {
@@ -380,18 +415,18 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
         is_default: true,
       }] : [],
       roles: {
-        is_customer: form.type === 'musteri',
-        is_supplier: form.type === 'tedarikci',
-        is_personnel: form.type === 'personel',
+        is_customer: isCustomer,
+        is_supplier: isSupplier,
+        is_personnel: isPersonel,
       },
-      customer: form.type === 'musteri' ? {
+      customer: isCustomer ? {
         sales_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
         default_discount_rate: form.discountRate ? Number(form.discountRate) : null,
         credit_limit: form.limit ? Number(form.limit) : null,
         e_invoice_status: form.eInvoice ? 'YES' : 'NO',
       } : null,
-      supplier: form.type === 'tedarikci' ? {
-        purchase_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
+      supplier: isSupplier ? {
+        purchase_term_days: form.purchaseTerm ? Number(form.purchaseTerm) : null,
         bank_accounts: form.iban.trim() ? [{
           iban: form.iban.trim().toUpperCase(),
           account_name: form.bankAccount.trim() || null,
@@ -474,26 +509,29 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
         </div>
       </div>
 
-      {/* Type selector */}
+      {/* Type selector — müşteri + tedarikçi birlikte seçilebilir (firma); personel tek başına.
+          Edit'te: firma kaydında müşteri↔tedarikçi genişletilebilir, personel kilitli. */}
       <div className="grid gap-2.5 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         {(['musteri', 'tedarikci', 'personel'] as const).map((t) => {
           const meta = TYPE_META[t];
           const Ico = meta.icon;
-          const active = form.type === t;
+          const active = form.roles[t];
+          const disabled = roleDisabled(t);
           return (
             <button
               key={t}
               type="button"
-              disabled={isEdit}
-              onClick={() => setF('type', t)}
-              title={isEdit ? 'Cari tipi düzenlenirken değiştirilemez.' : undefined}
+              disabled={disabled}
+              onClick={() => toggleRole(t)}
+              aria-pressed={active}
+              title={disabled ? 'Bu rol düzenleme modunda değiştirilemez (cari tipini değiştirir).' : undefined}
               className="surface-panel flex items-center gap-3 rounded-[14px] px-4 py-3.5 text-left transition disabled:cursor-not-allowed"
               style={{
                 border: '1px solid',
                 borderColor: active ? meta.color : 'var(--border-soft)',
                 background: active ? `linear-gradient(180deg, ${meta.color}10, #fff)` : undefined,
                 boxShadow: active ? `0 0 0 3px ${meta.color}1a` : undefined,
-                opacity: isEdit && !active ? 0.4 : 1,
+                opacity: disabled && !active ? 0.4 : 1,
               }}
             >
               <div
@@ -506,14 +544,38 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
               >
                 <Ico className="h-[18px] w-[18px]" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-[color:var(--ink)]">{meta.label}</div>
                 <div className="mt-0.5 text-[11.5px] leading-[1.4] text-[color:var(--ink-3)]">{meta.desc}</div>
               </div>
+              <span
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-md border transition"
+                style={{
+                  borderColor: active ? meta.color : 'var(--border)',
+                  background: active ? meta.color : 'transparent',
+                  color: '#fff',
+                }}
+              >
+                {active && <Check className="h-3 w-3" strokeWidth={3} />}
+              </span>
             </button>
           );
         })}
       </div>
+
+      <p className="-mt-1 text-[11.5px] text-[color:var(--ink-3)]">
+        {initialIsPersonel
+          ? 'Personel kaydında rol değiştirilemez.'
+          : isEdit
+            ? 'Firma kaydına müşteri ve/veya tedarikçi rolü ekleyebilirsiniz; ikisi birlikte seçilebilir.'
+            : 'Bir firma hem müşteri hem tedarikçi olabilir; ikisini birlikte seçebilirsiniz. Personel bir şahıs olduğundan diğerleriyle birlikte seçilemez.'}
+      </p>
+
+      {!hasAnyRole && (
+        <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">
+          En az bir rol seçilmelidir (müşteri, tedarikçi veya personel).
+        </div>
+      )}
 
       {err && <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">{err}</div>}
 
@@ -768,32 +830,45 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                   className={inputCls}
                 />
               </Field>
-              {!isPersonel && (
+              {isCustomer && (
                 <>
-                  <Field label="Vade (gün)" hint="Standart ödeme vadesi">
+                  <Field label="Satış Vadesi (gün)" hint="Müşteri standart ödeme vadesi">
                     <input type="number" min="0" className={monoInputCls} value={form.paymentTerm} onChange={(e) => setF('paymentTerm', e.target.value)} />
                   </Field>
                   <Field label="İskonto Oranı (%)" hint="Otomatik uygulanır">
                     <input type="number" min="0" step="0.01" className={monoInputCls} value={form.discountRate} onChange={(e) => setF('discountRate', e.target.value)} />
                   </Field>
-                  {form.type === 'musteri' && (
-                    <Field label="Kredi Limiti">
-                      <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
-                    </Field>
-                  )}
+                  <Field label="Kredi Limiti">
+                    <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
+                  </Field>
+                </>
+              )}
+              {isSupplier && (
+                <>
+                  <Field label="Alış Vadesi (gün)" hint="Tedarikçi standart ödeme vadesi">
+                    <input type="number" min="0" className={monoInputCls} value={form.purchaseTerm} onChange={(e) => setF('purchaseTerm', e.target.value)} />
+                  </Field>
+                  <Field label="Tedarikçi IBAN" span={isCustomer ? '1 / span 2' : '1 / span 3'}>
+                    <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
+                  </Field>
+                  <Field label="Banka Hesap Adı">
+                    <input className={inputCls} value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder="Garanti — İşletme" />
+                  </Field>
                 </>
               )}
               {isPersonel && (
-                <Field label="Avans Limiti" hint="Aylık avans tavanı">
-                  <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
-                </Field>
+                <>
+                  <Field label="Avans Limiti" hint="Aylık avans tavanı">
+                    <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
+                  </Field>
+                  <Field label="IBAN" span="1 / span 3">
+                    <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
+                  </Field>
+                  <Field label="Banka Adı">
+                    <input className={inputCls} value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder="Akbank — Mecidiyeköy" />
+                  </Field>
+                </>
               )}
-              <Field label="IBAN" span="1 / span 3">
-                <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
-              </Field>
-              <Field label={isPersonel ? 'Banka Adı' : 'Banka Hesap Adı'}>
-                <input className={inputCls} value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder={isPersonel ? 'Akbank — Mecidiyeköy' : 'Garanti — İşletme'} />
-              </Field>
               <Field label={isPersonel ? 'Açılış Avansı' : 'Açılış Bakiyesi'} span="1 / span 2">
                 <input type="number" min="0" step="0.01" className={monoInputCls} value={form.openingBalance} onChange={(e) => setF('openingBalance', e.target.value)} placeholder="0,00" />
               </Field>
@@ -845,13 +920,20 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || suggestedCode || '—'}</span>
                   <span className="text-[color:var(--ink-4)]">·</span>
-                  <span
-                    className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
-                    style={{ background: typeConfig.bg, color: typeConfig.color }}
-                  >
-                    <TypeIcon className="mr-1 inline h-2.5 w-2.5" />
-                    {typeConfig.label}
-                  </span>
+                  {(['musteri', 'tedarikci', 'personel'] as const).filter((t) => form.roles[t]).map((t) => {
+                    const m = TYPE_META[t];
+                    const Ico = m.icon;
+                    return (
+                      <span
+                        key={t}
+                        className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
+                        style={{ background: m.bg, color: m.color }}
+                      >
+                        <Ico className="mr-1 inline h-2.5 w-2.5" />
+                        {m.label}
+                      </span>
+                    );
+                  })}
                   {!form.isActive && (
                     <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">Pasif</span>
                   )}
@@ -894,8 +976,9 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                       </span>
                     }
                   />
-                  <RowKV label="Vade" mono value={`${form.paymentTerm} gün`} />
-                  {form.type === 'musteri' && form.limit && Number(form.limit) > 0 && (
+                  {isCustomer && <RowKV label="Satış vadesi" mono value={`${form.paymentTerm} gün`} />}
+                  {isSupplier && <RowKV label="Alış vadesi" mono value={`${form.purchaseTerm} gün`} />}
+                  {isCustomer && form.limit && Number(form.limit) > 0 && (
                     <RowKV label="Kredi limiti" mono value={fmtMoney(Number(form.limit), form.currency)} />
                   )}
                 </>

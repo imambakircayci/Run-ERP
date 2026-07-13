@@ -84,6 +84,7 @@ class PartnerAddressService:
         if data.is_active is not None:
             row.is_active = data.is_active
         await self._session.flush()
+        await self._session.refresh(row)
         return PartnerAddressResponse.model_validate(row)
 
     async def delete(self, partner_id: uuid.UUID, addr_id: uuid.UUID) -> None:
