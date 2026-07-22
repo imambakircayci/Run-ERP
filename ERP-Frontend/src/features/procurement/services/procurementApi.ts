@@ -178,7 +178,7 @@ export type PurchaseOrderHeaderResponse = {
   lines: PurchaseOrderLineResponse[];
 };
 
-export async function listPurchaseReceipts(params?: {
+export type PurchaseReceiptListParams = {
   skip?: number;
   limit?: number;
   partner_id?: string;
@@ -189,11 +189,32 @@ export async function listPurchaseReceipts(params?: {
   kind?: 'STANDARD' | 'RETURN' | 'RETURN_INV' | string;
   /** Belirli bir SAF'a bağlı iadeleri çekmek için. */
   source_purchase_receipt_id?: string;
-}): Promise<PurchaseReceiptHeaderResponse[]> {
-  const { data } = await api.get<APIResponse<PurchaseReceiptHeaderResponse[]>>('/api/v1/purchase-receipts', {
-    params,
-  });
-  return data.data ?? [];
+};
+
+/** Sayfalı liste yanıtı — `total` filtreye uyan TOPLAM belge sayısıdır (sayfadaki değil). */
+export type PurchaseReceiptPage = {
+  items: PurchaseReceiptHeaderResponse[];
+  total: number;
+  skip: number;
+  limit: number;
+};
+
+/**
+ * Sayfalı mal kabul / SAF listesi. Ekranlar `total` ile "sayfa 3/40" diyebilir;
+ * eskiden yalnız dizi dönüyordu ve `limit: 500` ile SESSİZCE kesiliyordu.
+ */
+export async function listPurchaseReceiptsPaged(
+  params?: PurchaseReceiptListParams,
+): Promise<PurchaseReceiptPage> {
+  const { data } = await api.get<APIResponse<PurchaseReceiptPage>>('/api/v1/purchase-receipts', { params });
+  return data.data ?? { items: [], total: 0, skip: 0, limit: 0 };
+}
+
+/** Geriye uyumlu sarmalayıcı — yalnız satırları döndürür (toplam gerekmeyen yerler). */
+export async function listPurchaseReceipts(
+  params?: PurchaseReceiptListParams,
+): Promise<PurchaseReceiptHeaderResponse[]> {
+  return (await listPurchaseReceiptsPaged(params)).items;
 }
 
 export async function getPurchaseReceipt(receiptId: string): Promise<PurchaseReceiptHeaderResponse> {

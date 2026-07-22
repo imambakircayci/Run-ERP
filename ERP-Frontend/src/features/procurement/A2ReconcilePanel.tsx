@@ -170,7 +170,7 @@ export default function A2ReconcilePanel({
         <Scale className="h-3.5 w-3.5" /> Faturalı belgeyle mutabakat (A2 · kalem kalem)
       </div>
       <p className="mb-3 text-[12px] leading-relaxed text-slate-500">
-        Mal kabul ve faturasını (SAF) önceden oluşturduysanız, gelen e-faturayı o belgeyle eşleştirin.
+        Mal kabulünüzü ve tedarikçi faturanızı önceden girdiyseniz, gelen e-faturayı o belgeyle karşılaştırın.
         Eşleşmeyen <strong>fazla</strong> kalemler ters işlemle (stok 122 + cari ters) geri alınır;
         <strong> eksik</strong> kalemler stok ya da cari olarak eklenir.
       </p>
@@ -187,13 +187,13 @@ export default function A2ReconcilePanel({
       ) : null}
 
       <div className="max-w-md">
-        <label className="mb-1 block text-[11px] font-semibold text-slate-500">Faturalı mal kabul (SAF) seç</label>
+        <label className="mb-1 block text-[11px] font-semibold text-slate-500">Faturası girilmiş mal kabulü seçin</label>
         <ProcurementSearchableSelect
           value={selectedId}
           onChange={onSelectReceipt}
           options={receiptOptions}
-          placeholder={loadingList ? 'Yükleniyor…' : receipts.length ? 'SAF belgesi seç…' : 'Bu tedarikçide faturalı belge yok'}
-          searchPlaceholder="SAF / fatura no…"
+          placeholder={loadingList ? 'Yükleniyor…' : receipts.length ? 'Mal kabul belgesi seçin…' : 'Bu tedarikçide faturası girilmiş mal kabul yok'}
+          searchPlaceholder="Belge no / tedarikçi fatura no…"
           presentation="modal"
           modalTitle="Faturalı mal kabul seç"
           disabled={loadingList || receipts.length === 0}

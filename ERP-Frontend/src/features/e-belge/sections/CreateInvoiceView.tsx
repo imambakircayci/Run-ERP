@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { FileText, Loader2, Plus, Save, Search, Send, Trash2 } from 'lucide-react';
+import { ChevronRight, FileText, Loader2, Plus, Search, Send, Trash2 } from 'lucide-react';
 import { Pill } from '../components/primitives';
+import { EbPartnerPicker } from '../components/EbPartnerPicker';
+import { EbMaterialPicker } from '../components/EbMaterialPicker';
+import { getPartners } from '@/features/partners/services/partnerApi';
 import {
   createInvoice,
   fetchReturnEInvoicePrefill,
@@ -21,11 +24,16 @@ type Line = {
 };
 type ReturnRef = { invoice_id: string; issue_date: string };
 
+/** UBL-TR birim kodları. Malzemeden seçimde `toUblUnit` bu kodlara eşler. */
 const UNITS = [
   { code: 'C62', label: 'Adet' },
   { code: 'KGM', label: 'Kg' },
+  { code: 'GRM', label: 'Gram' },
   { code: 'LTR', label: 'Litre' },
   { code: 'MTR', label: 'Metre' },
+  { code: 'MTK', label: 'Metrekare' },
+  { code: 'MTQ', label: 'Metreküp' },
+  { code: 'PK', label: 'Paket / Koli' },
   { code: 'GT', label: 'Gün' },
   { code: 'HUR', label: 'Saat' },
 ];
@@ -70,6 +78,11 @@ export function CreateInvoiceView() {
   const [returnRefs, setReturnRefs] = useState<ReturnRef[]>([{ invoice_id: '', issue_date: today() }]);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
 
+  const [partnerCode, setPartnerCode] = useState('');
+  /** Seçilen carinin id'si — GİB'e gönderilince cari fişi bu cariye atılır. */
+  const [partnerId, setPartnerId] = useState<string | null>(null);
+  const [addrOpen, setAddrOpen] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const [querying, setQuerying] = useState(false);
   const [queryMsg, setQueryMsg] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -155,7 +168,7 @@ export function CreateInvoiceView() {
   const setRef = (i: number, k: keyof ReturnRef, v: string) =>
     setReturnRefs((rs) => rs.map((r, idx) => (idx === i ? { ...r, [k]: v } : r)));
 
-  function buildPayload(asDraft: boolean): CreateInvoicePayload {
+  function buildPayload(): CreateInvoicePayload {
     const refs = returnRefs.filter((r) => r.invoice_id.trim());
     return {
       profile,
@@ -176,6 +189,7 @@ export function CreateInvoiceView() {
       due_date: dueDate || null,
       notes: note.trim() ? [note.trim()] : [],
       return_refs: invoiceType === 'IADE' ? refs : [],
+      partner_id: partnerId,
       lines: lines.map((l) => ({
         name: l.name.trim(),
         quantity: num(l.quantity),
@@ -185,7 +199,6 @@ export function CreateInvoiceView() {
         discount_rate: num(l.discount_rate),
         note: l.note.trim() || null,
       })),
-      as_draft: asDraft,
     };
   }
 
@@ -197,6 +210,63 @@ export function CreateInvoiceView() {
     if (invoiceType === 'IADE' && !returnRefs.some((r) => r.invoice_id.trim()))
       return 'İade faturasında en az bir iade edilen fatura numarası girin.';
     return null;
+  }
+
+  /**
+   * Müşteri kodunu yazıp Enter ile çağırma — liste açmadan hızlı fatura kesmek için.
+   * Önce birebir kod, olmazsa kodu "ile başlayan" tek kayıt kabul edilir.
+   */
+  async function resolveByCode() {
+    const code = partnerCode.trim();
+    if (!code) return;
+    setResolving(true);
+    setQueryMsg(null);
+    try {
+      const rows = await getPartners();
+      // İADE'de alıcı tedarikçidir. Rolü tanımlı cari yoksa VKN'si olanlara düşülür
+      // (seçicideki fallback ile aynı davranış — kullanıcı çıkmaza girmesin).
+      const wantSupplier = invoiceType === 'IADE';
+      const byRole = rows.filter((p) => (wantSupplier ? p.roles?.is_supplier : p.roles?.is_customer));
+      const cands = byRole.length ? byRole : rows.filter((p) => p.tax_id);
+      const exact = cands.find((p) => p.code.toLocaleLowerCase('tr') === code.toLocaleLowerCase('tr'));
+      const starts = cands.filter((p) => p.code.toLocaleLowerCase('tr').startsWith(code.toLocaleLowerCase('tr')));
+      const hit = exact ?? (starts.length === 1 ? starts[0] : undefined);
+      if (hit) {
+        applyPartner(hit);
+        setPartnerCode(hit.code);
+      } else if (starts.length > 1) {
+        setQueryMsg({ kind: 'warn', text: `“${code}” ile başlayan ${starts.length} cari var — “Cariden seç” ile seçin.` });
+      } else {
+        setQueryMsg({ kind: 'warn', text: `“${code}” kodlu ${wantSupplier ? 'satıcı' : 'müşteri'} bulunamadı.` });
+      }
+    } catch {
+      setQueryMsg({ kind: 'warn', text: 'Cari listesi alınamadı.' });
+    } finally {
+      setResolving(false);
+    }
+  }
+
+  /** Cariden seçim: fatura alanlarını kartın bilgileriyle doldurur (elle VKN yazma derdi biter). */
+  function applyPartner(p: import('@/types').PartnerResponse) {
+    setPartnerCode(p.code);
+    setPartnerId(p.id);
+    const display =
+      p.legal_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || p.search_name || p.code;
+    setName(display);
+    setVkn((p.tax_id || '').replace(/\D/g, ''));
+    setTaxOffice(p.tax_office || '');
+    setEmail(p.email1 || '');
+    setPhone(p.phone1 || '');
+    const addr = p.addresses?.find((a) => a.is_default_invoice) || p.addresses?.[0];
+    setCity(addr?.city || '');
+    setDistrict(addr?.district || '');
+    setStreet([addr?.line1, addr?.line2].filter(Boolean).join(' ') || '');
+    setPostalZone(addr?.postal_code || '');
+    setQueryMsg(
+      p.tax_id
+        ? { kind: 'ok', text: `${p.code} seçildi. Profili belirlemek için "Sorgula" ile GİB mükellefiyetini kontrol edin.` }
+        : { kind: 'warn', text: `${p.code} seçildi ama cari kartında VKN/TCKN yok — fatura kesmek için gerekli.` },
+    );
   }
 
   async function handleQuery() {
@@ -237,7 +307,7 @@ export function CreateInvoiceView() {
     setNotice(null);
     setPreviewHtml(null);
     try {
-      const r = await previewInvoice(buildPayload(true));
+      const r = await previewInvoice(buildPayload());
       if (r.ok && r.html) {
         setPreviewHtml(r.html);
       } else {
@@ -251,29 +321,30 @@ export function CreateInvoiceView() {
     }
   }
 
-  async function handleCreate(asDraft: boolean) {
+  async function handleCreate() {
     const err = validate();
     if (err) {
       setNotice({ kind: 'err', text: err });
       return;
     }
-    if (!asDraft && !window.confirm("Fatura GİB'e GÖNDERİLECEK ve geri alınamaz. Devam edilsin mi?")) return;
+    if (!window.confirm("Fatura GİB'e GÖNDERİLECEK ve geri alınamaz. Devam edilsin mi?")) return;
     setBusy(true);
     setNotice(null);
     try {
-      const r = await createInvoice(buildPayload(asDraft));
+      const r = await createInvoice(buildPayload());
+      const cariMsg = r.voucher
+        ? r.voucher.posted
+          ? ` · Cariye işlendi (${r.voucher.message ?? ''})`
+          : ` · UYARI cariye işlenemedi: ${r.voucher.message ?? ''}`
+        : '';
       setNotice({
-        kind: 'ok',
-        text: asDraft
-          ? `Taslak oluşturuldu: ${r.invoice_id}`
-          : `Fatura GİB'e gönderildi: ${r.invoice_id}`,
+        kind: r.voucher && !r.voucher.posted ? 'err' : 'ok',
+        text: `Fatura GİB'e gönderildi: ${r.invoice_id}${cariMsg}`,
       });
-      if (!asDraft) {
-        setLines([emptyLine()]);
-        setVkn('');
-        setName('');
-        setPreviewHtml(null);
-      }
+      setLines([emptyLine()]);
+      setVkn('');
+      setName('');
+      setPreviewHtml(null);
     } catch (e) {
       const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setNotice({ kind: 'err', text: msg ? `Hata: ${msg}` : 'İşlem başarısız.' });
@@ -283,6 +354,8 @@ export function CreateInvoiceView() {
   }
 
   const lineCount = lines.filter((l) => l.name.trim()).length;
+  /** Katlı bölümde kaç alanın dolu olduğunu başlıkta göster — kapalıyken bilgi kaybolmasın. */
+  const addrFilled = [email, phone, city, district, postalZone, building, street].filter((v) => v.trim()).length;
 
   return (
     <div className="eb-screen">
@@ -385,13 +458,42 @@ export function CreateInvoiceView() {
           {/* Müşteri */}
           <div className="card">
             <div className="card-head">
-              <span className="card-title">Müşteri / Alıcı</span>
+              <span className="card-title">{invoiceType === 'IADE' ? 'Satıcı / Alıcı (iade)' : 'Müşteri / Alıcı'}</span>
+              {/* Kolaylık: VKN'yi ezberden yazmak yerine kayıtlı cariden seç → tüm alanlar dolsun.
+                  İADE faturasında alıcı TEDARİKÇİDİR (malı ona geri gönderiyoruz), müşteri değil. */}
+              <span style={{ marginLeft: 'auto' }}>
+                <EbPartnerPicker role={invoiceType === 'IADE' ? 'supplier' : 'customer'} onPick={applyPartner} />
+              </span>
             </div>
             <div className="form-grid">
               <div className="form-field">
+                <label>Müşteri kodu</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    value={partnerCode}
+                    onChange={(e) => setPartnerCode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void resolveByCode();
+                      }
+                    }}
+                    onBlur={() => {
+                      if (partnerCode.trim() && !vkn.trim()) void resolveByCode();
+                    }}
+                    placeholder="örn. 2000000003"
+                  />
+                  <button className="btn" style={{ flexShrink: 0 }} onClick={() => void resolveByCode()} disabled={resolving}>
+                    {resolving ? <Loader2 className="animate-spin" /> : <Search />}
+                    Getir
+                  </button>
+                </div>
+                <span className="hint">Kodu yazıp Enter&apos;a basın — müşteri bilgileri otomatik dolar.</span>
+              </div>
+              <div className="form-field">
                 <label>VKN / TCKN</label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <input value={vkn} maxLength={11} onChange={(e) => setVkn(e.target.value.replace(/\D/g, ''))} placeholder="örn. 1234567801" />
+                  <input value={vkn} maxLength={11} onChange={(e) => { setVkn(e.target.value.replace(/\D/g, '')); setPartnerId(null); }} placeholder="örn. 1234567801" />
                   <button className="btn" style={{ flexShrink: 0 }} onClick={() => void handleQuery()} disabled={querying}>
                     {querying ? <Loader2 className="animate-spin" /> : <Search />}
                     Sorgula
@@ -402,7 +504,7 @@ export function CreateInvoiceView() {
                     {queryMsg.text}
                   </span>
                 ) : (
-                  <span className="hint">Sorgula: mükellef ise e-Fatura, değilse e-Arşiv otomatik seçilir.</span>
+                  <span className="hint">Kayıtlı müşteri için “Cariden seç”; ya da VKN girip “Sorgula” — mükellefse e-Fatura, değilse e-Arşiv seçilir.</span>
                 )}
               </div>
               <div className="form-field">
@@ -413,34 +515,55 @@ export function CreateInvoiceView() {
                 <label>Vergi dairesi</label>
                 <input value={taxOffice} onChange={(e) => setTaxOffice(e.target.value)} />
               </div>
-              <div className="form-field">
-                <label>E-posta</label>
-                <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ornek@firma.com" />
-              </div>
-              <div className="form-field">
-                <label>Telefon</label>
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+90 ..." />
-              </div>
-              <div className="form-field">
-                <label>Şehir</label>
-                <input value={city} onChange={(e) => setCity(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>İlçe</label>
-                <input value={district} onChange={(e) => setDistrict(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>Posta kodu</label>
-                <input value={postalZone} onChange={(e) => setPostalZone(e.target.value)} />
-              </div>
-              <div className="form-field">
-                <label>Bina / kapı no</label>
-                <input value={building} onChange={(e) => setBuilding(e.target.value)} />
-              </div>
-              <div className="form-field full">
-                <label>Adres (cadde / sokak)</label>
-                <input value={street} onChange={(e) => setStreet(e.target.value)} />
-              </div>
+            </div>
+
+            {/* Adres & iletişim opsiyoneldir ve cariden seçince zaten dolar —
+                varsayılan olarak katlı; ekranı 9 alanla korkutmamak için. */}
+            <div className="eb-collapse">
+              <button
+                type="button"
+                className="eb-collapse-head"
+                onClick={() => setAddrOpen((o) => !o)}
+                aria-expanded={addrOpen}
+              >
+                <ChevronRight className={addrOpen ? 'eb-collapse-chev open' : 'eb-collapse-chev'} />
+                Adres ve iletişim bilgileri
+                <span className="eb-collapse-note">
+                  {addrFilled ? `${addrFilled} alan dolu` : 'opsiyonel — cariden seçince otomatik dolar'}
+                </span>
+              </button>
+              {addrOpen ? (
+                <div className="form-grid" style={{ paddingTop: 4 }}>
+                  <div className="form-field">
+                    <label>E-posta</label>
+                    <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ornek@firma.com" />
+                  </div>
+                  <div className="form-field">
+                    <label>Telefon</label>
+                    <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+90 ..." />
+                  </div>
+                  <div className="form-field">
+                    <label>Şehir</label>
+                    <input value={city} onChange={(e) => setCity(e.target.value)} />
+                  </div>
+                  <div className="form-field">
+                    <label>İlçe</label>
+                    <input value={district} onChange={(e) => setDistrict(e.target.value)} />
+                  </div>
+                  <div className="form-field">
+                    <label>Posta kodu</label>
+                    <input value={postalZone} onChange={(e) => setPostalZone(e.target.value)} />
+                  </div>
+                  <div className="form-field">
+                    <label>Bina / kapı no</label>
+                    <input value={building} onChange={(e) => setBuilding(e.target.value)} />
+                  </div>
+                  <div className="form-field full">
+                    <label>Adres (cadde / sokak)</label>
+                    <input value={street} onChange={(e) => setStreet(e.target.value)} />
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -477,7 +600,19 @@ export function CreateInvoiceView() {
                       <tr key={i}>
                         <td className="dt-no">{i + 1}</td>
                         <td>
-                          <input className="input" style={{ paddingLeft: 10 }} value={l.name} onChange={(e) => setLine(i, 'name', e.target.value)} placeholder="Ürün/hizmet" />
+                          {/* Malzemeden seç → ad/birim/fiyat/KDV dolar; ya da elle yaz (serbest hizmet kalemi). */}
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <input className="input" style={{ paddingLeft: 10, flex: 1 }} value={l.name} onChange={(e) => setLine(i, 'name', e.target.value)} placeholder="Malzemeden seç ya da elle yaz" />
+                            <EbMaterialPicker
+                              onPick={(m) =>
+                                setLines((ls) =>
+                                  ls.map((x, idx) =>
+                                    idx === i ? { ...x, name: m.name, unit_code: m.unit_code, unit_price: m.unit_price, vat_rate: m.vat_rate } : x,
+                                  ),
+                                )
+                              }
+                            />
+                          </div>
                           <input className="input" style={{ paddingLeft: 10, marginTop: 4, fontSize: 11, height: 28 }} value={l.note} onChange={(e) => setLine(i, 'note', e.target.value)} placeholder="Kalem notu (opsiyonel)" />
                         </td>
                         <td><input className="input" style={{ paddingLeft: 10, textAlign: 'right' }} value={l.quantity} onChange={(e) => setLine(i, 'quantity', e.target.value)} /></td>
@@ -552,11 +687,7 @@ export function CreateInvoiceView() {
               {previewing ? <Loader2 className="animate-spin" /> : <FileText />}
               Önizle
             </button>
-            <button className="btn" onClick={() => void handleCreate(true)} disabled={busy || previewing}>
-              {busy ? <Loader2 className="animate-spin" /> : <Save />}
-              Taslak kaydet
-            </button>
-            <button className="btn btn-primary" onClick={() => void handleCreate(false)} disabled={busy || previewing}>
+            <button className="btn btn-primary" onClick={() => void handleCreate()} disabled={busy || previewing}>
               {busy ? <Loader2 className="animate-spin" /> : <Send />}
               GİB'e gönder
             </button>
@@ -569,7 +700,6 @@ export function CreateInvoiceView() {
         <div className="card">
           <div className="card-head">
             <span className="card-title">Önizleme (NES render)</span>
-            <span className="card-sub">taslak — henüz gönderilmedi</span>
           </div>
           <iframe
             title="Fatura önizleme"

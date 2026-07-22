@@ -274,10 +274,17 @@ export default function AdminEBelgeAssignmentsPage() {
             </AdminField>
           </Card>
 
+          {/* NOT: Bu üç otomasyon henüz UYGULANMADI — ayarlar tenant şemasında saklanır,
+              fakat hiçbir servis/zamanlanmış iş bunları okumaz. Çalışıyormuş gibi
+              göstermek yerine "Yakında" olarak kilitlendi (bkz. e-Belge yol haritası). */}
           <Card title="Otomasyon tercihleri" icon={<Settings2 className="h-[18px] w-[18px]" />}>
-            <Toggle label="Satış faturasını otomatik GİB'e gönder" on={draft.auto_send} onChange={(v) => set('auto_send', v)} />
-            <Toggle label="Gelen faturaları süre dolunca otomatik kabul et" on={draft.auto_accept_incoming} onChange={(v) => set('auto_accept_incoming', v)} />
-            <Toggle label="Gelen belgeleri muhasebeye otomatik kaydet" on={draft.auto_save_incoming} onChange={(v) => set('auto_save_incoming', v)} />
+            <div className="rounded-[10px] border px-3.5 py-2.5 text-[11.5px] sm:col-span-2" style={{ borderColor: C.borderSoft, background: '#fffbeb', color: '#92400e' }}>
+              Bu otomasyonlar henüz devrede değil. Faturalar <strong>e-Belge modülünden elle</strong> gönderilir ve gelen
+              faturalar <strong>elle kabul/red</strong> edilir.
+            </div>
+            <Toggle planned label="Satış faturasını otomatik GİB'e gönder" on={draft.auto_send} onChange={(v) => set('auto_send', v)} />
+            <Toggle planned label="Gelen faturaları süre dolunca otomatik kabul et" on={draft.auto_accept_incoming} onChange={(v) => set('auto_accept_incoming', v)} />
+            <Toggle planned label="Gelen belgeleri muhasebeye otomatik kaydet" on={draft.auto_save_incoming} onChange={(v) => set('auto_save_incoming', v)} />
           </Card>
 
           {testResult ? (
@@ -324,20 +331,42 @@ function Card({ title, icon, children }: { title: string; icon: ReactNode; child
   );
 }
 
-function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
+function Toggle({
+  label,
+  on,
+  onChange,
+  planned = false,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (v: boolean) => void;
+  /** Ayar DB'de saklanır ama HENÜZ hiçbir kod okumuyor — kapalı ve işaretli göster. */
+  planned?: boolean;
+}) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-[10px] border px-3.5 py-3 sm:col-span-2" style={{ borderColor: C.borderSoft, background: '#f8fafc' }}>
-      <span className="text-[12.5px] font-medium" style={{ color: C.ink }}>
+      <span className="text-[12.5px] font-medium" style={{ color: planned ? C.ink3 : C.ink }}>
         {label}
+        {planned ? (
+          <span
+            className="ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+            style={{ background: '#e2e8f0', color: '#64748b' }}
+            title="Bu otomasyon henüz uygulanmadı; ayar kaydedilir fakat çalışmaz."
+          >
+            Yakında
+          </span>
+        ) : null}
       </span>
       <button
         type="button"
-        onClick={() => onChange(!on)}
+        onClick={() => !planned && onChange(!on)}
         aria-pressed={on}
-        className="relative h-[22px] w-[40px] shrink-0 rounded-full transition"
-        style={{ background: on ? C.primary : '#cbd5e1' }}
+        disabled={planned}
+        title={planned ? 'Henüz aktif değil' : undefined}
+        className="relative h-[22px] w-[40px] shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50"
+        style={{ background: on && !planned ? C.primary : '#cbd5e1' }}
       >
-        <span className="absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white transition-all" style={{ left: on ? 20 : 2, boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
+        <span className="absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white transition-all" style={{ left: on && !planned ? 20 : 2, boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
       </button>
     </div>
   );

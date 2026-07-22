@@ -18,9 +18,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import TenantBase
 
 # Eşleşme durumları
-MATCH_STATUS_MATCHED = "matched"    # mevcut MAK/SAF ile mutabakat yapıldı
-MATCH_STATUS_CREATED = "created"    # e-faturadan yeni MAK+SAF oluşturuldu
-MATCH_STATUS_IGNORED = "ignored"    # kullanıcı görmezden geldi
+MATCH_STATUS_MATCHED = "matched"           # mevcut MAK/SAF ile mutabakat yapıldı
+MATCH_STATUS_CREATED = "created"           # e-faturadan yeni MAK+SAF oluşturuldu
+MATCH_STATUS_IGNORED = "ignored"           # kullanıcı görmezden geldi
+MATCH_STATUS_DIRECT_ACCEPTED = "direct_accepted"  # MAK olmadan cariye doğrudan borç
 
 
 class EBelgeIncomingMatch(TenantBase):

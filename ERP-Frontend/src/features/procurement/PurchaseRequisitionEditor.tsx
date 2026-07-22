@@ -1186,7 +1186,31 @@ function EditorInner() {
             >
               <div style={{ border: '1px solid var(--pm-border-soft)', borderRadius: 10, overflow: 'hidden' }}>
                 <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12.5, minWidth: 760 }}>
+                  {/* tableLayout:'fixed' + colgroup ŞART: aksi halde tarayıcı sütunları
+                      içeriğe göre genişletir ve uzun bir malzeme adı (ör. "0001 - SERİE 6
+                      ALTTAN DONDURUCULU ANKASTRE BUZDOLABI…") depo/birim/miktar
+                      sütunlarını ekrandan iterdi. Artık sütunlar sabit; ad hücreye
+                      sığmazsa baştan yazılıp "…" ile kesilir, tamamı seçicide görünür. */}
+                  <table
+                    style={{
+                      width: '100%',
+                      tableLayout: 'fixed',
+                      borderCollapse: 'separate',
+                      borderSpacing: 0,
+                      fontSize: 12.5,
+                      minWidth: 860,
+                    }}
+                  >
+                    <colgroup>
+                      <col style={{ width: 40 }} />
+                      <col />
+                      <col style={{ width: 180 }} />
+                      <col style={{ width: 120 }} />
+                      <col style={{ width: 96 }} />
+                      <col style={{ width: 140 }} />
+                      <col style={{ width: 124 }} />
+                      <col style={{ width: 48 }} />
+                    </colgroup>
                     <thead>
                       <tr>
                         {['#', 'Malzeme / Hizmet', 'Giriş Deposu', 'Birim', 'Miktar', 'Tahmini Birim Fiyat', 'Tutar', ''].map(
@@ -1229,7 +1253,10 @@ function EditorInner() {
                               style={{
                                 padding: '6px 8px',
                                 borderBottom: '1px solid var(--pm-border-soft)',
-                                minWidth: 220,
+                                // minWidth KALDIRILDI: tableLayout:'fixed' ile çelişiyordu.
+                                // overflow:hidden → uzun malzeme adı hücreden taşıp
+                                // diğer sütunları itemez (seçici zaten "…" ile keser).
+                                overflow: 'hidden',
                                 verticalAlign: 'top',
                               }}
                             >

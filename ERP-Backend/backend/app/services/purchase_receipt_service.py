@@ -343,6 +343,7 @@ class PurchaseReceiptService:
         has_supplier_purchase_invoice: bool | None = None,
         kind: str | None = None,
         source_purchase_receipt_id: uuid.UUID | None = None,
+        year: int | None = None,
     ) -> list[PurchaseReceiptHeader]:
         return await self._header_repo.list_recent(
             skip=skip,
@@ -352,6 +353,7 @@ class PurchaseReceiptService:
             has_supplier_purchase_invoice=has_supplier_purchase_invoice,
             kind=kind,
             source_purchase_receipt_id=source_purchase_receipt_id,
+            year=year,
         )
 
     async def create_and_post(

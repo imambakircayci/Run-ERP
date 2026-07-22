@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
+from decimal import Decimal
+
 from pydantic import BaseModel, Field
 
 
@@ -71,6 +73,20 @@ class DocumentAnswerRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class BulkDocumentAnswerRequest(BaseModel):
+    """Gelen faturalara toplu yanıt — GİB'e sistem yanıtı gider, geri alınamaz."""
+
+    uuids: list[str] = Field(min_length=1, max_length=100)
+    decision: Literal["KABUL", "RED"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class EBelgeBulkSendRequest(BaseModel):
+    """Taslakları toplu GİB'e gönderme."""
+
+    uuids: list[str] = Field(min_length=1, max_length=100)
+
+
 class EBelgeLineInput(BaseModel):
     name: str = Field(min_length=1, max_length=500)
     quantity: float = Field(gt=0)
@@ -89,15 +105,22 @@ class EBelgeReturnRefInput(BaseModel):
 # ─────────── Gelen e-fatura → satınalma eşleştirme (yazma) ───────────
 
 class EBelgeMatchCreateLine(BaseModel):
-    """Senaryo B: e-fatura satırının eşlendiği malzeme + giriş deposu."""
+    """Senaryo B: e-fatura satırının eşlendiği malzeme + giriş deposu.
+
+    mode="hizmet" olduğunda material_id ve warehouse_id gerekmez — stok hareketi
+    oluşturulmaz, sadece cari matrah satırı yazılır.
+    """
     incoming_index: int = Field(ge=0)
-    material_id: uuid.UUID
-    warehouse_id: uuid.UUID
+    mode: Literal["stock", "hizmet"] = "stock"
+    material_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+    quantity_override: Decimal | None = None
+    unit_price_override: Decimal | None = None
 
 
 class EBelgeMatchCreateRequest(BaseModel):
-    """e-Faturadan sıfırdan mal kabul + tedarikçi faturası oluştur."""
-    partner_id: uuid.UUID | None = None  # yoksa e-fatura VKN'sinden çözülür
+    """e-Faturadan mal kabul + tedarikçi faturası oluştur (veya tümü hizmetse sadece cari fişi)."""
+    partner_id: uuid.UUID | None = None
     lines: list[EBelgeMatchCreateLine] = Field(min_length=1)
 
 
@@ -107,10 +130,23 @@ class EBelgeMatchReconcileLine(BaseModel):
     receipt_line_id: uuid.UUID
 
 
+class EBelgeReconcileExtraLine(BaseModel):
+    """Senaryo A: e-faturada olup MAK'ta olmayan kalem — stok girişi veya hizmet."""
+    incoming_index: int = Field(ge=0)
+    mode: Literal["stock", "hizmet"] = "stock"
+    material_id: uuid.UUID | None = None
+    warehouse_id: uuid.UUID | None = None
+
+
 class EBelgeMatchReconcileRequest(BaseModel):
-    """Senaryo A: mevcut (faturalanmamış) mal kabulü e-faturaya göre faturala (SAF oluştur)."""
+    """Senaryo A: mevcut (faturalanmamış) mal kabulü e-faturaya göre faturala (SAF oluştur).
+
+    Kısmi eşleşmeye izin verir: eşleşmeyen MAK satırları otomatik ters kayıt (iade) olur,
+    fazla e-fatura satırları extra_lines ile stok veya hizmet olarak işlenir.
+    """
     receipt_id: uuid.UUID
     matches: list[EBelgeMatchReconcileLine] = Field(default_factory=list)
+    extra_lines: list[EBelgeReconcileExtraLine] = Field(default_factory=list)
 
 
 class EBelgeMatchMissingLine(BaseModel):
@@ -126,6 +162,23 @@ class EBelgeReconcileAdjustRequest(BaseModel):
     receipt_id: uuid.UUID
     matches: list[EBelgeMatchReconcileLine] = Field(default_factory=list)
     missing: list[EBelgeMatchMissingLine] = Field(default_factory=list)
+
+
+class EBelgeDirectAcceptRequest(BaseModel):
+    """Doğrudan kabul — MAK olmadan gelen e-faturayı cariye borç olarak kaydet."""
+    partner_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class EBelgeDirectAcceptBulkRequest(BaseModel):
+    """Birden fazla gelen e-faturayı toplu doğrudan kabul et."""
+    uuids: list[str] = Field(min_length=1, max_length=100)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class EBelgeIgnoreRequest(BaseModel):
+    """Gelen e-faturayı bilinçli olarak görmezden gel (eşleştirmeden çıkar)."""
+    note: str | None = Field(default=None, max_length=500)
 
 
 class EBelgeCreateRequest(BaseModel):
@@ -150,6 +203,9 @@ class EBelgeCreateRequest(BaseModel):
     lines: list[EBelgeLineInput] = Field(min_length=1)
     invoice_id: str | None = Field(default=None, max_length=16)
     as_draft: bool = True
+    # Cariye fiş için seçilen müşteri. Boşsa customer_vkn'den çözülür. GİB'e
+    # gönderildiğinde (as_draft=false) bu cariye satış faturası (borç) fişi atılır.
+    partner_id: uuid.UUID | None = None
 
 
 class EBelgeSettingsResponse(BaseModel):
