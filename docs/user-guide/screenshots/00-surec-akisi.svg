@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 620" font-family="Segoe UI, system-ui, sans-serif">
+  <defs>
+    <marker id="arw" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#64748b"/>
+    </marker>
+    <style>
+      .box{rx:12;}
+      .h{font-size:15px;font-weight:700;fill:#0f172a;}
+      .s{font-size:12px;fill:#475569;}
+      .lbl{font-size:11px;font-weight:600;fill:#64748b;}
+      .code{font-size:11px;font-weight:700;fill:#1560d0;font-family:Consolas,monospace;}
+      .grp{font-size:12px;font-weight:700;fill:#94a3b8;letter-spacing:2px;}
+      .flow{stroke:#94a3b8;stroke-width:1.6;fill:none;}
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1180" height="620" fill="#ffffff"/>
+  <text x="40" y="42" font-size="22" font-weight="800" fill="#0f172a">RUN ERP — İş Süreçleri Akışı</text>
+  <text x="40" y="64" class="s">Ana veri tanımlanır → belgeler zincir hâlinde akar → her hareket stoğa, her fatura finansa/cariye işler.</text>
+
+  <!-- ANA VERİ -->
+  <text x="40" y="108" class="grp">ANA VERİ</text>
+  <g>
+    <rect x="40" y="120" width="240" height="150" rx="12" fill="#eff5ff" stroke="#c7dbfb"/>
+    <text x="60" y="148" class="h">Cari</text>
+    <text x="60" y="168" class="s">Müşteri · Tedarikçi · Personel</text>
+    <text x="60" y="196" class="h">Malzeme</text>
+    <text x="60" y="216" class="s">Kod · birim · fiyat · bayraklar</text>
+    <text x="60" y="244" class="h">Reçete (BOM) · Depo · Birim</text>
+    <text x="60" y="262" class="s">Üretim ürün ağacı, stok yeri</text>
+  </g>
+
+  <!-- OPERASYON -->
+  <text x="360" y="108" class="grp">OPERASYON (belge zincirleri)</text>
+
+  <!-- Satınalma -->
+  <rect x="360" y="120" width="470" height="120" rx="12" fill="#f6faf7" stroke="#cde7d4"/>
+  <text x="378" y="145" class="lbl">SATINALMA</text>
+  <g class="s" font-size="12">
+    <rect x="378" y="156" width="86" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="392" y="178">Talep</text>
+    <rect x="480" y="156" width="86" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="490" y="178">Sipariş</text>
+    <rect x="582" y="156" width="98" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="592" y="178">Mal Kabul</text>
+    <rect x="696" y="156" width="118" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="706" y="178">Ted. Faturası</text>
+  </g>
+  <path class="flow" d="M464,173 H480" marker-end="url(#arw)"/>
+  <path class="flow" d="M566,173 H582" marker-end="url(#arw)"/>
+  <path class="flow" d="M680,173 H696" marker-end="url(#arw)"/>
+  <text x="588" y="210" class="code">101 ↑ stok</text>
+  <text x="700" y="210" class="code">→ cari borç</text>
+
+  <!-- Üretim -->
+  <rect x="360" y="260" width="470" height="70" rx="12" fill="#fdf7f0" stroke="#f0dcc0"/>
+  <text x="378" y="285" class="lbl">ÜRETİM</text>
+  <g class="s" font-size="12">
+    <rect x="378" y="292" width="120" height="30" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="392" y="312">Emir → Teyit</text>
+  </g>
+  <text x="520" y="312" class="code">261 ↓ bileşen · 131 ↑ mamul</text>
+
+  <!-- Satış -->
+  <rect x="360" y="350" width="470" height="120" rx="12" fill="#f3f7fe" stroke="#c7dbfb"/>
+  <text x="378" y="375" class="lbl">SATIŞ</text>
+  <g class="s" font-size="12">
+    <rect x="378" y="386" width="86" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="392" y="408">Teklif</text>
+    <rect x="480" y="386" width="86" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="490" y="408">Sipariş</text>
+    <rect x="582" y="386" width="98" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="592" y="408">Teslimat</text>
+    <rect x="696" y="386" width="118" height="34" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="706" y="408">Fatura</text>
+  </g>
+  <path class="flow" d="M464,403 H480" marker-end="url(#arw)"/>
+  <path class="flow" d="M566,403 H582" marker-end="url(#arw)"/>
+  <path class="flow" d="M680,403 H696" marker-end="url(#arw)"/>
+  <text x="576" y="440" class="code">601 ↓ stok</text>
+  <text x="700" y="440" class="code">→ cari alacak</text>
+
+  <!-- ana veri -> operasyon oklar -->
+  <path class="flow" d="M280,180 C320,180 320,180 360,180" marker-end="url(#arw)"/>
+  <path class="flow" d="M280,220 C320,295 330,295 360,295" marker-end="url(#arw)"/>
+  <path class="flow" d="M280,250 C320,410 330,410 360,410" marker-end="url(#arw)"/>
+
+  <!-- SONUÇ -->
+  <text x="900" y="108" class="grp">SONUÇ</text>
+  <rect x="900" y="120" width="240" height="150" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="920" y="148" class="h">Stok Defteri</text>
+  <text x="920" y="168" class="s">Her giriş/çıkış kodlu hareket</text>
+  <text x="920" y="188" class="s">eldeki · rezerve · kullanılabilir</text>
+  <rect x="900" y="320" width="240" height="150" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="920" y="348" class="h">Finans / Cari</text>
+  <text x="920" y="368" class="s">Fatura → otomatik cari fiş</text>
+  <text x="920" y="388" class="s">Bakiye onaylı fişlerden türetilir</text>
+  <text x="920" y="408" class="s">Kasa/banka tahsilatı kapatır</text>
+
+  <!-- operasyon -> sonuç -->
+  <path class="flow" d="M830,180 H900" marker-end="url(#arw)"/>
+  <path class="flow" d="M830,295 C865,295 865,195 898,195" marker-end="url(#arw)"/>
+  <path class="flow" d="M830,410 H870 V400" marker-end="url(#arw)"/>
+  <path class="flow" d="M814,420 C860,470 900,470 1020,470 V472" marker-end="url(#arw)"/>
+  <text x="835" y="250" class="lbl">tüm hareketler → stok</text>
+  <text x="835" y="455" class="lbl">faturalar → finans</text>
+
+  <text x="40" y="600" class="s">Kurallar ve modüller-arası etkiler için ilgili bölüm dosyalarına bakın (01–08). Stok kodları: 101 mal kabul · 261/131 üretim · 601 satış · 122/603 iade.</text>
+</svg>

@@ -591,6 +591,7 @@ class MaterialService:
         bundle_type: str | None = None,
         bundles_only: bool = False,
         procurement_types: list[str] | None = None,
+        usable_only: bool = False,
     ) -> list[MaterialMaster]:
         return await self._repo.list_ordered(
             skip=skip,
@@ -598,6 +599,7 @@ class MaterialService:
             bundle_type=bundle_type,
             bundles_only=bundles_only,
             procurement_types=procurement_types,
+            usable_only=usable_only,
         )
 
     async def next_suggested_material_number(self, category: str | None = None) -> str:

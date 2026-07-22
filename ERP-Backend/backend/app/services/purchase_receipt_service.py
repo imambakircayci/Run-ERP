@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
-from app.services.material_usage_guard import assert_material_usable
+from app.services.material_usage_guard import assert_material_usable, assert_uom_for_material
 from app.services.partner_usage_guard import assert_partner_usable
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import (
@@ -232,6 +232,11 @@ class PurchaseReceiptService:
             if not mat_line:
                 raise ERPException(status_code=400, detail=f"Satır {i}: malzeme bulunamadı.")
             assert_material_usable(mat_line, "purchase", line_label=f"Satır {i}")
+            # PO'ya bağlı satırlarda birim uyumu, aşağıdaki PO-satır birim eşitlik
+            # kontrolü (:263) ile zaten garanti; membership guard yalnız irsaliyesiz
+            # (standalone) mal kabul satırlarında ekstra koruma sağlar.
+            if line_in.purchase_order_line_id is None:
+                assert_uom_for_material(mat_line, line_in.unit_of_measure_id, line_label=f"Satır {i}")
             if getattr(mat_line, "bundle_type", None) == "DYNAMIC":
                 raise ERPException(
                     status_code=400,

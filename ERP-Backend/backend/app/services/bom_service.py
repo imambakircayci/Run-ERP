@@ -5,7 +5,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DuplicateRecordError, ERPException
-from app.services.material_usage_guard import assert_material_usable
+from app.services.material_usage_guard import assert_material_usable, assert_uom_for_material
 from app.models.inventory.bom_header import BomHeader
 from app.models.inventory.bom_line import BomLine
 from app.models.inventory.bom_revision_log import BomRevisionLog
@@ -112,6 +112,7 @@ class BomService:
             if not comp:
                 raise ERPException(status_code=400, detail="Bileşen malzeme bulunamadı.")
             await self._validate_uom(li.unit_of_measure_id)
+            assert_uom_for_material(comp, li.unit_of_measure_id, line_label=f"Satır {li.line_number}")
             if await self._would_create_cycle(finished_id, li.component_material_id):
                 raise ERPException(status_code=400, detail="Ürün ağacında döngü oluşur; kayıt reddedildi.")
 
