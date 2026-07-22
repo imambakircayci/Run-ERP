@@ -97,7 +97,7 @@ Modeller `TenantBase`'den türer (`app/db/base.py`). Tenant izolasyonu **tenant_
 - Bileşen birimi (`unit_of_measure_id`) UoM tablosunda var mı kontrol edilir (`_validate_uom`).
 - **Döngü engeli** (aşağı).
 - Schema seviyesi: `line_number >= 1`, `quantity > 0`, `scrap_rate 0..100`, `base_quantity > 0` (`schemas/bom.py`).
-- **EKSİK (DOĞRULANMALI):** Bileşen birimi malzemenin tanımlı birimlerinden biri mi / dönüştürülebilir mi kontrol EDİLMİYOR — yalnız "UoM var mı" bakılıyor. Bu, satış tarafındaki **X-5** bulgusunun (birim çapraz-doğrulama yok) BOM karşılığıdır (bkz. `surec-entegrasyon-test-raporu.md:55-60`).
+- **KAPANDI (2026-07-18, kısmi):** `_validate_lines` artık bileşen satır birimini `assert_uom_for_material` ile bileşen malzemenin tanımlı birimlerinden (base/sales/purchase/stock) birine zorluyor (create+update). **UYARI (regresyon riski):** guard create+update'te tüm bileşen satırlarını doğrular → bileşen birimi 4 slot dışında olan **mevcut (legacy) BOM'lar re-save/PUT anında 400'e takılabilir**; ayrıca dönüşüm tablosu tüketilmediğinden 4 slot içi boyut-uyumsuz birim hâlâ mümkün (üretim 261 dönüşümsüz). Deploy öncesi: (a) legacy 4-slot-dışı birimli BOM var mı, (b) reçete editörü bileşen birimini malzemenin birimleriyle sınırlıyor mu — doğrulanmalı.
 - **EKSİK:** Bileşen malzeme için `assert_material_usable` çağrılmıyor (sadece mamul için, create'te). Yani pasif/bloklu bir bileşen BOM satırına eklenebilir. DOĞRULANMALI: bu istenen davranış mı.
 
 ### 3.3 Döngüsel reçete (kendini içerme) engeli
@@ -159,7 +159,7 @@ Tüm endpoint'ler `get_current_user` gerektirir. Prefix: `/api/v1/bom`.
 
 | # | Bulgu | Önem | Kaynak |
 |---|---|---|---|
-| B-1 | **Birim çapraz-doğrulama yok:** BOM satır birimi malzemenin tanımlı/dönüştürülebilir birimi mi kontrol edilmiyor (sadece "UoM var mı"). Anlamsız birim girilebilir, patlatma/stok birimi karışır. | ORTA | `surec-entegrasyon-test-raporu.md:55-60` (X-5); `bom_service.py:73-75` |
+| B-1 | **Birim üyelik doğrulaması — ÇÖZÜLDÜ (2026-07-18, kısmi):** `assert_uom_for_material` bileşen satırında çağrılıyor (bileşenin tanımlı 4 biriminden biri olmalı). Kalıntı: dönüşüm/boyut doğrulaması yok (üretim 261 dönüşümsüz); legacy BOM re-save regresyon riski (bkz. §3.2 UYARI). | ORTA→DÜŞÜK | `bom_service._validate_lines`; `qa-malzeme-uom-guard-regresyon-2026-07-18` |
 | B-2 | **Bileşende pasif/blok kapısı yok:** `assert_material_usable` sadece mamule uygulanıyor; pasif/üretim-bloklu malzeme bileşen olarak eklenebilir. | DÜŞÜK-ORTA | `bom_service.py:111-124` (DOĞRULANMALI: kasıtlı mı) |
 | B-3 | **`create(status=ACTIVE)` çoklu-aktif sızıntısı:** create yolu `deactivate_others` çağırmaz; doğrudan ACTIVE oluşturulursa aynı mamul için >1 ACTIVE kayıt kalabilir (tüketici `version desc limit 1` ile maskeler). | DÜŞÜK | `bom_service.py:118-168` vs `:274` |
 | B-4 | **Revizyon log içerik snapshot'ı tutmuyor:** sadece version+not; eski satır/miktarlar geri alınamaz. Gerçek versiyonlama yok. | DÜŞÜK | `bom_revision_log.py`; `bom_service.py:249-259` |

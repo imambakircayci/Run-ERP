@@ -742,6 +742,17 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         order=65,
         section_root="/dashboard/sales",
     ),
+    # e-Fatura Takibi — satış faturalarının e-Belge (e-Fatura/e-Arşiv) durum izleme ekranı.
+    CatalogRouteItem(
+        id="dashboard-sales-einvoice-tracking",
+        href="/dashboard/sales/e-fatura-takibi",
+        label="e-Fatura Takibi",
+        kind="tab",
+        required=(),
+        icon="send",
+        order=66,
+        section_root="/dashboard/sales",
+    ),
     CatalogRouteItem(
         id="dashboard-sales-returns",
         href="/dashboard/sales/iade",

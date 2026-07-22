@@ -22,6 +22,17 @@ class MaterialSupplierService:
     async def list_for_material(self, material_id: uuid.UUID) -> list[MaterialSupplier]:
         return await self._repo.list_for_material(material_id)
 
+    async def _demote_other_preferred(
+        self, material_id: uuid.UUID, *, keep_link_id: uuid.UUID | None = None
+    ) -> None:
+        """Malzeme başına tek birincil tedarikçi kuralı: verilen bağlantı dışındaki tüm
+        `is_preferred=True` satırları False yapar (bkz. malzeme QA §6.15)."""
+        for other in await self._repo.list_for_material(material_id):
+            if other.id == keep_link_id:
+                continue
+            if other.is_preferred:
+                await self._repo.update(other, {"is_preferred": False})
+
     async def create(
         self,
         material_id: uuid.UUID,
@@ -49,7 +60,10 @@ class MaterialSupplierService:
             currency=data.currency.strip().upper(),
             note=data.note,
         )
-        return await self._repo.create(entity)
+        created = await self._repo.create(entity)
+        if created.is_preferred:
+            await self._demote_other_preferred(material_id, keep_link_id=created.id)
+        return created
 
     async def patch(
         self,
@@ -79,7 +93,10 @@ class MaterialSupplierService:
             payload["note"] = data.note
         if not payload:
             return row
-        return await self._repo.update(row, payload)
+        updated = await self._repo.update(row, payload)
+        if payload.get("is_preferred") is True:
+            await self._demote_other_preferred(material_id, keep_link_id=updated.id)
+        return updated
 
     async def delete(self, link_id: uuid.UUID, material_id: uuid.UUID) -> bool:
         row = await self._repo.get_by_id(link_id)

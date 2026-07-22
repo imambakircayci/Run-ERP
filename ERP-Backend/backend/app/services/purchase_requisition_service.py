@@ -9,7 +9,7 @@ from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
-from app.services.material_usage_guard import assert_material_usable
+from app.services.material_usage_guard import assert_material_usable, assert_uom_for_material
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import PR_STATUS_APPROVED, PR_STATUS_DRAFT, PR_STATUS_SUBMITTED
 from app.models.finance.branch import Branch
@@ -151,6 +151,7 @@ class PurchaseRequisitionService:
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail=f"Satır {i}: ölçü birimi geçersiz.")
+            assert_uom_for_material(mat, line_in.unit_of_measure_id, line_label=f"Satır {i}")
             qty = line_in.quantity
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")
@@ -274,6 +275,7 @@ class PurchaseRequisitionService:
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail=f"Satır {i}: ölçü birimi geçersiz.")
+            assert_uom_for_material(mat, line_in.unit_of_measure_id, line_label=f"Satır {i}")
             qty = line_in.quantity
             if qty <= 0:
                 raise ERPException(status_code=400, detail=f"Satır {i}: miktar pozitif olmalıdır.")

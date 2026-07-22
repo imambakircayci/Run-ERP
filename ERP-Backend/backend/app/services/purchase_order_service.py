@@ -9,7 +9,7 @@ from sqlalchemy import extract, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ERPException
-from app.services.material_usage_guard import assert_material_usable
+from app.services.material_usage_guard import assert_material_usable, assert_uom_for_material
 from app.services.partner_usage_guard import assert_partner_usable
 from app.core.procurement_document_number import max_numeric_suffix, procurement_doc_number
 from app.core.procurement_constants import (
@@ -154,6 +154,7 @@ class PurchaseOrderService:
             u = await self._uom_repo.get_by_id(line_in.unit_of_measure_id)
             if not u:
                 raise ERPException(status_code=400, detail="Ölçü birimi geçersiz.")
+            assert_uom_for_material(mat, line_in.unit_of_measure_id, line_label=f"Satır {i}")
 
             pr_line_id = line_in.purchase_requisition_line_id
             if pr_line_id is not None:
