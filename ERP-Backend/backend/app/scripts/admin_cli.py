@@ -54,19 +54,19 @@ async def _count_active_super_admins(session) -> int:
 
 
 # ── Komutlar ─────────────────────────────────────────────────────────────────
-async def cmd_create_superadmin(args: argparse.Namespace) -> int:
-    email = normalize_email(args.email)
+async def _create_admin(email_raw: str, full_name: str | None, role: str, password: str | None) -> int:
+    email = normalize_email(email_raw)
     async with AsyncSessionFactory() as session:
         if await _get_by_email(session, email):
             _print(f"HATA: {email} zaten mevcut.")
             return 1
 
-        temp_password = args.password or passwords.generate_temp_password()
+        temp_password = password or passwords.generate_temp_password()
         admin = PlatformAdmin(
             email=email,
-            full_name=args.full_name,
+            full_name=full_name,
             hashed_password=passwords.hash_password(temp_password),
-            role=rbac.ROLE_SUPER_ADMIN,
+            role=role,
             is_active=True,
             totp_enabled=False,
         )
@@ -74,19 +74,28 @@ async def cmd_create_superadmin(args: argparse.Namespace) -> int:
         await session.flush()
         await write_audit(
             session,
-            action="breakglass.create_superadmin",
+            action="breakglass.create_admin",
             target_type="platform_admin",
             target_id=str(admin.id),
-            detail={"email": email},
+            detail={"email": email, "role": role},
         )
         await session.commit()
 
-    _print("✓ Süper admin oluşturuldu.")
+    _print(f"✓ Admin oluşturuldu ({role}).")
     _print(f"  E-posta        : {email}")
     _print(f"  Geçici parola  : {temp_password}")
     _print("  → İlk girişte kalıcı parola belirlenir ve authenticator (TOTP) kurulur.")
-    _print("  → POLİTİKA: en az 2 süper admin bulunmalı; ikinciyi de oluşturun.")
+    if role == rbac.ROLE_SUPER_ADMIN:
+        _print("  → POLİTİKA: en az 2 süper admin bulunmalı; ikinciyi de oluşturun.")
     return 0
+
+
+async def cmd_create_superadmin(args: argparse.Namespace) -> int:
+    return await _create_admin(args.email, args.full_name, rbac.ROLE_SUPER_ADMIN, args.password)
+
+
+async def cmd_create_admin(args: argparse.Namespace) -> int:
+    return await _create_admin(args.email, args.full_name, args.role, args.password)
 
 
 async def cmd_list_admins(args: argparse.Namespace) -> int:
@@ -185,6 +194,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--full-name", default=None)
     p.add_argument("--password", default=None, help="Belirtilmezse güçlü geçici parola üretilir")
     p.set_defaults(func=cmd_create_superadmin)
+
+    p = sub.add_parser("create-admin", help="Belirli rolde admin oluştur")
+    p.add_argument("--email", required=True)
+    p.add_argument("--full-name", default=None)
+    p.add_argument("--role", required=True, choices=sorted(rbac.ADMIN_ROLES))
+    p.add_argument("--password", default=None)
+    p.set_defaults(func=cmd_create_admin)
 
     p = sub.add_parser("list-admins", help="Adminleri listele")
     p.add_argument("--role", choices=sorted(rbac.ADMIN_ROLES), default=None)

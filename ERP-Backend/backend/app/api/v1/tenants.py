@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.exceptions import ERPException
-from app.api.deps import verify_system_api_key
+from app.api.deps import require_admin_permission
+from app.core.auth import rbac
 from app.db.session import get_db_session
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -23,7 +24,7 @@ router = APIRouter()
 @router.post(
     "",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_MANAGE))],
 )
 async def create_tenant(
     body: TenantCreate,
@@ -40,7 +41,7 @@ async def create_tenant(
 @router.get(
     "",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_tenants(
     session: AsyncSession = Depends(get_db_session),
@@ -55,7 +56,7 @@ async def list_tenants(
 @router.get(
     "/{tenant_id}/users-overview",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def get_tenant_users_overview(
     tenant_id: uuid.UUID,
@@ -71,7 +72,7 @@ async def get_tenant_users_overview(
 @router.patch(
     "/{tenant_id}",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_STATUS))],
 )
 async def update_tenant_status(
     tenant_id: uuid.UUID,

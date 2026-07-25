@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import backup_codes, totp
+from app.core.auth import backup_codes, step_up, totp
 from app.core.auth.audit import write_audit
 from app.core.auth.principal import Principal
 from app.core.auth.passwords import (
@@ -267,6 +267,31 @@ class PlatformAdminService:
         # eski refresh'i iptal et (rotation)
         await revocation.revoke_jti(payload["jti"], refresh_ttl_seconds())
         return self._issue_tokens(admin)
+
+    # ── step-up (hassas işlem öncesi yeniden-TOTP) ───────────────────────────
+    async def step_up(self, admin_id: str, code: str, ip: str | None) -> None:
+        admin = await self._get_by_id(admin_id)
+        if not admin or not admin.is_active or not admin.totp_enabled:
+            raise TokenInvalidError()
+
+        secret = decrypt_secret(admin.totp_secret_enc)
+        ok = bool(secret) and totp.verify_code(secret, code)
+        if not ok:
+            ok = await self._consume_backup_code(admin, code)
+        if not ok:
+            await write_audit(
+                self._session, action="step_up.fail", actor=self._principal(admin),
+                actor_ip=ip, target_type="platform_admin", target_id=str(admin.id),
+            )
+            await self._session.commit()
+            raise ForbiddenError("Doğrulama kodu geçersiz.")
+
+        await step_up.mark_step_up(str(admin.id))
+        await write_audit(
+            self._session, action="step_up.success", actor=self._principal(admin),
+            actor_ip=ip, target_type="platform_admin", target_id=str(admin.id),
+        )
+        await self._session.commit()
 
     # ── 4) logout ────────────────────────────────────────────────────────────
     async def logout(self, access_payload: dict[str, Any], refresh_token: str | None) -> None:

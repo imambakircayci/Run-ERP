@@ -33,3 +33,7 @@ class AdminRefreshRequest(BaseModel):
 
 class AdminLogoutRequest(BaseModel):
     refresh_token: str | None = None
+
+
+class AdminStepUpRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=20)

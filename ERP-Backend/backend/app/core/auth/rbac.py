@@ -23,6 +23,7 @@ PERM_TENANT_MANAGE = "tenant.manage"  # oluştur/sil
 PERM_TABLE_READ = "table.read"
 PERM_TABLE_WRITE = "table.write"  # + step-up zorunlu
 PERM_EBELGE_MANAGE = "ebelge.manage"
+PERM_SETTINGS_MANAGE = "settings.manage"  # global ayarlar: banka kodları, kur, partner kod, ekran
 PERM_ADMIN_MANAGE = "admin.manage"  # admin oluştur/rol/devre dışı/MFA sıfırla
 PERM_AUDIT_VIEW = "audit.view"
 
@@ -38,6 +39,7 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             PERM_TABLE_READ,
             PERM_TABLE_WRITE,
             PERM_EBELGE_MANAGE,
+            PERM_SETTINGS_MANAGE,
             PERM_AUDIT_VIEW,
         },
     ),
@@ -49,6 +51,7 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             PERM_TABLE_READ,
             PERM_TABLE_WRITE,
             PERM_EBELGE_MANAGE,
+            PERM_SETTINGS_MANAGE,
             PERM_ADMIN_MANAGE,
             PERM_AUDIT_VIEW,
         },
@@ -59,6 +62,16 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 STEP_UP_PERMISSIONS: frozenset[str] = frozenset(
     {PERM_TABLE_WRITE, PERM_TENANT_MANAGE, PERM_ADMIN_MANAGE},
 )
+
+# Salt-okuma izinleri — denetim izi (audit) yazılmaz
+READ_PERMISSIONS: frozenset[str] = frozenset(
+    {PERM_TENANT_VIEW, PERM_TABLE_READ, PERM_AUDIT_VIEW},
+)
+
+
+def is_mutating(permission: str) -> bool:
+    """Değişiklik yapan (audit gerektiren) izin mi?"""
+    return permission not in READ_PERMISSIONS
 
 
 def is_valid_role(role: str) -> bool:

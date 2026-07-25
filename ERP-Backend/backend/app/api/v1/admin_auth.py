@@ -7,7 +7,8 @@ Ayrıca refresh (rotation) ve logout (jti iptali). Bkz. docs/guvenlik/admin-auth
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_admin_access_payload
+from app.api.deps import get_admin_access_payload, get_admin_principal
+from app.core.auth.principal import Principal
 from app.db.session import get_db_session
 from app.schemas.admin_auth import (
     AdminEnrollConfirmRequest,
@@ -16,6 +17,7 @@ from app.schemas.admin_auth import (
     AdminLogoutRequest,
     AdminMfaRequest,
     AdminRefreshRequest,
+    AdminStepUpRequest,
 )
 from app.schemas.common import APIResponse
 from app.services.platform_admin_service import PlatformAdminService
@@ -77,6 +79,19 @@ async def admin_mfa(
     service = PlatformAdminService(session)
     data = await service.verify_mfa(body.challenge_token, body.code, _client_ip(request))
     return APIResponse(message="Giriş başarılı.", data=data)
+
+
+@router.post("/step-up", response_model=APIResponse)
+async def admin_step_up(
+    body: AdminStepUpRequest,
+    request: Request,
+    principal: Principal = Depends(get_admin_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> APIResponse:
+    """Hassas işlem öncesi yeniden-TOTP. Başarılıysa kısa süre step-up penceresi açılır."""
+    service = PlatformAdminService(session)
+    await service.step_up(principal.id, body.code, _client_ip(request))
+    return APIResponse(message="Ek doğrulama başarılı.")
 
 
 @router.post("/refresh", response_model=APIResponse)

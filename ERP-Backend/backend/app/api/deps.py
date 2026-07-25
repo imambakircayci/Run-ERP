@@ -16,13 +16,17 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import rbac as admin_rbac
 from app.core.auth import revocation as admin_revocation
+from app.core.auth import step_up as admin_step_up
 from app.core.auth import tokens as admin_tokens
+from app.core.auth.audit import write_audit
 from app.core.auth.principal import Principal
 
 from app.core.config import get_settings
 from app.core.constants import SCHEMA_NAME_PATTERN, normalize_email
 from app.core.exceptions import (
+    ERPException,
     ForbiddenError,
     InvalidCredentialsError,
     SystemAPIKeyError,
@@ -306,3 +310,56 @@ async def get_admin_principal(
         role=payload.get("role", ""),
         email=payload.get("email"),
     )
+
+
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64] or None
+    return request.client.host if request.client else None
+
+
+def require_admin_permission(permission: str):  # noqa: ANN201 — FastAPI dependency factory
+    """Belirli bir izni zorunlu kılan bağımlılık üretir (RBAC — C1 Aşama 3).
+
+    - Kimlik: verify_system_api_key (admin JWT || ham anahtar).
+    - Ham anahtar (break-glass) → rol yok → super_admin kabul edilir (tam yetki).
+    - İzin step-up gerektiriyorsa (tablo yazma, tenant/admin yönetimi) ve kimlik gerçek
+      bir admin ise, son N dakikada step-up yapılmış olmalı. Break-glass step-up'ı atlar.
+    """
+
+    async def _dep(
+        request: Request,
+        session: AsyncSession = Depends(get_db_session),
+        _auth: object = Depends(verify_system_api_key),
+    ) -> "Principal | None":
+        principal: Principal | None = getattr(request.state, "admin_principal", None)
+        role = principal.role if principal else admin_rbac.ROLE_SUPER_ADMIN
+
+        if not admin_rbac.has_permission(role, permission):
+            raise ForbiddenError("Bu işlem için yetkiniz yok.")
+
+        if admin_rbac.requires_step_up(permission) and principal is not None:
+            if not await admin_step_up.has_step_up(principal.id):
+                raise ERPException(
+                    status_code=403,
+                    detail="Bu işlem için ek doğrulama (step-up) gerekli.",
+                    error_code="STEP_UP_REQUIRED",
+                )
+
+        # Değişiklik yapan işlemler denetim izine yazılır (endpoint commit'iyle birlikte).
+        if admin_rbac.is_mutating(permission):
+            params = dict(getattr(request, "path_params", {}) or {})
+            await write_audit(
+                session,
+                action=f"admin.{permission}",
+                actor=principal,
+                actor_ip=_client_ip(request),
+                target_type=params.get("table_key") and "table_row" or params.get("tenant_id") and "tenant" or None,
+                target_id=params.get("row_id") or params.get("tenant_id") or params.get("integrator_id"),
+                tenant_id=params.get("tenant_id"),
+                detail={"method": request.method, "path": request.url.path, "params": params},
+            )
+        return principal
+
+    return _dep
