@@ -4,6 +4,7 @@ from app.api.deps import commit_session_before_response
 from app.api.v1 import (
     accounting_setup,
     admin,
+    admin_auth,
     admin_tables,
     auth,
     authorization,
@@ -52,6 +53,7 @@ _commit_before_response = [Depends(commit_session_before_response, scope="functi
 
 api_v1_router.include_router(health.router, tags=["Health"])
 api_v1_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
+api_v1_router.include_router(admin_auth.router, prefix="/admin/auth", tags=["Admin auth"])
 api_v1_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
 api_v1_router.include_router(admin_tables.router, prefix="/admin", tags=["Admin tables"])
 api_v1_router.include_router(ebelge_admin.router, prefix="/admin", tags=["Admin e-Belge"])

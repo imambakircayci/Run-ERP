@@ -6,6 +6,7 @@
 - verify_system_api_key  : Tenant yönetim endpoint'leri için sistem anahtarı kontrolü.
 """
 
+import hmac
 import uuid
 from collections.abc import AsyncGenerator
 
@@ -14,6 +15,10 @@ from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import revocation as admin_revocation
+from app.core.auth import tokens as admin_tokens
+from app.core.auth.principal import Principal
 
 from app.core.config import get_settings
 from app.core.constants import SCHEMA_NAME_PATTERN, normalize_email
@@ -231,9 +236,73 @@ async def require_tenant_user_manager(
     )
 
 
-async def verify_system_api_key(
-    x_system_api_key: str = Header(..., alias="X-System-API-Key"),
-) -> None:
-    """Tenant oluşturma gibi sistem seviyesi işlemler için API key kontrolü."""
-    if x_system_api_key != _settings.SYSTEM_API_KEY:
+def _extract_admin_token(request: Request) -> str | None:
+    """Admin kimliğini `Authorization: Bearer <jwt>` veya `X-System-API-Key`'ten alır."""
+    auth = request.headers.get("authorization")
+    if auth and auth.lower().startswith("bearer "):
+        return auth[7:].strip() or None
+    xkey = request.headers.get("x-system-api-key")
+    return xkey.strip() if xkey else None
+
+
+async def _principal_from_admin_token(token: str) -> "Principal | None":
+    """Token geçerli bir admin access JWT ise Principal, değilse None."""
+    try:
+        payload = admin_tokens.decode(token)
+    except jwt.PyJWTError:
+        return None
+    if payload.get("type") != admin_tokens.TYPE_ACCESS:
+        return None
+    role = payload.get("role")
+    if not role or await admin_revocation.is_revoked(payload.get("jti")):
+        return None
+    return Principal(id=payload.get("sub", ""), role=role, email=payload.get("email"))
+
+
+async def verify_system_api_key(request: Request) -> "Principal | None":
+    """Sistem seviyesi admin uçları için kimlik doğrulama (çift kabul — C1 Aşama 2).
+
+    Kabul edilenler:
+      1. Geçerli admin access JWT (yeni akış) → Principal döner, request.state'e yazılır.
+      2. ADMIN_ACCEPT_RAW_KEY iken ham SYSTEM_API_KEY (eski akış / break-glass) → None.
+    """
+    token = _extract_admin_token(request)
+    if token:
+        principal = await _principal_from_admin_token(token)
+        if principal is not None:
+            request.state.admin_principal = principal
+            return principal
+        if _settings.ADMIN_ACCEPT_RAW_KEY and hmac.compare_digest(
+            token, _settings.SYSTEM_API_KEY,
+        ):
+            request.state.admin_principal = None  # ham anahtar / break-glass
+            return None
+    raise SystemAPIKeyError()
+
+
+async def get_admin_access_payload(request: Request) -> dict:
+    """Yalnız gerçek admin access JWT kabul eder (ham anahtar değil). logout/step-up için."""
+    token = _extract_admin_token(request)
+    if not token:
         raise SystemAPIKeyError()
+    try:
+        payload = admin_tokens.decode(token)
+    except jwt.ExpiredSignatureError:
+        raise TokenExpiredError()
+    except jwt.PyJWTError:
+        raise TokenInvalidError()
+    if payload.get("type") != admin_tokens.TYPE_ACCESS:
+        raise TokenInvalidError()
+    if await admin_revocation.is_revoked(payload.get("jti")):
+        raise TokenInvalidError()
+    return payload
+
+
+async def get_admin_principal(
+    payload: dict = Depends(get_admin_access_payload),
+) -> "Principal":
+    return Principal(
+        id=payload.get("sub", ""),
+        role=payload.get("role", ""),
+        email=payload.get("email"),
+    )
