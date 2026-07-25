@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
+import { adminLogoutServer } from '@/features/admin/services/adminApi';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 
@@ -71,7 +72,7 @@ function isRouteActive(pathname: string, href: string): boolean {
 export default function AdminPanelLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { token, logout, hydrate } = useAdminStore();
+  const { token, refreshToken, logout, hydrate } = useAdminStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -109,8 +110,16 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
 
   if (!ready || !token) return null;
 
-  function handleLogout() {
+  async function handleLogout() {
     if (!window.confirm('Çıkış yapmak istediğinize emin misiniz?')) return;
+    if (token) {
+      // Sunucu tarafında token iptali (best-effort); ağ hatası çıkışı engellemesin.
+      try {
+        await adminLogoutServer(token, refreshToken);
+      } catch {
+        /* yoksay */
+      }
+    }
     logout();
     router.replace('/admin/login');
   }

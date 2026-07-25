@@ -29,7 +29,7 @@ function firstUnusedGroup(existing: PartnerCodeSettingItem[]): string {
 }
 
 export default function AdminPartnerCodeSettingsPage() {
-  const systemKey = useAdminStore((s) => s.systemKey);
+  const systemKey = useAdminStore((s) => s.token);
   const [rows, setRows] = useState<PartnerCodeSettingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

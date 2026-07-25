@@ -21,7 +21,7 @@ const fieldStyle = { borderColor: 'rgba(15,45,98,0.14)', color: C.ink2 } as cons
 const labelClass = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide';
 
 export default function AdminGeneralExchangeRatesPage() {
-  const systemKey = useAdminStore((state) => state.systemKey);
+  const systemKey = useAdminStore((state) => state.token);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate);
   const [currencyCode, setCurrencyCode] = useState('');
   const [maxFallbackDays, setMaxFallbackDays] = useState(7);

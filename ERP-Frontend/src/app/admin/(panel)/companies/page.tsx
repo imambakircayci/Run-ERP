@@ -19,7 +19,7 @@ import {
 } from '@/features/admin/adminUi';
 
 export default function AdminCompaniesPage() {
-  const systemKey = useAdminStore((s) => s.systemKey);
+  const systemKey = useAdminStore((s) => s.token);
   const [rows, setRows] = useState<TenantAdminListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
