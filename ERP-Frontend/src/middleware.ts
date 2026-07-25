@@ -10,11 +10,11 @@ export function middleware(request: NextRequest) {
   // style-src için 'unsafe-inline' ZORUNLU (Next.js & Tailwind css-in-js yapısı gereği).
   const cspHeader = `
     default-src 'self';
-    script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://cdn.jsdelivr.net;
+    script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://cdn.jsdelivr.net;
     style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com;
     img-src 'self' data: blob:;
     font-src 'self' data: https://fonts.gstatic.com;
-    connect-src 'self' http://localhost http://127.0.0.1 http://localhost:3000 http://127.0.0.1:3000;
+    connect-src *;
     object-src 'none';
     base-uri 'self';
     form-action 'self';
