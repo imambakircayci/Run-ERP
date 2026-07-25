@@ -64,7 +64,10 @@ services:
       pull: true
     env_file:
       - ./ERP-Backend/.env
-      - ./.backup.env
+      # .backup.env gitignore'da (restic/R2 sırları) → git reset --hard ile GELMEZ.
+      # required:false: dosya yoksa deploy ÇÖKMEZ (yedekleme devre dışı kalır, app açılır).
+      - path: ./.backup.env
+        required: false
     init: true
     depends_on:
       db:
