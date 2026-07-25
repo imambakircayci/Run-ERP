@@ -14,7 +14,7 @@ import type { APIResponse } from '@/types';
 
 export default function ChangePasswordPage() {
   const router = useRouter();
-  const { user, setUser } = useAuthStore();
+  const { user, setUser, setAuth } = useAuthStore();
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -60,10 +60,17 @@ export default function ChangePasswordPage() {
 
     setLoading(true);
     try {
-      await changeMyPassword({
+      const tokens = await changeMyPassword({
         current_password: currentPassword,
         new_password: newPassword,
       });
+      /** Şifre değişimi token_version'ı artırır → eski token geçersiz; taze token'ları hemen sakla. */
+      setAuth(
+        tokens.access_token,
+        tokens.refresh_token,
+        tokens.must_change_password,
+        tokens.email_verified,
+      );
       const fresh = await getMe();
       setUser(fresh);
       router.replace(fresh.email_verified ? '/dashboard' : '/dashboard/security');

@@ -44,11 +44,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   setAuth: (token, refreshToken, mustChangePassword = false, emailVerified = false) => {
     const tenantId = extractTenantId(token) ?? '';
     localStorage.setItem('token', token);
-    localStorage.setItem('refreshToken', refreshToken);
+    /**
+     * Aşama 4: refresh token artık HttpOnly cookie'de tutulur; XSS ile okunamasın diye
+     * localStorage'a YAZILMAZ. Web'de sunucu gövdede boş ('') döner. Varsa eski kaydı temizle.
+     */
+    localStorage.removeItem('refreshToken');
     localStorage.setItem('tenantId', tenantId);
     localStorage.setItem(MUST_CHANGE_KEY, mustChangePassword ? '1' : '0');
     localStorage.setItem(EMAIL_VERIFIED_KEY, emailVerified ? '1' : '0');
-    set({ token, refreshToken, tenantId, mustChangePassword, emailVerified });
+    set({ token, refreshToken: refreshToken || null, tenantId, mustChangePassword, emailVerified });
   },
 
   setUser: (user) => {
@@ -90,6 +94,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.removeItem('tenantId');
       localStorage.removeItem(MUST_CHANGE_KEY);
       localStorage.removeItem(EMAIL_VERIFIED_KEY);
+      /**
+       * İş verisi (teklif taslakları, kasa taslağı, numaralandırma sayaçları — 'erp-' önekli)
+       * ortak/halka açık bilgisayarda sonraki kullanıcıya kalmasın diye çıkışta temizlenir.
+       * Auth anahtarları 'erp-' öneki taşımaz; onlara dokunulmaz.
+       */
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('erp-')) localStorage.removeItem(k);
+        }
+      } catch {
+        /* localStorage erişilemezse yoksay */
+      }
       set({
         token: null,
         refreshToken: null,
@@ -104,12 +121,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   hydrate: () => {
     if (typeof window === 'undefined') return;
     const token = localStorage.getItem('token');
-    const refreshToken = localStorage.getItem('refreshToken');
     const tenantId = localStorage.getItem('tenantId');
     const mustChangePassword = localStorage.getItem(MUST_CHANGE_KEY) === '1';
     const emailVerified = localStorage.getItem(EMAIL_VERIFIED_KEY) === '1';
-    if (token && refreshToken && tenantId) {
-      set({ token, refreshToken, tenantId, mustChangePassword, emailVerified });
+    /** Refresh cookie'de tutulduğundan artık gerekli değil; access + tenant yeterli (Aşama 4). */
+    if (token && tenantId) {
+      set({ token, refreshToken: null, tenantId, mustChangePassword, emailVerified });
     }
   },
 }));

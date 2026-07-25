@@ -141,6 +141,24 @@ class TenantSchemaSyncService:
             )
             await connection.execute(
                 text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
                     f'ALTER TABLE "{schema_name}".partners '
                     "ADD COLUMN IF NOT EXISTS is_personnel BOOLEAN NOT NULL DEFAULT false"
                 ),

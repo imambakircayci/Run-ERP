@@ -185,5 +185,7 @@ class SecurityService:
                 "password_reset_token": None,
                 "password_reset_sent_at": None,
                 "must_change_password": False,
+                # token_version++ → şifre sıfırlanınca tüm eski oturumlar geçersiz (Aşama 3).
+                "token_version": (user.token_version or 0) + 1,
             },
         )

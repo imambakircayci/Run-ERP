@@ -19,4 +19,10 @@ class TokenResponse(BaseModel):
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str
+    # Web istemcide refresh HttpOnly cookie'den okunur → gövdede gelmeyebilir (Aşama 4).
+    refresh_token: str | None = None
+
+
+class LogoutRequest(BaseModel):
+    # Verilirse refresh token da iptal edilir (denylist). Opsiyonel — eski istemci uyumu.
+    refresh_token: str | None = None

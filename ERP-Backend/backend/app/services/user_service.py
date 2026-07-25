@@ -73,7 +73,7 @@ class UserService:
 
     async def change_password(
         self, user_id: uuid.UUID, data: PasswordChange,
-    ) -> None:
+    ) -> User:
         user = await self._repo.get_by_id(user_id)
         if not user:
             raise ForbiddenError("Kullanıcı bulunamadı.")
@@ -87,7 +87,10 @@ class UserService:
                 "özel karakter içermelidir.",
             )
 
-        await self._repo.update(user, {
+        # token_version++ → mevcut oturum HARİÇ tüm eski token'lar geçersiz olur.
+        # (Çağıran endpoint bu kullanıcı için taze token üretip mevcut istemciyi ayakta tutar.)
+        return await self._repo.update(user, {
             "hashed_password": hash_password(data.new_password),
             "must_change_password": False,
+            "token_version": (user.token_version or 0) + 1,
         })
