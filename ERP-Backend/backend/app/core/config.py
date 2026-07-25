@@ -35,7 +35,17 @@ class Settings(BaseSettings):
 
     # System
     SYSTEM_API_KEY: str
-    RATE_LIMIT_PER_MINUTE: int = 60
+    # Login brute-force koruması
+    LOGIN_IP_RATE_LIMIT_PER_MINUTE: int = 10
+    LOGIN_FAIL_THRESHOLD_TEMP_LOCK_1: int = 3
+    LOGIN_FAIL_THRESHOLD_TEMP_LOCK_2: int = 6
+    LOGIN_FAIL_THRESHOLD_PERMANENT_LOCK: int = 10
+    LOGIN_TEMP_LOCK_1_SECONDS: int = 60
+    LOGIN_TEMP_LOCK_2_SECONDS: int = 300
+    LOGIN_FAIL_COUNTER_TTL_SECONDS: int = 1800
+
+    # OTP brute-force koruması
+    OTP_MAX_FAILED_ATTEMPTS: int = 5
 
     # Email / security
     SMTP_HOST: str = ""

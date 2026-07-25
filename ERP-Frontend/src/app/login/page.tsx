@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { login } from '@/features/auth/services/authApi';
@@ -290,6 +290,22 @@ function LoginForm() {
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retryAfter, setRetryAfter] = useState<number | null>(null);
+
+  // Geri sayım efekti
+  useEffect(() => {
+    if (retryAfter === null || retryAfter <= 0) return;
+    const timer = setInterval(() => {
+      setRetryAfter((prev) => {
+        if (prev === null || prev <= 1) {
+          clearInterval(timer);
+          return null;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [retryAfter]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -312,9 +328,16 @@ function LoginForm() {
       /** Yetki kataloğu yalnızca dashboard layout'ta getMe() sonrası yüklenir; giriş anında loadCatalog 403 ile yarışmasın. */
       router.push(forcePw ? '/dashboard/change-password' : emailVerified ? '/dashboard' : '/dashboard/security');
     } catch (err) {
-      const axiosErr = err as AxiosError<APIResponse>;
-      const msg = axiosErr.response?.data?.message;
-      setError(msg || 'Giriş başarısız. Bilgilerinizi kontrol edin.');
+      const axErr = err as AxiosError<APIResponse<{ retry_after?: number | null }>>;
+      const status = axErr.response?.status;
+      const responseData = axErr.response?.data;
+      const message = responseData?.message ?? 'Giriş başarısız. Bilgilerinizi kontrol edin.';
+      const retrySeconds = (responseData?.data as { retry_after?: number | null } | undefined)?.retry_after;
+
+      if ((status === 423 || status === 429) && retrySeconds) {
+        setRetryAfter(retrySeconds);
+      }
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -469,7 +492,14 @@ function LoginForm() {
                   <span className="icon">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                   </span>
-                  <span>{error}</span>
+                  <div>
+                    <div>{error}</div>
+                    {retryAfter !== null && retryAfter > 0 && (
+                      <div style={{ marginTop: '6px', fontWeight: 600 }}>
+                        ⏱ {retryAfter} saniye sonra tekrar deneyebilirsiniz
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -540,7 +570,7 @@ function LoginForm() {
                   <Link href="/forgot-password" className="link">Şifremi unuttum</Link>
                 </div>
 
-                <button type="submit" className="btn-primary" disabled={loading}>
+                <button type="submit" className="btn-primary" disabled={loading || (retryAfter !== null && retryAfter > 0)}>
                   {loading ? (
                     <>
                       <span className="spinner"></span>

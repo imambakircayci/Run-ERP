@@ -11,6 +11,7 @@ from app.core.security import hash_password, validate_password_strength
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.services.email_service import EmailService
+from app.services.otp_rate_limiter import clear_otp_attempts, record_failed_otp_attempt
 
 
 class SecurityService:
@@ -63,12 +64,24 @@ class SecurityService:
         if user.email_verified:
             return
         if user.email_verification_token != token:
+            is_locked = await record_failed_otp_attempt(user.email, "email_verify")
+            if is_locked:
+                await self._user_repo.update(
+                    user,
+                    {
+                        "email_verification_token": None,
+                        "email_verification_sent_at": None,
+                    }
+                )
+                raise ForbiddenError("Çok fazla başarısız deneme yaptınız. Kodunuz iptal edildi, lütfen yeniden kod talep edin.")
             raise ForbiddenError("Doğrulama kodu geçersiz.")
         if self._is_expired(
             user.email_verification_sent_at,
             self._settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_MINUTES,
         ):
             raise ForbiddenError("Doğrulama kodunun süresi doldu.")
+
+        await clear_otp_attempts(user.email, "email_verify")
 
         await self._user_repo.update(
             user,
@@ -111,6 +124,17 @@ class SecurityService:
         if user.email_change_new_email != normalized_email:
             raise ForbiddenError("Doğrulama bekleyen e-posta adresi ile girdiğiniz adres eşleşmiyor.")
         if user.email_change_new_token != token:
+            is_locked = await record_failed_otp_attempt(user.email, "email_change_confirm")
+            if is_locked:
+                await self._user_repo.update(
+                    user,
+                    {
+                        "email_change_new_email": None,
+                        "email_change_new_token": None,
+                        "email_change_new_sent_at": None,
+                    }
+                )
+                raise ForbiddenError("Çok fazla başarısız deneme yaptınız. Kodunuz iptal edildi, lütfen yeniden e-posta değiştirme talebi oluşturun.")
             raise ForbiddenError("Doğrulama kodu geçersiz.")
         if self._is_expired(
             user.email_change_new_sent_at,
@@ -121,6 +145,8 @@ class SecurityService:
         existing_user = await self._user_repo.get_by_email(normalized_email)
         if existing_user and existing_user.id != user.id:
             raise ERPException(status_code=400, detail="Bu e-posta adresi başka bir kullanıcı tarafından kullanılıyor.")
+
+        await clear_otp_attempts(user.email, "email_change_confirm")
 
         await self._user_repo.update(
             user,
@@ -160,6 +186,16 @@ class SecurityService:
         if not user or not user.is_active:
             raise ForbiddenError("Kod geçersiz.")
         if user.password_reset_token != token:
+            is_locked = await record_failed_otp_attempt(user.email, "pwd_reset")
+            if is_locked:
+                await self._user_repo.update(
+                    user,
+                    {
+                        "password_reset_token": None,
+                        "password_reset_sent_at": None,
+                    }
+                )
+                raise ForbiddenError("Çok fazla başarısız deneme yaptınız. Kodunuz iptal edildi, lütfen yeniden şifre sıfırlama talebi oluşturun.")
             raise ForbiddenError("Kod geçersiz.")
         if self._is_expired(
             user.password_reset_sent_at,
@@ -178,12 +214,28 @@ class SecurityService:
             raise ForbiddenError("Şifre yenileme işlemi tamamlanamadı.")
 
         await self.validate_password_reset_token(email=email, token=token)
-        await self._user_repo.update(
-            user,
-            {
-                "hashed_password": hash_password(new_password),
-                "password_reset_token": None,
-                "password_reset_sent_at": None,
-                "must_change_password": False,
-            },
-        )
+
+        await clear_otp_attempts(user.email, "pwd_reset")
+
+        update_fields: dict = {
+            "hashed_password": hash_password(new_password),
+            "password_reset_token": None,
+            "password_reset_sent_at": None,
+            "must_change_password": False,
+        }
+
+        # Brute-force sonucu bloke edilmişse şifre sıfırlama ile kilidi kaldır
+        if user.is_locked:
+            update_fields.update({
+                "is_locked": False,
+                "locked_at": None,
+                "lock_reason": None,
+            })
+            # Redis sayacını da temizle
+            try:
+                from app.services.login_rate_limiter import record_successful_login
+                await record_successful_login(normalize_email(email), "")
+            except Exception:
+                pass  # Redis bağlantı hatası şifre sıfırlamayı engellemesin
+
+        await self._user_repo.update(user, update_fields)

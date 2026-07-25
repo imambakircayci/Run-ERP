@@ -139,6 +139,25 @@ class TenantSchemaSyncService:
                     "ADD COLUMN IF NOT EXISTS ui_layout JSONB"
                 ),
             )
+            # Login brute-force koruması: hesap kilitleme alanları
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT false"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ"
+                ),
+            )
+            await connection.execute(
+                text(
+                    f'ALTER TABLE "{schema_name}".users '
+                    "ADD COLUMN IF NOT EXISTS lock_reason VARCHAR(255)"
+                ),
+            )
             await connection.execute(
                 text(
                     f'ALTER TABLE "{schema_name}".partners '

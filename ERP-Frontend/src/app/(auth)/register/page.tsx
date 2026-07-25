@@ -96,7 +96,7 @@ export default function RegisterPage() {
             </p>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Input
               label="Şirket adı"
               required
@@ -112,48 +112,54 @@ export default function RegisterPage() {
               onChange={(e) => setContactName(e.target.value)}
             />
           </div>
-          <Input
-            label="E-posta"
-            type="email"
-            required
-            autoComplete="email"
-            value={contactEmail}
-            onChange={(e) => setContactEmail(e.target.value)}
-          />
-          <Input
-            label="Telefon (isteğe bağlı)"
-            type="tel"
-            autoComplete="tel"
-            value={contactPhone}
-            onChange={(e) => setContactPhone(e.target.value)}
-          />
-          <Input
-            label="Şifre"
-            type="password"
-            required
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <Input
-            label="Şifre (tekrar)"
-            type="password"
-            required
-            autoComplete="new-password"
-            value={passwordConfirm}
-            onChange={(e) => setPasswordConfirm(e.target.value)}
-          />
-          <p className="text-xs text-slate-500">
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="E-posta"
+              type="email"
+              required
+              autoComplete="email"
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+            />
+            <Input
+              label="Telefon (isteğe bağlı)"
+              type="tel"
+              autoComplete="tel"
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Şifre"
+              type="password"
+              required
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <Input
+              label="Şifre (tekrar)"
+              type="password"
+              required
+              autoComplete="new-password"
+              value={passwordConfirm}
+              onChange={(e) => setPasswordConfirm(e.target.value)}
+            />
+          </div>
+          <p className="text-[11px] leading-tight text-slate-500 mt-0">
             En az 8 karakter; küçük harf, büyük harf, rakam ve özel karakter içermelidir.
           </p>
 
-          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-700">
+          <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+            <label className="flex items-start gap-2 text-[11px] leading-4 text-slate-700">
               <input
                 type="checkbox"
                 checked={acceptedTerms}
                 onChange={(e) => setAcceptedTerms(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
               />
               <span>
                 <Link
@@ -174,12 +180,12 @@ export default function RegisterPage() {
                 ’nı okudum, kabul ediyorum. <span className="text-error">*</span>
               </span>
             </label>
-            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-700">
+            <label className="flex items-start gap-2 text-[11px] leading-4 text-slate-700">
               <input
                 type="checkbox"
                 checked={acceptedKvkk}
                 onChange={(e) => setAcceptedKvkk(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
               />
               <span>
                 <Link
@@ -193,23 +199,22 @@ export default function RegisterPage() {
                 <span className="text-error">*</span>
               </span>
             </label>
-            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-600">
+            <label className="flex items-start gap-2 text-[11px] leading-4 text-slate-600">
               <input
                 type="checkbox"
                 checked={acceptedMarketing}
                 onChange={(e) => setAcceptedMarketing(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
               />
               <span>
-                Kampanya, duyuru ve bilgilendirmelerden haberdar olmak için ticari elektronik ileti
-                almak istiyorum. <span className="text-slate-400">(isteğe bağlı)</span>
+                Kampanyalardan haberdar olmak için elektronik ileti almak istiyorum. <span className="text-slate-400">(isteğe bağlı)</span>
               </span>
             </label>
           </div>
 
           <Button
             type="submit"
-            className="w-full"
+            className="w-full h-11"
             disabled={loading || !acceptedTerms || !acceptedKvkk}
           >
             {loading ? 'Kaydediliyor…' : 'Kayıt ol'}

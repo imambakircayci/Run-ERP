@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +25,7 @@ from app.models.user import User
 from app.services.auth_service import AuthService
 from app.services.login_tenant_resolution_service import LoginTenantResolutionService
 from app.services.security_service import SecurityService
+from app.services.login_rate_limiter import check_ip_rate_limit, check_email_lockout
 
 router = APIRouter()
 
@@ -44,13 +45,32 @@ async def _set_tenant_search_path_for_email(session: AsyncSession, email: str) -
 @router.post("/login", response_model=APIResponse)
 async def login(
     body: LoginRequest,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
+    # IP bazlı rate limit kontrolü
+    client_ip = request.headers.get("X-Real-IP") or (
+        request.client.host if request.client else "unknown"
+    )
+    await check_ip_rate_limit(client_ip)
+
     resolver = LoginTenantResolutionService(session)
     tenant = await resolver.resolve_tenant_for_email(str(body.email))
 
     if not SCHEMA_NAME_PATTERN.match(tenant.schema_name):
         raise TenantAccessDeniedError()
+
+    # Email bazlı geçici kilit kontrolü
+    normalized_email = normalize_email(str(body.email))
+    is_temp_locked, remaining = await check_email_lockout(
+        normalized_email, tenant.schema_name,
+    )
+    if is_temp_locked:
+        from app.core.exceptions import AccountLockedError
+        raise AccountLockedError(
+            detail=f"Çok fazla başarısız deneme. {remaining} saniye sonra tekrar deneyin.",
+            retry_after=remaining,
+        )
 
     await session.execute(
         text(f'SET search_path TO "{tenant.schema_name}", public'),
@@ -92,8 +112,15 @@ async def refresh_token(
 @router.post("/forgot-password", response_model=APIResponse)
 async def forgot_password(
     body: ForgotPasswordRequest,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
+    # IP bazlı rate limit kontrolü
+    client_ip = request.headers.get("X-Real-IP") or (
+        request.client.host if request.client else "unknown"
+    )
+    await check_ip_rate_limit(client_ip)
+
     try:
         await _set_tenant_search_path_for_email(session, str(body.email))
         await SecurityService(session).send_password_reset(str(body.email))

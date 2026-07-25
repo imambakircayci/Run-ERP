@@ -3,8 +3,16 @@ import uuid
 import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from datetime import datetime, timezone
+
 from app.core.constants import normalize_email
-from app.core.exceptions import InvalidCredentialsError, TokenExpiredError, TokenInvalidError
+from app.core.exceptions import AccountLockedError, InvalidCredentialsError, TokenExpiredError, TokenInvalidError
+from app.services.login_rate_limiter import (
+    LockoutAction,
+    record_failed_attempt,
+    record_successful_login,
+    get_remaining_lockout_seconds,
+)
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -46,12 +54,44 @@ class AuthService:
             raise TokenInvalidError()
 
     async def login(self, email: str, password: str) -> TokenResponse:
-        user = await self._user_repo.get_by_email(normalize_email(email))
+        normalized = normalize_email(email)
+        user = await self._user_repo.get_by_email(normalized)
+
+        # Hesap kalıcı bloke kontrolü
+        if user and user.is_locked:
+            raise AccountLockedError()
+
         if not user or not verify_password(password, user.hashed_password):
+            # Kullanıcı varsa başarısız denemeyi kaydet
+            if user:
+                action = await record_failed_attempt(normalized, self._schema_name)
+                if action == LockoutAction.PERMANENT_LOCK:
+                    await self._user_repo.update(user, {
+                        "is_locked": True,
+                        "locked_at": datetime.now(timezone.utc),
+                        "lock_reason": "Çok fazla başarısız giriş denemesi.",
+                        "must_change_password": True,
+                    })
+                    raise AccountLockedError()
+                if action == LockoutAction.TEMP_LOCK_1M:
+                    remaining = await get_remaining_lockout_seconds(normalized, self._schema_name)
+                    raise AccountLockedError(
+                        detail=f"Çok fazla başarısız deneme. {remaining or 60} saniye sonra tekrar deneyin.",
+                        retry_after=remaining or 60,
+                    )
+                if action == LockoutAction.TEMP_LOCK_5M:
+                    remaining = await get_remaining_lockout_seconds(normalized, self._schema_name)
+                    raise AccountLockedError(
+                        detail=f"Çok fazla başarısız deneme. {remaining or 300} saniye sonra tekrar deneyin.",
+                        retry_after=remaining or 300,
+                    )
             raise InvalidCredentialsError()
 
         if not user.is_active:
             raise InvalidCredentialsError()
+
+        # Başarılı giriş — sayacı sıfırla
+        await record_successful_login(normalized, self._schema_name)
 
         payload = {
             "sub": str(user.id),

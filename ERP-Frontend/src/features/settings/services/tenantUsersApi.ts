@@ -20,3 +20,13 @@ export async function createTenantUser(
   }
   return data.data;
 }
+
+export async function lockTenantUser(userId: string): Promise<UserResponse> {
+  const { data } = await api.patch<APIResponse<UserResponse>>(`/api/v1/users/${userId}/lock`);
+  return data.data!;
+}
+
+export async function unlockTenantUser(userId: string): Promise<UserResponse> {
+  const { data } = await api.patch<APIResponse<UserResponse>>(`/api/v1/users/${userId}/unlock`);
+  return data.data!;
+}

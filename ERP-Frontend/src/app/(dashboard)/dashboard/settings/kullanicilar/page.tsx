@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Loader2, RefreshCw, UserPlus, Users } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, RefreshCw, Unlock, UserPlus, Users } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { useAuthStore } from '@/features/auth/store/authStore';
@@ -9,6 +9,8 @@ import SettingsSectionNav from '@/features/settings/components/SettingsSectionNa
 import {
   createTenantUser,
   listTenantUsers,
+  lockTenantUser,
+  unlockTenantUser,
 } from '@/features/settings/services/tenantUsersApi';
 import type { UserResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -40,6 +42,7 @@ export default function TenantUsersSettingsPage() {
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
+  const [lockingUserId, setLockingUserId] = useState<string | null>(null);
 
   const activeCount = useMemo(() => users.filter((u) => u.is_active).length, [users]);
 
@@ -91,6 +94,28 @@ export default function TenantUsersSettingsPage() {
       setError(getAxiosErrorMessage(err as AxiosError));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const onToggleLock = async (user: UserResponse) => {
+    if (!canManageUsers) return;
+    setLockingUserId(user.id);
+    setError('');
+    setMessage('');
+    try {
+      const updated = user.is_locked
+        ? await unlockTenantUser(user.id)
+        : await lockTenantUser(user.id);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setMessage(
+        user.is_locked
+          ? `${user.full_name} kullanıcısının blokesi kaldırıldı. Kullanıcı bir sonraki girişte şifresini değiştirmek zorundadır.`
+          : `${user.full_name} kullanıcısı bloke edildi.`,
+      );
+    } catch (err) {
+      setError(getAxiosErrorMessage(err as AxiosError));
+    } finally {
+      setLockingUserId(null);
     }
   };
 
@@ -268,6 +293,7 @@ export default function TenantUsersSettingsPage() {
                     <th className="px-5 py-3 font-semibold">Rol</th>
                     <th className="px-5 py-3 font-semibold">Durum</th>
                     <th className="px-5 py-3 font-semibold">Oluşturma</th>
+                    <th className="px-5 py-3 font-semibold">İşlemler</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -281,15 +307,21 @@ export default function TenantUsersSettingsPage() {
                         {u.is_primary_admin ? 'Ana yönetici' : u.is_superuser ? 'Yönetici' : 'Alt kullanıcı'}
                       </td>
                       <td className="px-5 py-4">
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            u.is_active
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {u.is_active ? 'Aktif' : 'Pasif'}
-                        </span>
+                        {u.is_locked ? (
+                          <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">
+                            Bloke
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              u.is_active
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {u.is_active ? 'Aktif' : 'Pasif'}
+                          </span>
+                        )}
                         {u.must_change_password ? (
                           <span className="ml-2 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
                             Şifre değişecek
@@ -297,6 +329,31 @@ export default function TenantUsersSettingsPage() {
                         ) : null}
                       </td>
                       <td className="px-5 py-4 text-text-body">{fmtDate(u.created_at)}</td>
+                      <td className="px-5 py-4">
+                        {!u.is_primary_admin && u.id !== currentUser?.id ? (
+                          <button
+                            type="button"
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                              u.is_locked
+                                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'bg-red-50 text-red-700 hover:bg-red-100',
+                              'disabled:opacity-50',
+                            )}
+                            disabled={lockingUserId === u.id}
+                            onClick={() => void onToggleLock(u)}
+                          >
+                            {lockingUserId === u.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : u.is_locked ? (
+                              <Unlock className="h-3.5 w-3.5" />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5" />
+                            )}
+                            {u.is_locked ? 'Bloke kaldır' : 'Bloke et'}
+                          </button>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
