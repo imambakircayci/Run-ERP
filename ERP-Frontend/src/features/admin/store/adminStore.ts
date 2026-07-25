@@ -27,11 +27,22 @@ const KEYS = {
 // Eski akıştan kalan ham anahtarı da temizle (güvenlik).
 const LEGACY_KEYS = ['adminSystemKey'];
 
-export const useAdminStore = create<AdminState>((set) => ({
+export type StepUpRequest = {
+  resolve: (code: string) => void;
+  reject: (err: any) => void;
+};
+
+export const useAdminStore = create<AdminState & {
+  stepUpRequest: StepUpRequest | null;
+  triggerStepUp: () => Promise<string>;
+  resolveStepUp: (code: string) => void;
+  rejectStepUp: (err: any) => void;
+}>((set, get) => ({
   token: null,
   refreshToken: null,
   role: null,
   email: null,
+  stepUpRequest: null,
 
   setAuth: (token, refreshToken, role, email) => {
     sessionStorage.setItem(KEYS.token, token);
@@ -50,7 +61,7 @@ export const useAdminStore = create<AdminState>((set) => ({
   logout: () => {
     Object.values(KEYS).forEach((k) => sessionStorage.removeItem(k));
     LEGACY_KEYS.forEach((k) => sessionStorage.removeItem(k));
-    set({ token: null, refreshToken: null, role: null, email: null });
+    set({ token: null, refreshToken: null, role: null, email: null, stepUpRequest: null });
   },
 
   hydrate: () => {
@@ -60,5 +71,23 @@ export const useAdminStore = create<AdminState>((set) => ({
     const role = sessionStorage.getItem(KEYS.role);
     const email = sessionStorage.getItem(KEYS.email);
     if (token) set({ token, refreshToken, role, email });
+  },
+
+  triggerStepUp: () => {
+    return new Promise<string>((resolve, reject) => {
+      set({ stepUpRequest: { resolve, reject } });
+    });
+  },
+
+  resolveStepUp: (code) => {
+    const req = get().stepUpRequest;
+    if (req) req.resolve(code);
+    set({ stepUpRequest: null });
+  },
+
+  rejectStepUp: (err) => {
+    const req = get().stepUpRequest;
+    if (req) req.reject(err);
+    set({ stepUpRequest: null });
   },
 }));

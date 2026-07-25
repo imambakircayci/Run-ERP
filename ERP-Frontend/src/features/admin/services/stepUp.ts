@@ -19,10 +19,11 @@ export async function withStepUp<T>(action: () => Promise<T>): Promise<T> {
     if (!isStepUpRequired(err)) throw err;
     const token = useAdminStore.getState().token;
     if (!token) throw err;
-    const code = window.prompt(
-      'Bu hassas işlem için authenticator kodunuzu (veya bir yedek kodu) girin:',
-    );
-    if (!code || !code.trim()) throw err;
+    
+    // Açık bir step-up request varsa bekle (aynı anda çift prompt açılmasın)
+    const code = await useAdminStore.getState().triggerStepUp();
+    if (!code || !code.trim()) throw new Error('Step-up iptal edildi');
+    
     await adminStepUp(token, code.trim());
     return action();
   }

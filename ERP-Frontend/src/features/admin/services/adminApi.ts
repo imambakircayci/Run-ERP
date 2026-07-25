@@ -9,6 +9,8 @@ import type {
   TenantResponse,
   TenantScreenOverrideResponse,
   TenantUsersOverviewResponse,
+  SystemJob,
+  CreateSystemJobDto,
 } from '@/types';
 
 // ── C1 admin auth akışı (parola + TOTP) ────────────────────────────────────
@@ -687,4 +689,37 @@ export async function deleteAdminTableRow(
     `/api/v1/admin/tenants/${tenantId}/tables/${tableKey}/rows/${rowId}`,
     { headers: { 'X-System-API-Key': token } },
   );
+}
+
+// ── Yedeklemeler (System Jobs) ──────────────────────────────────────────
+
+export interface ResticSnapshot {
+  id: string;
+  time: string;
+  tree: string;
+  paths: string[];
+  hostname: string;
+  username: string;
+  tags?: string[];
+}
+
+export async function getSnapshots(token: string): Promise<ResticSnapshot[]> {
+  const { data } = await api.get<ResticSnapshot[]>(`/api/v1/admin/backups/snapshots`, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data;
+}
+
+export async function getSystemJobs(token: string): Promise<SystemJob[]> {
+  const { data } = await api.get<SystemJob[]>(`/api/v1/admin/backups`, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data;
+}
+
+export async function createSystemJob(token: string, payload: CreateSystemJobDto): Promise<SystemJob> {
+  const { data } = await api.post<SystemJob>(`/api/v1/admin/backups`, payload, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return data;
 }

@@ -1105,3 +1105,22 @@ export interface WithholdingCodeOption {
   rate_label: string;
   is_enabled: boolean;
 }
+
+export interface SystemJob {
+  id: string;
+  job_type: 'backup_full' | 'backup_tenant' | 'restore_full' | 'restore_tenant';
+  target_tenant_schema?: string;
+  target_snapshot_id?: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  logs?: string;
+  created_by?: string;
+  created_at: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface CreateSystemJobDto {
+  job_type: 'backup_full' | 'backup_tenant' | 'restore_full' | 'restore_tenant';
+  target_tenant_schema?: string;
+  target_snapshot_id?: string;
+}

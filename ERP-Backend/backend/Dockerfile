@@ -14,6 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Restic kurulumu (Cloudflare R2 entegrasyonu için)
+RUN apt-get update && apt-get install -y restic postgresql-client && rm -rf /var/lib/apt/lists/*
+
 # PyPI: yavaş/bozuk ağ veya SSL kesintisinde (SSLEOF, read timeout) kurulumun düşmemesi için
 COPY requirements.txt .
 RUN pip install --retries 15 --timeout 120 --upgrade pip setuptools wheel && \

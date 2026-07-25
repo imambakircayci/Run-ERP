@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CircleDollarSign,
   Database,
+  HardDrive,
   LayoutDashboard,
   Link2,
   LogOut,
@@ -21,6 +22,7 @@ import { useAdminStore } from '@/features/admin/store/adminStore';
 import { adminLogoutServer } from '@/features/admin/services/adminApi';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
+import { StepUpModal } from '@/features/admin/components/StepUpModal';
 
 type IconType = ComponentType<{ className?: string; strokeWidth?: number; style?: CSSProperties }>;
 type AdminNavRoute = { href: string; label: string; icon: IconType };
@@ -58,6 +60,12 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: '/admin/settings', label: 'Genel bakış', icon: SlidersHorizontal },
       { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar', icon: CircleDollarSign },
     ],
+  },
+  {
+    key: 'sistem',
+    label: 'Sistem Yönetimi',
+    superOnly: true,
+    routes: [{ href: '/admin/backups', label: 'Yedeklemeler', icon: HardDrive }],
   },
   {
     key: 'yoneticiler',
@@ -297,6 +305,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
           {children}
         </main>
       </div>
+      <StepUpModal />
     </div>
   );
 }

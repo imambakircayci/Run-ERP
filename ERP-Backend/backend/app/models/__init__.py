@@ -73,9 +73,11 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.platform_admin import AdminBackupCode, PlatformAdmin
 from app.models.admin_audit_log import AdminAuditLog
+from app.models.system_job import SystemJob
 
 __all__ = [
     "AdminAuditLog",
+    "SystemJob",
     "AdminBackupCode",
     "PlatformAdmin",
     "BankAccount",

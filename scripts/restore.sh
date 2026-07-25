@@ -80,5 +80,48 @@ if [ "$COMMAND" == "db" ]; then
     exit 0
 fi
 
-echo "HATA: Geçersiz komut. 'list', 'fetch' veya 'db' kullanın."
+if [ "$COMMAND" == "full" ]; then
+    echo "Tam sistem geri yükleme işlemi (Otomatik) başlatılıyor..."
+    
+    # Geçici dizin oluştur
+    rm -rf "$RESTORE_DIR"
+    mkdir -p "$RESTORE_DIR"
+    
+    # 1. Admin işlem geçmişini (system_jobs) korumak için yedeğini al
+    echo "Mevcut system_jobs tablosu yedekleniyor..."
+    docker compose exec -T db pg_dump -U erp_admin -d kobi_erp -t public.system_jobs -a -F c > "$RESTORE_DIR/system_jobs_preserved.dump"
+    
+    # 2. Snapshot'ı indir
+    echo "Snapshot $SNAPSHOT R2'den indiriliyor..."
+    restic restore "$SNAPSHOT" --target "$RESTORE_DIR"
+    ACTUAL_BACKUP_DIR=$(find "$RESTORE_DIR/tmp" -name "runerp_backup_tmp_*" | head -n 1)
+    
+    if [ -n "$ACTUAL_BACKUP_DIR" ]; then
+        mv "$ACTUAL_BACKUP_DIR"/* "$RESTORE_DIR/"
+        rm -rf "$RESTORE_DIR/tmp"
+    else
+        echo "HATA: İndirilen yedeğin klasör yapısı beklenenden farklı."
+        exit 1
+    fi
+    
+    if [ ! -f "$RESTORE_DIR/db.dump" ]; then
+        echo "HATA: db.dump bulunamadı."
+        exit 1
+    fi
+    
+    # 3. Veritabanını geri yükle (eski veriler ezilecek)
+    echo "Veritabanı geri yükleniyor (eski veriler ezilecek)..."
+    cat "$RESTORE_DIR/db.dump" | docker compose exec -T db pg_restore -U erp_admin -d kobi_erp --clean --if-exists
+    
+    # 4. Korunan system_jobs tablosunu geri aktar
+    echo "Sistem görevleri geçmişi (system_jobs) yeniden içeri aktarılıyor..."
+    docker compose exec -T db psql -U erp_admin -d kobi_erp -c "TRUNCATE TABLE public.system_jobs CASCADE;"
+    cat "$RESTORE_DIR/system_jobs_preserved.dump" | docker compose exec -T db pg_restore -U erp_admin -d kobi_erp -a
+    
+    echo "Tam sistem geri yükleme başarıyla tamamlandı!"
+    rm -rf "$RESTORE_DIR"
+    exit 0
+fi
+
+echo "HATA: Geçersiz komut. 'list', 'fetch', 'db' veya 'full' kullanın."
 exit 1

@@ -5,6 +5,7 @@ from app.api.v1 import (
     accounting_setup,
     admin,
     admin_auth,
+    admin_backups,
     admin_management,
     admin_tables,
     auth,
@@ -58,6 +59,7 @@ api_v1_router.include_router(admin_auth.router, prefix="/admin/auth", tags=["Adm
 api_v1_router.include_router(admin_management.router, prefix="/admin", tags=["Admin management"])
 api_v1_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
 api_v1_router.include_router(admin_tables.router, prefix="/admin", tags=["Admin tables"])
+api_v1_router.include_router(admin_backups.router, prefix="/admin/backups", tags=["Admin backups"])
 api_v1_router.include_router(ebelge_admin.router, prefix="/admin", tags=["Admin e-Belge"])
 api_v1_router.include_router(ebelge.router, prefix="/ebelge", tags=["e-Belge"])
 api_v1_router.include_router(registrations.router, prefix="/registrations", tags=["Registrations"])

@@ -60,6 +60,7 @@ services:
       pull: true
     env_file:
       - ./ERP-Backend/.env
+      - ./.backup.env
     init: true
     depends_on:
       db:
