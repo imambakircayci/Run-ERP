@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_admin_permission
 from app.core.auth import rbac
 from app.core.auth.principal import Principal
+from app.core.config import get_settings
 from app.db.session import get_db_session, AsyncSessionFactory
 from app.models.system_job import JobStatus, JobType, SystemJob
 from app.repositories.system_job_repository import SystemJobRepository
@@ -80,11 +81,13 @@ async def execute_backup(job_id: uuid.UUID, job_type: JobType, tenant_schema: st
         await session.commit()
         
     try:
-        db_user = os.getenv("POSTGRES_USER", "erp_admin")
-        db_pass = os.getenv("POSTGRES_PASSWORD", "Dvu4p6Jt3G7TKCrV3Gar")
-        db_name = os.getenv("POSTGRES_DB", "kobi_erp")
-        db_host = os.getenv("POSTGRES_HOST", "db")
-        db_port = os.getenv("POSTGRES_PORT", "5432")
+        # Kimlik bilgileri merkezi ayarlardan (env) gelir — koda ASLA gömülmez.
+        settings = get_settings()
+        db_user = settings.POSTGRES_USER
+        db_pass = settings.POSTGRES_PASSWORD
+        db_name = settings.POSTGRES_DB
+        db_host = settings.POSTGRES_HOST
+        db_port = str(settings.POSTGRES_PORT)
         
         env = os.environ.copy()
         env["PGPASSWORD"] = db_pass

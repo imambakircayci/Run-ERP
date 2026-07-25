@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import jwt
@@ -10,7 +10,6 @@ from app.core.config import get_settings
 from app.core.constants import normalize_email
 from app.core.exceptions import (
     AccountLockedError,
-    ForbiddenError,
     InvalidCredentialsError,
     TokenExpiredError,
     TokenInvalidError,
@@ -156,35 +155,6 @@ class AuthService:
             must_change_password=user.must_change_password,
             email_verified=user.email_verified,
         )
-
-    async def login(self, email: str, password: str) -> TokenResponse:
-        user = await self._user_repo.get_by_email(normalize_email(email))
-        if not user or not user.is_active:
-            raise InvalidCredentialsError()
-
-        now = datetime.now(timezone.utc)
-        # Brute-force: hesap geçici kilitliyse şifreyi kontrol etmeden reddet.
-        if user.locked_until and user.locked_until > now:
-            raise ForbiddenError(
-                "Hesap çok sayıda hatalı giriş nedeniyle geçici olarak kilitlendi. "
-                "Lütfen bir süre sonra tekrar deneyin.",
-            )
-
-        if not verify_password(password, user.hashed_password):
-            # Hatalı giriş sayacını artır; eşiği aşınca geçici kilit uygula.
-            # get_db_session hata durumunda rollback yapacağından bump'ı BURADA commit'liyoruz.
-            user.failed_attempts = (user.failed_attempts or 0) + 1
-            if user.failed_attempts >= _settings.LOGIN_MAX_FAILED_ATTEMPTS:
-                user.locked_until = now + timedelta(minutes=_settings.LOGIN_LOCKOUT_MINUTES)
-            await self._session.commit()
-            raise InvalidCredentialsError()
-
-        # Başarı → sayaç/kilidi sıfırla (varsa).
-        if user.failed_attempts or user.locked_until:
-            user.failed_attempts = 0
-            user.locked_until = None
-
-        return self.issue_tokens_for(user)
 
     @staticmethod
     async def logout(access_payload: dict[str, Any], refresh_token: str | None) -> None:
