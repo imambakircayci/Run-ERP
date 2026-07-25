@@ -6,6 +6,9 @@ LABEL org.opencontainers.image.title="run-erp-nginx"
 
 RUN rm /etc/nginx/conf.d/default.conf
 COPY default.conf /etc/nginx/conf.d/default.conf
+# Güvenlik başlıkları snippet'i — conf.d DIŞINA konur (conf.d/*.conf otomatik server olarak
+# yüklenir; snippet include ile çağrılır).
+COPY security_headers.conf /etc/nginx/security_headers.conf
 
 EXPOSE 80
 
