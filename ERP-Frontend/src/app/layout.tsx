@@ -41,7 +41,12 @@ export const metadata: Metadata = {
   description: 'Kurumsal görünümlü, modern ve merkezi operasyon deneyimi sunan ERP platformu.',
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+import { headers } from 'next/headers';
+
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const headersList = await headers();
+  const nonce = headersList.get('x-nonce') || undefined;
+  
   return (
     <html lang="tr" className={`${geist.variable} ${geistMono.variable} ${plusJakarta.variable} ${inter.variable} ${jetBrainsMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col text-text-heading">
