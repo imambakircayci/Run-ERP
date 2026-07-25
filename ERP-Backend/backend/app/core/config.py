@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = "lax"
 
+    # ── Veri şifreleme (M4) ──────────────────────────────────────────
+    # e-Belge kimlik bilgilerini şifrelemek için JWT'DEN AYRI anahtar. Boşsa geriye uyum
+    # için JWT_SECRET_KEY türevli anahtar kullanılır (bkz. app/core/encryption.py).
+    # PRODÜKSİYONDA güçlü ve JWT'den FARKLI bir değer atanmalı; böylece JWT rotasyonu
+    # e-Belge verisini bozmaz. Değiştirmeden önce mevcut kayıtları re-encrypt edin.
+    DATA_ENCRYPTION_KEY: str = ""
+
     # System
     SYSTEM_API_KEY: str
     # Login brute-force koruması
