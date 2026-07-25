@@ -41,6 +41,7 @@ import {
 } from '@/features/partners/services/partnerApi';
 import { listChecks, type CheckRow, type CheckStatus } from '@/features/cek/services/checkApi';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { FlashToast } from '@/components/ui/FlashToast';
 import type { PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -90,6 +91,45 @@ function classifyPartner(p: PartnerResponse): PType {
   if (s) return 'tedarikci';
   return 'musteri';
 }
+
+/* ------------------------------------------------------------------ */
+/* Yaşlandırma — Yaşlandırma Raporu ile birebir aynı mantık            */
+/* (bkz. cari/yaslandirma/page.tsx: daysDiff + BUCKETS)                */
+/* ------------------------------------------------------------------ */
+
+/** Bugünün tarihi ISO (yyyy-mm-dd), lokal takvim gününe göre. */
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** İki gün arasındaki tam gün farkı (timezone-free). +N → due geçmiş, −N → gelecekte. */
+function daysDiff(anchor: string, dueOrDoc: string): number {
+  const a = new Date(`${anchor}T00:00:00Z`).getTime();
+  const d = new Date(`${dueOrDoc}T00:00:00Z`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(d)) return 0;
+  return Math.round((a - d) / 86_400_000);
+}
+
+type AgingBucketMeta = {
+  key: string;
+  label: string;
+  side: 'past' | 'current' | 'future';
+  match: (diff: number) => boolean;
+  color: string;
+};
+
+const AGING_BUCKETS: AgingBucketMeta[] = [
+  { key: 'past_90p',     label: '90+ gün geçmiş',  side: 'past',    match: (d) => d > 90,              color: '#7f1d1d' },
+  { key: 'past_61_90',   label: '61-90 gün geçmiş', side: 'past',    match: (d) => d > 60 && d <= 90,   color: '#b91c1c' },
+  { key: 'past_31_60',   label: '31-60 gün geçmiş', side: 'past',    match: (d) => d > 30 && d <= 60,   color: '#dc2626' },
+  { key: 'past_1_30',    label: '1-30 gün geçmiş',  side: 'past',    match: (d) => d > 0 && d <= 30,    color: '#ea580c' },
+  { key: 'current',      label: 'Bugün vadeli',     side: 'current', match: (d) => d === 0,             color: '#0f766e' },
+  { key: 'future_1_30',  label: '1-30 gün sonra',   side: 'future',  match: (d) => d < 0 && d >= -30,   color: '#1d4ed8' },
+  { key: 'future_31_60', label: '31-60 gün sonra',  side: 'future',  match: (d) => d < -30 && d >= -60, color: '#1e40af' },
+  { key: 'future_61_90', label: '61-90 gün sonra',  side: 'future',  match: (d) => d < -60 && d >= -90, color: '#1e3a8a' },
+  { key: 'future_90p',   label: '90+ gün sonra',    side: 'future',  match: (d) => d < -90,             color: '#312e81' },
+];
 
 const STATUS_META: Record<CheckStatus, { label: string; bg: string; fg: string; dot: string }> = {
   portfoy:     { label: 'Portföyde',     bg: '#dbeafe', fg: '#1d4ed8', dot: '#3b82f6' },
@@ -225,9 +265,9 @@ export default function CariDetailPage() {
     return () => { cancelled = true; };
   }, [id]);
 
-  /** Ekstre */
+  /** Ekstre — hem ekstre sekmesi hem başlık istatistikleri ve yaşlandırma sekmesi bunu kullanır. */
   useEffect(() => {
-    if (!id || tab !== 'ekstre') return;
+    if (!id) return;
     let cancelled = false;
     setLedgerLoading(true);
     getPartnerVoucherBalanceLines(id)
@@ -235,7 +275,7 @@ export default function CariDetailPage() {
       .catch(() => { if (!cancelled) setLedger([]); })
       .finally(() => { if (!cancelled) setLedgerLoading(false); });
     return () => { cancelled = true; };
-  }, [id, tab]);
+  }, [id]);
 
   /** Çekler */
   useEffect(() => {
@@ -265,9 +305,10 @@ export default function CariDetailPage() {
   }
 
   /**
-   * Ekstre satırlarına kümülatif bakiye ekle. API newest-first sıralı geliyor; kümülatif
-   * bakiye en eski hareketten başlayıp en yeniye doğru birikmeli (en yeni satır = güncel toplam).
-   * Bu yüzden diziyi sondan başa tarayıp running değerini hesaplar, görüntü sırasını korur.
+   * Ekstre satırlarına kümülatif bakiye ekle. API newest-first sıralı geliyor
+   * (`document_date.desc()`); kümülatif bakiye en eski hareketten başlayıp en
+   * yeniye doğru birikmeli (en yeni satır = güncel toplam). Bu yüzden diziyi
+   * sondan başa tarayıp running değerini hesaplar, görüntü sırasını korur.
    */
   const ledgerView = useMemo(() => {
     const runnings = new Array<number>(ledger.length);
@@ -278,6 +319,54 @@ export default function CariDetailPage() {
     }
     return ledger.map((r, i) => ({ ...r, running: runnings[i] }));
   }, [ledger]);
+
+  /**
+   * Ortalama vade (gün) — vade tarihi olan hareketlerde (vade − belge tarihi) ortalaması.
+   * Vadeli hareket yoksa null döner; UI "—" gösterir (eskiden sabit "42" yazıyordu).
+   */
+  const { avgTermDays, termSampleCount } = useMemo(() => {
+    const spans: number[] = [];
+    for (const r of ledger) {
+      if (!r.due_date) continue;
+      const d = daysDiff(r.due_date, r.document_date);
+      if (Number.isFinite(d)) spans.push(d);
+    }
+    if (spans.length === 0) return { avgTermDays: null as number | null, termSampleCount: 0 };
+    const avg = Math.round(spans.reduce((a, b) => a + b, 0) / spans.length);
+    return { avgTermDays: avg, termSampleCount: spans.length };
+  }, [ledger]);
+
+  /**
+   * Vade yaşlandırma — Yaşlandırma Raporu ile **birebir aynı** dilim mantığı
+   * (due_date yoksa document_date; anchor = bugün). Aynı cari iki ekranda
+   * farklı dilimde görünmemeli.
+   */
+  const agingBuckets = useMemo(() => {
+    const anchor = todayIso();
+    const out = AGING_BUCKETS.map((b) => ({ ...b, value: 0 }));
+    for (const r of ledger) {
+      const signed = num(r.borc_local) - num(r.alacak_local);
+      if (signed === 0) continue;
+      const diff = daysDiff(anchor, r.due_date?.trim() || r.document_date);
+      const hit = out.find((b) => b.match(diff)) ?? out[out.length - 1];
+      hit.value += signed;
+    }
+    return out;
+  }, [ledger]);
+
+  const { agingTotal, agingOverdue, agingFuture, agingMax } = useMemo(() => {
+    let total = 0;
+    let overdue = 0;
+    let future = 0;
+    let max = 0;
+    for (const b of agingBuckets) {
+      total += b.value;
+      if (b.side === 'past') overdue += b.value;
+      else future += b.value;
+      max = Math.max(max, Math.abs(b.value));
+    }
+    return { agingTotal: total, agingOverdue: overdue, agingFuture: future, agingMax: max };
+  }, [agingBuckets]);
 
   if (loading) {
     return (
@@ -307,6 +396,17 @@ export default function CariDetailPage() {
   const balVal = balance ? num(balance.bakiye) : 0;
   const isAlacak = balVal >= 0;
 
+  /**
+   * Bakiye etiketi hem işareti hem cari tipini yansıtır.
+   * (Önceden yalnız işarete bakıyordu; tedarikçide "Alacak Bakiyesi" bağlamsız kalıyordu.)
+   */
+  const balanceLabel = (() => {
+    const side = isAlacak ? 'Alacak' : 'Borç';
+    if (pType === 'musteri') return `${side} Bakiyesi (Müşteri)`;
+    if (pType === 'tedarikci') return `${side} Bakiyesi (Tedarikçi)`;
+    return `${side} Bakiyesi (Karma)`;
+  })();
+
   const avatarTone =
     pType === 'musteri'
       ? { bg: 'linear-gradient(135deg,#dbeafe,#bfdbfe)', fg: '#1d4ed8' }
@@ -328,6 +428,9 @@ export default function CariDetailPage() {
 
   return (
     <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
+      {/* Kayıt/güncelleme sonrası formdan gelen tek seferlik başarı bildirimi */}
+      <FlashToast />
+
       {/* Back nav */}
       <Link
         href="/dashboard/cari"
@@ -412,7 +515,7 @@ export default function CariDetailPage() {
           </div>
           <div className="flex flex-col items-end gap-1.5">
             <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-3)]">
-              {isAlacak ? 'Alacak Bakiyesi' : 'Borç Bakiyesi'}
+              {balanceLabel}
             </div>
             <div
               className="font-mono text-[32px] font-bold tracking-tight leading-none"
@@ -445,8 +548,8 @@ export default function CariDetailPage() {
             <KV
               label="Vade Ort. (gün)"
               mono
-              value="42"
-              sub="Son 6 ayda"
+              value={avgTermDays === null ? '—' : String(avgTermDays)}
+              sub={avgTermDays === null ? 'Vadeli hareket yok' : `${termSampleCount} vadeli hareket`}
             />
             <KV
               label="Açık Çek Tutarı"
@@ -480,7 +583,7 @@ export default function CariDetailPage() {
                     : '/dashboard/sales/fatura',
                 )
               }
-              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3.5 text-[13px] font-semibold text-white shadow-[0_10px_22px_rgba(0,102,204,0.25)] transition hover:-translate-y-px"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3.5 text-[13px] font-semibold text-white shadow-[0_10px_22px_rgba(0,102,204,0.25)] transition"
             >
               <Receipt size={14} /> Yeni Fatura
             </button>
@@ -713,45 +816,72 @@ export default function CariDetailPage() {
 
         {tab === 'yaslandirma' && (
           <div className="p-5">
-            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
-              {[
-                { label: '0–30 gün',  val: Math.max(0, balVal), tone: 'info' },
-                { label: '31–60 gün', val: 0, tone: 'warning' },
-                { label: '61–90 gün', val: 0, tone: 'warning' },
-                { label: '90+ gün',   val: 0, tone: 'danger' },
-              ].map((b) => (
-                <div
-                  key={b.label}
-                  className="surface-panel relative overflow-hidden rounded-[14px] px-4 py-3.5 pl-5"
-                >
-                  <span
-                    aria-hidden
-                    className="absolute inset-y-0 left-0 w-1"
-                    style={{
-                      background:
-                        b.tone === 'danger' ? 'linear-gradient(180deg,#fca5a5,#dc2626)' :
-                        b.tone === 'warning' ? 'linear-gradient(180deg,#fbbf24,#d97706)' :
-                        'linear-gradient(180deg,#00a8e8,#0066cc)',
-                    }}
-                  />
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">{b.label}</div>
-                  <div
-                    className="mt-1 font-mono text-[20px] font-semibold tabular-nums"
-                    style={{
-                      color:
-                        b.tone === 'danger' ? 'var(--error)' :
-                        b.tone === 'warning' ? 'var(--warning)' :
-                        'var(--ink)',
-                    }}
-                  >
-                    {fmtMoney(b.val)}
+            {ledgerLoading ? (
+              <div className="py-12 text-center text-[13px] text-[color:var(--ink-3)]">Yaşlandırma hesaplanıyor…</div>
+            ) : agingTotal === 0 ? (
+              <div className="py-12 text-center text-[13px] text-[color:var(--ink-3)]">
+                Bu cari için vade dağılımı oluşturacak açık hareket bulunmuyor.
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
+                  {agingBuckets
+                    .filter((b) => b.value !== 0)
+                    .map((b) => (
+                      <div
+                        key={b.key}
+                        className="surface-panel relative overflow-hidden rounded-[14px] px-4 py-3.5 pl-5"
+                      >
+                        <span
+                          aria-hidden
+                          className="absolute inset-y-0 left-0 w-1"
+                          style={{ background: b.color }}
+                        />
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">
+                          {b.label}
+                        </div>
+                        <div
+                          className="mt-1 font-mono text-[20px] font-semibold tabular-nums"
+                          style={{ color: b.side === 'past' ? b.color : 'var(--ink)' }}
+                        >
+                          {fmtMoney(b.value)}
+                        </div>
+                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                          <span
+                            className="block h-full rounded-full"
+                            style={{
+                              width: `${agingMax > 0 ? Math.min(100, (Math.abs(b.value) / agingMax) * 100) : 0}%`,
+                              background: b.color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[12px] bg-slate-50 px-4 py-3 ring-1 ring-border-soft">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">Vadesi Geçen</div>
+                    <div className="mt-0.5 font-mono text-[15px] font-semibold tabular-nums" style={{ color: agingOverdue !== 0 ? 'var(--error)' : 'var(--ink)' }}>
+                      {fmtMoney(agingOverdue)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">Vadesi Gelmemiş</div>
+                    <div className="mt-0.5 font-mono text-[15px] font-semibold tabular-nums">{fmtMoney(agingFuture)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">Toplam</div>
+                    <div className="mt-0.5 font-mono text-[15px] font-semibold tabular-nums">{fmtMoney(agingTotal)}</div>
                   </div>
                 </div>
-              ))}
-            </div>
-            <p className="mt-4 rounded-[10px] bg-amber-50 px-3 py-2 text-[12px] text-amber-900 ring-1 ring-amber-200">
-              <strong>Not:</strong> Vade dilimleri için backend `due_date` aggregation endpoint&apos;i eklendiğinde gerçek değerlerle dolacak. Şu an sadece toplam bakiye 0–30 günde gösteriliyor.
-            </p>
+
+                <p className="mt-3 text-[12px] text-[color:var(--ink-3)]">
+                  Vade dilimleri, vadesi olmayan hareketler için belge tarihi esas alınarak {fmtDate(todayIso())} tarihine göre hesaplanmıştır.
+                  Yaşlandırma Raporu ile aynı mantık kullanılır.
+                </p>
+              </>
+            )}
           </div>
         )}
 

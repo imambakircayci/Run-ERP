@@ -8,7 +8,11 @@
  * Backend:
  *  - ✅ getPartners()                       → partner listesi
  *  - ✅ getPartnerVoucherBalanceSummary()   → borç/alacak/bakiye (onaylı fişlerden)
- *  - ⚠️ overdue/segment/risk/lastTxn       → şu an backend'de yok; UI placeholder gösteriyor
+ *  - ✅ getAllPartnerVoucherAgingLines()    → vadesi geçen tutar (Yaşlandırma Raporu ile aynı kaynak)
+ *  - ⚠️ segment/risk/lastTxn               → şu an backend'de yok; UI placeholder gösteriyor
+ *
+ * Not: KPI kartları cari **rolüne** göre hesaplanır (bakiye işaretine göre değil);
+ * böylece pozitif bakiyeli bir tedarikçi "Alacak (müşteriden)" içinde sayılmaz.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -27,6 +31,7 @@ import {
 import {
   getPartners,
   getPartnerVoucherBalanceSummary,
+  getAllPartnerVoucherAgingLines,
 } from '@/features/partners/services/partnerApi';
 import type { PartnerResponse } from '@/types';
 
@@ -72,6 +77,20 @@ function classifyPartner(p: PartnerResponse): PartnerType {
   if (c && s) return 'mixed';
   if (s) return 'tedarikci';
   return 'musteri';
+}
+
+/** Bugün (yerel) → YYYY-MM-DD. Yaşlandırma Raporu ile aynı anchor mantığı. */
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** anchor − vade (gün). Pozitif ⇒ vadesi geçmiş. yaslandirma/page.tsx ile birebir aynı. */
+function daysDiff(anchor: string, dueOrDoc: string): number {
+  const a = new Date(`${anchor}T00:00:00Z`).getTime();
+  const d = new Date(`${dueOrDoc}T00:00:00Z`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(d)) return 0;
+  return Math.round((a - d) / 86_400_000);
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,7 +165,7 @@ function KpiCard({
 /* Page                                                               */
 /* ------------------------------------------------------------------ */
 
-type ChipKey = 'hepsi' | 'musteri' | 'tedarikci' | 'gecikmis';
+type ChipKey = 'hepsi' | 'musteri' | 'tedarikci' | 'karma' | 'gecikmis';
 type KpiKey = 'alacak' | 'borc' | 'gecikmis' | 'net' | null;
 
 type SortKey = 'code' | 'name' | 'type' | 'balance';
@@ -155,6 +174,7 @@ type SortDir = 'asc' | 'desc';
 export default function CariListPage() {
   const [partners, setPartners] = useState<PartnerResponse[]>([]);
   const [balanceMap, setBalanceMap] = useState<Map<string, number>>(new Map());
+  const [overdueMap, setOverdueMap] = useState<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [query, setQuery] = useState('');
@@ -166,19 +186,33 @@ export default function CariListPage() {
     setLoading(true);
     setErr('');
     try {
-      const [list, balRows] = await Promise.all([
+      const [list, balRows, agingLines] = await Promise.all([
         getPartners(),
         getPartnerVoucherBalanceSummary().catch(() => []),
+        getAllPartnerVoucherAgingLines().catch(() => []),
       ]);
       setPartners(list);
       const m = new Map<string, number>();
       for (const b of balRows) m.set(b.partner_id, num(b.bakiye));
       setBalanceMap(m);
+
+      /* Vadesi geçen: Yaşlandırma Raporu ile aynı hesap (due_date yoksa document_date). */
+      const anchor = todayIso();
+      const ov = new Map<string, number>();
+      for (const ln of agingLines) {
+        const effectiveDue = ln.due_date?.trim() || ln.document_date;
+        if (daysDiff(anchor, effectiveDue) <= 0) continue;
+        const signed = num(ln.borc_local) - num(ln.alacak_local);
+        if (signed === 0) continue;
+        ov.set(ln.partner_id, (ov.get(ln.partner_id) ?? 0) + signed);
+      }
+      setOverdueMap(ov);
     } catch (e: unknown) {
       const ax = e as { response?: { data?: { detail?: string; message?: string } } };
       setErr(ax.response?.data?.detail || ax.response?.data?.message || 'Cari listesi yüklenemedi.');
       setPartners([]);
       setBalanceMap(new Map());
+      setOverdueMap(new Map());
     } finally {
       setLoading(false);
     }
@@ -186,22 +220,34 @@ export default function CariListPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  /** Aggregates */
+  /**
+   * Aggregates — sınıflandırma cari **rolüne** göre yapılır.
+   * (Önceki sürüm bakiye işaretine bakıyordu; pozitif bakiyeli tedarikçi
+   *  "Alacak (müşteriden)" kartında sayılıyordu.)
+   */
   const totals = useMemo(() => {
     let alacak = 0;
     let alacakCount = 0;
     let borc = 0;
     let borcCount = 0;
     let net = 0;
+    let overdue = 0;
+    let overdueCount = 0;
     for (const p of partners) {
       const bal = balanceMap.get(p.id) ?? 0;
       net += bal;
-      if (bal > 0) {
+      if (p.roles.is_customer && bal > 0) {
         alacak += bal;
         alacakCount += 1;
-      } else if (bal < 0) {
+      }
+      if (p.roles.is_supplier && bal < 0) {
         borc += Math.abs(bal);
         borcCount += 1;
+      }
+      const ov = overdueMap.get(p.id) ?? 0;
+      if (ov > 0) {
+        overdue += ov;
+        overdueCount += 1;
       }
     }
     return {
@@ -209,23 +255,24 @@ export default function CariListPage() {
       alacakCount,
       borc,
       borcCount,
-      overdue: 0,
-      overdueCount: 0,
+      overdue,
+      overdueCount,
       net,
       total: partners.length,
     };
-  }, [partners, balanceMap]);
+  }, [partners, balanceMap, overdueMap]);
 
   const filteredSorted = useMemo(() => {
     let list = partners;
 
     if (chip === 'musteri') list = list.filter((p) => classifyPartner(p) === 'musteri');
     else if (chip === 'tedarikci') list = list.filter((p) => classifyPartner(p) === 'tedarikci');
-    else if (chip === 'gecikmis') list = list.filter(() => false); // backend yok
+    else if (chip === 'karma') list = list.filter((p) => classifyPartner(p) === 'mixed');
+    else if (chip === 'gecikmis') list = list.filter((p) => (overdueMap.get(p.id) ?? 0) > 0);
 
-    if (kpi === 'alacak') list = list.filter((p) => (balanceMap.get(p.id) ?? 0) > 0);
-    if (kpi === 'borc') list = list.filter((p) => (balanceMap.get(p.id) ?? 0) < 0);
-    if (kpi === 'gecikmis') list = list.filter(() => false);
+    if (kpi === 'alacak') list = list.filter((p) => p.roles.is_customer && (balanceMap.get(p.id) ?? 0) > 0);
+    if (kpi === 'borc') list = list.filter((p) => p.roles.is_supplier && (balanceMap.get(p.id) ?? 0) < 0);
+    if (kpi === 'gecikmis') list = list.filter((p) => (overdueMap.get(p.id) ?? 0) > 0);
 
     if (query.trim()) {
       const q = query.toLowerCase();
@@ -249,7 +296,7 @@ export default function CariListPage() {
       return sort.dir === 'asc' ? cmp : -cmp;
     });
     return arr;
-  }, [partners, balanceMap, chip, kpi, query, sort]);
+  }, [partners, balanceMap, overdueMap, chip, kpi, query, sort]);
 
   function toggleSort(key: SortKey) {
     setSort((s) => ({ key, dir: s.key === key && s.dir === 'asc' ? 'desc' : 'asc' }));
@@ -276,8 +323,9 @@ export default function CariListPage() {
     hepsi:     partners.length,
     musteri:   partners.filter((p) => classifyPartner(p) === 'musteri').length,
     tedarikci: partners.filter((p) => classifyPartner(p) === 'tedarikci').length,
-    gecikmis:  0,
-  }), [partners]);
+    karma:     partners.filter((p) => classifyPartner(p) === 'mixed').length,
+    gecikmis:  partners.filter((p) => (overdueMap.get(p.id) ?? 0) > 0).length,
+  }), [partners, overdueMap]);
 
   return (
     <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
@@ -327,7 +375,7 @@ export default function CariListPage() {
           label="Alacak (müşteriden)"
           value={fmtMoney(totals.alacak)}
           count={totals.alacakCount}
-          sub={`${totals.alacakCount} müşteri pozitif bakiyeli`}
+          sub={`${totals.alacakCount} müşteri rolündeki cari`}
         />
         <KpiCard
           active={kpi === 'borc'}
@@ -335,15 +383,16 @@ export default function CariListPage() {
           label="Borç (tedarikçiye)"
           value={fmtMoney(totals.borc)}
           count={totals.borcCount}
-          sub={`${totals.borcCount} cari negatif bakiyeli`}
+          sub={`${totals.borcCount} tedarikçi rolündeki cari`}
         />
         <KpiCard
           active={kpi === 'gecikmis'}
           onClick={() => setKpi(kpi === 'gecikmis' ? null : 'gecikmis')}
           label="Vadesi geçen"
-          value="—"
+          value={fmtMoney(totals.overdue)}
+          count={totals.overdueCount}
           valueTone={totals.overdue > 0 ? 'bad' : undefined}
-          sub="Vade backend desteği yakında"
+          sub={`${totals.overdueCount} cari · Yaşlandırma Raporu ile aynı kaynak`}
         />
         <KpiCard
           active={kpi === 'net'}
@@ -371,6 +420,7 @@ export default function CariListPage() {
             { id: 'hepsi',     label: 'Hepsi',         count: counts.hepsi },
             { id: 'musteri',   label: 'Müşteri',       count: counts.musteri },
             { id: 'tedarikci', label: 'Tedarikçi',     count: counts.tedarikci },
+            { id: 'karma',     label: 'Karma',         count: counts.karma },
             { id: 'gecikmis',  label: 'Vadesi geçen',  count: counts.gecikmis },
           ] as const).map((c) => {
             const active = chip === c.id;
@@ -443,6 +493,7 @@ export default function CariListPage() {
                 filteredSorted.map((p) => {
                   const type = classifyPartner(p);
                   const bal = balanceMap.get(p.id) ?? 0;
+                  const overdue = overdueMap.get(p.id) ?? 0;
                   const city = partnerCity(p);
                   return (
                     <tr
@@ -475,7 +526,12 @@ export default function CariListPage() {
                           {type === 'musteri' ? 'Müşteri' : type === 'tedarikci' ? 'Tedarikçi' : 'Karma'}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums text-[color:var(--ink-4)]">—</td>
+                      <td
+                        className="px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums"
+                        style={{ color: overdue > 0 ? 'var(--error)' : 'var(--ink-4)' }}
+                      >
+                        {overdue > 0 ? fmtMoney(overdue) : '—'}
+                      </td>
                       <td className="px-4 py-2.5 text-right">
                         <div
                           className="font-mono text-[14.5px] font-semibold tabular-nums"

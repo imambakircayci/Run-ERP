@@ -56,6 +56,43 @@ def _validate_email(value: str | None, field_label: str) -> str | None:
     return value
 
 
+def is_valid_vkn(digits: str) -> bool:
+    """10 haneli Vergi Kimlik Numarası algoritma doğrulaması."""
+    if len(digits) != 10 or not digits.isdigit():
+        return False
+    v = [int(c) for c in digits]
+    total = 0
+    for i in range(9):
+        tmp = (v[i] + (9 - i)) % 10
+        if tmp != 0:
+            calc = (tmp * (2 ** (9 - i))) % 9
+            total += calc if calc != 0 else 9
+    last = (10 - (total % 10)) % 10
+    return last == v[9]
+
+
+def is_valid_tckn(digits: str) -> bool:
+    """11 haneli T.C. Kimlik Numarası algoritma doğrulaması."""
+    if len(digits) != 11 or not digits.isdigit() or digits[0] == "0":
+        return False
+    d = [int(c) for c in digits]
+    odd_sum = d[0] + d[2] + d[4] + d[6] + d[8]
+    even_sum = d[1] + d[3] + d[5] + d[7]
+    digit10 = ((odd_sum * 7) - even_sum) % 10
+    digit11 = sum(d[:10]) % 10
+    return digit10 == d[9] and digit11 == d[10]
+
+
+def _iban_mod97_valid(iban: str) -> bool:
+    """IBAN mod-97 doğrulama basamağı kontrolü (ISO 7064)."""
+    rearranged = iban[4:] + iban[:4]
+    try:
+        numeric = "".join(str(int(ch, 36)) for ch in rearranged)
+    except ValueError:
+        return False
+    return int(numeric) % 97 == 1
+
+
 def _validate_number_range(
     value: int | float | None,
     *,
@@ -122,6 +159,20 @@ class PartnerAddressCreate(BaseModel):
         if len(normalized) != 2:
             raise ValueError("Ülke kodu ISO-2 formatında olmalıdır.")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_postal_code(self) -> "PartnerAddressCreate":
+        """TR adreslerinde posta kodu 5 haneli rakam olmalıdır (serbest metin kabul edilmez)."""
+        if not self.postal_code:
+            return self
+        digits = re.sub(r"\D", "", self.postal_code)
+        if self.country == "TR":
+            if len(digits) != 5:
+                raise ValueError("Posta kodu 5 haneli rakam olmalıdır.")
+            self.postal_code = digits
+        elif len(self.postal_code) > 16:
+            raise ValueError("Posta kodu en fazla 16 karakter olabilir.")
+        return self
 
 
 class PartnerContactCreate(BaseModel):
@@ -204,8 +255,11 @@ class PartnerBankAccountCreate(BaseModel):
     @field_validator("iban")
     @classmethod
     def validate_iban(cls, value: str | None) -> str | None:
-        if value and not TR_IBAN_RE.match(value):
-            raise ValueError("IBAN TR ile başlamalı ve 26 karakter olmalıdır.")
+        if value:
+            if not TR_IBAN_RE.match(value):
+                raise ValueError("IBAN TR ile başlamalı ve 26 karakter olmalıdır.")
+            if not _iban_mod97_valid(value):
+                raise ValueError("IBAN doğrulama basamağı hatalı (mod-97). Lütfen numarayı kontrol edin.")
         return value
 
 
@@ -409,7 +463,14 @@ class PartnerCreate(BaseModel):
     @field_validator("tax_id", mode="before")
     @classmethod
     def normalize_tax_id(cls, value: Any) -> str | None:
-        return _clean_digits(value)
+        """Rakam dışı karakter sessizce silinmez; harf içeren girdi reddedilir."""
+        text = _clean_text(value)
+        if not text:
+            return None
+        stripped = re.sub(r"[\s.\-/]", "", text)
+        if not stripped.isdigit():
+            raise ValueError("VKN/TCKN yalnızca rakamlardan oluşmalıdır.")
+        return stripped
 
     @field_validator("mersis_no", mode="before")
     @classmethod
