@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     LOGIN_MAX_FAILED_ATTEMPTS: int = 10
     LOGIN_LOCKOUT_MINUTES: int = 15
 
+    # Public signup (kayıt) abuse koruması (M1) — her kayıt yeni Postgres şeması yaratır
+    # (ağır) ve kimlik doğrulaması yok. IP bazlı kısa (burst) + uzun (sürekli) pencere.
+    SIGNUP_IP_RATE_LIMIT_PER_MINUTE: int = 3
+    SIGNUP_IP_RATE_LIMIT_PER_DAY: int = 15
+
     # ── Admin auth (C1) ──────────────────────────────────────────────
     # Geçiş kill-switch: true iken ham X-System-API-Key hâlâ kabul edilir (Aşama 2-4).
     # Aşama 5'te false yapılır → ham anahtar yalnız sunucu-içi break-glass kalır.
