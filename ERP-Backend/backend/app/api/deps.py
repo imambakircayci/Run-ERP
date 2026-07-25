@@ -348,7 +348,8 @@ def require_admin_permission(permission: str):  # noqa: ANN201 — FastAPI depen
                 )
 
         # Değişiklik yapan işlemler denetim izine yazılır (endpoint commit'iyle birlikte).
-        if admin_rbac.is_mutating(permission):
+        # Kendi detaylı audit'ini yazan izinler (admin.manage) hariç.
+        if admin_rbac.auto_audit(permission):
             params = dict(getattr(request, "path_params", {}) or {})
             await write_audit(
                 session,

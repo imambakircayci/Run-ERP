@@ -164,6 +164,45 @@ class EmailService:
             ),
         )
 
+    async def send_admin_invite_mail(
+        self,
+        *,
+        to_email: str,
+        full_name: str,
+        temp_password: str,
+        role_label: str,
+    ) -> None:
+        login_url = f"{self._settings.FRONTEND_BASE_URL.rstrip('/')}/admin/login"
+        body = f"""
+        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;">
+          Merhaba {escape(full_name or to_email)},
+        </p>
+        <p style="margin:0 0 18px;font-size:15px;line-height:1.7;">
+          RUN ERP yönetim paneline <strong>{escape(role_label)}</strong> yetkisiyle davet edildiniz.
+          Aşağıdaki geçici parola ile giriş yapın; ilk girişte kendi kalıcı parolanızı belirleyip
+          telefonunuzdaki authenticator uygulamasını (Google/Microsoft Authenticator) kuracaksınız.
+        </p>
+        <div style="margin:0 0 18px;padding:18px;border-radius:18px;background:#f8fafc;border:1px solid #cbd5e1;text-align:center;">
+          <div style="font-size:13px;color:#475569;letter-spacing:.08em;text-transform:uppercase;">Geçici Parola</div>
+          <div style="margin-top:8px;font-size:24px;font-weight:700;letter-spacing:.08em;color:#0f172a;font-family:monospace;">{escape(temp_password)}</div>
+        </div>
+        <div style="text-align:center;margin:0 0 8px;">
+          <a href="{escape(login_url)}" style="display:inline-block;padding:12px 22px;border-radius:12px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600;font-size:14px;">Yönetim paneline giriş</a>
+        </div>
+        <p style="margin:16px 0 0;font-size:13px;line-height:1.7;color:#64748b;">
+          Güvenliğiniz için bu geçici parolayı kimseyle paylaşmayın; ilk girişte değiştireceksiniz.
+        </p>
+        """
+        await self.send_email(
+            to_email=to_email,
+            subject="RUN ERP yönetim paneli daveti",
+            html_content=self._build_shell(
+                title="Yönetim paneli daveti",
+                intro="Hesabınız oluşturuldu; ilk giriş için geçici parolanız aşağıda.",
+                body_html=body,
+            ),
+        )
+
     async def send_email_change_verification_mail(
         self,
         *,

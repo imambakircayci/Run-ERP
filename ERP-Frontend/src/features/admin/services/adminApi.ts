@@ -101,6 +101,86 @@ export async function adminLogoutServer(token: string, refreshToken: string | nu
   );
 }
 
+// ── Admin yönetimi (super_admin) ────────────────────────────────────────────
+export type AdminRole = 'super_admin' | 'support_admin' | 'read_only';
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: AdminRole;
+  role_label: string;
+  is_active: boolean;
+  totp_enabled: boolean;
+  pending: boolean;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+export interface AdminInviteResult extends AdminUser {
+  email_sent: boolean;
+  temp_password?: string;
+  email_error?: string;
+}
+
+const keyHeader = (token: string) => ({ headers: { 'X-System-API-Key': token } });
+
+export async function listAdmins(token: string): Promise<AdminUser[]> {
+  const { data } = await api.get<APIResponse<AdminUser[]>>('/api/v1/admin/admins', keyHeader(token));
+  return data.data!;
+}
+
+export async function inviteAdmin(
+  token: string,
+  payload: { email: string; full_name: string | null; role: AdminRole },
+): Promise<AdminInviteResult> {
+  const { data } = await api.post<APIResponse<AdminInviteResult>>(
+    '/api/v1/admin/admins',
+    payload,
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function updateAdminRole(token: string, id: string, role: AdminRole): Promise<AdminUser> {
+  const { data } = await api.patch<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/role`,
+    { role },
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function updateAdminActive(token: string, id: string, isActive: boolean): Promise<AdminUser> {
+  const { data } = await api.patch<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/active`,
+    { is_active: isActive },
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function resetAdminMfa(token: string, id: string): Promise<AdminUser> {
+  const { data } = await api.post<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/reset-mfa`,
+    {},
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function resendAdminInvite(token: string, id: string): Promise<AdminInviteResult> {
+  const { data } = await api.post<APIResponse<AdminInviteResult>>(
+    `/api/v1/admin/admins/${id}/resend-invite`,
+    {},
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function deleteAdmin(token: string, id: string): Promise<void> {
+  await api.delete(`/api/v1/admin/admins/${id}`, keyHeader(token));
+}
+
 export async function getSystemAuthorizationCatalog(
   token: string,
 ): Promise<NavigationCatalogResponse> {

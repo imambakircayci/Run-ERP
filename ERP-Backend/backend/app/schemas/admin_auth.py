@@ -37,3 +37,18 @@ class AdminLogoutRequest(BaseModel):
 
 class AdminStepUpRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=20)
+
+
+# ── Admin yönetimi (super_admin) ────────────────────────────────────────────
+class AdminInviteRequest(BaseModel):
+    email: EmailStr
+    full_name: str | None = Field(default=None, max_length=255)
+    role: str = Field(..., max_length=20)
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    role: str = Field(..., max_length=20)
+
+
+class AdminActiveUpdateRequest(BaseModel):
+    is_active: bool
