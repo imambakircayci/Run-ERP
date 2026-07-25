@@ -1,10 +1,11 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth_cookies import finalize_token_response
 from app.api.deps import get_current_user, get_tenant_session, require_tenant_user_manager
 from app.core.constants import normalize_email
 from app.core.exceptions import DuplicateRecordError, ERPException, ForbiddenError
@@ -27,6 +28,7 @@ from app.schemas.user_notes import (
     TasksResponse,
     TasksUpdateRequest,
 )
+from app.services.auth_service import AuthService
 from app.services.global_user_email_service import GlobalUserEmailService
 from app.services.security_service import SecurityService
 from app.services.user_service import UserService
@@ -158,13 +160,50 @@ async def update_my_favorites(
 @router.post("/me/change-password", response_model=APIResponse)
 async def change_password(
     body: PasswordChange,
+    request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_session),
 ) -> APIResponse:
+    """Şifreyi değiştirir; token_version++ ile DİĞER oturumları düşürür.
+
+    Mevcut istemcinin çıkmaması için taze token'lar döndürülür (web'de refresh cookie'ye
+    yazılır — Aşama 3/4).
+    """
     service = UserService(session)
-    await service.change_password(current_user.id, body)
+    user = await service.change_password(current_user.id, body)
+    auth = AuthService(
+        session, uuid.UUID(request.state.tenant_id), request.state.schema_name,
+    )
+    tokens = auth.issue_tokens_for(user)
     await session.commit()
-    return APIResponse(message="Şifre başarıyla değiştirildi.")
+    return APIResponse(
+        message="Şifre başarıyla değiştirildi.",
+        data=finalize_token_response(request, response, tokens),
+    )
+
+
+@router.post("/me/logout-all-sessions", response_model=APIResponse)
+async def logout_all_sessions(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    """Kullanıcının diğer tüm cihaz/oturumlarını kapatır (token_version++).
+
+    Mevcut istemci ayakta kalsın diye taze token'lar döndürülür (web'de refresh cookie'ye — Aşama 3/4).
+    """
+    auth = AuthService(
+        session, uuid.UUID(request.state.tenant_id), request.state.schema_name,
+    )
+    await auth.bump_token_version_for(current_user)
+    tokens = auth.issue_tokens_for(current_user)
+    await session.commit()
+    return APIResponse(
+        message="Diğer tüm oturumlar kapatıldı.",
+        data=finalize_token_response(request, response, tokens),
+    )
 
 
 @router.post("/me/send-email-verification", response_model=APIResponse)

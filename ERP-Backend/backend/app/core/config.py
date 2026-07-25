@@ -30,8 +30,25 @@ class Settings(BaseSettings):
     # JWT
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    # Aşama 5: kısa access ömrü (rotation + sessiz yenileme devrede olduğundan güvenli).
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # Standart claim sertleştirmesi (Aşama 5): iss/aud eşleşmesi + küçük saat kayması toleransı.
+    JWT_ISSUER: str = "run-erp"
+    JWT_AUDIENCE: str = "run-erp-app"
+    JWT_LEEWAY_SECONDS: int = 10
+    # Refresh rotation: yeni yenilenen (rotate edilmiş) bir refresh, bu kadar saniye
+    # içinde tekrar gelirse (ör. çok sekmeli eşzamanlı yenileme) hırsızlık sayılmaz;
+    # bu pencere dışındaki tekrar kullanım "reuse" → tüm oturumlar düşürülür. Bkz. Aşama 2.
+    REFRESH_REUSE_GRACE_SECONDS: int = 10
+    # Refresh token taşıması (Aşama 4): web istemci (X-Client-Type: web) için refresh
+    # HttpOnly cookie'de tutulur; mobil/eski istemci gövdede alır.
+    # DİKKAT: COOKIE_SECURE=true yalnız HTTPS'te cookie set eder → yerel http geliştirmede
+    # false kalmalı, PRODÜKSİYONDA env ile true yapılmalı.
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    REFRESH_COOKIE_PATH: str = "/api/v1"
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
 
     # System
     SYSTEM_API_KEY: str
@@ -46,6 +63,10 @@ class Settings(BaseSettings):
 
     # OTP brute-force koruması
     OTP_MAX_FAILED_ATTEMPTS: int = 5
+    RATE_LIMIT_PER_MINUTE: int = 60
+    # Tenant kullanıcı girişi brute-force koruması (admin'den ayrı eşikler).
+    LOGIN_MAX_FAILED_ATTEMPTS: int = 10
+    LOGIN_LOCKOUT_MINUTES: int = 15
 
     # ── Admin auth (C1) ──────────────────────────────────────────────
     # Geçiş kill-switch: true iken ham X-System-API-Key hâlâ kabul edilir (Aşama 2-4).

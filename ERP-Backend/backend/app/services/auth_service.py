@@ -1,12 +1,20 @@
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from datetime import datetime, timezone
-
+from app.core.auth import revocation as user_revocation
+from app.core.config import get_settings
 from app.core.constants import normalize_email
-from app.core.exceptions import AccountLockedError, InvalidCredentialsError, TokenExpiredError, TokenInvalidError
+from app.core.exceptions import (
+    AccountLockedError,
+    ForbiddenError,
+    InvalidCredentialsError,
+    TokenExpiredError,
+    TokenInvalidError,
+)
 from app.services.login_rate_limiter import (
     LockoutAction,
     record_failed_attempt,
@@ -17,10 +25,14 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    user_access_ttl_seconds,
+    user_refresh_ttl_seconds,
     verify_password,
 )
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import TokenResponse
+
+_settings = get_settings()
 
 
 class AuthService:
@@ -93,18 +105,109 @@ class AuthService:
         # Başarılı giriş — sayacı sıfırla
         await record_successful_login(normalized, self._schema_name)
 
-        payload = {
-            "sub": str(user.id),
-            "tenant_id": str(self._tenant_id),
-            "email": user.email,
-        }
-
+        payload = self._token_payload(user, self._tenant_id)
         return TokenResponse(
             access_token=create_access_token(payload),
             refresh_token=create_refresh_token(payload),
             must_change_password=user.must_change_password,
             email_verified=user.email_verified,
         )
+        
+    @staticmethod
+    def _token_payload(user: Any, tenant_id: object) -> dict[str, Any]:
+        """Access/refresh ortak gövdesi. `tv` = kullanıcının oturum çağı (token_version)."""
+        return {
+            "sub": str(user.id),
+            "tenant_id": str(tenant_id),
+            "email": user.email,
+            "tv": user.token_version,
+        }
+
+    async def _bump_token_version(self, sub: str | None) -> None:
+        """Kullanıcının token_version'ını artırır → tüm eski token'ları geçersiz kılar.
+
+        Reuse detection'da çağrılır; çağıran hemen ardından TokenInvalidError fırlatır.
+        `get_db_session` hata durumunda rollback yaptığından bump'ı BURADA commit'liyoruz.
+        """
+        if not sub:
+            return
+        try:
+            user_id = uuid.UUID(str(sub))
+        except (ValueError, TypeError):
+            return
+        user = await self._user_repo.get_by_id(user_id)
+        if user is None:
+            return
+        user.token_version = (user.token_version or 0) + 1
+        await self._session.commit()
+
+    async def bump_token_version_for(self, user: Any) -> int:
+        """Verilen kullanıcının oturum çağını artırır (şifre değişimi / logout-all). Yeni değeri döner."""
+        user.token_version = (user.token_version or 0) + 1
+        await self._session.flush()
+        return user.token_version
+
+    def issue_tokens_for(self, user: Any) -> TokenResponse:
+        """Mevcut kullanıcı için taze access+refresh üretir (token_version bump sonrası kullanılır)."""
+        payload = self._token_payload(user, self._tenant_id)
+        return TokenResponse(
+            access_token=create_access_token(payload),
+            refresh_token=create_refresh_token(payload),
+            must_change_password=user.must_change_password,
+            email_verified=user.email_verified,
+        )
+
+    async def login(self, email: str, password: str) -> TokenResponse:
+        user = await self._user_repo.get_by_email(normalize_email(email))
+        if not user or not user.is_active:
+            raise InvalidCredentialsError()
+
+        now = datetime.now(timezone.utc)
+        # Brute-force: hesap geçici kilitliyse şifreyi kontrol etmeden reddet.
+        if user.locked_until and user.locked_until > now:
+            raise ForbiddenError(
+                "Hesap çok sayıda hatalı giriş nedeniyle geçici olarak kilitlendi. "
+                "Lütfen bir süre sonra tekrar deneyin.",
+            )
+
+        if not verify_password(password, user.hashed_password):
+            # Hatalı giriş sayacını artır; eşiği aşınca geçici kilit uygula.
+            # get_db_session hata durumunda rollback yapacağından bump'ı BURADA commit'liyoruz.
+            user.failed_attempts = (user.failed_attempts or 0) + 1
+            if user.failed_attempts >= _settings.LOGIN_MAX_FAILED_ATTEMPTS:
+                user.locked_until = now + timedelta(minutes=_settings.LOGIN_LOCKOUT_MINUTES)
+            await self._session.commit()
+            raise InvalidCredentialsError()
+
+        # Başarı → sayaç/kilidi sıfırla (varsa).
+        if user.failed_attempts or user.locked_until:
+            user.failed_attempts = 0
+            user.locked_until = None
+
+        return self.issue_tokens_for(user)
+
+    @staticmethod
+    async def logout(access_payload: dict[str, Any], refresh_token: str | None) -> None:
+        """Access ve (verildiyse) refresh token'ın jti'sini denylist'e yazar.
+
+        Redis erişimi olmayan ortamlarda (test vb.) sessizce geçilir — logout
+        istemci tarafında zaten oturumu kapatır.
+        """
+        access_jti = access_payload.get("jti")
+        try:
+            if access_jti:
+                await user_revocation.revoke_user_jti(access_jti, user_access_ttl_seconds())
+            if refresh_token:
+                try:
+                    rp = decode_token(refresh_token)
+                except jwt.PyJWTError:
+                    rp = {}
+                if rp.get("type") == "refresh" and rp.get("jti"):
+                    await user_revocation.revoke_user_jti(
+                        rp["jti"], user_refresh_ttl_seconds(),
+                    )
+        except Exception:  # noqa: BLE001 — Redis yoksa logout istemci tarafında yeter
+            pass
 
     async def refresh(self, refresh_token: str) -> TokenResponse:
         try:
@@ -117,20 +220,33 @@ class AuthService:
         if data.get("type") != "refresh":
             raise TokenInvalidError()
 
+        jti = data.get("jti")
+        # Reuse detection: iptal edilmiş (logout ya da zaten rotate edilmiş) refresh tekrar geldi.
+        # Kısa "grace" penceresindeyse eşzamanlı yenileme kabul edilir; değilse hırsızlık sayılır →
+        # kullanıcının TÜM oturumları düşürülür (token_version++). Bkz. Aşama 2.
+        if await user_revocation.is_user_revoked(jti):
+            if not await user_revocation.in_rotation_grace(jti):
+                await self._bump_token_version(data.get("sub"))
+            raise TokenInvalidError()
+
         user = await self._user_repo.get_by_id(uuid.UUID(data["sub"]))
         if not user or not user.is_active:
             raise InvalidCredentialsError()
         self._assert_token_email_matches_user(data.get("email"), user.email)
 
-        payload = {
-            "sub": str(user.id),
-            "tenant_id": data["tenant_id"],
-            "email": user.email,
-        }
+        # Oturum çağı (token_version) uyuşmuyorsa oturum toplu iptal edilmiştir (Aşama 3).
+        token_tv = data.get("tv")
+        if token_tv is not None and token_tv != user.token_version:
+            raise TokenInvalidError()
 
-        return TokenResponse(
-            access_token=create_access_token(payload),
-            refresh_token=create_refresh_token(payload),
-            must_change_password=user.must_change_password,
-            email_verified=user.email_verified,
-        )
+        # Rotation: eski refresh'i iptal et + kısa grace işareti. Redis yoksa atla (fail-open).
+        if jti:
+            try:
+                await user_revocation.revoke_user_jti(jti, user_refresh_ttl_seconds())
+                await user_revocation.mark_rotation_grace(
+                    jti, _settings.REFRESH_REUSE_GRACE_SECONDS,
+                )
+            except Exception:  # noqa: BLE001 — Redis yoksa rotation atla, token yine de yenilensin
+                pass
+
+        return self.issue_tokens_for(user)

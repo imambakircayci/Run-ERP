@@ -214,7 +214,6 @@ class SecurityService:
             raise ForbiddenError("Şifre yenileme işlemi tamamlanamadı.")
 
         await self.validate_password_reset_token(email=email, token=token)
-
         await clear_otp_attempts(user.email, "pwd_reset")
 
         update_fields: dict = {
@@ -222,6 +221,7 @@ class SecurityService:
             "password_reset_token": None,
             "password_reset_sent_at": None,
             "must_change_password": False,
+            "token_version": (user.token_version or 0) + 1,
         }
 
         # Brute-force sonucu bloke edilmişse şifre sıfırlama ile kilidi kaldır

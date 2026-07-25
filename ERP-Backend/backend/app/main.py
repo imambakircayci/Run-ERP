@@ -52,6 +52,19 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def add_no_store_cache_control(request: Request, call_next):  # noqa: ANN001, ANN201
+    """Hassas API yanıtları ara katman/tarayıcı tarafından önbelleğe alınmasın (#8).
+
+    Yalnız API yolları etkilenir. Endpoint kendi Cache-Control'ünü belirlediyse
+    (ör. bilinçli önbelleklenebilir bir kaynak) `setdefault` ile ona dokunulmaz.
+    """
+    response = await call_next(request)
+    if request.url.path.startswith(_settings.API_V1_PREFIX):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 # ── Global exception handler ─────────────────────────────────────
 @app.exception_handler(ERPException)
 async def erp_exception_handler(_request: Request, exc: ERPException) -> JSONResponse:

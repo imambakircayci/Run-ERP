@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, String, func, text
+from sqlalchemy import Boolean, DateTime, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +35,18 @@ class User(TenantBase):
         server_default=text("'[]'::jsonb"),
     )
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Oturum çağı (session epoch): artırıldığında bu kullanıcının tüm eski token'ları
+    # geçersiz olur (şifre değişimi/reset, "tüm oturumları kapat", reuse detection). Aşama 3.
+    token_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0"),
+    )
+    # Brute-force koruması: art arda hatalı giriş sayacı + geçici kilit bitiş zamanı.
+    failed_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0"),
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
     email_verified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false"),
     )

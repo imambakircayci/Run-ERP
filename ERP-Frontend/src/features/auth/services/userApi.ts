@@ -1,16 +1,30 @@
 import api from '@/services/api';
-import type { APIResponse, UserResponse } from '@/types';
+import type { APIResponse, TokenResponse, UserResponse } from '@/types';
 
 export async function getMe(): Promise<UserResponse> {
   const { data } = await api.get<APIResponse<UserResponse>>('/api/v1/users/me');
   return data.data!;
 }
 
+/** Şifre değiştirir; sunucu DİĞER oturumları düşürür ve mevcut istemci için taze token döner. */
 export async function changeMyPassword(payload: {
   current_password: string;
   new_password: string;
-}): Promise<void> {
-  await api.post<APIResponse<null>>('/api/v1/users/me/change-password', payload);
+}): Promise<TokenResponse> {
+  const { data } = await api.post<APIResponse<TokenResponse>>(
+    '/api/v1/users/me/change-password',
+    payload,
+  );
+  return data.data!;
+}
+
+/** Diğer tüm cihaz/oturumları kapatır; mevcut istemci için taze token döner. */
+export async function logoutAllSessions(): Promise<TokenResponse> {
+  const { data } = await api.post<APIResponse<TokenResponse>>(
+    '/api/v1/users/me/logout-all-sessions',
+    {},
+  );
+  return data.data!;
 }
 
 export async function patchMyUiLayout(payload: {

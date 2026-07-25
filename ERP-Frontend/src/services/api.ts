@@ -21,8 +21,12 @@ function resolveApiBaseURL(): string {
 const api: AxiosInstance = axios.create({
   baseURL: resolveApiBaseURL(),
   timeout: 10000,
+  // Cookie tabanlı refresh (Aşama 4): tarayıcı HttpOnly refresh cookie'sini göndersin.
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    // Web istemci işareti → sunucu refresh'i HttpOnly cookie'ye yazar, gövdede döndürmez.
+    'X-Client-Type': 'web',
   },
 });
 
@@ -58,20 +62,22 @@ function refreshAccessTokenSilently(): Promise<string | null> {
   if (!refreshPromise) {
     refreshPromise = (async (): Promise<string | null> => {
       try {
+        /** Geçiş: eski istemcide refresh localStorage'da olabilir; web'de artık HttpOnly cookie taşır. */
         const rt = localStorage.getItem('refreshToken');
-        if (!rt) return null;
 
         const { data } = await axios.post<APIResponse<TokenResponse>>(
           refreshEndpointURL(),
-          { refresh_token: rt },
+          rt ? { refresh_token: rt } : {},
           {
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Client-Type': 'web' },
+            withCredentials: true,
             timeout: 15000,
           },
         );
 
         const tokens = data?.data;
-        if (!tokens?.access_token || !tokens.refresh_token) return null;
+        // Web modunda refresh_token gövdede boş döner (cookie'de) → yalnız access yeterli.
+        if (!tokens?.access_token) return null;
 
         const snap = useAuthStore.getState();
         useAuthStore.getState().setAuth(

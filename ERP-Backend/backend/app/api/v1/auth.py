@@ -1,9 +1,14 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth_cookies import (
+    clear_refresh_cookie,
+    finalize_token_response,
+    read_refresh_token,
+)
 from app.core.constants import SCHEMA_NAME_PATTERN, normalize_email
 from app.core.exceptions import (
     AmbiguousEmailTenantError,
@@ -13,7 +18,7 @@ from app.core.exceptions import (
 )
 from app.db.session import get_db_session
 from app.repositories.tenant_repository import TenantRepository
-from app.schemas.auth import LoginRequest, RefreshTokenRequest
+from app.schemas.auth import LoginRequest, LogoutRequest, RefreshTokenRequest
 from app.schemas.common import APIResponse
 from app.schemas.security import (
     ForgotPasswordRequest,
@@ -46,6 +51,7 @@ async def _set_tenant_search_path_for_email(session: AsyncSession, email: str) -
 async def login(
     body: LoginRequest,
     request: Request,
+    response: Response,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
     # IP bazlı rate limit kontrolü
@@ -80,16 +86,23 @@ async def login(
     tokens = await service.login(body.email, body.password)
     return APIResponse(
         message="Giriş başarılı.",
-        data=tokens.model_dump(),
+        data=finalize_token_response(request, response, tokens),
     )
 
 
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_token(
-    body: RefreshTokenRequest,
+    request: Request,
+    response: Response,
+    body: RefreshTokenRequest | None = None,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
-    tenant_id_str = AuthService.extract_tenant_id_from_refresh(body.refresh_token)
+    # Refresh önce HttpOnly cookie'den, yoksa gövdeden okunur (web/mobil taşıma — Aşama 4).
+    refresh = read_refresh_token(request, body.refresh_token if body else None)
+    if not refresh:
+        raise TenantNotFoundError()
+
+    tenant_id_str = AuthService.extract_tenant_id_from_refresh(refresh)
     tenant = await TenantRepository(session).get_by_id(uuid.UUID(tenant_id_str))
     if not tenant or not tenant.is_active:
         raise TenantNotFoundError()
@@ -102,10 +115,10 @@ async def refresh_token(
     )
 
     service = AuthService(session, tenant.id, tenant.schema_name)
-    tokens = await service.refresh(body.refresh_token)
+    tokens = await service.refresh(refresh)
     return APIResponse(
         message="Token yenilendi.",
-        data=tokens.model_dump(),
+        data=finalize_token_response(request, response, tokens),
     )
 
 
@@ -162,7 +175,18 @@ async def reset_password(
 
 @router.post("/logout", response_model=APIResponse)
 async def logout(
+    request: Request,
+    response: Response,
+    body: LogoutRequest | None = None,
     _current_user: User = Depends(get_current_user),
 ) -> APIResponse:
-    """İstemci token'ları yerelde silmelidir. Stateless JWT için sunucuda ek iptal işlemi yok."""
+    """Access + refresh token'ının jti'sini denylist'e yazarak sunucuda iptal eder.
+
+    Refresh önce HttpOnly cookie'den, yoksa gövdeden alınır; web'de cookie de temizlenir.
+    İstemci token'ları yerelde de silmelidir (bkz. docs/guvenlik/jwt-mimari-gelistirme.md Aşama 1/4).
+    """
+    access_payload = getattr(request.state, "access_payload", {}) or {}
+    refresh = read_refresh_token(request, body.refresh_token if body else None)
+    await AuthService.logout(access_payload, refresh)
+    clear_refresh_cookie(response)
     return APIResponse(message="Çıkış kaydedildi.")

@@ -191,6 +191,14 @@ async def get_current_user(
     if payload.get("type") != "access":
         raise TokenInvalidError()
 
+    # Sunucu-tarafı iptal (logout / şüpheli oturum). jti taşımayan eski token'lar
+    # geçiş döneminde kabul edilir (is_user_revoked None → False).
+    if await admin_revocation.is_user_revoked(payload.get("jti")):
+        raise TokenInvalidError()
+
+    # Logout'un access jti'sine erişebilmesi için payload'ı request'e iliştir.
+    request.state.access_payload = payload
+
     token_tenant_id = payload.get("tenant_id")
     header_tenant_id = getattr(request.state, "tenant_id", None)
     if token_tenant_id != header_tenant_id:
@@ -206,6 +214,12 @@ async def get_current_user(
         raise InvalidCredentialsError()
     token_email = payload.get("email")
     if not token_email or normalize_email(token_email) != normalize_email(user.email):
+        raise TokenInvalidError()
+
+    # Oturum çağı: token_version bump'landıysa (şifre değişimi/reset, tüm oturumları kapat,
+    # reuse detection) eski token'lar geçersiz. `tv` taşımayan geçiş-öncesi token'lar kabul.
+    token_tv = payload.get("tv")
+    if token_tv is not None and token_tv != user.token_version:
         raise TokenInvalidError()
 
     path = request.url.path

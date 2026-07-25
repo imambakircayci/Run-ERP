@@ -25,7 +25,13 @@ export async function signup(payload: SignupRequest): Promise<SignupResponse> {
 
 export async function logoutRemote(): Promise<void> {
   try {
-    await api.post<APIResponse<null>>('/api/v1/auth/logout', {});
+    /** Refresh token'ı da gönder → sunucu access + refresh jti'sini denylist'e yazar. */
+    const refreshToken =
+      typeof window !== 'undefined' ? localStorage.getItem('refreshToken') : null;
+    await api.post<APIResponse<null>>(
+      '/api/v1/auth/logout',
+      refreshToken ? { refresh_token: refreshToken } : {},
+    );
   } catch {
     /* Sunucu yanıt vermese bile istemci oturumu kapanır */
   }
