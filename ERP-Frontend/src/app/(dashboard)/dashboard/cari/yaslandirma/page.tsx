@@ -242,6 +242,7 @@ export default function YaslandirmaPage() {
   const totals = useMemo(() => {
     const t: Buckets = { ...EMPTY_BUCKETS };
     let grand = 0;
+    let netTotal = 0;
     let pastTotal = 0;
     let futureTotal = 0;
     let overdueCount = 0;
@@ -253,10 +254,12 @@ export default function YaslandirmaPage() {
         if (b.side === 'past') pastTotal += v;
         else if (b.side === 'future') futureTotal += v;
       }
+      // TOPLAM NET satır NET'leriyle uyumlu kalmalı: işaretli net toplanır (mutlak bucket toplamı değil).
+      netTotal += r.net;
       const hasOverdue = BUCKETS.some((b) => b.side === 'past' && Math.abs(r.buckets[b.key]) > 0);
       if (hasOverdue) overdueCount += 1;
     }
-    return { buckets: t, grand, pastTotal, futureTotal, overdueCount };
+    return { buckets: t, grand, netTotal, pastTotal, futureTotal, overdueCount };
   }, [filtered]);
 
   /* --------------------------------------------------------- */
@@ -580,7 +583,7 @@ export default function YaslandirmaPage() {
                     );
                   })}
                   <td className="px-4 py-2.5 text-right font-mono text-[13px] font-bold tabular-nums text-[color:var(--ink)]">
-                    {fmtMoney(totals.grand)}
+                    {fmtMoney(totals.netTotal)}
                   </td>
                 </tr>
               </tfoot>

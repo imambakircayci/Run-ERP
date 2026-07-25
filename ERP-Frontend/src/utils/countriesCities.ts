@@ -52,21 +52,61 @@ export const COUNTRIES: ReadonlyArray<CountryDef> = [
   { code: 'AE', name: 'Birleşik Arap Emirlikleri' },
 ];
 
-/** Türkiye — 81 il. */
-const TR_CITIES = [
-  'Adana', 'Adıyaman', 'Afyonkarahisar', 'Ağrı', 'Aksaray', 'Amasya', 'Ankara',
-  'Antalya', 'Ardahan', 'Artvin', 'Aydın', 'Balıkesir', 'Bartın', 'Batman',
-  'Bayburt', 'Bilecik', 'Bingöl', 'Bitlis', 'Bolu', 'Burdur', 'Bursa',
-  'Çanakkale', 'Çankırı', 'Çorum', 'Denizli', 'Diyarbakır', 'Düzce', 'Edirne',
-  'Elazığ', 'Erzincan', 'Erzurum', 'Eskişehir', 'Gaziantep', 'Giresun',
-  'Gümüşhane', 'Hakkari', 'Hatay', 'Iğdır', 'Isparta', 'İstanbul', 'İzmir',
-  'Kahramanmaraş', 'Karabük', 'Karaman', 'Kars', 'Kastamonu', 'Kayseri',
-  'Kırıkkale', 'Kırklareli', 'Kırşehir', 'Kilis', 'Kocaeli', 'Konya', 'Kütahya',
-  'Malatya', 'Manisa', 'Mardin', 'Mersin', 'Muğla', 'Muş', 'Nevşehir', 'Niğde',
-  'Ordu', 'Osmaniye', 'Rize', 'Sakarya', 'Samsun', 'Siirt', 'Sinop', 'Sivas',
-  'Şanlıurfa', 'Şırnak', 'Tekirdağ', 'Tokat', 'Trabzon', 'Tunceli', 'Uşak',
-  'Van', 'Yalova', 'Yozgat', 'Zonguldak',
+/**
+ * Türkiye — 81 il, resmî plaka kodu (01–81) ile ve plaka sırasında.
+ * Şehir select'inde "34 - İstanbul" gibi gösterilir (bkz. cityLabel).
+ */
+export const TR_PROVINCES: ReadonlyArray<{ plate: string; name: string }> = [
+  { plate: '01', name: 'Adana' }, { plate: '02', name: 'Adıyaman' },
+  { plate: '03', name: 'Afyonkarahisar' }, { plate: '04', name: 'Ağrı' },
+  { plate: '05', name: 'Amasya' }, { plate: '06', name: 'Ankara' },
+  { plate: '07', name: 'Antalya' }, { plate: '08', name: 'Artvin' },
+  { plate: '09', name: 'Aydın' }, { plate: '10', name: 'Balıkesir' },
+  { plate: '11', name: 'Bilecik' }, { plate: '12', name: 'Bingöl' },
+  { plate: '13', name: 'Bitlis' }, { plate: '14', name: 'Bolu' },
+  { plate: '15', name: 'Burdur' }, { plate: '16', name: 'Bursa' },
+  { plate: '17', name: 'Çanakkale' }, { plate: '18', name: 'Çankırı' },
+  { plate: '19', name: 'Çorum' }, { plate: '20', name: 'Denizli' },
+  { plate: '21', name: 'Diyarbakır' }, { plate: '22', name: 'Edirne' },
+  { plate: '23', name: 'Elazığ' }, { plate: '24', name: 'Erzincan' },
+  { plate: '25', name: 'Erzurum' }, { plate: '26', name: 'Eskişehir' },
+  { plate: '27', name: 'Gaziantep' }, { plate: '28', name: 'Giresun' },
+  { plate: '29', name: 'Gümüşhane' }, { plate: '30', name: 'Hakkari' },
+  { plate: '31', name: 'Hatay' }, { plate: '32', name: 'Isparta' },
+  { plate: '33', name: 'Mersin' }, { plate: '34', name: 'İstanbul' },
+  { plate: '35', name: 'İzmir' }, { plate: '36', name: 'Kars' },
+  { plate: '37', name: 'Kastamonu' }, { plate: '38', name: 'Kayseri' },
+  { plate: '39', name: 'Kırklareli' }, { plate: '40', name: 'Kırşehir' },
+  { plate: '41', name: 'Kocaeli' }, { plate: '42', name: 'Konya' },
+  { plate: '43', name: 'Kütahya' }, { plate: '44', name: 'Malatya' },
+  { plate: '45', name: 'Manisa' }, { plate: '46', name: 'Kahramanmaraş' },
+  { plate: '47', name: 'Mardin' }, { plate: '48', name: 'Muğla' },
+  { plate: '49', name: 'Muş' }, { plate: '50', name: 'Nevşehir' },
+  { plate: '51', name: 'Niğde' }, { plate: '52', name: 'Ordu' },
+  { plate: '53', name: 'Rize' }, { plate: '54', name: 'Sakarya' },
+  { plate: '55', name: 'Samsun' }, { plate: '56', name: 'Siirt' },
+  { plate: '57', name: 'Sinop' }, { plate: '58', name: 'Sivas' },
+  { plate: '59', name: 'Tekirdağ' }, { plate: '60', name: 'Tokat' },
+  { plate: '61', name: 'Trabzon' }, { plate: '62', name: 'Tunceli' },
+  { plate: '63', name: 'Şanlıurfa' }, { plate: '64', name: 'Uşak' },
+  { plate: '65', name: 'Van' }, { plate: '66', name: 'Yozgat' },
+  { plate: '67', name: 'Zonguldak' }, { plate: '68', name: 'Aksaray' },
+  { plate: '69', name: 'Bayburt' }, { plate: '70', name: 'Karaman' },
+  { plate: '71', name: 'Kırıkkale' }, { plate: '72', name: 'Batman' },
+  { plate: '73', name: 'Şırnak' }, { plate: '74', name: 'Bartın' },
+  { plate: '75', name: 'Ardahan' }, { plate: '76', name: 'Iğdır' },
+  { plate: '77', name: 'Yalova' }, { plate: '78', name: 'Karabük' },
+  { plate: '79', name: 'Kilis' }, { plate: '80', name: 'Osmaniye' },
+  { plate: '81', name: 'Düzce' },
 ];
+
+/** İl adı → plaka kodu (TR). */
+export const TR_PLATE_BY_CITY: Record<string, string> = Object.fromEntries(
+  TR_PROVINCES.map((p) => [p.name, p.plate]),
+);
+
+/** Türkiye — 81 il (plaka sırasında, sadece isim). */
+const TR_CITIES = TR_PROVINCES.map((p) => p.name);
 
 /** Almanya — başlıca şehirler. */
 const DE_CITIES = [
@@ -206,4 +246,17 @@ export const CITIES_BY_COUNTRY: Record<string, ReadonlyArray<string>> = {
 export function citiesOf(countryCode: string | null | undefined): ReadonlyArray<string> {
   if (!countryCode) return [];
   return CITIES_BY_COUNTRY[countryCode] ?? [];
+}
+
+/**
+ * Şehir select'inde gösterilecek etiket. Türkiye için "34 - İstanbul" gibi
+ * plaka kodu ekler; diğer ülkelerde sade şehir adını döner. Saklanan değer
+ * her zaman şehir adının kendisidir (etiket sadece görünüm).
+ */
+export function cityLabel(countryCode: string | null | undefined, city: string): string {
+  if (countryCode === 'TR') {
+    const plate = TR_PLATE_BY_CITY[city];
+    if (plate) return `${plate} - ${city}`;
+  }
+  return city;
 }

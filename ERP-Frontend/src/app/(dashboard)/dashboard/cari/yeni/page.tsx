@@ -31,6 +31,13 @@ import {
 } from '@/features/partners/services/partnerApi';
 import type { PartnerCreatePayload } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
+import { COUNTRIES, citiesOf, cityLabel } from '@/utils/countriesCities';
+import { TR_STANDARD_BANKS } from '@/features/finance/data/trStandardBanks';
+
+/** Cari banka alanı için öneri listesi — TR banka adları (alfabetik, tekilleştirilmiş). */
+const TR_BANK_NAMES: string[] = Array.from(
+  new Set(TR_STANDARD_BANKS.map((b) => b.bankdesc).filter(Boolean)),
+).sort((a, b) => a.localeCompare(b, 'tr'));
 
 /* ------------------------------------------------------------------ */
 /* Form types                                                         */
@@ -52,7 +59,8 @@ const ACCOUNT_GROUP_OPTIONS: { code: AccountGroup; label: string; prefix: string
 ];
 
 type FormState = {
-  type: CariType;
+  /** Çoklu rol: müşteri + tedarikçi (firma) birlikte olabilir; personel şahıs olduğundan tek başına. */
+  roles: { musteri: boolean; tedarikci: boolean; personel: boolean };
   // Identification
   title: string;
   code: string;
@@ -94,6 +102,7 @@ type FormState = {
   iban: string;
   bankAccount: string;
   paymentTerm: string;
+  purchaseTerm: string;
   discountRate: string;
   limit: string;
   currency: 'TRY' | 'USD' | 'EUR' | 'GBP';
@@ -103,7 +112,7 @@ type FormState = {
 };
 
 const INITIAL_FORM: FormState = {
-  type: 'musteri',
+  roles: { musteri: true, tedarikci: false, personel: false },
   title: '',
   code: '',
   accountGroup: 'YIGD',
@@ -118,7 +127,7 @@ const INITIAL_FORM: FormState = {
   phone: '', phone2: '', email: '', website: '',
   contactPerson: '', contactRole: '', contactPhone: '', contactEmail: '',
   country: 'TR', city: 'İstanbul', district: '', postalCode: '', address: '',
-  iban: '', bankAccount: '', paymentTerm: '30', discountRate: '0', limit: '',
+  iban: '', bankAccount: '', paymentTerm: '30', purchaseTerm: '30', discountRate: '0', limit: '',
   currency: 'TRY', openingBalance: '0', openingType: 'B', notes: '',
 };
 
@@ -142,7 +151,7 @@ const DEPARTMENTS = [
   { code: 'INS', name: 'İnsan Kaynakları' },
 ];
 
-const CITIES_TR = ['Adana','Adıyaman','Afyonkarahisar','Ağrı','Aksaray','Amasya','Ankara','Antalya','Aydın','Balıkesir','Bartın','Bursa','Çanakkale','Denizli','Diyarbakır','Edirne','Elazığ','Erzurum','Eskişehir','Gaziantep','İstanbul','İzmir','Kahramanmaraş','Karabük','Kayseri','Kocaeli','Konya','Malatya','Manisa','Mardin','Mersin','Muğla','Sakarya','Samsun','Sivas','Şanlıurfa','Tekirdağ','Trabzon','Van','Zonguldak'];
+/** Ülke ve şehir listeleri /utils/countriesCities.ts'ten gelir (plaka kodlu şehir dahil). */
 
 function fmtMoney(value: number, currency = 'TRY'): string {
   const sym = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '₺';
@@ -266,14 +275,30 @@ export default function YeniCariPage() {
     setTouched((t) => (t[k] ? t : { ...t, [k]: true }));
   }, []);
 
-  /** Tip değişince varsayılan hesap grubu da güncellenir: personel → PERS, diğer → YIGD. */
+  const isPersonel = form.roles.personel;
+  const isCustomer = form.roles.musteri;
+  const isSupplier = form.roles.tedarikci;
+  const hasAnyRole = isCustomer || isSupplier || isPersonel;
+
+  /** Rol seçimi: personel şahıs olduğundan müşteri/tedarikçi ile birlikte seçilemez;
+   *  müşteri + tedarikçi (firma) birlikte seçilebilir. */
+  const toggleRole = useCallback((r: CariType) => {
+    setForm((f) => {
+      if (r === 'personel') {
+        return { ...f, roles: { musteri: false, tedarikci: false, personel: !f.roles.personel } };
+      }
+      return { ...f, roles: { ...f.roles, personel: false, [r]: !f.roles[r] } };
+    });
+  }, []);
+
+  /** Personel seçilince varsayılan hesap grubu PERS'e, çıkılınca YIGD'ye döner. */
   useEffect(() => {
     setForm((f) => {
-      if (f.type === 'personel' && f.accountGroup !== 'PERS') return { ...f, accountGroup: 'PERS' };
-      if (f.type !== 'personel' && f.accountGroup === 'PERS') return { ...f, accountGroup: 'YIGD' };
+      if (f.roles.personel && f.accountGroup !== 'PERS') return { ...f, accountGroup: 'PERS' };
+      if (!f.roles.personel && f.accountGroup === 'PERS') return { ...f, accountGroup: 'YIGD' };
       return f;
     });
-  }, [form.type]);
+  }, [form.roles.personel]);
 
   /** Hesap grubuna göre backend'den bir sonraki cari kodu çek (alanı otomatik doldur). */
   useEffect(() => {
@@ -292,11 +317,9 @@ export default function YeniCariPage() {
   }, [form.accountGroup]);
 
   /** Personel için ad+soyad birleşik title (effect değil, derived). */
-  const derivedTitle = form.type === 'personel'
+  const derivedTitle = isPersonel
     ? `${form.firstName} ${form.lastName}`.trim()
     : form.title;
-
-  const isPersonel = form.type === 'personel';
 
   /** Alan bazlı validasyon — hata mesajı veya null. */
   const fieldErrors = useMemo<Record<string, string | null>>(() => {
@@ -325,8 +348,9 @@ export default function YeniCariPage() {
     } else {
       e.email = null;
     }
+    e.roles = hasAnyRole ? null : 'En az bir rol seçilmelidir (müşteri, tedarikçi veya personel).';
     return e;
-  }, [form, isPersonel]);
+  }, [form, isPersonel, hasAnyRole]);
 
   /** Bir alanın hata mesajı: sadece touched veya submit denemesi sonrasında görünür. */
   const showError = useCallback(
@@ -341,7 +365,9 @@ export default function YeniCariPage() {
 
   const valid = Object.values(fieldErrors).every((v) => !v);
 
-  const typeConfig = TYPE_META[form.type];
+  /** Kozmetik (banner/önizleme rengi-ikonu) için baskın tip. */
+  const primaryType: CariType = isPersonel ? 'personel' : isSupplier && !isCustomer ? 'tedarikci' : 'musteri';
+  const typeConfig = TYPE_META[primaryType];
   const TypeIcon = typeConfig.icon;
 
   async function handleSubmit(e?: FormEvent) {
@@ -386,18 +412,18 @@ export default function YeniCariPage() {
         is_default: true,
       }] : [],
       roles: {
-        is_customer: form.type === 'musteri',
-        is_supplier: form.type === 'tedarikci',
-        is_personnel: form.type === 'personel',
+        is_customer: isCustomer,
+        is_supplier: isSupplier,
+        is_personnel: isPersonel,
       },
-      customer: form.type === 'musteri' ? {
+      customer: isCustomer ? {
         sales_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
         default_discount_rate: form.discountRate ? Number(form.discountRate) : null,
         credit_limit: form.limit ? Number(form.limit) : null,
         e_invoice_status: form.eInvoice ? 'YES' : 'NO',
       } : null,
-      supplier: form.type === 'tedarikci' ? {
-        purchase_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
+      supplier: isSupplier ? {
+        purchase_term_days: form.purchaseTerm ? Number(form.purchaseTerm) : null,
         bank_accounts: form.iban.trim() ? [{
           iban: form.iban.trim().toUpperCase(),
           account_name: form.bankAccount.trim() || null,
@@ -464,17 +490,18 @@ export default function YeniCariPage() {
         </div>
       </div>
 
-      {/* Type selector */}
+      {/* Type selector — müşteri + tedarikçi birlikte seçilebilir (firma); personel şahıs olduğundan tek başına. */}
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
         {(['musteri', 'tedarikci', 'personel'] as const).map((t) => {
           const meta = TYPE_META[t];
           const Ico = meta.icon;
-          const active = form.type === t;
+          const active = form.roles[t];
           return (
             <button
               key={t}
               type="button"
-              onClick={() => setF('type', t)}
+              onClick={() => toggleRole(t)}
+              aria-pressed={active}
               className="surface-panel flex items-center gap-3 rounded-[14px] px-4 py-3.5 text-left transition"
               style={{
                 border: '1px solid',
@@ -493,19 +520,42 @@ export default function YeniCariPage() {
               >
                 <Ico className="h-[18px] w-[18px]" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-[color:var(--ink)]">{meta.label}</div>
                 <div className="mt-0.5 text-[11.5px] leading-[1.4] text-[color:var(--ink-3)]">{meta.desc}</div>
               </div>
+              <span
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-md border transition"
+                style={{
+                  borderColor: active ? meta.color : 'var(--border)',
+                  background: active ? meta.color : 'transparent',
+                  color: '#fff',
+                }}
+              >
+                {active && <Check className="h-3 w-3" strokeWidth={3} />}
+              </span>
             </button>
           );
         })}
       </div>
 
+      <p className="-mt-1 text-[11.5px] text-[color:var(--ink-3)]">
+        Bir firma hem <strong>müşteri</strong> hem <strong>tedarikçi</strong> olabilir; ikisini birlikte seçebilirsiniz.
+        <strong> Personel</strong> bir şahıs olduğundan diğerleriyle birlikte seçilemez.
+      </p>
+
+      {showError('roles') && (
+        <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">{fieldErrors.roles}</div>
+      )}
+
       {err && <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">{err}</div>}
 
       {/* Two-column layout */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        {/* TR banka adı öneri listesi — banka alanları list="tr-bank-names" ile bağlanır. */}
+        <datalist id="tr-bank-names">
+          {TR_BANK_NAMES.map((name) => <option key={name} value={name} />)}
+        </datalist>
         {/* LEFT */}
         <div className="flex flex-col gap-3.5">
           {/* Genel Bilgiler */}
@@ -739,17 +789,47 @@ export default function YeniCariPage() {
           <FormCard title="Adres Bilgileri" subtitle="Fatura kesilirken kullanılan resmî adres" Icon={Flag}>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Field label="Ülke">
-                <select className={inputCls} value={form.country} onChange={(e) => setF('country', e.target.value)}>
-                  <option value="TR">Türkiye</option>
-                  <option value="DE">Almanya</option>
-                  <option value="GB">Birleşik Krallık</option>
-                  <option value="US">ABD</option>
+                <select
+                  className={inputCls}
+                  value={form.country}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    const list = citiesOf(next);
+                    setForm((f) => ({
+                      ...f,
+                      country: next,
+                      // Yeni ülkede mevcut şehir yoksa ilk şehre düş; liste boşsa boş bırak
+                      city: list.includes(f.city) ? f.city : list[0] ?? '',
+                    }));
+                  }}
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name}
+                    </option>
+                  ))}
                 </select>
               </Field>
-              <Field label="Şehir">
-                <select className={inputCls} value={form.city} onChange={(e) => setF('city', e.target.value)}>
-                  {CITIES_TR.map((c) => <option key={c}>{c}</option>)}
-                </select>
+              <Field
+                label="Şehir"
+                hint={
+                  citiesOf(form.country).length === 0
+                    ? `${form.country} için şehir listesi yok — elle yazabilirsiniz`
+                    : undefined
+                }
+              >
+                {citiesOf(form.country).length > 0 ? (
+                  <select className={inputCls} value={form.city} onChange={(e) => setF('city', e.target.value)}>
+                    {citiesOf(form.country).map((c) => <option key={c} value={c}>{cityLabel(form.country, c)}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    className={inputCls}
+                    value={form.city}
+                    onChange={(e) => setF('city', e.target.value)}
+                    placeholder="Şehir adı"
+                  />
+                )}
               </Field>
               <Field label="İlçe">
                 <input className={inputCls} value={form.district} onChange={(e) => setF('district', e.target.value)} placeholder="Ör. Bakırköy" />
@@ -778,32 +858,45 @@ export default function YeniCariPage() {
                   <option value="GBP">GBP</option>
                 </select>
               </Field>
-              {!isPersonel && (
+              {isCustomer && (
                 <>
-                  <Field label="Vade (gün)" hint="Standart ödeme vadesi">
+                  <Field label="Satış Vadesi (gün)" hint="Müşteri standart ödeme vadesi">
                     <input type="number" min="0" className={monoInputCls} value={form.paymentTerm} onChange={(e) => setF('paymentTerm', e.target.value)} />
                   </Field>
                   <Field label="İskonto Oranı (%)" hint="Otomatik uygulanır">
                     <input type="number" min="0" step="0.01" className={monoInputCls} value={form.discountRate} onChange={(e) => setF('discountRate', e.target.value)} />
                   </Field>
-                  {form.type === 'musteri' && (
-                    <Field label="Kredi Limiti">
-                      <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
-                    </Field>
-                  )}
+                  <Field label="Kredi Limiti">
+                    <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
+                  </Field>
+                </>
+              )}
+              {isSupplier && (
+                <>
+                  <Field label="Alış Vadesi (gün)" hint="Tedarikçi standart ödeme vadesi">
+                    <input type="number" min="0" className={monoInputCls} value={form.purchaseTerm} onChange={(e) => setF('purchaseTerm', e.target.value)} />
+                  </Field>
+                  <Field label="Tedarikçi IBAN" span={isCustomer ? '1 / span 2' : '1 / span 3'}>
+                    <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
+                  </Field>
+                  <Field label="Banka Hesap Adı" hint="Banka adı yazınca öneri listesi açılır">
+                    <input className={inputCls} list="tr-bank-names" value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder="Garanti — İşletme" />
+                  </Field>
                 </>
               )}
               {isPersonel && (
-                <Field label="Avans Limiti" hint="Aylık avans tavanı">
-                  <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
-                </Field>
+                <>
+                  <Field label="Avans Limiti" hint="Aylık avans tavanı">
+                    <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
+                  </Field>
+                  <Field label="IBAN" span="1 / span 3">
+                    <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
+                  </Field>
+                  <Field label="Banka Adı" hint="Banka adı yazınca öneri listesi açılır">
+                    <input className={inputCls} list="tr-bank-names" value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder="Akbank — Mecidiyeköy" />
+                  </Field>
+                </>
               )}
-              <Field label="IBAN" span="1 / span 3">
-                <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
-              </Field>
-              <Field label={isPersonel ? 'Banka Adı' : 'Banka Hesap Adı'}>
-                <input className={inputCls} value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder={isPersonel ? 'Akbank — Mecidiyeköy' : 'Garanti — İşletme'} />
-              </Field>
               <Field label={isPersonel ? 'Açılış Avansı' : 'Açılış Bakiyesi'} span="1 / span 2">
                 <input type="number" min="0" step="0.01" className={monoInputCls} value={form.openingBalance} onChange={(e) => setF('openingBalance', e.target.value)} placeholder="0,00" />
               </Field>
@@ -855,13 +948,20 @@ export default function YeniCariPage() {
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-[11px] text-[color:var(--ink-3)]">{form.code || suggestedCode || '—'}</span>
                   <span className="text-[color:var(--ink-4)]">·</span>
-                  <span
-                    className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
-                    style={{ background: typeConfig.bg, color: typeConfig.color }}
-                  >
-                    <TypeIcon className="mr-1 inline h-2.5 w-2.5" />
-                    {typeConfig.label}
-                  </span>
+                  {(['musteri', 'tedarikci', 'personel'] as const).filter((t) => form.roles[t]).map((t) => {
+                    const m = TYPE_META[t];
+                    const Ico = m.icon;
+                    return (
+                      <span
+                        key={t}
+                        className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
+                        style={{ background: m.bg, color: m.color }}
+                      >
+                        <Ico className="mr-1 inline h-2.5 w-2.5" />
+                        {m.label}
+                      </span>
+                    );
+                  })}
                   {!form.isActive && (
                     <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">Pasif</span>
                   )}
@@ -904,8 +1004,9 @@ export default function YeniCariPage() {
                       </span>
                     }
                   />
-                  <RowKV label="Vade" mono value={`${form.paymentTerm} gün`} />
-                  {form.type === 'musteri' && form.limit && Number(form.limit) > 0 && (
+                  {isCustomer && <RowKV label="Satış vadesi" mono value={`${form.paymentTerm} gün`} />}
+                  {isSupplier && <RowKV label="Alış vadesi" mono value={`${form.purchaseTerm} gün`} />}
+                  {isCustomer && form.limit && Number(form.limit) > 0 && (
                     <RowKV label="Kredi limiti" mono value={fmtMoney(Number(form.limit), form.currency)} />
                   )}
                 </>

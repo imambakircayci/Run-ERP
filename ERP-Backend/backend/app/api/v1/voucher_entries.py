@@ -70,16 +70,18 @@ async def list_cash_transaction_types(
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
     result = await session.execute(
-        select(KasaCurrencyAdaptation).order_by(
-            KasaCurrencyAdaptation.kasa_code,
-            KasaCurrencyAdaptation.company_code,
-            KasaCurrencyAdaptation.currency_seq,
+        select(CashTransactionTypeRow).order_by(
+            CashTransactionTypeRow.cash_trans_type_num,
         ),
     )
     rows = result.scalars().all()
     return APIResponse(
         data=[
-            KasaCurrencyAdaptationResponse.model_validate(r).model_dump(mode="json")
+            {
+                "cash_trans_type_num": r.cash_trans_type_num,
+                "cash_trans_type": r.cash_trans_type,
+                "dc_indicator": r.dc_indicator,
+            }
             for r in rows
         ],
     )

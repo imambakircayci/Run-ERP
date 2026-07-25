@@ -332,6 +332,7 @@ function Inner() {
               <PartnerSearchField
                 value={partnerId}
                 onChange={(p) => setPartnerId(p.id)}
+                onClear={() => setPartnerId('')}
                 partners={partners}
                 typeFilter="customer"
                 modalTitle="Cari Arama — POS Tahsilatı"

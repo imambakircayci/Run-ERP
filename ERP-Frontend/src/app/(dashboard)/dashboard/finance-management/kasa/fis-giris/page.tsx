@@ -374,6 +374,7 @@ function Inner() {
                 <PartnerSearchField
                   value={partnerId}
                   onChange={(p) => setPartnerId(p.id)}
+                  onClear={() => setPartnerId('')}
                   partners={partners}
                   typeFilter={type === 'TAHSILAT' ? 'customer' : type === 'ODEME' ? 'supplier' : null}
                   modalTitle={`Cari Arama — ${type === 'TAHSILAT' ? 'Tahsilat' : 'Ödeme'}`}

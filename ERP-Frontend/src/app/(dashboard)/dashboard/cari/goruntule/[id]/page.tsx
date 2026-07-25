@@ -264,13 +264,19 @@ export default function CariDetailPage() {
     }
   }
 
-  /** Ekstre satırlarına kümülatif bakiye ekle (server net_local ile uyumlu kalır) */
+  /**
+   * Ekstre satırlarına kümülatif bakiye ekle. API newest-first sıralı geliyor; kümülatif
+   * bakiye en eski hareketten başlayıp en yeniye doğru birikmeli (en yeni satır = güncel toplam).
+   * Bu yüzden diziyi sondan başa tarayıp running değerini hesaplar, görüntü sırasını korur.
+   */
   const ledgerView = useMemo(() => {
+    const runnings = new Array<number>(ledger.length);
     let running = 0;
-    return ledger.map((r) => {
-      running += num(r.borc_local) - num(r.alacak_local);
-      return { ...r, running };
-    });
+    for (let i = ledger.length - 1; i >= 0; i--) {
+      running += num(ledger[i].borc_local) - num(ledger[i].alacak_local);
+      runnings[i] = running;
+    }
+    return ledger.map((r, i) => ({ ...r, running: runnings[i] }));
   }, [ledger]);
 
   if (loading) {
@@ -467,7 +473,13 @@ export default function CariDetailPage() {
             </Link>
             <button
               type="button"
-              onClick={() => router.push(`/dashboard/cari/duzenle/${partner.id}`)}
+              onClick={() =>
+                router.push(
+                  pType === 'tedarikci'
+                    ? '/dashboard/procurement/fatura/yeni'
+                    : '/dashboard/sales/fatura',
+                )
+              }
               className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3.5 text-[13px] font-semibold text-white shadow-[0_10px_22px_rgba(0,102,204,0.25)] transition hover:-translate-y-px"
             >
               <Receipt size={14} /> Yeni Fatura

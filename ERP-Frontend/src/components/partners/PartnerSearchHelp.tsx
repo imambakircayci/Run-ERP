@@ -86,6 +86,8 @@ function partnerPhone(p: PartnerResponse): string {
 export type PartnerSearchFieldProps = {
   value: string;
   onChange: (partner: PartnerResponse) => void;
+  /** X (temizle) düğmesiyle seçimi kaldırmak için — parent value'yu boş string'e çeker. */
+  onClear?: () => void;
   partners: PartnerResponse[];
   balanceMap?: Map<string, number>;
   /** Sadece belirli rol(ler)den cari göster (örn. tahsilat için 'customer'). */
@@ -100,6 +102,7 @@ export type PartnerSearchFieldProps = {
 export function PartnerSearchField({
   value,
   onChange,
+  onClear,
   partners,
   balanceMap,
   typeFilter = null,
@@ -177,12 +180,10 @@ export function PartnerSearchField({
   }
 
   function clearSelection() {
-    // Dummy partner ile sıfırlanamaz — parent boş value'yu kabul etmeli; X için "ghost" partner gönderiyoruz.
-    // Pratikte parent setF('partner_id', p.id) yapıyor; p.id boş string olamaz. Bunun yerine input'a focus + query = ''
     setQuery('');
     setDropOpen(false);
-    // Selection'ı temizlemek için boş id ile partner-like nesne gönderebiliriz; parent'in bunu işleyeceği varsayılır.
-    // Güvenli yol: caller'a boş id geçmek yerine inputu focuslayıp kullanıcıya yeni arama yapma fırsatı veriyoruz.
+    // Parent value'yu boş string'e çeker (onClear verilmişse); böylece seçim gerçekten kalkar.
+    onClear?.();
     inputRef.current?.focus();
   }
 
@@ -255,7 +256,7 @@ export function PartnerSearchField({
             </span>
           ) : null}
 
-          {selected && query.length === 0 ? (
+          {selected && query.length === 0 && onClear ? (
             <button
               type="button"
               onClick={clearSelection}

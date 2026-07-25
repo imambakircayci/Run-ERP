@@ -73,8 +73,9 @@ type ChipId = 'hepsi' | FisType;
 function detectFisType(v: VoucherEntryResponse): FisType {
   if (v.voucher_type === 'EXPENSE') return 'MASRAF';
   if (v.voucher_type === 'VIRMAN_CASH_BANK' || v.voucher_type === 'PARTNER_VIRMAN') return 'VIRMAN';
-  if (v.dc_indicator === 'A') return 'TAHSILAT';
-  if (v.dc_indicator === 'B') return 'ODEME';
+  // B = borç = hesaba para girişi = Tahsilat; A = alacak = hesaptan çıkış = Ödeme.
+  if (v.dc_indicator === 'B') return 'TAHSILAT';
+  if (v.dc_indicator === 'A') return 'ODEME';
   if (v.voucher_type === 'PARTNER_DEBIT') return 'TAHSILAT';
   if (v.voucher_type === 'PARTNER_CREDIT') return 'ODEME';
   return 'TAHSILAT';

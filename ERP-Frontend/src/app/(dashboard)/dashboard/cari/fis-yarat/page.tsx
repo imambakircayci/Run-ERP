@@ -699,6 +699,7 @@ function YeniCariFisPageInner() {
                 <PartnerSearchField
                   value={form.partner_id}
                   onChange={(p) => setF('partner_id', p.id)}
+                  onClear={() => setF('partner_id', '')}
                   partners={partners}
                   balanceMap={balanceMap}
                   modalTitle={isVirman ? 'Kaynak Cari Arama' : 'Cari Arama'}
@@ -711,6 +712,7 @@ function YeniCariFisPageInner() {
                     <PartnerSearchField
                       value={form.counterparty_partner_id}
                       onChange={(p) => setF('counterparty_partner_id', p.id)}
+                      onClear={() => setF('counterparty_partner_id', '')}
                       partners={partners.filter((p) => p.id !== form.partner_id)}
                       balanceMap={balanceMap}
                       placeholder="Hedef cari seç…"

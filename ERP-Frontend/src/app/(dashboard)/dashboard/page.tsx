@@ -75,6 +75,11 @@ function fmtMoney(value: number): string {
   return `₺${n}`;
 }
 
+/** Bakiye gibi negatif olabilen değerler için işareti korur (ör. banka eksi bakiye). */
+function fmtMoneySigned(value: number): string {
+  return value < 0 ? `-${fmtMoney(value)}` : fmtMoney(value);
+}
+
 function fmtMoneyShort(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1_000_000) return `₺${(value / 1_000_000).toFixed(1)}M`;
@@ -912,7 +917,7 @@ export default function DashboardPage() {
     {
       key: 'g',
       label: 'Banka Toplam',
-      value: fmtMoney(snap.bankaTotal),
+      value: fmtMoneySigned(snap.bankaTotal),
       trend: snap.bankaCount > 0 ? `${snap.bankaCount} hesap` : '—',
       trendTone: 'neutral',
       Icon: Building2,

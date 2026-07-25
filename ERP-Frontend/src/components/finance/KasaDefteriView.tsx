@@ -75,8 +75,9 @@ type ChipId = 'hepsi' | FisType;
 function detectFisType(v: VoucherEntryResponse): FisType {
   if (v.voucher_type === 'EXPENSE') return 'MASRAF';
   if (v.voucher_type === 'VIRMAN_CASH_BANK' || v.voucher_type === 'PARTNER_VIRMAN') return 'VIRMAN';
-  if (v.dc_indicator === 'A') return 'TAHSILAT';
-  if (v.dc_indicator === 'B') return 'ODEME';
+  // B = borç = kasaya para girişi = Tahsilat; A = alacak = kasadan çıkış = Ödeme.
+  if (v.dc_indicator === 'B') return 'TAHSILAT';
+  if (v.dc_indicator === 'A') return 'ODEME';
   // Fallback by partner voucher_type
   if (v.voucher_type === 'PARTNER_DEBIT') return 'TAHSILAT';
   if (v.voucher_type === 'PARTNER_CREDIT') return 'ODEME';
@@ -174,8 +175,9 @@ function KasaDefteriViewInner() {
     let outTot = 0;
     for (const v of vouchers) {
       const amt = Number.parseFloat(v.amount_local) || 0;
-      if (v.dc_indicator === 'A') inTot += amt;
-      else if (v.dc_indicator === 'B') outTot += amt;
+      // B = borç = giriş (tahsilat); A = alacak = çıkış (ödeme).
+      if (v.dc_indicator === 'B') inTot += amt;
+      else if (v.dc_indicator === 'A') outTot += amt;
     }
     return { in: inTot, out: outTot, net: inTot - outTot };
   }, [vouchers]);
