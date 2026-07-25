@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosError } from 'axios';
 import type { APIResponse, TokenResponse } from '@/types';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import { useAdminStore } from '@/features/admin/store/adminStore';
 
 /**
  * Tarayıcıda: boş baseURL → istekler sayfanın host:port’una gider (/api…); Next rewrites backend’e iletir.
@@ -93,6 +94,59 @@ function refreshAccessTokenSilently(): Promise<string | null> {
   return refreshPromise;
 }
 
+// ── Admin (sistem) token yenileme — C1 ─────────────────────────────────────
+function adminRefreshEndpointURL(): string {
+  const base = resolveApiBaseURL().replace(/\/$/, '');
+  return base ? `${base}/api/v1/admin/auth/refresh` : '/api/v1/admin/auth/refresh';
+}
+
+/** Admin auth akışı path'lerinde 401 ile yenileme yapılmaz (döngü önleme). */
+function shouldAttemptAdminRefresh401(urlPath: string): boolean {
+  return !urlPath.includes('/api/v1/admin/auth/');
+}
+
+interface AdminTokenPayload {
+  access_token: string;
+  refresh_token: string;
+  role: string;
+  email: string;
+}
+
+let adminRefreshPromise: Promise<string | null> | null = null;
+
+function refreshAdminTokenSilently(): Promise<string | null> {
+  if (!adminRefreshPromise) {
+    adminRefreshPromise = (async (): Promise<string | null> => {
+      try {
+        const rt = sessionStorage.getItem('adminRefresh');
+        if (!rt) return null;
+
+        const { data } = await axios.post<APIResponse<AdminTokenPayload>>(
+          adminRefreshEndpointURL(),
+          { refresh_token: rt },
+          { headers: { 'Content-Type': 'application/json' }, timeout: 15000 },
+        );
+
+        const tokens = data?.data;
+        if (!tokens?.access_token || !tokens.refresh_token) return null;
+
+        useAdminStore.getState().setAuth(
+          tokens.access_token,
+          tokens.refresh_token,
+          tokens.role,
+          tokens.email,
+        );
+        return tokens.access_token;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      adminRefreshPromise = null;
+    });
+  }
+  return adminRefreshPromise;
+}
+
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     if (typeof window === 'undefined') return config;
@@ -141,6 +195,24 @@ api.interceptors.response.use(
         return api(cfg);
       }
       useAuthStore.getState().logout();
+    }
+
+    // Admin (sistem) uçlarında 401 → admin token'ını yenile ve tekrar dene.
+    if (
+      typeof window !== 'undefined' &&
+      systemAdmin &&
+      status === 401 &&
+      cfg &&
+      shouldAttemptAdminRefresh401(path) &&
+      !cfg._retry
+    ) {
+      cfg._retry = true;
+      const access = await refreshAdminTokenSilently();
+      if (access) {
+        cfg.headers.set('X-System-API-Key', access);
+        return api(cfg);
+      }
+      useAdminStore.getState().logout();
     }
 
     const errorMessage = error.response?.data?.message || error.message;

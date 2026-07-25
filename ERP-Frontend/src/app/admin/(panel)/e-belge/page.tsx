@@ -76,7 +76,7 @@ function toDraft(i: EBelgeIntegrator): Draft {
 }
 
 export default function AdminEBelgeIntegratorsPage() {
-  const systemKey = useAdminStore((s) => s.systemKey);
+  const systemKey = useAdminStore((s) => s.token);
   const [providers, setProviders] = useState<EBelgeProvider[]>([]);
   const [rows, setRows] = useState<EBelgeIntegrator[]>([]);
   const [loading, setLoading] = useState(true);

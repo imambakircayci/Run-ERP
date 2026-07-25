@@ -14,15 +14,17 @@ import {
   ScrollText,
   Settings2,
   SlidersHorizontal,
+  UserCog,
   X,
 } from 'lucide-react';
 import { useAdminStore } from '@/features/admin/store/adminStore';
+import { adminLogoutServer } from '@/features/admin/services/adminApi';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import DashboardBackButton from '@/components/navigation/DashboardBackButton';
 
 type IconType = ComponentType<{ className?: string; strokeWidth?: number; style?: CSSProperties }>;
 type AdminNavRoute = { href: string; label: string; icon: IconType };
-type AdminNavGroup = { key: string; label: string; routes: AdminNavRoute[] };
+type AdminNavGroup = { key: string; label: string; routes: AdminNavRoute[]; superOnly?: boolean };
 
 /** Müşteri sidebar'ıyla aynı yapı: her grup başlık + altında ekran rotaları. */
 const ADMIN_GROUPS: AdminNavGroup[] = [
@@ -57,6 +59,12 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
       { href: '/admin/settings/genel-kurlar', label: 'Genel kurlar', icon: CircleDollarSign },
     ],
   },
+  {
+    key: 'yoneticiler',
+    label: 'Yöneticiler',
+    superOnly: true,
+    routes: [{ href: '/admin/kullanicilar', label: 'Admin Kullanıcıları', icon: UserCog }],
+  },
 ];
 
 function isRouteActive(pathname: string, href: string): boolean {
@@ -71,9 +79,14 @@ function isRouteActive(pathname: string, href: string): boolean {
 export default function AdminPanelLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { token, logout, hydrate } = useAdminStore();
+  const { token, refreshToken, role, logout, hydrate } = useAdminStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [ready, setReady] = useState(false);
+
+  const visibleGroups = useMemo(
+    () => ADMIN_GROUPS.filter((g) => !g.superOnly || role === 'super_admin'),
+    [role],
+  );
 
   useEffect(() => {
     hydrate();
@@ -88,19 +101,19 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
   }, [ready, token, router]);
 
   const activeGroupKey = useMemo(() => {
-    for (const g of ADMIN_GROUPS) {
+    for (const g of visibleGroups) {
       if (g.routes.some((r) => isRouteActive(pathname, r.href))) return g.key;
     }
-    return ADMIN_GROUPS[0].key;
-  }, [pathname]);
+    return visibleGroups[0].key;
+  }, [pathname, visibleGroups]);
 
   const activeRouteLabel = useMemo(() => {
-    for (const g of ADMIN_GROUPS) {
+    for (const g of visibleGroups) {
       const hit = g.routes.find((r) => isRouteActive(pathname, r.href));
       if (hit) return hit.label;
     }
     return 'Özet';
-  }, [pathname]);
+  }, [pathname, visibleGroups]);
 
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const isGroupOpen = (key: string) => (key in overrides ? overrides[key] : key === activeGroupKey);
@@ -109,8 +122,16 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
 
   if (!ready || !token) return null;
 
-  function handleLogout() {
+  async function handleLogout() {
     if (!window.confirm('Çıkış yapmak istediğinize emin misiniz?')) return;
+    if (token) {
+      // Sunucu tarafında token iptali (best-effort); ağ hatası çıkışı engellemesin.
+      try {
+        await adminLogoutServer(token, refreshToken);
+      } catch {
+        /* yoksay */
+      }
+    }
     logout();
     router.replace('/admin/login');
   }
@@ -162,7 +183,7 @@ export default function AdminPanelLayout({ children }: { children: React.ReactNo
         {/* Scrollable nav */}
         <nav className="min-h-0 flex-1 overflow-y-auto pr-0.5">
           <div className="flex flex-col gap-1">
-            {ADMIN_GROUPS.map((group) => {
+            {visibleGroups.map((group) => {
               const open = isGroupOpen(group.key);
               const groupHasActive = group.routes.some((r) => isRouteActive(pathname, r.href));
               return (

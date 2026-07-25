@@ -47,6 +47,18 @@ class Settings(BaseSettings):
     # OTP brute-force koruması
     OTP_MAX_FAILED_ATTEMPTS: int = 5
 
+    # ── Admin auth (C1) ──────────────────────────────────────────────
+    # Geçiş kill-switch: true iken ham X-System-API-Key hâlâ kabul edilir (Aşama 2-4).
+    # Aşama 5'te false yapılır → ham anahtar yalnız sunucu-içi break-glass kalır.
+    ADMIN_ACCEPT_RAW_KEY: bool = True
+    ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    ADMIN_REFRESH_TOKEN_EXPIRE_HOURS: int = 8
+    ADMIN_CHALLENGE_TOKEN_EXPIRE_MINUTES: int = 5  # login → mfa/enroll ara adımı
+    ADMIN_MAX_FAILED_ATTEMPTS: int = 5
+    ADMIN_LOCKOUT_MINUTES: int = 15
+    ADMIN_STEP_UP_WINDOW_MINUTES: int = 5
+    ADMIN_BACKUP_CODE_COUNT: int = 10
+
     # Email / security
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587

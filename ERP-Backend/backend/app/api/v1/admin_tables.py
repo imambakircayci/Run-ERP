@@ -31,7 +31,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 — tüm modelleri TenantBase.metadata'ya kaydeder
-from app.api.deps import verify_system_api_key
+from app.api.deps import require_admin_permission
+from app.core.auth import rbac
 from app.core.constants import SCHEMA_NAME_PATTERN
 from app.core.exceptions import ERPException
 from app.core.movement_types import MOVEMENT_BY_CODE
@@ -969,7 +970,7 @@ async def _resolve_fk_filter_ids(
         return []
 
 
-@router.get("/catalog", dependencies=[Depends(verify_system_api_key)])
+@router.get("/catalog", dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_READ))])
 async def get_catalog() -> APIResponse:
     """İş süreçleri (FK'dan türetilmiş) + belgeler + kapsanmayan tablolar."""
     documents = []
@@ -1017,7 +1018,7 @@ async def get_catalog() -> APIResponse:
     })
 
 
-@router.get("/tables/{table_key}/columns", dependencies=[Depends(verify_system_api_key)])
+@router.get("/tables/{table_key}/columns", dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_READ))])
 async def get_table_columns(table_key: str) -> APIResponse:
     """SE16N seçim ekranı için tablo sütun meta verisi (veri çekmeden)."""
     table = _get_table(table_key)
@@ -1034,7 +1035,7 @@ async def get_table_columns(table_key: str) -> APIResponse:
 
 @router.get(
     "/tenants/{tenant_id}/documents/{doc_key}",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_READ))],
 )
 async def list_documents(
     tenant_id: str,
@@ -1129,7 +1130,7 @@ async def list_documents(
 
 @router.get(
     "/tenants/{tenant_id}/documents/{doc_key}/rows/{row_id}",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_READ))],
 )
 async def get_document_detail(
     tenant_id: str,
@@ -1200,7 +1201,7 @@ async def get_document_detail(
 
 @router.get(
     "/tenants/{tenant_id}/lookup/{ref_table}",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_READ))],
 )
 async def search_lookup(
     tenant_id: str,
@@ -1249,7 +1250,7 @@ async def search_lookup(
 
 @router.put(
     "/tenants/{tenant_id}/tables/{table_key}/rows/{row_id}",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_WRITE))],
 )
 async def update_table_row(
     tenant_id: str,
@@ -1312,7 +1313,7 @@ async def update_table_row(
 
 @router.post(
     "/tenants/{tenant_id}/tables/{table_key}/rows",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_WRITE))],
 )
 async def insert_table_row(
     tenant_id: str,
@@ -1356,7 +1357,7 @@ async def insert_table_row(
 
 @router.delete(
     "/tenants/{tenant_id}/tables/{table_key}/rows/{row_id}",
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TABLE_WRITE))],
 )
 async def delete_table_row(
     tenant_id: str,

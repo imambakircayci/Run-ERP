@@ -11,12 +11,174 @@ import type {
   TenantUsersOverviewResponse,
 } from '@/types';
 
-export async function adminLogin(systemKey: string): Promise<string> {
-  const { data } = await api.post<APIResponse<{ access_token: string }>>(
-    '/api/v1/admin/login',
-    { system_key: systemKey },
+// ── C1 admin auth akışı (parola + TOTP) ────────────────────────────────────
+export interface AdminLoginResult {
+  status: 'mfa_required' | 'enrollment_required';
+  challenge_token: string;
+}
+export interface AdminTokenResult {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  role: string;
+  email: string;
+}
+export interface AdminEnrollStartResult {
+  secret: string;
+  otpauth_uri: string;
+}
+export interface AdminEnrollConfirmResult extends AdminTokenResult {
+  backup_codes: string[];
+}
+
+/** 1. adım: e-posta + parola. Sonuç: mfa_required veya enrollment_required. */
+export async function adminLoginPassword(
+  email: string,
+  password: string,
+): Promise<AdminLoginResult> {
+  const { data } = await api.post<APIResponse<AdminLoginResult>>(
+    '/api/v1/admin/auth/login',
+    { email, password },
   );
-  return data.data!.access_token;
+  return data.data!;
+}
+
+/** İlk kurulum: TOTP secret + otpauth URI (QR) döner. */
+export async function adminEnrollStart(challengeToken: string): Promise<AdminEnrollStartResult> {
+  const { data } = await api.post<APIResponse<AdminEnrollStartResult>>(
+    '/api/v1/admin/auth/enroll/start',
+    { challenge_token: challengeToken },
+  );
+  return data.data!;
+}
+
+/** İlk kurulum onayı: yeni parola + TOTP kodu → token + yedek kodlar. */
+export async function adminEnrollConfirm(
+  challengeToken: string,
+  code: string,
+  newPassword: string,
+): Promise<AdminEnrollConfirmResult> {
+  const { data } = await api.post<APIResponse<AdminEnrollConfirmResult>>(
+    '/api/v1/admin/auth/enroll/confirm',
+    { challenge_token: challengeToken, code, new_password: newPassword },
+  );
+  return data.data!;
+}
+
+/** MFA: TOTP veya yedek kod → token. */
+export async function adminMfa(challengeToken: string, code: string): Promise<AdminTokenResult> {
+  const { data } = await api.post<APIResponse<AdminTokenResult>>(
+    '/api/v1/admin/auth/mfa',
+    { challenge_token: challengeToken, code },
+  );
+  return data.data!;
+}
+
+/** Access token yenileme (rotation). */
+export async function adminRefresh(refreshToken: string): Promise<AdminTokenResult> {
+  const { data } = await api.post<APIResponse<AdminTokenResult>>(
+    '/api/v1/admin/auth/refresh',
+    { refresh_token: refreshToken },
+  );
+  return data.data!;
+}
+
+/** Hassas işlem öncesi step-up (yeniden TOTP). */
+export async function adminStepUp(token: string, code: string): Promise<void> {
+  await api.post(
+    '/api/v1/admin/auth/step-up',
+    { code },
+    { headers: { 'X-System-API-Key': token } },
+  );
+}
+
+/** Çıkış: sunucu tarafında token iptali. */
+export async function adminLogoutServer(token: string, refreshToken: string | null): Promise<void> {
+  await api.post(
+    '/api/v1/admin/auth/logout',
+    { refresh_token: refreshToken },
+    { headers: { 'X-System-API-Key': token } },
+  );
+}
+
+// ── Admin yönetimi (super_admin) ────────────────────────────────────────────
+export type AdminRole = 'super_admin' | 'support_admin' | 'read_only';
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: AdminRole;
+  role_label: string;
+  is_active: boolean;
+  totp_enabled: boolean;
+  pending: boolean;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+export interface AdminInviteResult extends AdminUser {
+  email_sent: boolean;
+  temp_password?: string;
+  email_error?: string;
+}
+
+const keyHeader = (token: string) => ({ headers: { 'X-System-API-Key': token } });
+
+export async function listAdmins(token: string): Promise<AdminUser[]> {
+  const { data } = await api.get<APIResponse<AdminUser[]>>('/api/v1/admin/admins', keyHeader(token));
+  return data.data!;
+}
+
+export async function inviteAdmin(
+  token: string,
+  payload: { email: string; full_name: string | null; role: AdminRole },
+): Promise<AdminInviteResult> {
+  const { data } = await api.post<APIResponse<AdminInviteResult>>(
+    '/api/v1/admin/admins',
+    payload,
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function updateAdminRole(token: string, id: string, role: AdminRole): Promise<AdminUser> {
+  const { data } = await api.patch<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/role`,
+    { role },
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function updateAdminActive(token: string, id: string, isActive: boolean): Promise<AdminUser> {
+  const { data } = await api.patch<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/active`,
+    { is_active: isActive },
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function resetAdminMfa(token: string, id: string): Promise<AdminUser> {
+  const { data } = await api.post<APIResponse<AdminUser>>(
+    `/api/v1/admin/admins/${id}/reset-mfa`,
+    {},
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function resendAdminInvite(token: string, id: string): Promise<AdminInviteResult> {
+  const { data } = await api.post<APIResponse<AdminInviteResult>>(
+    `/api/v1/admin/admins/${id}/resend-invite`,
+    {},
+    keyHeader(token),
+  );
+  return data.data!;
+}
+
+export async function deleteAdmin(token: string, id: string): Promise<void> {
+  await api.delete(`/api/v1/admin/admins/${id}`, keyHeader(token));
 }
 
 export async function getSystemAuthorizationCatalog(

@@ -18,7 +18,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import verify_system_api_key
+from app.api.deps import require_admin_permission
+from app.core.auth import rbac
 from app.core.constants import SCHEMA_NAME_PATTERN
 from app.core.ebelge_providers import providers_payload
 from app.core.exceptions import ERPException
@@ -56,7 +57,7 @@ async def _resolve_schema(session: AsyncSession, tenant_id: uuid.UUID) -> str:
 @router.get(
     "/ebelge/providers",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_ebelge_providers() -> APIResponse:
     return APIResponse(data=providers_payload())
@@ -67,7 +68,7 @@ async def list_ebelge_providers() -> APIResponse:
 @router.get(
     "/ebelge/integrators",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_integrators(session: AsyncSession = Depends(get_db_session)) -> APIResponse:
     svc = EBelgeIntegratorService(session)
@@ -78,7 +79,7 @@ async def list_integrators(session: AsyncSession = Depends(get_db_session)) -> A
 @router.post(
     "/ebelge/integrators",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def create_integrator(
     body: EBelgeIntegratorCreate,
@@ -92,7 +93,7 @@ async def create_integrator(
 @router.get(
     "/ebelge/integrators/{integrator_id}",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def get_integrator(
     integrator_id: uuid.UUID,
@@ -106,7 +107,7 @@ async def get_integrator(
 @router.put(
     "/ebelge/integrators/{integrator_id}",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def update_integrator(
     integrator_id: uuid.UUID,
@@ -121,7 +122,7 @@ async def update_integrator(
 @router.delete(
     "/ebelge/integrators/{integrator_id}",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def delete_integrator(
     integrator_id: uuid.UUID,
@@ -135,7 +136,7 @@ async def delete_integrator(
 @router.post(
     "/ebelge/integrators/{integrator_id}/test-connection",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def test_integrator_connection(
     integrator_id: uuid.UUID,
@@ -152,7 +153,7 @@ async def test_integrator_connection(
 @router.get(
     "/tenants/{tenant_id}/ebelge-settings",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def get_ebelge_settings(
     tenant_id: uuid.UUID,
@@ -167,7 +168,7 @@ async def get_ebelge_settings(
 @router.put(
     "/tenants/{tenant_id}/ebelge-settings",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def put_ebelge_settings(
     tenant_id: uuid.UUID,
@@ -192,7 +193,7 @@ async def put_ebelge_settings(
 @router.post(
     "/tenants/{tenant_id}/ebelge-settings/test-connection",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_EBELGE_MANAGE))],
 )
 async def test_tenant_connection(
     tenant_id: uuid.UUID,

@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Request
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_tenant_session, verify_system_api_key
+from app.api.deps import get_current_user, get_tenant_session, require_admin_permission
+from app.core.auth import rbac
 from app.core.navigation_catalog import get_navigation_catalog
 from app.models.user import User
 from app.schemas.authorization import (
@@ -68,7 +69,7 @@ async def get_authorization_catalog(
 @router.get(
     "/system-catalog",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def get_system_authorization_catalog() -> APIResponse:
     data = _build_catalog_response()

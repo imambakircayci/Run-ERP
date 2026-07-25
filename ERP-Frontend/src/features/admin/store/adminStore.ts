@@ -1,35 +1,64 @@
 import { create } from 'zustand';
 
+/**
+ * C1: Admin oturumu artık ham SYSTEM_API_KEY DEĞİL, kısa ömürlü admin JWT tutar.
+ * `token` (access JWT) tüm admin isteklerinde X-System-API-Key başlığıyla gönderilir;
+ * backend bunu admin JWT olarak çözer (deps._extract_admin_token). Ham anahtar tarayıcıya
+ * hiç inmez. Bkz. docs/guvenlik/admin-auth-tasarim.md
+ */
 interface AdminState {
-  systemKey: string | null;
-  token: string | null;
-  setAdmin: (systemKey: string, token: string) => void;
+  token: string | null; // admin access JWT
+  refreshToken: string | null;
+  role: string | null;
+  email: string | null;
+  setAuth: (token: string, refreshToken: string, role: string, email: string) => void;
+  updateAccess: (token: string) => void;
   logout: () => void;
   hydrate: () => void;
 }
 
-export const useAdminStore = create<AdminState>((set) => ({
-  systemKey: null,
-  token: null,
+const KEYS = {
+  token: 'adminToken',
+  refresh: 'adminRefresh',
+  role: 'adminRole',
+  email: 'adminEmail',
+} as const;
 
-  setAdmin: (systemKey, token) => {
-    sessionStorage.setItem('adminSystemKey', systemKey);
-    sessionStorage.setItem('adminToken', token);
-    set({ systemKey, token });
+// Eski akıştan kalan ham anahtarı da temizle (güvenlik).
+const LEGACY_KEYS = ['adminSystemKey'];
+
+export const useAdminStore = create<AdminState>((set) => ({
+  token: null,
+  refreshToken: null,
+  role: null,
+  email: null,
+
+  setAuth: (token, refreshToken, role, email) => {
+    sessionStorage.setItem(KEYS.token, token);
+    sessionStorage.setItem(KEYS.refresh, refreshToken);
+    sessionStorage.setItem(KEYS.role, role);
+    sessionStorage.setItem(KEYS.email, email);
+    LEGACY_KEYS.forEach((k) => sessionStorage.removeItem(k));
+    set({ token, refreshToken, role, email });
+  },
+
+  updateAccess: (token) => {
+    sessionStorage.setItem(KEYS.token, token);
+    set({ token });
   },
 
   logout: () => {
-    sessionStorage.removeItem('adminSystemKey');
-    sessionStorage.removeItem('adminToken');
-    set({ systemKey: null, token: null });
+    Object.values(KEYS).forEach((k) => sessionStorage.removeItem(k));
+    LEGACY_KEYS.forEach((k) => sessionStorage.removeItem(k));
+    set({ token: null, refreshToken: null, role: null, email: null });
   },
 
   hydrate: () => {
     if (typeof window === 'undefined') return;
-    const systemKey = sessionStorage.getItem('adminSystemKey');
-    const token = sessionStorage.getItem('adminToken');
-    if (systemKey && token) {
-      set({ systemKey, token });
-    }
+    const token = sessionStorage.getItem(KEYS.token);
+    const refreshToken = sessionStorage.getItem(KEYS.refresh);
+    const role = sessionStorage.getItem(KEYS.role);
+    const email = sessionStorage.getItem(KEYS.email);
+    if (token) set({ token, refreshToken, role, email });
   },
 }));

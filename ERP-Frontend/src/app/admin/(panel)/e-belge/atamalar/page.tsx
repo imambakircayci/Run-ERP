@@ -62,7 +62,7 @@ function toDraft(s: EBelgeSettings): Draft {
 }
 
 export default function AdminEBelgeAssignmentsPage() {
-  const systemKey = useAdminStore((s) => s.systemKey);
+  const systemKey = useAdminStore((s) => s.token);
   const [tenants, setTenants] = useState<TenantAdminListItem[]>([]);
   const [integrators, setIntegrators] = useState<EBelgeIntegrator[]>([]);
   const [tenantId, setTenantId] = useState('');

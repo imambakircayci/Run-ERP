@@ -4,7 +4,8 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import verify_system_api_key
+from app.api.deps import require_admin_permission
+from app.core.auth import rbac
 from app.core.exceptions import ERPException
 from app.core.navigation_catalog import get_all_route_ids
 from app.core.security import create_access_token
@@ -70,7 +71,7 @@ async def admin_login(body: AdminLoginRequest) -> APIResponse:
 @router.post(
     "/tenants",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_MANAGE))],
 )
 async def admin_create_tenant(
     body: TenantCreate,
@@ -88,7 +89,7 @@ async def admin_create_tenant(
 @router.get(
     "/tenants/{tenant_id}/screen-overrides",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def get_tenant_screen_overrides(
     tenant_id: uuid.UUID,
@@ -115,7 +116,7 @@ async def get_tenant_screen_overrides(
 @router.patch(
     "/tenants/{tenant_id}/screen-overrides",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def patch_tenant_screen_overrides(
     tenant_id: uuid.UUID,
@@ -158,7 +159,7 @@ async def patch_tenant_screen_overrides(
 @router.get(
     "/partner-code-settings",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_partner_code_settings(
     session: AsyncSession = Depends(get_db_session),
@@ -170,7 +171,7 @@ async def list_partner_code_settings(
 @router.put(
     "/partner-code-settings",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def save_partner_code_settings(
     body: PartnerCodeSettingsUpdateRequest,
@@ -186,7 +187,7 @@ async def save_partner_code_settings(
 @router.get(
     "/general-bank-codes",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_general_bank_codes(
     session: AsyncSession = Depends(get_db_session),
@@ -198,7 +199,7 @@ async def list_general_bank_codes(
 @router.post(
     "/general-bank-codes",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def create_general_bank_code(
     body: GeneralBankCodeCreate,
@@ -211,7 +212,7 @@ async def create_general_bank_code(
 @router.put(
     "/general-bank-codes",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def update_general_bank_code(
     body: GeneralBankCodePutBody,
@@ -227,7 +228,7 @@ async def update_general_bank_code(
 @router.delete(
     "/general-bank-codes",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def delete_general_bank_code(
     bankcode: str = Query(..., min_length=1, max_length=5),
@@ -242,7 +243,7 @@ async def delete_general_bank_code(
 @router.get(
     "/exchange-rates",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_TENANT_VIEW))],
 )
 async def list_admin_exchange_rates(
     report_date: date = Query(..., alias="date"),
@@ -272,7 +273,7 @@ async def list_admin_exchange_rates(
 @router.post(
     "/exchange-rates/pull",
     response_model=APIResponse,
-    dependencies=[Depends(verify_system_api_key)],
+    dependencies=[Depends(require_admin_permission(rbac.PERM_SETTINGS_MANAGE))],
 )
 async def pull_admin_exchange_rates(
     body: ExchangeRatePullRequest,

@@ -42,6 +42,7 @@ import {
   type AdminTableColumn,
   type AdminTableRef,
 } from '@/features/admin/services/adminApi';
+import { withStepUp } from '@/features/admin/services/stepUp';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { TenantAdminListItem } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -138,7 +139,7 @@ type NewRow = {
 /* ── Ana sayfa ───────────────────────────────────────────────────────────── */
 
 export default function AdminTablesPage() {
-  const systemKey = useAdminStore((s) => s.systemKey);
+  const systemKey = useAdminStore((s) => s.token);
 
   const [tenants, setTenants] = useState<TenantAdminListItem[]>([]);
   const [catalog, setCatalog] = useState<AdminCatalog>(EMPTY_CATALOG);
@@ -413,7 +414,7 @@ export default function AdminTablesPage() {
         if (v !== undefined && v !== '') payload[c.name] = v;
       }
       try {
-        await insertAdminTableRow(systemKey, tenantId, tableKey, payload);
+        await withStepUp(() => insertAdminTableRow(systemKey, tenantId, tableKey, payload));
         inserted += 1;
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, 'Yeni kayıt eklenemedi.'));
@@ -425,7 +426,7 @@ export default function AdminTablesPage() {
       const payload: Record<string, unknown> = {};
       for (const [col, val] of Object.entries(diff)) payload[col] = val === '' ? null : val;
       try {
-        await updateAdminTableRow(systemKey, tenantId, tableKey, pk, payload);
+        await withStepUp(() => updateAdminTableRow(systemKey, tenantId, tableKey, pk, payload));
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} güncellenemedi.`));
       }
@@ -434,7 +435,7 @@ export default function AdminTablesPage() {
     // 3. Silmeler
     for (const pk of deleted) {
       try {
-        await deleteAdminTableRow(systemKey, tenantId, tableKey, pk);
+        await withStepUp(() => deleteAdminTableRow(systemKey, tenantId, tableKey, pk));
         removed += 1;
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} silinemedi.`));

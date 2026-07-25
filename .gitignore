@@ -34,5 +34,11 @@ coverage/
 # Claude Code local config
 .claude/
 
-# Backup
+# Veritabanı yedekleri (asla commit edilmez)
+backup/
+*.dump
+*.sql.gz
+
+# Yedekleme sırları ve geri yükleme çıktısı (asla commit edilmez)
 .backup.env
+restore-out/
