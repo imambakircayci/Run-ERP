@@ -70,8 +70,13 @@ from app.models.sales import (
 )
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.models.platform_admin import AdminBackupCode, PlatformAdmin
+from app.models.admin_audit_log import AdminAuditLog
 
 __all__ = [
+    "AdminAuditLog",
+    "AdminBackupCode",
+    "PlatformAdmin",
     "BankAccount",
     "Branch",
     "CashJournal",
