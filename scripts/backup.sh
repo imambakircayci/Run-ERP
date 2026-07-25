@@ -41,7 +41,7 @@ TMP_BACKUP_DIR="/tmp/runerp_backup_tmp_$(date +%s)"
 mkdir -p "$TMP_BACKUP_DIR"
 
 echo "[1/3] Veritabanı yedeği alınıyor (pg_dump -Fc)..."
-docker-compose exec -T db pg_dump -U erp_admin -d kobi_erp -Fc > "$TMP_BACKUP_DIR/db.dump"
+docker compose exec -T db pg_dump -U erp_admin -d kobi_erp -Fc > "$TMP_BACKUP_DIR/db.dump"
 
 echo "[2/3] Backend ortam değişkenleri kopyalanıyor..."
 cp "$PROJECT_DIR/ERP-Backend/.env" "$TMP_BACKUP_DIR/backend.env.bak"

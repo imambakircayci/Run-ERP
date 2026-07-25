@@ -74,7 +74,7 @@ if [ "$COMMAND" == "db" ]; then
     echo "Veritabanı geri yükleniyor (pg_restore)..."
     
     # Veritabanına dump'ı bas (Postgres containerına dosyayı aktarıp pg_restore yapıyoruz)
-    cat "$RESTORE_DIR/db.dump" | docker-compose exec -T db pg_restore -U erp_admin -d kobi_erp --clean --if-exists
+    cat "$RESTORE_DIR/db.dump" | docker compose exec -T db pg_restore -U erp_admin -d kobi_erp --clean --if-exists
     
     echo "Veritabanı başarıyla geri yüklendi!"
     exit 0
