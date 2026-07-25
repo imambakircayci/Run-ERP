@@ -608,3 +608,58 @@ export async function undoIgnoreIncoming(uuid: string): Promise<{ ok: boolean }>
   );
   return data.data;
 }
+
+// ─────────────────── Malzeme Eşleştirme Log ───────────────────
+
+export type MaterialMapping = {
+  id: string;
+  supplier_material_code: string | null;
+  supplier_material_name: string | null;
+  our_material_id: string | null;
+  our_material_code: string | null;
+  our_material_name: string | null;
+  partner_id: string | null;
+  partner_name: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export async function fetchMaterialMappings(): Promise<MaterialMapping[]> {
+  const { data } = await api.get<{ data: { items: MaterialMapping[] } }>('/api/v1/ebelge/material-mappings');
+  return data.data.items;
+}
+
+export async function saveMaterialMapping(body: {
+  supplier_material_code?: string | null;
+  supplier_material_name?: string | null;
+  our_material_id: string;
+  our_material_code?: string | null;
+  our_material_name?: string | null;
+  partner_id?: string | null;
+  partner_name?: string | null;
+}): Promise<{ id: string; created?: boolean; updated?: boolean }> {
+  const { data } = await api.post<{ data: { id: string; created?: boolean; updated?: boolean } }>(
+    '/api/v1/ebelge/material-mappings',
+    body,
+  );
+  return data.data;
+}
+
+export async function deleteMaterialMapping(id: string): Promise<{ ok: boolean }> {
+  const { data } = await api.delete<{ data: { ok: boolean } }>(`/api/v1/ebelge/material-mappings/${id}`);
+  return data.data;
+}
+
+export async function suggestMaterialMapping(
+  code?: string,
+  name?: string,
+): Promise<MaterialMapping[]> {
+  const params: Record<string, string> = {};
+  if (code) params.code = code;
+  if (name) params.name = name;
+  const { data } = await api.get<{ data: { suggestions: MaterialMapping[] } }>(
+    '/api/v1/ebelge/material-mappings/suggest',
+    { params },
+  );
+  return data.data.suggestions;
+}

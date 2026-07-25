@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_purchase_receipt_service, get_tenant_session
@@ -1325,3 +1325,146 @@ async def outgoing_document_html(
     except httpx.HTTPError as exc:
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     return APIResponse(data={"html": html})
+
+
+# ═══════════════════ Malzeme Eşleştirme Log ═══════════════════
+
+from app.models.material_mapping_log import MaterialMappingLog  # noqa: E402
+from sqlalchemy import or_ as sa_or  # noqa: E402
+
+
+@router.get("/material-mappings", response_model=APIResponse)
+async def list_material_mappings(
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    result = await session.execute(
+        select(MaterialMappingLog).order_by(MaterialMappingLog.updated_at.desc())
+    )
+    items = result.scalars().all()
+    return APIResponse(data={"items": [
+        {
+            "id": str(m.id),
+            "supplier_material_code": m.supplier_material_code,
+            "supplier_material_name": m.supplier_material_name,
+            "our_material_id": str(m.our_material_id) if m.our_material_id else None,
+            "our_material_code": m.our_material_code,
+            "our_material_name": m.our_material_name,
+            "partner_id": str(m.partner_id) if m.partner_id else None,
+            "partner_name": m.partner_name,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+        }
+        for m in items
+    ]})
+
+
+@router.post("/material-mappings", response_model=APIResponse)
+async def save_material_mapping(
+    body: dict,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    supplier_code = (body.get("supplier_material_code") or "").strip() or None
+    supplier_name = (body.get("supplier_material_name") or "").strip() or None
+    our_material_id = body.get("our_material_id")
+    our_material_code = body.get("our_material_code")
+    our_material_name = body.get("our_material_name")
+    partner_id = body.get("partner_id")
+    partner_name = body.get("partner_name")
+
+    if not our_material_id:
+        raise ERPException(status_code=400, detail="our_material_id zorunludur.")
+
+    existing = None
+    if supplier_code:
+        result = await session.execute(
+            select(MaterialMappingLog).where(
+                MaterialMappingLog.supplier_material_code == supplier_code,
+                MaterialMappingLog.our_material_id == uuid.UUID(our_material_id),
+            )
+        )
+        existing = result.scalar_one_or_none()
+
+    if existing:
+        existing.supplier_material_name = supplier_name
+        existing.our_material_code = our_material_code
+        existing.our_material_name = our_material_name
+        if partner_id:
+            existing.partner_id = uuid.UUID(partner_id)
+        if partner_name:
+            existing.partner_name = partner_name
+        await session.flush()
+        return APIResponse(data={"id": str(existing.id), "updated": True})
+
+    mapping = MaterialMappingLog(
+        supplier_material_code=supplier_code,
+        supplier_material_name=supplier_name,
+        our_material_id=uuid.UUID(our_material_id) if our_material_id else None,
+        our_material_code=our_material_code,
+        our_material_name=our_material_name,
+        partner_id=uuid.UUID(partner_id) if partner_id else None,
+        partner_name=partner_name,
+    )
+    session.add(mapping)
+    await session.flush()
+    return APIResponse(data={"id": str(mapping.id), "created": True})
+
+
+@router.delete("/material-mappings/{mapping_id}", response_model=APIResponse)
+async def delete_material_mapping(
+    mapping_id: str,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    result = await session.execute(
+        select(MaterialMappingLog).where(MaterialMappingLog.id == uuid.UUID(mapping_id))
+    )
+    mapping = result.scalar_one_or_none()
+    if not mapping:
+        raise ERPException(status_code=404, detail="Eşleştirme kaydı bulunamadı.")
+    await session.delete(mapping)
+    await session.flush()
+    return APIResponse(data={"ok": True})
+
+
+@router.get("/material-mappings/suggest", response_model=APIResponse)
+async def suggest_material_mapping(
+    code: str = Query(default=""),
+    name: str = Query(default=""),
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    code = code.strip()
+    name = name.strip()
+
+    if not code and not name:
+        return APIResponse(data={"suggestions": []})
+
+    conditions = []
+    if code:
+        conditions.append(MaterialMappingLog.supplier_material_code == code)
+    if name:
+        conditions.append(MaterialMappingLog.supplier_material_name.ilike(f"%{name}%"))
+
+    result = await session.execute(
+        select(MaterialMappingLog)
+        .where(sa_or(*conditions))
+        .order_by(MaterialMappingLog.updated_at.desc())
+        .limit(5)
+    )
+    items = result.scalars().all()
+
+    return APIResponse(data={"suggestions": [
+        {
+            "id": str(m.id),
+            "supplier_material_code": m.supplier_material_code,
+            "supplier_material_name": m.supplier_material_name,
+            "our_material_id": str(m.our_material_id) if m.our_material_id else None,
+            "our_material_code": m.our_material_code,
+            "our_material_name": m.our_material_name,
+            "partner_id": str(m.partner_id) if m.partner_id else None,
+            "partner_name": m.partner_name,
+        }
+        for m in items
+    ]})

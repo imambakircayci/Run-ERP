@@ -167,12 +167,12 @@ export default function A2ReconcilePanel({
   return (
     <div className="rounded-[14px] border border-indigo-200 bg-indigo-50/40 p-3 sm:p-4">
       <div className="mb-2 flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wide text-indigo-700">
-        <Scale className="h-3.5 w-3.5" /> Faturalı belgeyle mutabakat (A2 · kalem kalem)
+        <Scale className="h-3.5 w-3.5" /> Faturalı mal kabulünüz varsa buradan eşleştirin
       </div>
       <p className="mb-3 text-[12px] leading-relaxed text-slate-500">
-        Mal kabulünüzü ve tedarikçi faturanızı önceden girdiyseniz, gelen e-faturayı o belgeyle karşılaştırın.
-        Eşleşmeyen <strong>fazla</strong> kalemler ters işlemle (stok 122 + cari ters) geri alınır;
-        <strong> eksik</strong> kalemler stok ya da cari olarak eklenir.
+        <strong>Seçim zorunlu değildir.</strong> Bu tedarikçiye ait, faturası önceden girilmiş bir mal kabul
+        belgeniz varsa aşağıdan seçin; gelen e-fatura o belgeyle kalem kalem karşılaştırılır.
+        Böyle bir belgeniz yoksa <strong>bu bölümü atlayın</strong> — aşağıdaki tablodan doğrudan kayıt oluşturabilirsiniz.
       </p>
 
       {notice ? (

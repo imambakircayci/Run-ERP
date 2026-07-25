@@ -1694,7 +1694,7 @@ export default function ProcurementReturnInvoiceScreen() {
                 ) : null}
               </div>
               <Link
-                href="/dashboard/procurement/e-fatura-eslestirme"
+                href="/dashboard/e-belge"
                 style={{
                   fontSize: 11,
                   fontWeight: 600,

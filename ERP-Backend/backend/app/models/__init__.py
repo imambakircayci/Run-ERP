@@ -45,6 +45,7 @@ from app.models.partner_branch import PartnerBranch
 from app.models.production import ProductionConfirmation, ProductionOrder, ProductionOrderComponent
 from app.models.ebelge_integrator import EBelgeIntegrator
 from app.models.ebelge_incoming_match import EBelgeIncomingMatch
+from app.models.material_mapping_log import MaterialMappingLog
 from app.models.ebelge_serial_counter import EBelgeSerialCounter
 from app.models.ebelge_settings import EBelgeSettings
 from app.models.exchange_rate import ExchangeRate
@@ -103,6 +104,7 @@ __all__ = [
     "ProductionOrderComponent",
     "EBelgeIntegrator",
     "EBelgeIncomingMatch",
+    "MaterialMappingLog",
     "EBelgeSerialCounter",
     "EBelgeSettings",
     "ExchangeRate",

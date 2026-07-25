@@ -510,17 +510,6 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         end=True,
     ),
     CatalogRouteItem(
-        id="dashboard-procurement-einvoice-match",
-        href="/dashboard/procurement/e-fatura-eslestirme",
-        label="e-Fatura Eşleştirme",
-        kind="tab",
-        required=(),
-        icon="arrow-left-right",
-        order=56,
-        section_root="/dashboard/procurement",
-        end=True,
-    ),
-    CatalogRouteItem(
         id="dashboard-procurement-reports",
         href="/dashboard/procurement/raporlar",
         label="Raporlar",

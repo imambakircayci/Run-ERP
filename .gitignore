@@ -30,3 +30,6 @@ coverage/
 
 # Docker (local overrides)
 *.local.yml
+
+# Claude Code local config
+.claude/
