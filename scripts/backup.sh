@@ -15,7 +15,9 @@ if [ ! -f ".backup.env" ]; then
     exit 1
 fi
 
+set -a
 source .backup.env
+set +a
 
 # Değişkenleri kontrol et
 if [ -z "$RESTIC_PASSWORD" ] || [ -z "$RESTIC_REPOSITORY" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then

@@ -15,7 +15,9 @@ if [ ! -f ".backup.env" ]; then
     echo "HATA: .backup.env dosyası bulunamadı."
     exit 1
 fi
+set -a
 source .backup.env
+set +a
 
 COMMAND=$1
 SNAPSHOT=$2
