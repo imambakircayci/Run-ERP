@@ -222,13 +222,18 @@ export default function YaslandirmaPage() {
     return Array.from(byPartner.values());
   }, [lines, partnerMap, anchorDate]);
 
-  /** Filtre: müşteri (net > 0 alacaklı) / tedarikçi (net < 0 borçlu). */
+  /**
+   * Filtre: cari **rolüne** göre (bakiye işaretine göre değil).
+   * Karma cariler her iki sekmede de görünür — böylece pozitif bakiyeli bir
+   * tedarikçi "Müşteriler (Alacak)" altında listelenmez.
+   */
   const filtered = useMemo(() => {
     return aggregated
       .filter((r) => {
         if (r.net === 0) return false;
-        if (tip === 'musteri' && r.net <= 0) return false;
-        if (tip === 'tedarikci' && r.net >= 0) return false;
+        const cls = classifyPartner(r.partner);
+        if (tip === 'musteri' && cls === 'tedarikci') return false;
+        if (tip === 'tedarikci' && cls === 'musteri') return false;
         if (query.trim() && !partnerLabel(r.partner).toLowerCase().includes(query.toLowerCase())) {
           return false;
         }
@@ -242,6 +247,9 @@ export default function YaslandirmaPage() {
   const totals = useMemo(() => {
     const t: Buckets = { ...EMPTY_BUCKETS };
     let grand = 0;
+    // Tablo satırlarındaki "Net" sütunu işaretli (r.net) — footer toplamı da işaretli
+    // toplanmalı, aksi halde |bucket| toplamı (grand) net sütunuyla uyuşmuyordu.
+    let netTotal = 0;
     let pastTotal = 0;
     let futureTotal = 0;
     let overdueCount = 0;
@@ -253,10 +261,11 @@ export default function YaslandirmaPage() {
         if (b.side === 'past') pastTotal += v;
         else if (b.side === 'future') futureTotal += v;
       }
+      netTotal += r.net;
       const hasOverdue = BUCKETS.some((b) => b.side === 'past' && Math.abs(r.buckets[b.key]) > 0);
       if (hasOverdue) overdueCount += 1;
     }
-    return { buckets: t, grand, pastTotal, futureTotal, overdueCount };
+    return { buckets: t, grand, netTotal, pastTotal, futureTotal, overdueCount };
   }, [filtered]);
 
   /* --------------------------------------------------------- */
@@ -464,8 +473,8 @@ export default function YaslandirmaPage() {
         </div>
         <div className="flex gap-1.5">
           {([
-            { id: 'musteri' as const, label: 'Müşteriler (Alacak)' },
-            { id: 'tedarikci' as const, label: 'Tedarikçiler (Borç)' },
+            { id: 'musteri' as const, label: 'Müşteriler' },
+            { id: 'tedarikci' as const, label: 'Tedarikçiler' },
           ]).map((c) => {
             const active = tip === c.id;
             return (
@@ -580,7 +589,7 @@ export default function YaslandirmaPage() {
                     );
                   })}
                   <td className="px-4 py-2.5 text-right font-mono text-[13px] font-bold tabular-nums text-[color:var(--ink)]">
-                    {fmtMoney(totals.grand)}
+                    {fmtMoney(totals.netTotal)}
                   </td>
                 </tr>
               </tfoot>

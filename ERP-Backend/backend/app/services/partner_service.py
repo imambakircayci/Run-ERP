@@ -18,6 +18,8 @@ from app.schemas.partner import (
     PartnerCreate,
     PartnerPatch,
     PartnerResponse,
+    is_valid_tckn,
+    is_valid_vkn,
 )
 
 _LEGACY_CODE_RE = re.compile(r"^[A-Z0-9._-]{3,32}$")
@@ -43,6 +45,24 @@ class PartnerService:
             return None
         digits = re.sub(r"\D", "", tax_id)
         return digits or None
+
+    def _validate_tax_id(self, tax_id: str | None, *, allow_legacy: bool) -> None:
+        """VKN/TCKN algoritma doğrulaması.
+
+        allow_legacy=True → değeri değişmeyen mevcut kayıtlar için doğrulama atlanır;
+        böylece eski/hatalı veriye sahip cariler düzenlenebilir kalır
+        (bkz. _validate_partner_code ile aynı yaklaşım).
+        """
+        if not tax_id or allow_legacy:
+            return
+        if len(tax_id) == 10:
+            if not is_valid_vkn(tax_id):
+                raise ValueError("Geçersiz VKN. Vergi kimlik numarasının doğrulama basamağı hatalı.")
+        elif len(tax_id) == 11:
+            if not is_valid_tckn(tax_id):
+                raise ValueError("Geçersiz TCKN. T.C. kimlik numarasının doğrulama basamağı hatalı.")
+        else:
+            raise ValueError("VKN 10 hane, TCKN 11 hane olmalıdır.")
 
     def _validate_address_defaults(self, addresses: list[dict[str, Any]]) -> None:
         inv = sum(1 for a in addresses if a.get("is_default_invoice"))
@@ -213,6 +233,7 @@ class PartnerService:
         if existing:
             raise DuplicateRecordError("Bu partner kodu zaten kullanılıyor.")
         normalized_tax_id = self._normalize_tax_id(data.tax_id)
+        self._validate_tax_id(normalized_tax_id, allow_legacy=False)
         if normalized_tax_id:
             existing_tax = await self._repo.get_by_tax_id(normalized_tax_id)
             if existing_tax:
@@ -292,6 +313,7 @@ class PartnerService:
                 raise DuplicateRecordError("Bu partner kodu zaten kullanılıyor.")
 
         normalized_tax_id = self._normalize_tax_id(data.tax_id)
+        self._validate_tax_id(normalized_tax_id, allow_legacy=normalized_tax_id == p.tax_id)
         if normalized_tax_id and normalized_tax_id != p.tax_id:
             existing_tax = await self._repo.get_by_tax_id(normalized_tax_id)
             if existing_tax:

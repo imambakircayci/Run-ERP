@@ -11,11 +11,12 @@
  *   - edit   → replacePartner(id, payload)
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Briefcase,
   Check,
   Coins,
@@ -30,12 +31,28 @@ import {
 import {
   createPartner,
   getNextPartnerCode,
+  getPartners,
+  patchPartner,
   replacePartner,
 } from '@/features/partners/services/partnerApi';
 import type { PartnerCreatePayload, PartnerResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { CurrencySelect } from '@/components/ui/CurrencySelect';
 import { COUNTRIES, citiesOf } from '@/utils/countriesCities';
+import { setFlash } from '@/utils/flashMessage';
+import {
+  digitsOnly,
+  formatIban,
+  formatPhoneTr,
+  normalizeIban,
+  validateEmail,
+  validateIban,
+  validatePhoneTr,
+  validatePostalCode,
+  validateTaxId,
+  validateWebsite,
+  titlesAreSimilar,
+} from '@/utils/partnerValidation';
 
 export type PartnerEditorMode = 'create' | 'edit';
 
@@ -49,15 +66,51 @@ export type PartnerEditorFormProps = {
 /* Form types                                                         */
 /* ------------------------------------------------------------------ */
 
-type CariType = 'musteri' | 'tedarikci' | 'personel';
+/** `karma` = hem müşteri hem tedarikçi (is_customer + is_supplier birlikte). */
+type CariType = 'musteri' | 'tedarikci' | 'karma' | 'personel';
+
+/**
+ * Muhattap (hesap) gruplaması — backend `PARTNER_CODE_GROUP_OPTIONS` ile birebir.
+ * Cari kodunun ilk hanesini ve `getNextPartnerCode` önerisini belirler.
+ * DİKKAT: backend bu 8 kod dışında bir değer gelirse 400 döner.
+ */
+type AccountGroup = 'YIGI' | 'YIGD' | 'YDGI' | 'YDGD' | 'ISTR' | 'ARZI' | 'DIGR' | 'PERS';
+
+const ACCOUNT_GROUP_OPTIONS: { code: AccountGroup; label: string; prefix: string }[] = [
+  { code: 'YIGI', label: 'Yurtiçi Grup İçi',   prefix: '1' },
+  { code: 'YIGD', label: 'Yurtiçi Grup Dışı',  prefix: '2' },
+  { code: 'YDGI', label: 'Yurtdışı Grup İçi',  prefix: '3' },
+  { code: 'YDGD', label: 'Yurtdışı Grup Dışı', prefix: '4' },
+  { code: 'ISTR', label: 'İştirak',            prefix: '5' },
+  { code: 'ARZI', label: 'Arzi',               prefix: '6' },
+  { code: 'DIGR', label: 'Diğer',              prefix: '7' },
+  { code: 'PERS', label: 'Personel',           prefix: '8' },
+];
+
+const ACCOUNT_GROUP_CODES = ACCOUNT_GROUP_OPTIONS.map((o) => o.code);
+
+/**
+ * Mevcut bir cari kodundan hesap grubunu türetir (kodun ilk hanesi = grup prefix'i).
+ * Düzenleme modunda `group_code` boş gelen eski kayıtlar için kullanılır.
+ */
+function accountGroupFromCode(code: string | null | undefined, isPersonnel: boolean): AccountGroup {
+  const first = (code ?? '').trim().charAt(0);
+  const hit = ACCOUNT_GROUP_OPTIONS.find((o) => o.prefix === first);
+  if (hit) return hit.code;
+  return isPersonnel ? 'PERS' : 'YIGD';
+}
 
 type FormState = {
   type: CariType;
   // Identification
   title: string;
   code: string;
+  /** Muhattap grubu — cari kod aralığını belirler, `group_code` olarak kaydedilir. */
+  accountGroup: AccountGroup;
   tax: string;
   taxOffice: string;
+  mersis: string;
+  tradeRegistry: string;
   segment: 'A' | 'B' | 'C';
   isActive: boolean;
   eInvoice: boolean;
@@ -91,7 +144,10 @@ type FormState = {
   // Financial
   iban: string;
   bankAccount: string;
+  /** Satış vadesi (customer.sales_term_days). "Karma" caride alış vadesinden ayrı tutulur. */
   paymentTerm: string;
+  /** Alış vadesi (supplier.purchase_term_days). "Karma" caride paymentTerm ile karıştırılmamalı — T-serisi bug: tek alan iki role birden yazılıyordu. */
+  purchaseTerm: string;
   discountRate: string;
   limit: string;
   /** ISO 4217 — utils/currencies.ts içindeki listenin tüm code'larından biri. */
@@ -105,8 +161,11 @@ const INITIAL_FORM: FormState = {
   type: 'musteri',
   title: '',
   code: '',
+  accountGroup: 'YIGD',
   tax: '',
   taxOffice: '',
+  mersis: '',
+  tradeRegistry: '',
   segment: 'B',
   isActive: true,
   eInvoice: false,
@@ -116,7 +175,7 @@ const INITIAL_FORM: FormState = {
   phone: '', phone2: '', email: '', website: '',
   contactPerson: '', contactRole: '', contactPhone: '', contactEmail: '',
   country: 'TR', city: 'İstanbul', district: '', postalCode: '', address: '',
-  iban: '', bankAccount: '', paymentTerm: '30', discountRate: '0', limit: '',
+  iban: '', bankAccount: '', paymentTerm: '30', purchaseTerm: '30', discountRate: '0', limit: '',
   currency: 'TRY', openingBalance: '0', openingType: 'B', notes: '',
 };
 
@@ -127,6 +186,7 @@ const INITIAL_FORM: FormState = {
 const TYPE_META: Record<CariType, { label: string; color: string; bg: string; icon: typeof Users; desc: string }> = {
   musteri:   { label: 'Müşteri',   color: 'var(--primary)', bg: '#dbeafe', icon: Users, desc: 'Satış faturası kestiğiniz, tahsilat aldığınız cariler. Kredi limiti ve risk skoru tutulur.' },
   tedarikci: { label: 'Tedarikçi', color: 'var(--warning)', bg: '#fef3c7', icon: Truck, desc: 'Alış faturası geldiği, ödeme yaptığınız cariler. Vade ve iskonto koşulları tanımlanabilir.' },
+  karma:     { label: 'Karma',     color: '#4338ca',        bg: '#e0e7ff', icon: ArrowLeftRight, desc: 'Hem satış hem alış yaptığınız cariler. Müşteri ve tedarikçi koşulları birlikte tanımlanır.' },
   personel:  { label: 'Personel',  color: 'var(--success)', bg: '#dcfce7', icon: User,  desc: 'Çalışan kartı; bordro, avans ödemesi ve masraf yansıtmaları bu cariye bağlanır.' },
 };
 
@@ -161,11 +221,22 @@ function partnerInitials(label: string): string {
 
 const inputCls = 'block w-full rounded-[10px] border border-border bg-[#f8fafc] px-3 py-2 text-[13px] text-[color:var(--ink)] outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/15 disabled:opacity-60';
 const monoInputCls = `${inputCls} font-mono tabular-nums`;
+/** Doğrulama hatası olan input — kırmızı çerçeve. */
+const errInputCls = 'block w-full rounded-[10px] border bg-red-50/40 px-3 py-2 text-[13px] text-[color:var(--ink)] outline-none transition focus:ring-2 disabled:opacity-60 border-[color:var(--error)] focus:border-[color:var(--error)] focus:ring-red-200';
+const errMonoInputCls = `${errInputCls} font-mono tabular-nums`;
 
-function Field({ label, required, hint, children, span }: {
+/** Hataya göre input class'ı seçer. */
+function cls(hasError: boolean, mono = false): string {
+  if (hasError) return mono ? errMonoInputCls : errInputCls;
+  return mono ? monoInputCls : inputCls;
+}
+
+function Field({ label, required, hint, error, children, span }: {
   label: string;
   required?: boolean;
   hint?: string;
+  /** Doluysa hint yerine kırmızı hata metni gösterilir. */
+  error?: string;
   children: React.ReactNode;
   span?: string;
 }) {
@@ -175,7 +246,9 @@ function Field({ label, required, hint, children, span }: {
         {label}{required && <span className="text-[color:var(--error)]">*</span>}
       </span>
       {children}
-      {hint && <span className="text-[11px] text-[color:var(--ink-3)]">{hint}</span>}
+      {error
+        ? <span className="text-[11px] font-medium text-[color:var(--error)]">{error}</span>
+        : hint && <span className="text-[11px] text-[color:var(--ink-3)]">{hint}</span>}
     </label>
   );
 }
@@ -239,24 +312,48 @@ function RowKV({ label, value, mono, bold, danger }: { label: string; value: Rea
 /* Page                                                               */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Kayıtlı telefonu maskeli gösterime çevirir. 10-11 haneli TR numaraları
+ * biçimlendirilir; yurt dışı / serbest formatlı değerler olduğu gibi bırakılır.
+ */
+function displayPhone(raw: string | null | undefined): string {
+  const v = (raw ?? '').trim();
+  if (!v) return '';
+  const d = digitsOnly(v);
+  if (d.length === 10 || d.length === 11 || (d.length === 12 && d.startsWith('90'))) {
+    return formatPhoneTr(v);
+  }
+  return v;
+}
+
 /** Mevcut partner verisinden form state üretir (edit modu için). */
 function partnerToFormState(p: PartnerResponse): FormState {
   const isPerson = p.partner_type === 'PERSON';
   const role: CariType = p.roles.is_personnel
     ? 'personel'
-    : p.roles.is_supplier && !p.roles.is_customer
-      ? 'tedarikci'
-      : 'musteri';
+    : p.roles.is_customer && p.roles.is_supplier
+      ? 'karma'
+      : p.roles.is_supplier
+        ? 'tedarikci'
+        : 'musteri';
   const addr = p.addresses?.[0];
   const contact = p.contacts?.[0];
   const bank = p.supplier?.bank_accounts?.[0];
-  const term = p.customer?.sales_term_days ?? p.supplier?.purchase_term_days ?? 30;
+  // "Karma" caride satış ve alış vadesi bağımsız alanlardır — tek bir `term` içine
+  // birleştirip her ikisine de yazmak, birinin diğerini ezmesine yol açıyordu.
+  const salesTerm = p.customer?.sales_term_days ?? 30;
+  const purchaseTerm = p.supplier?.purchase_term_days ?? 30;
   return {
     type: role,
     title: p.legal_name ?? '',
     code: p.code ?? '',
+    accountGroup: ACCOUNT_GROUP_CODES.includes((p.group_code ?? '') as AccountGroup)
+      ? (p.group_code as AccountGroup)
+      : accountGroupFromCode(p.code, role === 'personel'),
     tax: !isPerson ? (p.tax_id ?? '') : '',
     taxOffice: p.tax_office ?? '',
+    mersis: p.mersis_no ?? '',
+    tradeRegistry: p.trade_registry_no ?? '',
     segment: 'B',
     isActive: p.status !== 'PASSIVE',
     eInvoice: p.customer?.e_invoice_status === 'YES',
@@ -271,22 +368,23 @@ function partnerToFormState(p: PartnerResponse): FormState {
     workType: 'tam',
     startDate: new Date().toISOString().slice(0, 10),
     branch: 'Bakırköy',
-    phone: p.phone1 ?? '',
-    phone2: p.phone2 ?? '',
+    phone: displayPhone(p.phone1),
+    phone2: displayPhone(p.phone2),
     email: p.email1 ?? '',
     website: p.website ?? '',
     contactPerson: contact?.full_name ?? '',
     contactRole: contact?.position ?? '',
-    contactPhone: contact?.phone ?? '',
+    contactPhone: displayPhone(contact?.phone),
     contactEmail: contact?.email ?? '',
     country: p.country ?? 'TR',
     city: addr?.city ?? 'İstanbul',
     district: addr?.district ?? '',
     postalCode: addr?.postal_code ?? '',
     address: addr?.line1 ?? '',
-    iban: bank?.iban ?? '',
+    iban: bank?.iban ? formatIban(bank.iban) : '',
     bankAccount: bank?.account_name ?? '',
-    paymentTerm: String(term),
+    paymentTerm: String(salesTerm),
+    purchaseTerm: String(purchaseTerm),
     discountRate: String(p.customer?.default_discount_rate ?? 0),
     limit: p.credit_limit ? String(p.credit_limit) : '',
     currency: p.credit_limit_currency || 'TRY',
@@ -307,24 +405,69 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
   const [suggestedCode, setSuggestedCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  /** Kullanıcının dokunduğu alanlar — hata sadece dokunulduktan sonra gösterilir. */
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  /** Kaydet'e basıldıysa tüm hatalar gösterilir (dokunulmamış olsa bile). */
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  /**
+   * Hata bandı sayfanın en üstünde, Kaydet butonları en altında. Uzun formda
+   * kullanıcı butona basıp hiçbir şey olmamış gibi görüyordu (test raporu T1-1);
+   * hata oluştuğunda bandı görünür alana kaydırıyoruz.
+   */
+  const errRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!err) return;
+    errRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [err]);
 
   const setF = useCallback(<K extends keyof FormState>(k: K, v: FormState[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
+    setTouched((t) => (t[k as string] ? t : { ...t, [k as string]: true }));
   }, []);
 
-  /** Suggested next code from backend (sadece create modunda). */
+  /**
+   * Tip değişimi. Varsayılan hesap grubu da birlikte güncellenir
+   * (personel → PERS, diğer → YIGD).
+   *
+   * Bu bilinçli olarak bir effect *değil*: tip yalnızca kullanıcı tıklamasıyla
+   * değiştiği için türetme doğrudan olay içinde yapılır. Effect'e alındığında
+   * her tip değişiminde fazladan bir render turu doğuyordu.
+   */
+  const setType = useCallback((t: CariType) => {
+    setForm((f) => {
+      const next: FormState = { ...f, type: t };
+      if (!isEdit) {
+        if (t === 'personel' && f.accountGroup !== 'PERS') next.accountGroup = 'PERS';
+        if (t !== 'personel' && f.accountGroup === 'PERS') next.accountGroup = 'YIGD';
+        // Grup değiştiyse önerilen kod da geçersizleşir; yenisi effect'te gelir.
+        if (next.accountGroup !== f.accountGroup) next.code = '';
+      }
+      return next;
+    });
+    setTouched((tt) => (tt.type ? tt : { ...tt, type: true }));
+  }, [isEdit]);
+
+  /**
+   * Sonraki cari kodu önerisi (sadece create modunda).
+   * Grup kodu backend'in `PARTNER_CODE_GROUP_OPTIONS` listesinden gelmeli;
+   * aksi halde endpoint 400 döner ve öneri hiç görünmez.
+   */
   useEffect(() => {
-    if (isEdit) {
-      setSuggestedCode('');
-      return;
-    }
-    const groupCode = form.type === 'musteri' ? 'M' : form.type === 'tedarikci' ? 'T' : 'P';
+    // Edit modunda kod değiştirilemez; öneri hiç istenmez.
+    if (isEdit) return;
     let cancelled = false;
-    getNextPartnerCode(groupCode)
-      .then((r) => { if (!cancelled) setSuggestedCode(r.next_partner_code || ''); })
+    getNextPartnerCode(form.accountGroup)
+      .then((r) => {
+        if (cancelled) return;
+        const next = r.next_partner_code || '';
+        setSuggestedCode(next);
+        // Kodu alana da yaz — kullanıcı kaydetmeden önce hangi kodun verileceğini görsün.
+        setForm((f) => (f.code === next ? f : { ...f, code: next }));
+      })
       .catch(() => { if (!cancelled) setSuggestedCode(''); });
     return () => { cancelled = true; };
-  }, [form.type, isEdit]);
+  }, [form.accountGroup, isEdit]);
 
   /** Personel için ad+soyad birleşik title (effect değil, derived). */
   const derivedTitle = form.type === 'personel'
@@ -332,20 +475,146 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
     : form.title;
 
   const isPersonel = form.type === 'personel';
-  const valid = isPersonel
-    ? Boolean(form.firstName.trim() && form.lastName.trim() && form.tc.length >= 11 && form.position.trim())
-    : Boolean(form.title.trim() && form.tax.trim().length >= 10);
+  /** "Karma" caride satış ve alış vadesi ayrı alanlarda tutulur (aşağıdaki UI ve handleSubmit ortak kullanır). */
+  const isCustomer = form.type === 'musteri' || form.type === 'karma';
+  const isSupplier = form.type === 'tedarikci' || form.type === 'karma';
+
+  /**
+   * Mükerrer kayıt uyarısı (test raporu T1-17).
+   *
+   * Backend yalnızca VKN/TCKN çakışmasını 409 ile engelliyor; aynı firmanın
+   * "Personel 1" / "personel1 personel 1" gibi farklı yazımlarla iki kez
+   * açılmasını hiçbir şey engellemiyordu. Kaydetmeyi *bloklamadan*, kullanıcı
+   * yazarken uyarı gösteriyoruz.
+   */
+  const [allPartners, setAllPartners] = useState<PartnerResponse[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPartners()
+      .then((rows) => { if (!cancelled) setAllPartners(rows); })
+      .catch(() => { /* uyarı kritik değil, sessizce geç */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  const duplicateMatches = useMemo(() => {
+    const title = derivedTitle.trim();
+    const tax = digitsOnly(isPersonel ? form.tc : form.tax);
+    if (!title && !tax) return [];
+    return allPartners
+      .filter((p) => p.id !== initialPartner?.id)
+      .map((p) => {
+        const pTitle = (p.legal_name ?? `${p.first_name ?? ''} ${p.last_name ?? ''}`).trim();
+        const sameTax = Boolean(tax) && tax.length >= 10 && digitsOnly(p.tax_id ?? '') === tax;
+        const sameTitle = Boolean(title) && titlesAreSimilar(title, pTitle);
+        if (!sameTax && !sameTitle) return null;
+        return { partner: p, title: pTitle, reason: sameTax ? ('tax' as const) : ('title' as const) };
+      })
+      .filter((m): m is { partner: PartnerResponse; title: string; reason: 'tax' | 'title' } => m !== null)
+      .slice(0, 4);
+  }, [allPartners, derivedTitle, form.tax, form.tc, isPersonel, initialPartner?.id]);
+
+  /**
+   * Alan bazlı doğrulama. Kurallar backend ile aynı (utils/partnerValidation.ts).
+   * Boş string = hata yok. Zorunlu alanların "boş" hatası ayrıca üretilir ki
+   * kullanıcı neden kaydedemediğini görsün (eskiden sadece buton disable oluyordu).
+   */
+  const errors = useMemo<Record<string, string>>(() => {
+    const e: Record<string, string> = {};
+
+    /**
+     * Cari kodu: backend `_AUTO_CODE_RE` = 10 alfanümerik, son karakter rakam.
+     * Kod backend'de otomatik üretilmez — boş gönderilirse 400 döner, bu yüzden
+     * öneri gelmediyse kullanıcı uyarılmalı (eskiden sessizce boş gidiyordu).
+     */
+    if (!isEdit) {
+      const codeVal = (form.code.trim() || suggestedCode).toUpperCase();
+      if (!codeVal) {
+        e.code = 'Cari kodu alınamadı. Hesap grubunu değiştirip tekrar deneyin.';
+      } else if (!/^[A-Z0-9]{10}$/.test(codeVal) || /[A-Z]$/.test(codeVal)) {
+        e.code = 'Cari kodu 10 karakter olmalı, harf/rakam içermeli ve rakamla bitmelidir.';
+      }
+    }
+
+    if (isPersonel) {
+      if (!form.firstName.trim()) e.firstName = 'Ad zorunludur.';
+      if (!form.lastName.trim()) e.lastName = 'Soyad zorunludur.';
+      if (!form.position.trim()) e.position = 'Pozisyon zorunludur.';
+      if (!form.tc.trim()) e.tc = 'TC kimlik no zorunludur.';
+      else {
+        const t = validateTaxId(form.tc, true);
+        if (t) e.tc = t;
+      }
+    } else {
+      if (!form.title.trim()) e.title = 'Cari unvanı zorunludur.';
+      if (!form.tax.trim()) e.tax = 'Vergi no / TCKN zorunludur.';
+      else {
+        const t = validateTaxId(form.tax);
+        if (t) e.tax = t;
+      }
+    }
+
+    const emailErr = validateEmail(form.email);
+    if (emailErr) e.email = emailErr;
+    const contactEmailErr = validateEmail(form.contactEmail);
+    if (contactEmailErr) e.contactEmail = contactEmailErr;
+
+    const phoneErr = validatePhoneTr(form.phone);
+    if (phoneErr) e.phone = phoneErr;
+    const phone2Err = validatePhoneTr(form.phone2);
+    if (phone2Err) e.phone2 = phone2Err;
+    const contactPhoneErr = validatePhoneTr(form.contactPhone);
+    if (contactPhoneErr) e.contactPhone = contactPhoneErr;
+
+    // Personel modunda "Web Sitesi" alanı kişisel e-posta olarak kullanılıyor.
+    const websiteErr = isPersonel ? validateEmail(form.website) : validateWebsite(form.website);
+    if (websiteErr) e.website = websiteErr;
+
+    const postalErr = validatePostalCode(form.postalCode, form.country);
+    if (postalErr) e.postalCode = postalErr;
+
+    const ibanErr = validateIban(form.iban);
+    if (ibanErr) e.iban = ibanErr;
+
+    if (form.mersis.trim() && !/^\d{16}$/.test(digitsOnly(form.mersis))) {
+      e.mersis = 'MERSİS numarası 16 haneli olmalıdır.';
+    }
+
+    return e;
+  }, [
+    isEdit, suggestedCode, form.code,
+    isPersonel, form.firstName, form.lastName, form.position, form.tc, form.title, form.tax,
+    form.email, form.contactEmail, form.phone, form.phone2, form.contactPhone, form.website,
+    form.postalCode, form.country, form.iban, form.mersis,
+  ]);
+
+  const valid = Object.keys(errors).length === 0;
+
+  /** Alanın hatası gösterilsin mi? (dokunuldu ya da kaydet denendi) */
+  const showErr = useCallback(
+    (key: keyof FormState) => (submitAttempted || touched[key as string] ? errors[key as string] ?? '' : ''),
+    [errors, submitAttempted, touched],
+  );
 
   const typeConfig = TYPE_META[form.type];
   const TypeIcon = typeConfig.icon;
 
   async function handleSubmit(e?: FormEvent) {
     if (e) e.preventDefault();
-    if (!valid) return;
+    setSubmitAttempted(true);
+    if (!valid) {
+      setErr('Formda eksik veya hatalı alanlar var. Kırmızı ile işaretlenen alanları düzeltin.');
+      return;
+    }
     setSaving(true);
     setErr('');
 
     const code = form.code.trim() || suggestedCode || '';
+    /** Telefon/IBAN maskesiz (yalın) biçimde kaydedilir. */
+    const phone1 = digitsOnly(form.phone) || null;
+    const phone2 = digitsOnly(form.phone2) || null;
+    const contactPhone = digitsOnly(form.contactPhone) || null;
+    const iban = normalizeIban(form.iban) || null;
     /** Backend PartnerCreatePayload'a flat → nested map */
     const payload: PartnerCreatePayload = {
       code,
@@ -354,10 +623,13 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
       legal_name: isPersonel ? null : derivedTitle.trim() || null,
       first_name: isPersonel ? form.firstName.trim() : null,
       last_name: isPersonel ? form.lastName.trim() : null,
-      tax_id: isPersonel ? form.tc : form.tax.trim() || null,
+      tax_id: isPersonel ? digitsOnly(form.tc) : digitsOnly(form.tax) || null,
       tax_office: isPersonel ? null : form.taxOffice.trim() || null,
-      phone1: form.phone.trim() || null,
-      phone2: form.phone2.trim() || null,
+      mersis_no: isPersonel ? null : digitsOnly(form.mersis) || null,
+      trade_registry_no: isPersonel ? null : form.tradeRegistry.trim() || null,
+      group_code: form.accountGroup,
+      phone1,
+      phone2,
       email1: form.email.trim() || null,
       website: form.website.trim() || null,
       note: form.notes.trim() || null,
@@ -375,25 +647,25 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
       contacts: form.contactPerson.trim() ? [{
         full_name: form.contactPerson.trim(),
         position: form.contactRole.trim() || null,
-        phone: form.contactPhone.trim() || null,
+        phone: contactPhone,
         email: form.contactEmail.trim() || null,
         is_default: true,
       }] : [],
       roles: {
-        is_customer: form.type === 'musteri',
-        is_supplier: form.type === 'tedarikci',
+        is_customer: isCustomer,
+        is_supplier: isSupplier,
         is_personnel: form.type === 'personel',
       },
-      customer: form.type === 'musteri' ? {
+      customer: isCustomer ? {
         sales_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
         default_discount_rate: form.discountRate ? Number(form.discountRate) : null,
         credit_limit: form.limit ? Number(form.limit) : null,
         e_invoice_status: form.eInvoice ? 'YES' : 'NO',
       } : null,
-      supplier: form.type === 'tedarikci' ? {
-        purchase_term_days: form.paymentTerm ? Number(form.paymentTerm) : null,
-        bank_accounts: form.iban.trim() ? [{
-          iban: form.iban.trim().toUpperCase(),
+      supplier: isSupplier ? {
+        purchase_term_days: form.purchaseTerm ? Number(form.purchaseTerm) : null,
+        bank_accounts: iban ? [{
+          iban,
           account_name: form.bankAccount.trim() || null,
           currency: form.currency,
           is_default: true,
@@ -402,12 +674,26 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
       all_branches: true,
     };
 
+    /**
+     * Durum (Aktif/Pasif) create/replace gövdesinde taşınmıyor (bkz. PartnerCreatePayload);
+     * PATCH ile ayrıca gönderilir. Aksi halde kullanıcının seçimi sessizce yutuluyordu.
+     */
+    const desiredStatus = form.isActive ? 'ACTIVE' : 'PASSIVE';
+
     try {
       if (isEdit && initialPartner) {
         await replacePartner(initialPartner.id, payload);
+        if (initialPartner.status !== desiredStatus) {
+          await patchPartner(initialPartner.id, { status: desiredStatus });
+        }
+        setFlash('Cari kartı güncellendi.');
         router.push(`/dashboard/cari/goruntule/${initialPartner.id}`);
       } else {
         const created = await createPartner(payload);
+        if (created.status !== desiredStatus) {
+          await patchPartner(created.id, { status: desiredStatus });
+        }
+        setFlash(`${isPersonel ? 'Personel' : 'Cari'} kartı oluşturuldu: ${created.code}`);
         router.push(`/dashboard/cari/goruntule/${created.id}`);
       }
     } catch (error) {
@@ -418,6 +704,25 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
 
   const openingNum = Number(form.openingBalance) || 0;
   const previewTitle = derivedTitle.trim() || (isPersonel ? 'Ad Soyad' : 'Cari unvanı');
+
+  /**
+   * Kontrol listesi türetmeleri.
+   * - `contactOk`: iletişim bilgisinin sadece *dolu* olması yetmez, geçerli de olmalı.
+   *   (Eskiden `Boolean(form.phone) || Boolean(form.email)` idi; "abc" yazınca da tik atıyordu.)
+   *   Firma bloğu (İletişim Bilgileri) ile Birincil Temas Kişisi bloğu ayrı
+   *   alanlar; eskiden kontrol yalnızca firma alanlarına bakıyordu, temas
+   *   kişisine telefon+e-posta girilse bile madde kırmızı kalıyordu (T1-7).
+   *   Artık ulaşılabilir *herhangi* bir geçerli kanal yeterli.
+   * - `addressOk`: şehir formda varsayılan olarak dolu geldiği için tek başına
+   *   her zaman ✓ görünüyordu — açık adres de arandı.
+   */
+  const contactOk =
+    (Boolean(form.phone.trim()) && !errors.phone) ||
+    (Boolean(form.email.trim()) && !errors.email) ||
+    (Boolean(form.phone2.trim()) && !errors.phone2) ||
+    (Boolean(form.contactPhone.trim()) && !errors.contactPhone) ||
+    (Boolean(form.contactEmail.trim()) && !errors.contactEmail);
+  const addressOk = Boolean(form.city.trim()) && Boolean(form.address.trim());
 
   return (
     <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
@@ -461,7 +766,9 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
             ) : null}
             <button
               type="button"
-              disabled={!valid || saving}
+              /* Buton kilitli değil: tıklayınca eksik alanlar kırmızıyla işaretlenir.
+                 (Eskiden sessizce disabled kalıyordu, kullanıcı nedenini göremiyordu.) */
+              disabled={saving}
               onClick={() => handleSubmit()}
               className="inline-flex h-10 items-center gap-2 rounded-[11px] bg-white px-4 text-[13px] font-semibold text-[color:var(--primary-strong)] transition hover:-translate-y-px hover:shadow-[0_12px_28px_rgba(0,0,0,0.20)] disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -476,24 +783,31 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
 
       {/* Type selector */}
       <div className="grid gap-2.5 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
-        {(['musteri', 'tedarikci', 'personel'] as const).map((t) => {
+        {(['musteri', 'tedarikci', 'karma', 'personel'] as const).map((t) => {
           const meta = TYPE_META[t];
           const Ico = meta.icon;
           const active = form.type === t;
+          /**
+           * Düzenlemede ticari roller (müşteri ↔ tedarikçi ↔ karma) değiştirilebilir —
+           * "müşterim aynı zamanda tedarikçim oldu" yaygın bir durum. Yalnızca
+           * personel ⇄ ticari geçişi kilitli: partner_type (PERSON/ORGANIZATION) ve
+           * vergi no anlamı değişeceği için ayrı bir kart açılmalı.
+           */
+          const locked = isEdit && (t === 'personel' || form.type === 'personel') && !active;
           return (
             <button
               key={t}
               type="button"
-              disabled={isEdit}
-              onClick={() => setF('type', t)}
-              title={isEdit ? 'Cari tipi düzenlenirken değiştirilemez.' : undefined}
+              disabled={locked}
+              onClick={() => setType(t)}
+              title={locked ? 'Personel ⇄ ticari cari dönüşümü için yeni kart oluşturun.' : undefined}
               className="surface-panel flex items-center gap-3 rounded-[14px] px-4 py-3.5 text-left transition disabled:cursor-not-allowed"
               style={{
                 border: '1px solid',
                 borderColor: active ? meta.color : 'var(--border-soft)',
                 background: active ? `linear-gradient(180deg, ${meta.color}10, #fff)` : undefined,
                 boxShadow: active ? `0 0 0 3px ${meta.color}1a` : undefined,
-                opacity: isEdit && !active ? 0.4 : 1,
+                opacity: locked ? 0.4 : 1,
               }}
             >
               <div
@@ -515,7 +829,41 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
         })}
       </div>
 
-      {err && <div className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200">{err}</div>}
+      {err && (
+        <div
+          ref={errRef}
+          role="alert"
+          aria-live="assertive"
+          className="rounded-[10px] bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800 ring-1 ring-red-200"
+        >
+          {err}
+        </div>
+      )}
+
+      {/* Mükerrer kayıt uyarısı — bilgilendirici, kaydetmeyi engellemez (T1-17). */}
+      {duplicateMatches.length > 0 && (
+        <div className="rounded-[10px] bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 ring-1 ring-amber-200">
+          <div className="font-semibold">Benzer cari kaydı bulundu</div>
+          <ul className="mt-1 space-y-0.5">
+            {duplicateMatches.map((m) => (
+              <li key={m.partner.id}>
+                <Link
+                  href={`/dashboard/cari/goruntule/${m.partner.id}`}
+                  className="underline underline-offset-2 hover:text-amber-950"
+                >
+                  {m.partner.code} — {m.title || 'İsimsiz'}
+                </Link>
+                <span className="ml-1.5 opacity-80">
+                  {m.reason === 'tax' ? '(aynı VKN/TCKN)' : '(benzer unvan)'}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-1 opacity-80">
+            Aynı cariyi ikinci kez açmadığınızdan emin olun. Farklı bir kayıtsa devam edebilirsiniz.
+          </div>
+        </div>
+      )}
 
       {/* Two-column layout */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -526,21 +874,23 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
               {isPersonel ? (
                 <>
-                  <Field label="Ad" required>
-                    <input className={inputCls} value={form.firstName} onChange={(e) => setF('firstName', e.target.value)} placeholder="Ad" />
+                  <Field label="Ad" required error={showErr('firstName')}>
+                    <input className={cls(Boolean(showErr('firstName')))} value={form.firstName} onChange={(e) => setF('firstName', e.target.value)} placeholder="Ad" />
                   </Field>
-                  <Field label="Soyad" required>
-                    <input className={inputCls} value={form.lastName} onChange={(e) => setF('lastName', e.target.value)} placeholder="Soyad" />
+                  <Field label="Soyad" required error={showErr('lastName')}>
+                    <input className={cls(Boolean(showErr('lastName')))} value={form.lastName} onChange={(e) => setF('lastName', e.target.value)} placeholder="Soyad" />
                   </Field>
                   <Field
                     label="Sicil No"
-                    hint={isEdit ? 'Düzenleme modunda değiştirilemez.' : suggestedCode ? `Boş bırakılırsa: ${suggestedCode}` : undefined}
+                    error={showErr('code')}
+                    hint={isEdit ? 'Düzenleme modunda değiştirilemez.' : 'Hesap grubuna göre otomatik önerilir — düzenleyebilirsiniz.'}
                   >
                     <input
-                      className={monoInputCls}
+                      className={cls(Boolean(showErr('code')), true)}
                       value={form.code}
-                      onChange={(e) => setF('code', e.target.value)}
-                      placeholder={suggestedCode || 'P.0001'}
+                      onChange={(e) => setF('code', e.target.value.toUpperCase())}
+                      placeholder={suggestedCode || '8000000001'}
+                      maxLength={10}
                       readOnly={isEdit}
                       disabled={isEdit}
                     />
@@ -548,24 +898,52 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                 </>
               ) : (
                 <>
-                  <Field label="Cari Unvanı" required span="1 / -1">
-                    <input className={inputCls} value={form.title} onChange={(e) => setF('title', e.target.value)} placeholder="Ör. Yıldız Tekstil A.Ş." />
+                  <Field label="Cari Unvanı" required span="1 / -1" error={showErr('title')}>
+                    <input className={cls(Boolean(showErr('title')))} value={form.title} onChange={(e) => setF('title', e.target.value)} placeholder="Ör. Yıldız Tekstil A.Ş." />
                   </Field>
                   <Field
                     label="Cari Kodu"
-                    hint={isEdit ? 'Düzenleme modunda değiştirilemez.' : suggestedCode ? `Boş bırakılırsa: ${suggestedCode}` : undefined}
+                    error={showErr('code')}
+                    hint={isEdit ? 'Düzenleme modunda değiştirilemez.' : 'Hesap grubuna göre otomatik önerilir — düzenleyebilirsiniz.'}
                   >
                     <input
-                      className={monoInputCls}
+                      className={cls(Boolean(showErr('code')), true)}
                       value={form.code}
-                      onChange={(e) => setF('code', e.target.value)}
-                      placeholder={suggestedCode || 'M.0001'}
+                      onChange={(e) => setF('code', e.target.value.toUpperCase())}
+                      placeholder={suggestedCode || '2000000001'}
+                      maxLength={10}
                       readOnly={isEdit}
                       disabled={isEdit}
                     />
                   </Field>
                 </>
               )}
+              <Field
+                label="Hesap Grubu"
+                required
+                hint={(() => {
+                  if (isEdit) return 'Cari kodu sabit olduğu için grup değiştirilemez.';
+                  const opt = ACCOUNT_GROUP_OPTIONS.find((o) => o.code === form.accountGroup);
+                  return opt ? `Kod aralığı: ${opt.prefix}XXXXXXXXX` : undefined;
+                })()}
+              >
+                <select
+                  className={inputCls}
+                  value={form.accountGroup}
+                  disabled={isEdit}
+                  onChange={(e) => {
+                    // Grup değişince eski öneri kodu geçersiz — yeni öneri
+                    // gelene kadar alanı boşalt (aksi halde 1. grubun kodu
+                    // 2. grupta kaydedilmeye çalışılır).
+                    setSuggestedCode('');
+                    setForm((f) => ({ ...f, accountGroup: e.target.value as AccountGroup, code: '' }));
+                  }}
+                >
+                  {ACCOUNT_GROUP_OPTIONS.map((o) => (
+                    <option key={o.code} value={o.code}>{o.code} — {o.label}</option>
+                  ))}
+                </select>
+              </Field>
               {!isPersonel && (
                 <Field label="Segment">
                   <select className={inputCls} value={form.segment} onChange={(e) => setF('segment', e.target.value as 'A' | 'B' | 'C')}>
@@ -581,14 +959,23 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                   <option value="0">Pasif</option>
                 </select>
               </Field>
-              <Field label={isPersonel ? 'TC Kimlik No' : 'Vergi No / TCKN'} required>
+              <Field
+                label={isPersonel ? 'TC Kimlik No' : 'Vergi No / TCKN'}
+                required
+                error={showErr(isPersonel ? 'tc' : 'tax')}
+                hint={isPersonel ? '11 hane, algoritma ile doğrulanır' : 'Kurum için 10 hane (VKN), şahıs için 11 hane (TCKN)'}
+              >
                 <input
-                  className={monoInputCls}
+                  inputMode="numeric"
+                  className={cls(Boolean(showErr(isPersonel ? 'tc' : 'tax')), true)}
                   value={isPersonel ? form.tc : form.tax}
                   onChange={(e) => {
-                    const v = isPersonel ? e.target.value.replace(/\D/g, '').slice(0, 11) : e.target.value;
+                    /** Yalnızca rakam; TCKN 11, VKN/TCKN alanı en fazla 11 hane. */
+                    const v = digitsOnly(e.target.value).slice(0, 11);
                     setF(isPersonel ? 'tc' : 'tax', v);
                   }}
+                  onBlur={() => setTouched((t) => ({ ...t, [isPersonel ? 'tc' : 'tax']: true }))}
+                  maxLength={11}
                   placeholder={isPersonel ? '11 hane' : '10 / 11 hane'}
                 />
               </Field>
@@ -596,6 +983,19 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                 <>
                   <Field label="Vergi Dairesi">
                     <input className={inputCls} value={form.taxOffice} onChange={(e) => setF('taxOffice', e.target.value)} placeholder="Ör. Bakırköy" />
+                  </Field>
+                  <Field label="MERSİS No" error={showErr('mersis')} hint="16 hane — opsiyonel">
+                    <input
+                      inputMode="numeric"
+                      maxLength={16}
+                      className={cls(Boolean(showErr('mersis')), true)}
+                      value={form.mersis}
+                      onChange={(e) => setF('mersis', digitsOnly(e.target.value).slice(0, 16))}
+                      placeholder="0000000000000000"
+                    />
+                  </Field>
+                  <Field label="Ticaret Sicil No" hint="Opsiyonel">
+                    <input className={monoInputCls} value={form.tradeRegistry} onChange={(e) => setF('tradeRegistry', e.target.value)} placeholder="Ör. 123456-5" />
                   </Field>
                   <Field label="E-Fatura Mükellefi">
                     <label className="flex h-[38px] items-center gap-2 rounded-[10px] border border-border bg-[#f8fafc] px-3 cursor-pointer">
@@ -661,17 +1061,42 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
           {/* İletişim */}
           <FormCard title="İletişim Bilgileri" subtitle={isPersonel ? 'Telefon ve e-posta' : 'Telefon, e-posta ve birincil temas kişisi'} Icon={Phone}>
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
-              <Field label={isPersonel ? 'Cep Telefonu' : 'Telefon'}>
-                <input className={inputCls} value={form.phone} onChange={(e) => setF('phone', e.target.value)} placeholder="+90 ___ ___ __ __" />
+              <Field label={isPersonel ? 'Cep Telefonu' : 'Telefon'} error={showErr('phone')}>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  className={cls(Boolean(showErr('phone')))}
+                  value={form.phone}
+                  onChange={(e) => setF('phone', formatPhoneTr(e.target.value))}
+                  placeholder="0(5__) ___ __ __"
+                />
               </Field>
-              <Field label={isPersonel ? 'Ev Telefonu' : 'Faks / 2. Telefon'}>
-                <input className={inputCls} value={form.phone2} onChange={(e) => setF('phone2', e.target.value)} placeholder="+90 ___ ___ __ __" />
+              <Field label={isPersonel ? 'Ev Telefonu' : 'Faks / 2. Telefon'} error={showErr('phone2')}>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  className={cls(Boolean(showErr('phone2')))}
+                  value={form.phone2}
+                  onChange={(e) => setF('phone2', formatPhoneTr(e.target.value))}
+                  placeholder="0(2__) ___ __ __"
+                />
               </Field>
-              <Field label={isPersonel ? 'Kişisel E-posta' : 'Web Sitesi'}>
-                <input className={inputCls} value={form.website} onChange={(e) => setF('website', e.target.value)} placeholder={isPersonel ? 'ad@gmail.com' : 'www.firma.com'} />
+              <Field label={isPersonel ? 'Kişisel E-posta' : 'Web Sitesi'} error={showErr('website')}>
+                <input
+                  className={cls(Boolean(showErr('website')))}
+                  value={form.website}
+                  onChange={(e) => setF('website', e.target.value)}
+                  placeholder={isPersonel ? 'ad@gmail.com' : 'www.firma.com'}
+                />
               </Field>
-              <Field label={isPersonel ? 'İş E-postası' : 'E-posta'} span="1 / -1">
-                <input type="email" className={inputCls} value={form.email} onChange={(e) => setF('email', e.target.value)} placeholder={isPersonel ? 'ad.soyad@firma.com' : 'muhasebe@firma.com'} />
+              <Field label={isPersonel ? 'İş E-postası' : 'E-posta'} span="1 / -1" error={showErr('email')}>
+                <input
+                  type="email"
+                  className={cls(Boolean(showErr('email')))}
+                  value={form.email}
+                  onChange={(e) => setF('email', e.target.value)}
+                  placeholder={isPersonel ? 'ad.soyad@firma.com' : 'muhasebe@firma.com'}
+                />
               </Field>
             </div>
 
@@ -685,11 +1110,24 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                   <Field label="Görev / Unvan">
                     <input className={inputCls} value={form.contactRole} onChange={(e) => setF('contactRole', e.target.value)} placeholder="Mali İşler Müdürü" />
                   </Field>
-                  <Field label="Cep Telefonu">
-                    <input className={inputCls} value={form.contactPhone} onChange={(e) => setF('contactPhone', e.target.value)} placeholder="+90 ___ ___ __ __" />
+                  <Field label="Cep Telefonu" error={showErr('contactPhone')}>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      className={cls(Boolean(showErr('contactPhone')))}
+                      value={form.contactPhone}
+                      onChange={(e) => setF('contactPhone', formatPhoneTr(e.target.value))}
+                      placeholder="0(5__) ___ __ __"
+                    />
                   </Field>
-                  <Field label="E-posta">
-                    <input type="email" className={inputCls} value={form.contactEmail} onChange={(e) => setF('contactEmail', e.target.value)} placeholder="ahmet@firma.com" />
+                  <Field label="E-posta" error={showErr('contactEmail')}>
+                    <input
+                      type="email"
+                      className={cls(Boolean(showErr('contactEmail')))}
+                      value={form.contactEmail}
+                      onChange={(e) => setF('contactEmail', e.target.value)}
+                      placeholder="ahmet@firma.com"
+                    />
                   </Field>
                 </div>
               </div>
@@ -745,8 +1183,18 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
               <Field label="İlçe">
                 <input className={inputCls} value={form.district} onChange={(e) => setF('district', e.target.value)} placeholder="Ör. Bakırköy" />
               </Field>
-              <Field label="Posta Kodu">
-                <input className={monoInputCls} value={form.postalCode} onChange={(e) => setF('postalCode', e.target.value)} placeholder="34000" />
+              <Field label="Posta Kodu" error={showErr('postalCode')} hint={form.country === 'TR' ? '5 haneli rakam' : undefined}>
+                <input
+                  inputMode={form.country === 'TR' ? 'numeric' : 'text'}
+                  maxLength={form.country === 'TR' ? 5 : 16}
+                  className={cls(Boolean(showErr('postalCode')), true)}
+                  value={form.postalCode}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setF('postalCode', form.country === 'TR' ? digitsOnly(raw).slice(0, 5) : raw.slice(0, 16));
+                  }}
+                  placeholder={form.country === 'TR' ? '34000' : 'Posta kodu'}
+                />
               </Field>
               <Field label="Açık Adres" span="1 / -1">
                 <textarea rows={2} className={inputCls} value={form.address} onChange={(e) => setF('address', e.target.value)} placeholder="Mahalle, cadde, no, kat / daire" />
@@ -770,13 +1218,20 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
               </Field>
               {!isPersonel && (
                 <>
-                  <Field label="Vade (gün)" hint="Standart ödeme vadesi">
-                    <input type="number" min="0" className={monoInputCls} value={form.paymentTerm} onChange={(e) => setF('paymentTerm', e.target.value)} />
-                  </Field>
+                  {isCustomer && (
+                    <Field label={isSupplier ? 'Satış Vadesi (gün)' : 'Vade (gün)'} hint="Standart ödeme vadesi (satış)">
+                      <input type="number" min="0" className={monoInputCls} value={form.paymentTerm} onChange={(e) => setF('paymentTerm', e.target.value)} />
+                    </Field>
+                  )}
+                  {isSupplier && (
+                    <Field label={isCustomer ? 'Alış Vadesi (gün)' : 'Vade (gün)'} hint="Standart ödeme vadesi (alış)">
+                      <input type="number" min="0" className={monoInputCls} value={form.purchaseTerm} onChange={(e) => setF('purchaseTerm', e.target.value)} />
+                    </Field>
+                  )}
                   <Field label="İskonto Oranı (%)" hint="Otomatik uygulanır">
                     <input type="number" min="0" step="0.01" className={monoInputCls} value={form.discountRate} onChange={(e) => setF('discountRate', e.target.value)} />
                   </Field>
-                  {form.type === 'musteri' && (
+                  {(form.type === 'musteri' || form.type === 'karma') && (
                     <Field label="Kredi Limiti">
                       <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
                     </Field>
@@ -788,8 +1243,18 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                   <input type="number" min="0" step="0.01" className={monoInputCls} value={form.limit} onChange={(e) => setF('limit', e.target.value)} placeholder="0,00" />
                 </Field>
               )}
-              <Field label="IBAN" span="1 / span 3">
-                <input className={monoInputCls} value={form.iban} onChange={(e) => setF('iban', e.target.value.toUpperCase())} placeholder="TR00 0000 0000 0000 0000 0000 00" />
+              <Field
+                label="IBAN"
+                span="1 / span 3"
+                error={showErr('iban')}
+                hint={form.type === 'musteri' ? 'Not: IBAN yalnızca tedarikçi/karma cariler için kaydedilir.' : undefined}
+              >
+                <input
+                  className={cls(Boolean(showErr('iban')), true)}
+                  value={form.iban}
+                  onChange={(e) => setF('iban', formatIban(e.target.value))}
+                  placeholder="TR00 0000 0000 0000 0000 0000 00"
+                />
               </Field>
               <Field label={isPersonel ? 'Banka Adı' : 'Banka Hesap Adı'}>
                 <input className={inputCls} value={form.bankAccount} onChange={(e) => setF('bankAccount', e.target.value)} placeholder={isPersonel ? 'Akbank — Mecidiyeköy' : 'Garanti — İşletme'} />
@@ -894,8 +1359,14 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
                       </span>
                     }
                   />
-                  <RowKV label="Vade" mono value={`${form.paymentTerm} gün`} />
-                  {form.type === 'musteri' && form.limit && Number(form.limit) > 0 && (
+                  {isCustomer && (
+                    <RowKV label={isSupplier ? 'Satış Vadesi' : 'Vade'} mono value={`${form.paymentTerm} gün`} />
+                  )}
+                  {isSupplier && (
+                    <RowKV label={isCustomer ? 'Alış Vadesi' : 'Vade'} mono value={`${form.purchaseTerm} gün`} />
+                  )}
+                  <RowKV label="Rol" value={typeConfig.label} />
+                  {(form.type === 'musteri' || form.type === 'karma') && form.limit && Number(form.limit) > 0 && (
                     <RowKV label="Kredi limiti" mono value={fmtMoney(Number(form.limit), form.currency)} />
                   )}
                 </>
@@ -918,27 +1389,36 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
             <div className="flex flex-col gap-1.5">
               {isPersonel ? (
                 <>
-                  <CheckItem ok={Boolean(form.firstName && form.lastName)} label="Ad ve soyad girildi" />
-                  <CheckItem ok={form.tc.length >= 11} label="TC kimlik no 11 hane" />
-                  <CheckItem ok={Boolean(form.position)} label="Pozisyon girildi" />
+                  <CheckItem ok={Boolean(form.firstName.trim() && form.lastName.trim())} label="Ad ve soyad girildi" />
+                  <CheckItem ok={Boolean(form.tc) && !errors.tc} label="TC kimlik no geçerli (11 hane)" />
+                  <CheckItem ok={Boolean(form.position.trim())} label="Pozisyon girildi" />
                   <CheckItem ok={Boolean(form.startDate)} label="İşe başlama tarihi girildi" />
+                  <CheckItem ok={contactOk} label="Geçerli telefon veya e-posta var" />
                 </>
               ) : (
                 <>
-                  <CheckItem ok={Boolean(form.title)} label="Cari unvanı girildi" />
-                  <CheckItem ok={Boolean(form.tax) && form.tax.length >= 10} label="Vergi no en az 10 hane" />
-                  <CheckItem ok={Boolean(form.city)} label="Şehir seçildi" />
-                  <CheckItem ok={Boolean(form.phone) || Boolean(form.email)} label="Telefon veya e-posta var" />
+                  <CheckItem ok={Boolean(form.title.trim())} label="Cari unvanı girildi" />
+                  <CheckItem ok={Boolean(form.tax) && !errors.tax} label="VKN / TCKN geçerli" />
+                  {/* Şehir formda önceden dolu geldiği için tek başına anlamlı değil — açık adres de aranır. */}
+                  <CheckItem ok={addressOk} label="Şehir ve açık adres girildi" />
+                  <CheckItem ok={contactOk} label="Geçerli telefon veya e-posta var" />
                 </>
               )}
             </div>
+            {!valid && submitAttempted && (
+              <p className="mt-2.5 rounded-[8px] bg-red-50 px-2.5 py-1.5 text-[11.5px] text-red-800 ring-1 ring-red-200">
+                {Object.keys(errors).length} alan düzeltilmeli.
+              </p>
+            )}
           </div>
 
           {/* Footer actions */}
           <div className="flex flex-col gap-1.5">
             <button
               type="submit"
-              disabled={!valid || saving}
+              /* Buton kilitli değil: tıklayınca eksik alanlar kırmızıyla işaretlenir.
+                 (Eskiden sessizce disabled kalıyordu, kullanıcı nedenini göremiyordu.) */
+              disabled={saving}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-[12px] bg-gradient-to-r from-primary to-[#0a3f8e] px-4 text-[14px] font-semibold text-white shadow-[0_14px_30px_rgba(0,102,204,0.30)] transition hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Check size={14} />
