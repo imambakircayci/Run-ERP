@@ -12,7 +12,7 @@ import {
   Building2,
   AlertTriangle,
 } from 'lucide-react';
-import { getSystemJobs, createSystemJob, getTenants, getSnapshots, type ResticSnapshot } from '@/features/admin/services/adminApi';
+import { getSystemJobs, createSystemJob, getTenants, getSnapshots, deleteSnapshot, type ResticSnapshot } from '@/features/admin/services/adminApi';
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import type { SystemJob, TenantAdminListItem, CreateSystemJobDto } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -87,6 +87,23 @@ export default function AdminBackupsPage() {
   const [creating, setCreating] = useState(false);
   const [activeTab, setActiveTab] = useState<'snapshots' | 'jobs'>('snapshots');
 
+  /* ── Sayfalama (Pagination) ──────────────────────────────────────────── */
+  const [snapshotsPage, setSnapshotsPage] = useState(1);
+  const [jobsPage, setJobsPage] = useState(1);
+  const ITEMS_PER_PAGE = 7;
+
+  const currentSnapshots = useMemo(() => {
+    const start = (snapshotsPage - 1) * ITEMS_PER_PAGE;
+    return snapshots.slice(start, start + ITEMS_PER_PAGE);
+  }, [snapshots, snapshotsPage]);
+  const totalSnapshotPages = Math.ceil(snapshots.length / ITEMS_PER_PAGE) || 1;
+
+  const currentJobs = useMemo(() => {
+    const start = (jobsPage - 1) * ITEMS_PER_PAGE;
+    return jobs.slice(start, start + ITEMS_PER_PAGE);
+  }, [jobs, jobsPage]);
+  const totalJobPages = Math.ceil(jobs.length / ITEMS_PER_PAGE) || 1;
+
   /* ── Modal durumları ─────────────────────────────────────────────────── */
   const [showBackupModal, setShowBackupModal] = useState(false);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
@@ -146,6 +163,20 @@ export default function AdminBackupsPage() {
       setError(getAxiosErrorMessage(e, 'İş emri oluşturulamadı.'));
     } finally {
       setCreating(false);
+    }
+  }
+
+
+  async function handleDeleteSnapshot(id: string) {
+    if (!systemKey) return;
+    if (!window.confirm("Bu yedeği kalıcı olarak silmek istediğinize emin misiniz? Bu işlem geri alınamaz!")) return;
+    setLoading(true);
+    try {
+      await withStepUp(() => deleteSnapshot(systemKey, id));
+      await load();
+    } catch (e) {
+      setError(getAxiosErrorMessage(e, 'Yedek silinemedi.'));
+      setLoading(false);
     }
   }
 
@@ -298,9 +329,11 @@ export default function AdminBackupsPage() {
                     </td>
                   </tr>
                 ) : (
-                  snapshots.map((snap, i) => {
+                  currentSnapshots.map((snap, i) => {
                     const isTenant = snap.tags?.includes('tenant-backup');
-                    const tenantName = snap.tags?.find(t => t.startsWith('tenant:'))?.split(':')[1] || 'Tüm Sistem';
+                    const schemaName = snap.tags?.find(t => t.startsWith('tenant:'))?.split(':')[1];
+                    const matchedTenant = tenants.find(t => t.schema_name === schemaName);
+                    const tenantName = matchedTenant ? `${matchedTenant.name} (${schemaName})` : (schemaName || 'Tüm Sistem');
                     return (
                       <tr key={snap.id} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>
                         <td style={adminTd}>{fmtFull(snap.time)}</td>
@@ -315,18 +348,27 @@ export default function AdminBackupsPage() {
                           <span className="font-mono text-xs text-gray-500">{snap.id.substring(0, 8)}</span>
                         </td>
                         <td style={{ ...adminTd, textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                               setSnapshotId(snap.id);
-                               setRestoreType(isTenant ? 'restore_tenant' : 'restore_full');
-                               setSelectedTenant(isTenant && tenantName !== 'Tüm Sistem' ? tenantName : '');
-                               setShowRestoreModal(true);
-                            }}
-                            className="rounded-[6px] bg-blue-50 px-3 py-1.5 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
-                          >
-                            Geri Yükle
-                          </button>
+                          <div className="flex justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                 setSnapshotId(snap.id);
+                                 setRestoreType(isTenant ? 'restore_tenant' : 'restore_full');
+                                 setSelectedTenant(isTenant && tenantName !== 'Tüm Sistem' ? tenantName : '');
+                                 setShowRestoreModal(true);
+                              }}
+                              className="rounded-[6px] bg-blue-50 px-3 py-1.5 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                            >
+                              Geri Yükle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSnapshot(snap.id)}
+                              className="rounded-[6px] bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-100"
+                            >
+                              Sil
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -335,6 +377,29 @@ export default function AdminBackupsPage() {
               </tbody>
             </table>
           </div>
+          
+          {/* Snapshots Pagination */}
+          {snapshots.length > 0 && (
+            <div className="flex items-center justify-between border-t px-4 py-3 text-[13px]" style={{ borderColor: C.borderSoft, color: C.ink3 }}>
+              <span>Toplam {snapshots.length} kayıt, Sayfa {snapshotsPage} / {totalSnapshotPages}</span>
+              <div className="flex gap-1">
+                {Array.from({ length: totalSnapshotPages }, (_, i) => i + 1).map((page) => (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => setSnapshotsPage(page)}
+                    className={`rounded px-2.5 py-1.5 transition ${
+                      snapshotsPage === page
+                        ? 'bg-blue-600 text-white hover:bg-blue-700'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    {page}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* ── İŞLEM GEÇMİŞİ TABLOSU (JOBS) ────────────────────────────────── */
@@ -392,7 +457,7 @@ export default function AdminBackupsPage() {
                     </td>
                   </tr>
                 ) : (
-                  jobs.map((job, i) => {
+                  currentJobs.map((job, i) => {
                     const typeInfo = TYPE_MAP[job.job_type] ?? { label: job.job_type, icon: HardDrive };
                     const statusInfo = STATUS_MAP[job.status] ?? { label: job.status, tone: 'neutral' as const };
                     const Icon = typeInfo.icon;
@@ -420,9 +485,15 @@ export default function AdminBackupsPage() {
                           </div>
                         </td>
                         <td style={adminTd}>
-                          <span className="text-[12.5px]" style={{ color: C.ink2 }}>
-                            {job.target_tenant_schema || 'Tüm Sistem'}
-                          </span>
+                          <div className="text-[12.5px]" style={{ color: C.ink2 }}>
+                            {(() => {
+                              const matchedJobTenant = tenants.find(t => t.schema_name === job.target_tenant_schema);
+                              const jobTenantName = job.target_tenant_name || matchedJobTenant?.name;
+                              return jobTenantName 
+                                ? `${jobTenantName} (${job.target_tenant_schema})` 
+                                : job.target_tenant_schema || 'Tüm Sistem';
+                            })()}
+                          </div>
                         </td>
                         <td style={adminTd}>
                           <span className="text-[12.5px]" style={{ color: C.ink2 }}>
@@ -463,6 +534,29 @@ export default function AdminBackupsPage() {
               </tbody>
             </table>
           </div>
+          
+          {/* Jobs Pagination */}
+          {jobs.length > 0 && (
+            <div className="flex items-center justify-between border-t px-4 py-3 text-[13px]" style={{ borderColor: C.borderSoft, color: C.ink3 }}>
+              <span>Toplam {jobs.length} kayıt, Sayfa {jobsPage} / {totalJobPages}</span>
+              <div className="flex gap-1">
+                {Array.from({ length: totalJobPages }, (_, i) => i + 1).map((page) => (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => setJobsPage(page)}
+                    className={`rounded px-2.5 py-1.5 transition ${
+                      jobsPage === page
+                        ? 'bg-blue-600 text-white hover:bg-blue-700'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    {page}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

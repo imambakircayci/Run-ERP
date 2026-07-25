@@ -1110,6 +1110,7 @@ export interface SystemJob {
   id: string;
   job_type: 'backup_full' | 'backup_tenant' | 'restore_full' | 'restore_tenant';
   target_tenant_schema?: string;
+  target_tenant_name?: string;
   target_snapshot_id?: string;
   status: 'pending' | 'processing' | 'completed' | 'failed';
   logs?: string;

@@ -6,6 +6,7 @@ from app.models.system_job import JobType, JobStatus
 class SystemJobBase(BaseModel):
     job_type: JobType
     target_tenant_schema: str | None = None
+    target_tenant_name: str | None = None
     target_snapshot_id: str | None = None
 
 class SystemJobCreate(SystemJobBase):

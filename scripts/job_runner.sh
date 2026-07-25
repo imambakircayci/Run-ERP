@@ -23,35 +23,34 @@ JOBS=$(docker compose exec -T db psql -U erp_admin -d kobi_erp -t -c "
         'job_type', job_type,
         'target_tenant_schema', target_tenant_schema,
         'target_snapshot_id', target_snapshot_id
-    ) FROM system_jobs WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1;
+    ) FROM system_jobs WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT 1;
 ")
 
-if [ -z "$(echo "$JOBS" | xargs)" ]; then
+if [ -z "$(echo "$JOBS" | tr -d ' \n\r')" ]; then
     # Bekleyen iş yok
     exit 0
 fi
 
-JOB_JSON=$(echo "$JOBS" | xargs)
-JOB_ID=$(echo "$JOB_JSON" | grep -o '"id": *"[^"]*"' | cut -d '"' -f 4)
-JOB_TYPE=$(echo "$JOB_JSON" | grep -o '"job_type": *"[^"]*"' | cut -d '"' -f 4)
-TARGET_TENANT=$(echo "$JOB_JSON" | grep -o '"target_tenant_schema": *"[^"]*"' | cut -d '"' -f 4)
-TARGET_SNAPSHOT=$(echo "$JOB_JSON" | grep -o '"target_snapshot_id": *"[^"]*"' | cut -d '"' -f 4)
+JOB_ID=$(echo "$JOBS" | grep -o '"id" *: *"[^"]*"' | cut -d '"' -f 4)
+JOB_TYPE=$(echo "$JOBS" | grep -o '"job_type" *: *"[^"]*"' | cut -d '"' -f 4)
+TARGET_TENANT=$(echo "$JOBS" | grep -o '"target_tenant_schema" *: *"[^"]*"' | cut -d '"' -f 4)
+TARGET_SNAPSHOT=$(echo "$JOBS" | grep -o '"target_snapshot_id" *: *"[^"]*"' | cut -d '"' -f 4)
 
 echo "İşleniyor: $JOB_ID ($JOB_TYPE)"
 
 # İşleniyora al
-docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'processing', started_at = NOW() WHERE id = '$JOB_ID';"
+docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'PROCESSING', started_at = NOW() WHERE id = '$JOB_ID';"
 
 LOG_FILE="/tmp/job_${JOB_ID}.log"
 
 run_job() {
-    if [ "$JOB_TYPE" = "backup_tenant" ]; then
+    if [ "$JOB_TYPE" = "BACKUP_TENANT" ]; then
         "$SCRIPT_DIR/tenant_backup.sh" "$TARGET_TENANT"
-    elif [ "$JOB_TYPE" = "restore_tenant" ]; then
+    elif [ "$JOB_TYPE" = "RESTORE_TENANT" ]; then
         "$SCRIPT_DIR/tenant_restore.sh" "$TARGET_TENANT" "$TARGET_SNAPSHOT"
-    elif [ "$JOB_TYPE" = "backup_full" ]; then
+    elif [ "$JOB_TYPE" = "BACKUP_FULL" ]; then
         "$SCRIPT_DIR/backup.sh"
-    elif [ "$JOB_TYPE" = "restore_full" ]; then
+    elif [ "$JOB_TYPE" = "RESTORE_FULL" ]; then
         "$SCRIPT_DIR/restore.sh" full "$TARGET_SNAPSHOT"
     else
         echo "Bilinmeyen iş türü: $JOB_TYPE"
@@ -68,10 +67,10 @@ set -e
 LOG_CONTENT=$(cat "$LOG_FILE" | sed "s/'/''/g")
 
 if [ $STATUS -eq 0 ]; then
-    docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'completed', completed_at = NOW(), logs = '$LOG_CONTENT' WHERE id = '$JOB_ID';"
+    docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'COMPLETED', completed_at = NOW(), logs = '$LOG_CONTENT' WHERE id = '$JOB_ID';"
     echo "İşlem başarıyla tamamlandı."
 else
-    docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'failed', completed_at = NOW(), logs = '$LOG_CONTENT' WHERE id = '$JOB_ID';"
+    docker compose exec -T db psql -U erp_admin -d kobi_erp -c "UPDATE system_jobs SET status = 'FAILED', completed_at = NOW(), logs = '$LOG_CONTENT' WHERE id = '$JOB_ID';"
     echo "İşlem başarısız oldu."
 fi
 

@@ -723,3 +723,10 @@ export async function createSystemJob(token: string, payload: CreateSystemJobDto
   });
   return data;
 }
+
+export async function deleteSnapshot(token: string, snapshotId: string): Promise<{ success: boolean }> {
+  const res = await api.delete(`/api/v1/admin/backups/snapshots/${snapshotId}`, {
+    headers: { 'X-System-API-Key': token },
+  });
+  return res.data;
+}
