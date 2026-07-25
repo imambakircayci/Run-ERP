@@ -24,6 +24,9 @@ class UserResponse(BaseModel):
     is_primary_admin: bool = False
     must_change_password: bool = False
     email_verified: bool = False
+    is_locked: bool = False
+    locked_at: datetime | None = None
+    lock_reason: str | None = None
     created_at: datetime
     ui_layout: dict[str, Any] | None = None
 

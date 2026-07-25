@@ -164,13 +164,33 @@ export function OverviewView() {
               <span className="card-sub">NES e-Çözüm</span>
             </div>
             <div style={{ padding: '16px 22px', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span className="pill success">
-                <span className="dot" />
-                BAĞLI
-              </span>
+              {/* Durum gerçek: veri çekilebildiyse bağlı, aksi halde notice sebebi gösterilir. */}
+              {loading ? (
+                <span className="pill default">
+                  <Loader2 size={11} className="animate-spin" /> KONTROL EDİLİYOR
+                </span>
+              ) : data ? (
+                <span className="pill success">
+                  <span className="dot" />
+                  BAĞLI
+                </span>
+              ) : (
+                <span className="pill danger">
+                  <span className="dot" />
+                  BAĞLANTI YOK
+                </span>
+              )}
               <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                Gelen kutusu: <strong style={{ color: 'var(--ink-2)' }}>{data?.incomingTotal ?? 0}</strong> · Giden:{' '}
-                <strong style={{ color: 'var(--ink-2)' }}>{data?.outgoingTotal ?? 0}</strong>
+                {data ? (
+                  <>
+                    Gelen kutusu: <strong style={{ color: 'var(--ink-2)' }}>{data.incomingTotal ?? 0}</strong> · Giden:{' '}
+                    <strong style={{ color: 'var(--ink-2)' }}>{data.outgoingTotal ?? 0}</strong>
+                  </>
+                ) : loading ? (
+                  'Entegratör yanıtı bekleniyor…'
+                ) : (
+                  (notice ?? 'Entegratör verisi alınamadı.')
+                )}
               </span>
               <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--ink-3)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Inbox size={13} /> NES

@@ -167,12 +167,12 @@ export default function A2ReconcilePanel({
   return (
     <div className="rounded-[14px] border border-indigo-200 bg-indigo-50/40 p-3 sm:p-4">
       <div className="mb-2 flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wide text-indigo-700">
-        <Scale className="h-3.5 w-3.5" /> Faturalı belgeyle mutabakat (A2 · kalem kalem)
+        <Scale className="h-3.5 w-3.5" /> Faturalı mal kabulünüz varsa buradan eşleştirin
       </div>
       <p className="mb-3 text-[12px] leading-relaxed text-slate-500">
-        Mal kabul ve faturasını (SAF) önceden oluşturduysanız, gelen e-faturayı o belgeyle eşleştirin.
-        Eşleşmeyen <strong>fazla</strong> kalemler ters işlemle (stok 122 + cari ters) geri alınır;
-        <strong> eksik</strong> kalemler stok ya da cari olarak eklenir.
+        <strong>Seçim zorunlu değildir.</strong> Bu tedarikçiye ait, faturası önceden girilmiş bir mal kabul
+        belgeniz varsa aşağıdan seçin; gelen e-fatura o belgeyle kalem kalem karşılaştırılır.
+        Böyle bir belgeniz yoksa <strong>bu bölümü atlayın</strong> — aşağıdaki tablodan doğrudan kayıt oluşturabilirsiniz.
       </p>
 
       {notice ? (
@@ -187,13 +187,13 @@ export default function A2ReconcilePanel({
       ) : null}
 
       <div className="max-w-md">
-        <label className="mb-1 block text-[11px] font-semibold text-slate-500">Faturalı mal kabul (SAF) seç</label>
+        <label className="mb-1 block text-[11px] font-semibold text-slate-500">Faturası girilmiş mal kabulü seçin</label>
         <ProcurementSearchableSelect
           value={selectedId}
           onChange={onSelectReceipt}
           options={receiptOptions}
-          placeholder={loadingList ? 'Yükleniyor…' : receipts.length ? 'SAF belgesi seç…' : 'Bu tedarikçide faturalı belge yok'}
-          searchPlaceholder="SAF / fatura no…"
+          placeholder={loadingList ? 'Yükleniyor…' : receipts.length ? 'Mal kabul belgesi seçin…' : 'Bu tedarikçide faturası girilmiş mal kabul yok'}
+          searchPlaceholder="Belge no / tedarikçi fatura no…"
           presentation="modal"
           modalTitle="Faturalı mal kabul seç"
           disabled={loadingList || receipts.length === 0}

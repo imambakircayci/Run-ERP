@@ -16,7 +16,7 @@ const SECTION_META: Record<Exclude<EbTab, 'overview'>, { eyebrow: string; title:
   create: {
     eyebrow: 'e-BELGE · YENİ BELGE',
     title: 'Yeni e-Fatura / e-Arşiv',
-    desc: 'Müşteriyi sorgulayın, kalemleri girin; GİB öncesi önizleyin, taslak kaydedin ya da gönderin.',
+    desc: 'Müşteriyi sorgulayın, kalemleri girin; GİB öncesi önizleyin ve gönderin.',
   },
   sales: {
     eyebrow: 'e-BELGE · GÖNDERİLECEKLER',
@@ -71,6 +71,8 @@ function SectionBanner({ eyebrow, title, desc }: { eyebrow: string; title: strin
 
 export function EBelgeWorkspace({ tab }: { tab: EbTab }) {
   const [doc, setDoc] = useState<OutgoingDoc | null>(null);
+  /** Listeyi dışarıdan tazelemek için sayaç. */
+  const [refreshKey, setRefreshKey] = useState(0);
   const openDoc = (d: OutgoingDoc) => setDoc(d);
   const meta = tab === 'overview' ? null : SECTION_META[tab];
 
@@ -85,27 +87,8 @@ export function EBelgeWorkspace({ tab }: { tab: EbTab }) {
               <h1>e-Belge yönetimi</h1>
               <p>e-Fatura, e-Arşiv, e-İrsaliye gönderim ve alımları, GİB durum takibi, mükellef sorgu — hepsi tek panelde.</p>
             </div>
-            <div className="pb-kpis">
-              <div className="pb-kpi">
-                <span className="pb-kpi-lbl">Bu ay gönderim</span>
-                <span className="pb-kpi-val">1.284</span>
-                <span className="pb-kpi-sub">↑ 12% önceki aya göre</span>
-              </div>
-              <div className="pb-divider" />
-              <div className="pb-kpi">
-                <span className="pb-kpi-lbl">Başarı oranı</span>
-                <span className="pb-kpi-val">%99.6</span>
-                <span className="pb-kpi-sub">5 hata bekliyor</span>
-              </div>
-              <div className="pb-divider" />
-              <div className="pb-kpi">
-                <span className="pb-kpi-lbl">GİB onay süresi</span>
-                <span className="pb-kpi-val">
-                  12<span style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)' }}>sn</span>
-                </span>
-                <span className="pb-kpi-sub">ortalama, son 24s</span>
-              </div>
-            </div>
+            {/* KPI'lar aşağıdaki OverviewView'da gerçek NES verisinden gösterilir;
+                burada tekrar etmiyoruz (eskiden sabit/uydurma değerler vardı). */}
           </div>
         </div>
       ) : meta ? (
@@ -116,9 +99,9 @@ export function EBelgeWorkspace({ tab }: { tab: EbTab }) {
       {tab === 'overview' ? <OverviewView /> : null}
       {tab === 'create' ? <CreateInvoiceView /> : null}
       {tab === 'sales' ? <SendableView /> : null}
-      {tab === 'outbox' ? <OutboxView onOpenDoc={openDoc} /> : null}
+      {tab === 'outbox' ? <OutboxView onOpenDoc={openDoc} refreshKey={refreshKey} /> : null}
       {tab === 'inbox' ? <InboxView /> : null}
-      {tab === 'archive' ? <OutboxView lockedType="e-Arşiv" onOpenDoc={openDoc} /> : null}
+      {tab === 'archive' ? <OutboxView lockedType="e-Arşiv" onOpenDoc={openDoc} refreshKey={refreshKey} /> : null}
       {tab === 'despatch' ? <DespatchView /> : null}
       {tab === 'query' ? <QueryView /> : null}
       {tab === 'errors' ? <ErrorsView /> : null}

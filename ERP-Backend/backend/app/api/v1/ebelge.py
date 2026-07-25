@@ -8,6 +8,7 @@ atanmamış ya da anahtar yoksa `configured:false` döner (frontend rehber mesaj
 from __future__ import annotations
 
 import base64
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -15,6 +16,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_purchase_receipt_service, get_tenant_session
@@ -24,8 +26,13 @@ from app.models.ebelge_integrator import EBelgeIntegrator
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.ebelge import (
+    BulkDocumentAnswerRequest,
     DocumentAnswerRequest,
+    EBelgeBulkSendRequest,
     EBelgeCreateRequest,
+    EBelgeDirectAcceptBulkRequest,
+    EBelgeDirectAcceptRequest,
+    EBelgeIgnoreRequest,
     EBelgeLineInput,
     EBelgeMatchCreateRequest,
     EBelgeReconcileAdjustRequest,
@@ -34,6 +41,7 @@ from app.schemas.ebelge import (
 )
 from app.schemas.procurement import PurchaseReturnCreate
 from app.services.ebelge_connection_service import EffectiveConn, resolve_effective
+from app.services.ebelge_customer_voucher import post_customer_invoice_voucher
 from app.services.ebelge_document_service import (
     answer_incoming,
     create_document,
@@ -43,6 +51,7 @@ from app.services.ebelge_document_service import (
     get_outgoing_drawer,
     get_outgoing_html,
     get_supplier_info,
+    list_drafts,
     list_errors,
     list_incoming,
     list_outgoing,
@@ -57,12 +66,17 @@ from app.services.ebelge_settings_service import EBelgeSettingsService
 from app.services.ebelge_incoming_parse import parse_incoming_ubl
 from app.services.ebelge_match_service import (
     apply_create_from_einvoice,
+    apply_direct_accept,
+    apply_ignore,
     apply_reconcile_from_einvoice,
     apply_reconcile_with_adjustments,
     build_match_view,
     build_reconcile_preview,
     build_return_einvoice_prefill,
+    build_supplier_prefill,
+    get_match_by_receipt_id,
     list_matches,
+    undo_ignore,
 )
 from app.services.purchase_receipt_service import PurchaseReceiptService
 from app.services.ebelge_ubl import UblInvoice, UblLine, UblParty, UblReturnRef, build_invoice_ubl
@@ -111,6 +125,10 @@ async def list_outgoing_documents(
     page_size: int = Query(default=25, ge=1, le=100, alias="pageSize"),
     search: str | None = Query(default=None),
     document_number: str | None = Query(default=None, alias="documentNumber"),
+    start_date: str | None = Query(default=None, alias="startDate", description="YYYY-AA-GG (dahil)"),
+    end_date: str | None = Query(default=None, alias="endDate", description="YYYY-AA-GG (dahil)"),
+    invoice_status: str | None = Query(default=None, alias="invoiceStatus"),
+    sort: str | None = Query(default=None, description="date_desc | date_asc | issue_desc | no_asc"),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -126,6 +144,10 @@ async def list_outgoing_documents(
             page_size=page_size,
             search=search,
             document_number=document_number,
+            start_date=start_date,
+            end_date=end_date,
+            invoice_status=invoice_status,
+            sort=sort,
         )
     except httpx.HTTPStatusError as exc:
         return APIResponse(data={"configured": True, "ok": False, "message": _http_error_message(exc), "items": [], "total": 0, "page": page, "pageSize": page_size})
@@ -139,6 +161,10 @@ async def list_incoming_documents(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100, alias="pageSize"),
     search: str | None = Query(default=None),
+    document_number: str | None = Query(default=None, alias="documentNumber"),
+    start_date: str | None = Query(default=None, alias="startDate", description="YYYY-AA-GG (dahil)"),
+    end_date: str | None = Query(default=None, alias="endDate", description="YYYY-AA-GG (dahil)"),
+    sort: str | None = Query(default=None, description="date_desc | date_asc | issue_desc | no_asc"),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -147,7 +173,17 @@ async def list_incoming_documents(
     except _NotConfigured as exc:
         return APIResponse(data=_not_configured_payload(exc.message))
     try:
-        result = await list_incoming(base_url=conn.base_url, api_key=conn.api_key, page=page, page_size=page_size, search=search)
+        result = await list_incoming(
+            base_url=conn.base_url,
+            api_key=conn.api_key,
+            page=page,
+            page_size=page_size,
+            search=search,
+            document_number=document_number,
+            start_date=start_date,
+            end_date=end_date,
+            sort=sort,
+        )
     except httpx.HTTPStatusError as exc:
         return APIResponse(data={"configured": True, "ok": False, "message": _http_error_message(exc), "items": [], "total": 0, "page": page, "pageSize": page_size})
     except httpx.HTTPError as exc:
@@ -155,9 +191,168 @@ async def list_incoming_documents(
     return APIResponse(data={"configured": True, "ok": True, **result})
 
 
+@router.get("/outgoing/drafts", response_model=APIResponse)
+async def list_outgoing_drafts(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100, alias="pageSize"),
+    search: str | None = Query(default=None),
+    document_number: str | None = Query(default=None, alias="documentNumber"),
+    start_date: str | None = Query(default=None, alias="startDate", description="YYYY-AA-GG (dahil)"),
+    end_date: str | None = Query(default=None, alias="endDate", description="YYYY-AA-GG (dahil)"),
+    sort: str | None = Query(default=None, description="date_desc | date_asc | issue_desc | no_asc"),
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """GİB'e gönderilmemiş taslaklar.
+
+    NOT: Bu yol `/outgoing/{uuid}`'den ÖNCE tanımlı olmalı; aksi halde FastAPI
+    'drafts' değerini uuid parametresi sanar.
+    """
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        return APIResponse(data=_not_configured_payload(exc.message))
+    try:
+        result = await list_drafts(
+            base_url=conn.base_url,
+            api_key=conn.api_key,
+            page=page,
+            page_size=page_size,
+            search=search,
+            document_number=document_number,
+            start_date=start_date,
+            end_date=end_date,
+            sort=sort,
+        )
+    except httpx.HTTPStatusError as exc:
+        return APIResponse(data={"configured": True, "ok": False, "message": _http_error_message(exc), "items": [], "total": 0, "page": page, "pageSize": page_size})
+    except httpx.HTTPError as exc:
+        return APIResponse(data={"configured": True, "ok": False, "message": f"NES'e ulaşılamadı: {exc}", "items": [], "total": 0, "page": page, "pageSize": page_size})
+    return APIResponse(data={"configured": True, "ok": True, **result})
+
+
+@router.post("/outgoing/send", response_model=APIResponse)
+async def send_outgoing_drafts_bulk(
+    req: EBelgeBulkSendRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Seçilen taslakları toplu olarak GİB'e gönderir (resmileştirir)."""
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        raise ERPException(status_code=409, detail=exc.message)
+    try:
+        res = await send_drafts(base_url=conn.base_url, api_key=conn.api_key, uuids=req.uuids)
+    except httpx.HTTPError as exc:
+        raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
+    if res["status"] >= 300:
+        raise ERPException(status_code=502, detail=f"Gönderim hatası (HTTP {res['status']}): {str(res['body'])[:240]}")
+    succeeded, failed = _draft_send_outcome(res["body"], req.uuids)
+    if not succeeded:
+        detail = failed[0]["error"] if failed else "Belge gönderilemedi."
+        raise ERPException(status_code=502, detail=f"Hiçbir taslak gönderilemedi. {detail}")
+    msg = f"{len(succeeded)} taslak GİB'e gönderildi."
+    if failed:
+        msg += f" {len(failed)} belge gönderilemedi."
+    return APIResponse(message=msg, data={"sent": len(succeeded), "succeeded": succeeded, "failed": failed})
+
+
+_MAX_SERIAL_RETRIES = 5
+_SEARCH_PATH_RE = re.compile(r"^[A-Za-z0-9_, \"]+$")
+
+
+async def _commit_keeping_schema(session: AsyncSession) -> None:
+    """Commit atar ve tenant search_path'ini geri yükler.
+
+    DİKKAT: `commit()` bağlantıyı havuza bırakır; havuzun connect event'i
+    `SET search_path TO public` uygular. Bu yüzden istek ortasında yapılan bir
+    commit'ten sonra tenant şeması KAYBOLUR ve sonraki sorgular
+    'relation ... does not exist' ile patlar. Commit'i bu sarmalayıcı ile atın.
+    """
+    search_path = (await session.execute(text("SHOW search_path"))).scalar() or ""
+    await session.commit()
+    if search_path and _SEARCH_PATH_RE.match(search_path):
+        await session.execute(text(f"SET search_path TO {search_path}"))
+
+
+def _draft_send_outcome(body: object, uuids: list[str]) -> tuple[list[str], list[dict[str, str]]]:
+    """NES taslak-gönderme yanıtını uuid bazında sonuçlandırır.
+
+    DİKKAT: NES HTTP 200 dönse bile belgeyi GÖNDERMEMİŞ olabilir — tanımadığı
+    uuid'leri yanıt dizisinden sessizce düşürür (boş dizi bile dönebilir). Bu
+    yüzden başarı, HTTP durumundan DEĞİL, satır sonuçlarından (`succeeded`)
+    okunur; aksi hâlde kullanıcıya "gönderildi" denip belge taslakta kalırdı.
+    """
+    rows = body if isinstance(body, list) else []
+    by_uuid: dict[str, dict] = {
+        str(r["uuid"]): r for r in rows if isinstance(r, dict) and r.get("uuid")
+    }
+    succeeded: list[str] = []
+    failed: list[dict[str, str]] = []
+    for u in uuids:
+        row = by_uuid.get(u)
+        if row is None:
+            failed.append({"uuid": u, "error": "NES bu belgeyi tanımadı (yanıtta yer almadı)."})
+        elif row.get("succeeded"):
+            succeeded.append(u)
+        else:
+            detail = row.get("message") or row.get("unProcessableEntityDetail") or row.get("validationProblemDetail")
+            failed.append({"uuid": u, "error": str(detail or "Gönderilemedi.")[:200]})
+    return succeeded, failed
+
+
+def _is_record_exists(body: object) -> bool:
+    """NES 422-15 / RECORD_EXISTS — bu belge numarası entegratörde zaten kayıtlı."""
+    if not isinstance(body, dict):
+        return False
+    for err in body.get("errors") or []:
+        if isinstance(err, dict) and (err.get("code") == "422-15" or err.get("description") == "RECORD_EXISTS"):
+            return True
+    return False
+
+
+async def _create_with_serial_retry(
+    session: AsyncSession,
+    *,
+    conn: EffectiveConn,
+    inv: UblInvoice,
+    sender_alias: str,
+    is_direct_send: bool,
+    prefix: str,
+    year: int,
+    auto_serial: bool,
+) -> dict:
+    """Belgeyi NES'e yükler; belge numarası çakışırsa sıradaki numarayla yeniden dener.
+
+    NES'te bir belge numarası bir kez tüketildiyse tekrar kullanılamaz — belge
+    giden/taslak listelerinde GÖRÜNMESE bile. Sayaç NES'in gerisine düşerse
+    (numara başka bir istemciden ya da kalıcılaşmamış bir denemeden tüketilmişse)
+    her istek aynı numarayı deneyip sonsuza dek 422 alır ve fatura kesilemez hâle
+    gelir. Bu yüzden çakışan numara `commit` ile KALICI olarak yakılır ve sıradaki
+    numara denenir. Numara boşluğu, kesilemeyen faturaya yeğdir.
+    """
+    res: dict = {}
+    for _ in range(_MAX_SERIAL_RETRIES):
+        res = await create_document(
+            base_url=conn.base_url,
+            api_key=conn.api_key,
+            xml=build_invoice_ubl(inv),
+            sender_alias=sender_alias,
+            is_direct_send=is_direct_send,
+        )
+        if res["status"] < 300:
+            return res
+        if not (auto_serial and _is_record_exists(res["body"])):
+            return res
+        await _commit_keeping_schema(session)  # çakışan numarayı kalıcı olarak tüket
+        inv.invoice_id = await allocate_serial(session, prefix=prefix, year=year)
+    return res
+
+
 async def _prepare_invoice(
     session: AsyncSession, req: EBelgeCreateRequest, *, allocate: bool
-) -> tuple[EffectiveConn, UblInvoice, str]:
+) -> tuple[EffectiveConn, UblInvoice, str, str, int]:
     conn = await _resolve_conn(session)
     if not conn.vkn:
         raise _NotConfigured("Gönderici VKN tanımlı değil. Şirket Atamaları'nda VKN girin.")
@@ -208,7 +403,7 @@ async def _prepare_invoice(
         ],
     )
     sender_alias = conn.sender_alias or sup.get("gb_alias") or ""
-    return conn, inv, sender_alias
+    return conn, inv, sender_alias, prefix, year
 
 
 @router.post("/preview", response_model=APIResponse)
@@ -219,7 +414,7 @@ async def create_invoice_preview(
 ) -> APIResponse:
     """UBL-TR üretip NES'e ÖNİZLEME gönderir (kaydetmez/göndermez)."""
     try:
-        conn, inv, _ = await _prepare_invoice(session, body, allocate=False)
+        conn, inv, _, _, _ = await _prepare_invoice(session, body, allocate=False)
     except _NotConfigured as exc:
         raise ERPException(status_code=409, detail=exc.message)
     try:
@@ -242,24 +437,39 @@ async def create_outgoing_document(
 ) -> APIResponse:
     """UBL-TR üretip NES'e yükler. as_draft=true → TASLAK (GİB'e gitmez), false → GÖNDER."""
     try:
-        conn, inv, sender_alias = await _prepare_invoice(session, body, allocate=True)
+        conn, inv, sender_alias, prefix, year = await _prepare_invoice(session, body, allocate=True)
     except _NotConfigured as exc:
         raise ERPException(status_code=409, detail=exc.message)
     try:
-        res = await create_document(
-            base_url=conn.base_url,
-            api_key=conn.api_key,
-            xml=build_invoice_ubl(inv),
+        res = await _create_with_serial_retry(
+            session,
+            conn=conn,
+            inv=inv,
             sender_alias=sender_alias,
             is_direct_send=not body.as_draft,
+            prefix=prefix,
+            year=year,
+            auto_serial=not body.invoice_id,
         )
     except httpx.HTTPError as exc:
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     if res["status"] >= 300:
         raise ERPException(status_code=502, detail=f"NES belge hatası (HTTP {res['status']}): {str(res['body'])[:240]}")
+    # GİB'e gönderildiyse (taslak DEĞİL) müşteriye satış faturası cari fişi (borç) at.
+    # Best-effort: fiş hatası e-fatura gönderimini geri almaz (belge GİB'e gitti).
+    voucher: dict | None = None
+    if not body.as_draft:
+        voucher = await post_customer_invoice_voucher(
+            session, body, nes_uuid=res["uuid"] or inv.invoice_id, invoice_no=inv.invoice_id, user_id=_user.id
+        )
+    msg = "Taslak oluşturuldu." if body.as_draft else "Fatura GİB'e gönderildi."
+    if voucher and voucher.get("posted"):
+        msg += " " + voucher["message"]
+    elif voucher and not voucher.get("posted"):
+        msg += " UYARI: " + voucher["message"]
     return APIResponse(
-        message="Taslak oluşturuldu." if body.as_draft else "Fatura GİB'e gönderildi.",
-        data={"uuid": res["uuid"], "invoice_id": inv.invoice_id, "sent": not body.as_draft},
+        message=msg,
+        data={"uuid": res["uuid"], "invoice_id": inv.invoice_id, "sent": not body.as_draft, "voucher": voucher},
     )
 
 
@@ -349,25 +559,32 @@ async def sales_invoice_send(
     )
     sender_alias = conn.sender_alias or sup.get("gb_alias") or ""
     try:
-        res = await create_document(
-            base_url=conn.base_url, api_key=conn.api_key, xml=build_invoice_ubl(inv),
-            sender_alias=sender_alias, is_direct_send=not as_draft,
+        res = await _create_with_serial_retry(
+            session,
+            conn=conn,
+            inv=inv,
+            sender_alias=sender_alias,
+            is_direct_send=not as_draft,
+            prefix=prefix,
+            year=datetime.now().year,
+            auto_serial=True,
         )
     except httpx.HTTPError as exc:
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     if res["status"] >= 300:
         raise ERPException(status_code=502, detail=f"NES belge hatası (HTTP {res['status']}): {str(res['body'])[:240]}")
-    # Sonucu satış faturasına yaz (geri yazım).
+    # Sonucu satış faturasına yaz (geri yazım). Numara retry ile değişmiş olabilir.
+    final_no = inv.invoice_id
     header.e_invoice_uuid = res["uuid"]
     header.e_invoice_status = "DRAFT" if as_draft else "SENT"
     header.e_invoice_sent_at = datetime.now(timezone.utc)
     header.e_invoice_type = profile
     if not header.document_no:
-        header.document_no = no
+        header.document_no = final_no
     await session.flush()
     return APIResponse(
         message="Taslak oluşturuldu." if as_draft else "Fatura GİB'e gönderildi.",
-        data={"uuid": res["uuid"], "invoice_no": no, "profile": profile, "sent": not as_draft},
+        data={"uuid": res["uuid"], "invoice_no": final_no, "profile": profile, "sent": not as_draft},
     )
 
 
@@ -388,6 +605,10 @@ async def send_outgoing_draft(
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     if res["status"] >= 300:
         raise ERPException(status_code=502, detail=f"Gönderim hatası (HTTP {res['status']}): {str(res['body'])[:240]}")
+    succeeded, failed = _draft_send_outcome(res["body"], [uuid])
+    if not succeeded:
+        detail = failed[0]["error"] if failed else "Belge gönderilemedi."
+        raise ERPException(status_code=502, detail=f"Taslak gönderilemedi. {detail}")
     return APIResponse(message="Taslak GİB'e gönderildi.", data=res["body"])
 
 
@@ -472,6 +693,118 @@ async def list_incoming_match_records(
     return APIResponse(data={"items": items})
 
 
+@router.get("/match-by-receipt/{receipt_id}", response_model=APIResponse)
+async def match_by_receipt(
+    receipt_id: uuid.UUID,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Mal kabul ID'sinden eşleştirme kaydını sorgula (iade akışı için)."""
+    from app.services.ebelge_match_service import _to_dict
+    match = await get_match_by_receipt_id(session, receipt_id)
+    if match is None:
+        return APIResponse(data={"found": False})
+    return APIResponse(data={"found": True, **_to_dict(match)})
+
+
+@router.post("/incoming/{uuid}/direct-accept", response_model=APIResponse)
+async def direct_accept_incoming(
+    uuid: str,
+    body: EBelgeDirectAcceptRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Doğrudan kabul: stok hareketi olmadan gelen e-faturayı cariye borç olarak kaydeder."""
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        return APIResponse(data={"configured": False, "message": exc.message})
+    try:
+        content, _ct = await download_file(
+            base_url=conn.base_url, api_key=conn.api_key, direction="incoming", uuid=uuid, kind="xml"
+        )
+        parsed = parse_incoming_ubl(content.decode("utf-8", "ignore"))
+    except httpx.HTTPStatusError as exc:
+        raise ERPException(status_code=502, detail=_http_error_message(exc))
+    except httpx.HTTPError as exc:
+        raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
+    except ET.ParseError as exc:
+        raise ERPException(status_code=502, detail=f"e-Fatura XML ayrıştırılamadı: {exc}")
+    result = await apply_direct_accept(
+        session,
+        parsed=parsed,
+        partner_id=body.partner_id,
+        note=body.note,
+        user_id=user.id,
+    )
+    return APIResponse(data=result)
+
+
+@router.post("/incoming/direct-accept-bulk", response_model=APIResponse)
+async def direct_accept_incoming_bulk(
+    body: EBelgeDirectAcceptBulkRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Birden fazla gelen e-faturayı toplu doğrudan kabul et."""
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        return APIResponse(data={"configured": False, "message": exc.message})
+    succeeded: list[str] = []
+    failed: list[dict] = []
+    for uid in body.uuids:
+        try:
+            content, _ct = await download_file(
+                base_url=conn.base_url, api_key=conn.api_key, direction="incoming", uuid=uid, kind="xml"
+            )
+            parsed = parse_incoming_ubl(content.decode("utf-8", "ignore"))
+            await apply_direct_accept(
+                session,
+                parsed=parsed,
+                partner_id=None,
+                note=body.note,
+                user_id=user.id,
+            )
+            succeeded.append(uid)
+        except Exception as exc:
+            detail = getattr(exc, "detail", None) or str(exc)
+            failed.append({"uuid": uid, "error": detail})
+    if not succeeded and failed:
+        raise ERPException(status_code=400, detail=f"Tüm faturalar başarısız: {failed[0]['error']}")
+    return APIResponse(data={"succeeded": succeeded, "failed": failed})
+
+
+@router.post("/incoming/{uuid}/ignore", response_model=APIResponse)
+async def ignore_incoming(
+    uuid: str,
+    body: EBelgeIgnoreRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Gelen e-faturayı bilinçli olarak görmezden gel."""
+    result = await apply_ignore(
+        session,
+        incoming_uuid=uuid,
+        note=body.note,
+        user_id=user.id,
+    )
+    await session.commit()
+    return APIResponse(data=result)
+
+
+@router.delete("/incoming/{uuid}/ignore", response_model=APIResponse)
+async def undo_ignore_incoming(
+    uuid: str,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Görmezden gelme işlemini geri al — fatura tekrar eşleşmemiş olur."""
+    result = await undo_ignore(session, incoming_uuid=uuid)
+    await session.commit()
+    return APIResponse(data=result)
+
+
 @router.get("/return-prefill/{receipt_id}", response_model=APIResponse)
 async def return_einvoice_prefill(
     receipt_id: uuid.UUID,
@@ -506,6 +839,37 @@ async def incoming_document_lines(
     except ET.ParseError as exc:
         raise ERPException(status_code=502, detail=f"e-Fatura XML ayrıştırılamadı: {exc}")
     return APIResponse(data={"configured": True, "ok": True, **parsed})
+
+
+@router.get("/incoming/{uuid}/supplier-prefill", response_model=APIResponse)
+async def incoming_supplier_prefill(
+    uuid: str,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Gelen e-faturanın satıcısı için cari kartı ön-dolgusu.
+
+    Cari zaten varsa `already_exists=true` + partner_id döner (popup açılmaz).
+    Yoksa `suggested` içinde POST /api/v1/partners'a gönderilebilir bir taslak
+    ve UBL'de eksik kalan zorunlu alanların listesi (`missing`) döner.
+    """
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        return APIResponse(data={"configured": False, "message": exc.message})
+    try:
+        content, _ct = await download_file(
+            base_url=conn.base_url, api_key=conn.api_key, direction="incoming", uuid=uuid, kind="xml"
+        )
+        parsed = parse_incoming_ubl(content.decode("utf-8", "ignore"))
+    except httpx.HTTPStatusError as exc:
+        raise ERPException(status_code=502, detail=_http_error_message(exc))
+    except httpx.HTTPError as exc:
+        raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
+    except ET.ParseError as exc:
+        raise ERPException(status_code=502, detail=f"e-Fatura XML ayrıştırılamadı: {exc}")
+    data = await build_supplier_prefill(session, parsed)
+    return APIResponse(data={"configured": True, "ok": True, **data})
 
 
 @router.get("/incoming/{uuid}/match", response_model=APIResponse)
@@ -559,7 +923,14 @@ async def create_from_incoming_einvoice(
     except ET.ParseError as exc:
         raise ERPException(status_code=502, detail=f"e-Fatura XML ayrıştırılamadı: {exc}")
     line_inputs = [
-        {"incoming_index": li.incoming_index, "material_id": li.material_id, "warehouse_id": li.warehouse_id}
+        {
+            "incoming_index": li.incoming_index,
+            "mode": li.mode,
+            "material_id": li.material_id,
+            "warehouse_id": li.warehouse_id,
+            "quantity_override": li.quantity_override,
+            "unit_price_override": li.unit_price_override,
+        }
         for li in body.lines
     ]
     result = await apply_create_from_einvoice(
@@ -593,8 +964,13 @@ async def reconcile_from_incoming_einvoice(
     except ET.ParseError as exc:
         raise ERPException(status_code=502, detail=f"e-Fatura XML ayrıştırılamadı: {exc}")
     match_inputs = [{"incoming_index": m.incoming_index, "receipt_line_id": m.receipt_line_id} for m in body.matches]
+    extra_inputs = [
+        {"incoming_index": el.incoming_index, "mode": el.mode, "material_id": el.material_id, "warehouse_id": el.warehouse_id}
+        for el in body.extra_lines
+    ]
     result = await apply_reconcile_from_einvoice(
-        session, receipt_svc, parsed=parsed, receipt_id=body.receipt_id, matches=match_inputs, user_id=user.id
+        session, receipt_svc, parsed=parsed, receipt_id=body.receipt_id,
+        matches=match_inputs, extra_lines=extra_inputs, user_id=user.id,
     )
     return APIResponse(message="Mal kabul e-faturaya göre faturalandı.", data=result)
 
@@ -740,13 +1116,18 @@ async def create_return_with_einvoice(
             lines=lines,
             as_draft=as_draft,
         )
-        conn, inv_ubl, sender_alias = await _prepare_invoice(session, create_req, allocate=True)
-        res = await create_document(
-            base_url=conn.base_url,
-            api_key=conn.api_key,
-            xml=build_invoice_ubl(inv_ubl),
+        conn, inv_ubl, sender_alias, prefix, year = await _prepare_invoice(session, create_req, allocate=True)
+        # Not: retry içindeki commit, zaten kalıcı olması istenen iade kaydını da
+        # kalıcılaştırır — e-fatura best-effort olduğu için bu istenen davranış.
+        res = await _create_with_serial_retry(
+            session,
+            conn=conn,
+            inv=inv_ubl,
             sender_alias=sender_alias,
             is_direct_send=not as_draft,
+            prefix=prefix,
+            year=year,
+            auto_serial=True,
         )
         if res["status"] >= 300:
             result["einvoice"] = {"created": False, "error": str(res["body"])[:200]}
@@ -800,6 +1181,54 @@ async def answer_incoming_document(
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     msg = "Fatura kabul edildi." if body.decision == "KABUL" else "Fatura reddedildi."
     return APIResponse(message=msg, data=result)
+
+
+@router.post("/incoming/answer", response_model=APIResponse)
+async def answer_incoming_documents_bulk(
+    body: BulkDocumentAnswerRequest,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Seçilen gelen faturalara toplu KABUL/RED yanıtı gönderir.
+
+    Kısmi başarı normaldir (ör. bir belge aradan yanıtlanmış olabilir): her
+    belge tek tek denenir, tümü başarısız olmadıkça 200 döner ve satır bazında
+    sonuç raporlanır. Yanıtlar GİB'e gider ve geri alınamaz.
+    """
+    try:
+        conn = await _resolve_conn(session)
+    except _NotConfigured as exc:
+        raise ERPException(status_code=409, detail=exc.message)
+
+    succeeded: list[str] = []
+    failed: list[dict[str, str]] = []
+    for doc_uuid in body.uuids:
+        try:
+            await answer_incoming(
+                base_url=conn.base_url,
+                api_key=conn.api_key,
+                uuid=doc_uuid,
+                decision=body.decision,
+                note=body.note,
+            )
+            succeeded.append(doc_uuid)
+        except httpx.HTTPStatusError as exc:
+            failed.append({"uuid": doc_uuid, "error": _http_error_message(exc)})
+        except httpx.HTTPError as exc:
+            failed.append({"uuid": doc_uuid, "error": f"NES'e ulaşılamadı: {exc}"})
+
+    if not succeeded:
+        detail = failed[0]["error"] if failed else "Yanıt gönderilemedi."
+        raise ERPException(status_code=502, detail=f"Hiçbir belge yanıtlanamadı. {detail}")
+
+    verb = "kabul edildi" if body.decision == "KABUL" else "reddedildi"
+    msg = f"{len(succeeded)} fatura {verb}."
+    if failed:
+        msg += f" {len(failed)} belge yanıtlanamadı."
+    return APIResponse(
+        message=msg,
+        data={"succeeded": succeeded, "failed": failed, "decision": body.decision},
+    )
 
 
 @router.get("/overview", response_model=APIResponse)
@@ -896,3 +1325,146 @@ async def outgoing_document_html(
     except httpx.HTTPError as exc:
         raise ERPException(status_code=502, detail=f"NES'e ulaşılamadı: {exc}")
     return APIResponse(data={"html": html})
+
+
+# ═══════════════════ Malzeme Eşleştirme Log ═══════════════════
+
+from app.models.material_mapping_log import MaterialMappingLog  # noqa: E402
+from sqlalchemy import or_ as sa_or  # noqa: E402
+
+
+@router.get("/material-mappings", response_model=APIResponse)
+async def list_material_mappings(
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    result = await session.execute(
+        select(MaterialMappingLog).order_by(MaterialMappingLog.updated_at.desc())
+    )
+    items = result.scalars().all()
+    return APIResponse(data={"items": [
+        {
+            "id": str(m.id),
+            "supplier_material_code": m.supplier_material_code,
+            "supplier_material_name": m.supplier_material_name,
+            "our_material_id": str(m.our_material_id) if m.our_material_id else None,
+            "our_material_code": m.our_material_code,
+            "our_material_name": m.our_material_name,
+            "partner_id": str(m.partner_id) if m.partner_id else None,
+            "partner_name": m.partner_name,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+        }
+        for m in items
+    ]})
+
+
+@router.post("/material-mappings", response_model=APIResponse)
+async def save_material_mapping(
+    body: dict,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    supplier_code = (body.get("supplier_material_code") or "").strip() or None
+    supplier_name = (body.get("supplier_material_name") or "").strip() or None
+    our_material_id = body.get("our_material_id")
+    our_material_code = body.get("our_material_code")
+    our_material_name = body.get("our_material_name")
+    partner_id = body.get("partner_id")
+    partner_name = body.get("partner_name")
+
+    if not our_material_id:
+        raise ERPException(status_code=400, detail="our_material_id zorunludur.")
+
+    existing = None
+    if supplier_code:
+        result = await session.execute(
+            select(MaterialMappingLog).where(
+                MaterialMappingLog.supplier_material_code == supplier_code,
+                MaterialMappingLog.our_material_id == uuid.UUID(our_material_id),
+            )
+        )
+        existing = result.scalar_one_or_none()
+
+    if existing:
+        existing.supplier_material_name = supplier_name
+        existing.our_material_code = our_material_code
+        existing.our_material_name = our_material_name
+        if partner_id:
+            existing.partner_id = uuid.UUID(partner_id)
+        if partner_name:
+            existing.partner_name = partner_name
+        await session.flush()
+        return APIResponse(data={"id": str(existing.id), "updated": True})
+
+    mapping = MaterialMappingLog(
+        supplier_material_code=supplier_code,
+        supplier_material_name=supplier_name,
+        our_material_id=uuid.UUID(our_material_id) if our_material_id else None,
+        our_material_code=our_material_code,
+        our_material_name=our_material_name,
+        partner_id=uuid.UUID(partner_id) if partner_id else None,
+        partner_name=partner_name,
+    )
+    session.add(mapping)
+    await session.flush()
+    return APIResponse(data={"id": str(mapping.id), "created": True})
+
+
+@router.delete("/material-mappings/{mapping_id}", response_model=APIResponse)
+async def delete_material_mapping(
+    mapping_id: str,
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    result = await session.execute(
+        select(MaterialMappingLog).where(MaterialMappingLog.id == uuid.UUID(mapping_id))
+    )
+    mapping = result.scalar_one_or_none()
+    if not mapping:
+        raise ERPException(status_code=404, detail="Eşleştirme kaydı bulunamadı.")
+    await session.delete(mapping)
+    await session.flush()
+    return APIResponse(data={"ok": True})
+
+
+@router.get("/material-mappings/suggest", response_model=APIResponse)
+async def suggest_material_mapping(
+    code: str = Query(default=""),
+    name: str = Query(default=""),
+    session: AsyncSession = Depends(get_tenant_session),
+    _user: User = Depends(get_current_user),
+) -> APIResponse:
+    code = code.strip()
+    name = name.strip()
+
+    if not code and not name:
+        return APIResponse(data={"suggestions": []})
+
+    conditions = []
+    if code:
+        conditions.append(MaterialMappingLog.supplier_material_code == code)
+    if name:
+        conditions.append(MaterialMappingLog.supplier_material_name.ilike(f"%{name}%"))
+
+    result = await session.execute(
+        select(MaterialMappingLog)
+        .where(sa_or(*conditions))
+        .order_by(MaterialMappingLog.updated_at.desc())
+        .limit(5)
+    )
+    items = result.scalars().all()
+
+    return APIResponse(data={"suggestions": [
+        {
+            "id": str(m.id),
+            "supplier_material_code": m.supplier_material_code,
+            "supplier_material_name": m.supplier_material_name,
+            "our_material_id": str(m.our_material_id) if m.our_material_id else None,
+            "our_material_code": m.our_material_code,
+            "our_material_name": m.our_material_name,
+            "partner_id": str(m.partner_id) if m.partner_id else None,
+            "partner_name": m.partner_name,
+        }
+        for m in items
+    ]})

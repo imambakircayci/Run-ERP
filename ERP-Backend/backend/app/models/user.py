@@ -57,6 +57,15 @@ class User(TenantBase):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(),
     )
+    is_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"),
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    lock_reason: Mapped[str | None] = mapped_column(
+        String(255), nullable=True,
+    )
     ui_layout: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     notes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     tasks: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

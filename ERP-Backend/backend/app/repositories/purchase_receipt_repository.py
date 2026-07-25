@@ -1,7 +1,8 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -59,24 +60,49 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
         has_supplier_purchase_invoice: bool | None = None,
         kind: str | None = None,
         source_purchase_receipt_id: uuid.UUID | None = None,
+        year: int | None = None,
     ) -> list[PurchaseReceiptHeader]:
-        stmt = (
+        stmt = self._recent_filters(
             select(PurchaseReceiptHeader)
             .options(selectinload(PurchaseReceiptHeader.lines))
-            .order_by(PurchaseReceiptHeader.created_at.desc())
+            .order_by(PurchaseReceiptHeader.created_at.desc()),
+            partner_id=partner_id,
+            status=status,
+            has_supplier_purchase_invoice=has_supplier_purchase_invoice,
+            kind=kind,
+            source_purchase_receipt_id=source_purchase_receipt_id,
+            year=year,
         )
+        stmt = stmt.offset(skip).limit(limit)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().unique().all())
+
+    def _recent_filters(
+        self,
+        stmt,
+        *,
+        partner_id: uuid.UUID | None,
+        status: str | None,
+        has_supplier_purchase_invoice: bool | None,
+        kind: str | None,
+        source_purchase_receipt_id: uuid.UUID | None,
+        year: int | None = None,
+    ):
+        """`list_recent` ve `count_recent` için ORTAK filtreler.
+
+        Tek yerde tutulur: liste ile sayım farklı filtrelenirse toplam yalan söyler
+        (ör. "sayfa 1/8" yazıp 3. sayfada bitmek).
+        """
         if partner_id is not None:
             stmt = stmt.where(PurchaseReceiptHeader.partner_id == partner_id)
         if status is not None:
             stmt = stmt.where(PurchaseReceiptHeader.status == status)
         if has_supplier_purchase_invoice is True:
             sp = PurchaseReceiptHeader.supplier_purchase_invoice_no
-            stmt = stmt.where(
-                and_(
-                    sp.isnot(None),
-                    func.length(func.btrim(sp)) > 0,
-                ),
-            )
+            stmt = stmt.where(and_(sp.isnot(None), func.length(func.btrim(sp)) > 0))
+        elif has_supplier_purchase_invoice is False:
+            sp = PurchaseReceiptHeader.supplier_purchase_invoice_no
+            stmt = stmt.where(or_(sp.is_(None), func.length(func.btrim(sp)) == 0))
         if kind is not None:
             k_norm = (kind or "").strip().upper()
             if k_norm == RECEIPT_KIND_RETURN:
@@ -87,9 +113,36 @@ class PurchaseReceiptRepository(BaseRepository[PurchaseReceiptHeader]):
             stmt = stmt.where(
                 PurchaseReceiptHeader.source_purchase_receipt_id == source_purchase_receipt_id,
             )
-        stmt = stmt.offset(skip).limit(limit)
-        result = await self._session.execute(stmt)
-        return list(result.scalars().unique().all())
+        if year is not None:
+            # Yıl filtresi: mal kabul tarihi o yıl içinde. `receipt_date` indexli
+            # olduğu için aralık karşılaştırması extract(year..)'dan hızlıdır.
+            stmt = stmt.where(
+                PurchaseReceiptHeader.receipt_date >= date(year, 1, 1),
+                PurchaseReceiptHeader.receipt_date <= date(year, 12, 31),
+            )
+        return stmt
+
+    async def count_recent(
+        self,
+        *,
+        partner_id: uuid.UUID | None = None,
+        status: str | None = None,
+        has_supplier_purchase_invoice: bool | None = None,
+        kind: str | None = None,
+        source_purchase_receipt_id: uuid.UUID | None = None,
+        year: int | None = None,
+    ) -> int:
+        """Filtreye uyan TOPLAM belge sayısı (sayfalama için; satırları çekmez)."""
+        stmt = self._recent_filters(
+            select(func.count()).select_from(PurchaseReceiptHeader),
+            partner_id=partner_id,
+            status=status,
+            has_supplier_purchase_invoice=has_supplier_purchase_invoice,
+            kind=kind,
+            source_purchase_receipt_id=source_purchase_receipt_id,
+            year=year,
+        )
+        return int((await self._session.execute(stmt)).scalar() or 0)
 
     async def list_returns_referencing_source_header(
         self,

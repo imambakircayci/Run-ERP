@@ -83,7 +83,7 @@ Bunlar her modülde geçerli olduğu için tek yerde toplandı; her testin arka 
 |---|---|---|---|---|
 | Satınalma | Stok | Mal kabul post → 101 (`post_goods_receipt_movement`) | ✅ aynı tx | Silme → 102 storno |
 | Satınalma | Finans | Fatura kaydı → `register_supplier_purchase_invoice` → `SUPPLIER_PURCHASE_INVOICE` (PI) | ✅ atomik | **Mal kabul (101) finansı tetiklemez**; fatura ayrı adım |
-| Satınalma | Malzeme | `assert_partner_usable(...,"purchase")` (tedarikçi rolü+blok) | ✅ | Birim guard **YOK** (X-5 açık) |
+| Satınalma | Malzeme | `assert_partner_usable(...,"purchase")` + `assert_material_usable` + `assert_uom_for_material` (PR/PO/standalone MAK) | ✅ | Birim üyelik guard'ı **VAR** (2026-07-18); dönüşüm/boyut hâlâ eksik (R-3) |
 | Üretim | BOM | Emir açılışında etkin BOM `bom_header_id_snapshot` ile dondurulur | ✅ | Reçete sonradan değişse açık emir etkilenmez (snapshot) |
 | Üretim | Stok | Teyit → 261 (bileşen −) + 131 (mamul +), tek `reference_id` | ✅ atomik | Yetersiz stok + negatife izin yok → 409 |
 | Üretim | Satınalma | Release MRP → kritik bileşeni `create_draft+submit` ile **otomatik SAT** | ✅ | Çoklu depo körlüğü → gereksiz SAT |
@@ -143,7 +143,7 @@ Bunlar tek modüle ait olmayıp zincirin birden çok halkasını etkiler — dep
 |---|---|---|---|
 | R-1 | **Eşzamanlılık koruması yok** — stok hareket/bakiye satır kilidi ve belge-no unique kısıtı yok. Paralel teslimat/teyit/belge oluşturma → çift hareket, numara çakışması, stok eksiye düşme. | Stok, Satınalma, Satış, Üretim | AÇIK (yapısal) |
 | R-2 | **Rezervasyon "tavsiye" niteliğinde** (`enforce_available=False`); gerçek koruma yalnız teslimat anında ve negatif-stok kapalı malzemede. Negatif-stoğa izinli malzemede çift tahsis. | Satış ↔ Stok ↔ Üretim | KISMİ (X-4 teslimat kapısı var) |
-| R-3 | **Birim çapraz-doğrulama tutarsız** — `assert_uom_for_material` yalnız satışta; satınalma/üretim/BOM çağırmıyor. Ayrıca dönüşüm tablosu hiçbir serviste tüketilmiyor → boyut-uyumsuz birim MAP/stok hesabına sızar. | Malzeme, Satınalma, Üretim, BOM, Stok | AÇIK (X-5) |
+| R-3 | **Birim çapraz-doğrulama — KISMİ (2026-07-18):** `assert_uom_for_material` üyelik guard'ı artık satış + satınalma (PR/PO/standalone MAK) + BOM bileşende çağrılıyor. **Kalıntı (AÇIK):** dönüşüm tablosu (`unit_of_measure_conversions`) hiçbir serviste tüketilmiyor → 4 tanımlı birim kendi arasında boyut-uyumsuz olabilir; üretim 261 (`production_service.py:1489`) BOM birimini dönüşümsüz kullanır → boyut-uyumsuz birim hâlâ MAP/stok hesabına sızabilir. | Malzeme, Satınalma, Üretim, BOM, Stok | KISMİ (X-5 üyelik kapandı; dönüşüm açık) |
 | R-4 | **Sipariş iptalinde orphan** — `_cancel_planned_production_for_sales_order` yalnız PLANNED+teyitsiz emri iptal eder; RELEASED emir/alt-emir/bağlı SAT temizlenmez. | Satış → Üretim → Satınalma | AÇIK |
 | R-5 | **Çoklu depo körlüğü** — üretim bileşen yeterlilik/261 hesabı yalnız `order.warehouse_id`'de; başka depodaki stok görülmez. | Üretim ↔ Stok | AÇIK |
 | R-6 | **Tam GL defteri yok / `gl_account_mapping` ölü** — finans diğer modüllere GL kontratı sağlamaz; mizan/defter-i kebir üretilemez. Çek tamamen izole (cari kapanmaz). | Finans ↔ tümü | AÇIK (yapısal) |

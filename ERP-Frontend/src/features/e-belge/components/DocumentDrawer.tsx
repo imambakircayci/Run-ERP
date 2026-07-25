@@ -3,9 +3,20 @@ import { Download, FileCode, FileText, Loader2, X } from 'lucide-react';
 import type { OutgoingDoc } from '../types';
 import { Pill } from './primitives';
 import { EbPortal, HtmlViewerModal } from './EbOverlays';
-import { downloadDocFile, fetchOutgoingDetail, fetchOutgoingHtml, type DrawerDetail } from '../services/ebelgeApi';
+import {
+  downloadDocFile,
+  fetchOutgoingDetail,
+  fetchOutgoingHtml,
+  type DrawerDetail,
+} from '../services/ebelgeApi';
 
-export function DocumentDrawer({ doc, onClose }: { doc: OutgoingDoc | null; onClose: () => void }) {
+export function DocumentDrawer({
+  doc,
+  onClose,
+}: {
+  doc: OutgoingDoc | null;
+  onClose: () => void;
+}) {
   const [detail, setDetail] = useState<DrawerDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -13,6 +13,8 @@ from app.core.exceptions import ERPException
 from app.db.base import Base
 from app.db.session import engine
 from app.services.tenant_schema_sync_service import TenantSchemaSyncService
+from app.db.redis import init_redis_pool, close_redis_pool
+from app.core.exceptions import AccountLockedError, RateLimitExceededError
 # Modellerin metadata'ya kaydolması için import
 import app.models  # noqa: F401
 
@@ -21,11 +23,13 @@ _settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Uygulama başlatılırken public şemasındaki tabloları oluşturur."""
+    """Uygulama başlatılırken public şemasındaki tabloları oluşturur ve Redis'i başlatır."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await TenantSchemaSyncService.sync_existing_schemas(conn)
+    await init_redis_pool()
     yield
+    await close_redis_pool()
     await engine.dispose()
 
 
@@ -58,6 +62,37 @@ async def erp_exception_handler(_request: Request, exc: ERPException) -> JSONRes
             "error_code": getattr(exc, "error_code", None),
             "data": None,
         },
+    )
+
+
+@app.exception_handler(AccountLockedError)
+async def account_locked_handler(_request: Request, exc: AccountLockedError) -> JSONResponse:
+    headers = {}
+    if exc.retry_after is not None:
+        headers["Retry-After"] = str(exc.retry_after)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "success": False,
+            "message": exc.detail,
+            "error_code": exc.error_code,
+            "data": {"retry_after": exc.retry_after},
+        },
+        headers=headers,
+    )
+
+
+@app.exception_handler(RateLimitExceededError)
+async def rate_limit_handler(_request: Request, exc: RateLimitExceededError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "success": False,
+            "message": exc.detail,
+            "error_code": exc.error_code,
+            "data": {"retry_after": exc.retry_after},
+        },
+        headers={"Retry-After": str(exc.retry_after)},
     )
 
 

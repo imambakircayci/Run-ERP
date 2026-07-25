@@ -203,7 +203,7 @@ Prefiksler router'da tanımlı (genelde `/api/v1`). Tüm uçlar tenant bağlamı
 - **`assert_material_usable(mat, "purchase")`** (`material_usage_guard.py`) talep, sipariş ve mal kabul taslağında çağrılır:
   - `is_active=false`, `discontinuation_date <= bugün`, veya `purchase_blocked=true` → 400.
 - **Şube uyumu:** Malzemenin ilgili şubede tanımlı olması (`is_material_in_branch`) talep/sipariş/mal kabulde doğrulanır.
-- **Birim çapraz-doğrulama BOŞLUK:** `assert_uom_for_material` (satır biriminin malzemenin tanımlı birimlerinden biri olması) **yalnızca satış siparişinde** çağrılır; **hiçbir satınalma servisinde çağrılmaz** (grep ile doğrulandı). Yani boyut-uyumsuz birim (ör. KG malzemeyi LT ile) satınalma belgelerine girebilir (X-5 boşluğu satınalma için açık).
+- **Birim çapraz-doğrulama — KAPANDI (2026-07-18):** `assert_uom_for_material` artık satınalma talebi (create+update), satınalma siparişi ve mal kabulde (yalnız **PO'ya bağlı olmayan** standalone satır — PO'lu satırda birim uyumu PO-satır eşitliğiyle garanti) çağrılıyor. Boyut-uyumsuz/tanımsız birim (ör. KG malzemeyi LT ile) satınalma belgelerine artık girmez (400). Kalıntı: birim dönüşüm tablosu hâlâ tüketilmiyor (materials.md §6.1), yani 4 tanımlı birim kendi arasında boyut-uyumsuz olabilir.
 
 ### 5.5 Üretim / satış → satınalma talebi üretimi
 
@@ -218,7 +218,7 @@ Bu otomatik taleplerde `unit_price` boş gelir → malzeme `purchase_price`'ınd
 
 1. **G-3 / W-4 — Onay akışı tek aşamalı:** Talepte `submit` doğrudan `approved` yapar; ayrı onay adımı yok. Çok kullanıcılı onay zinciri kurulmuş gibi görünmez. Kaynak: `docs/qa/sistem-zayif-yonler.md` (G-3), `docs/qa/ofu-tekstil-uctan-uca-analiz.md` (W-4); kod: `purchase_requisition_service.submit`.
 2. **X-3 — `purchasing_blocked` (eski bulgu, DÜZELTİLDİ):** Süreç-entegrasyon raporunda satınalmaya kapalı tedarikçiden mal kabul engellenmiyordu. **Kod artık `assert_partner_usable(..., "purchase")` ile blok + rol + aktiflik doğruluyor** (`purchase_order_service.py`, `purchase_receipt_service.py`). Kaynak: `docs/qa/surec-entegrasyon-test-raporu.md` X-3/GM-2.
-3. **X-5 — Birim çapraz-doğrulama satınalmada YOK (AÇIK):** `assert_uom_for_material` satınalma servislerinin hiçbirinde çağrılmıyor (yalnız satış siparişinde). Boyut-uyumsuz/tanımsız birim satınalma belgesine girebilir. Kaynak: `docs/qa/surec-entegrasyon-test-raporu.md` X-5; grep ile doğrulandı.
+3. **X-5 — Birim çapraz-doğrulama satınalmada — ÇÖZÜLDÜ (2026-07-18):** `assert_uom_for_material` artık PR/PO/mal kabul (standalone satır) satır-kabulünde çağrılıyor; boyut-uyumsuz/tanımsız birim 400 döner. Kalıntı: dönüşüm tablosu tüketilmiyor. Kaynak: `qa-malzeme-uom-guard-regresyon-2026-07-18`.
 4. **Orphan satınalma talebi (AÇIK):** Satış siparişi iptal/değişiminde yalnız `PLANNED & teyitsiz` üretim emri iptal ediliyor; RELEASED emirlerin türettiği SAT'lar temizlenmiyor → orphan/gereksiz talep. Kaynak: `docs/qa/sistem-zayif-yonler.md` (`sales_order_service.py:1207-1217`).
 5. **Eşzamanlılık — çift talep:** İki eşzamanlı üretim `release` ikisi de `PLANNED` görüp çift alt-emir + **çift satınalma talebi** üretebilir (release'de kilit/idempotency zayıf). Kaynak: `docs/qa/sistem-zayif-yonler.md`.
 6. **Belge no üretiminde kilit yok (DOĞRULANMALI risk):** `SELECT max(sonek)+1` deseni; `document_no` üzerinde unique constraint yok → yüksek eşzamanlılıkta numara çakışması/duplikasyon mümkün. Kod: `purchase_*_service.ensure_*_document_number` + `procurement_document_number.py`.
@@ -255,7 +255,7 @@ Bu otomatik taleplerde `unit_price` boş gelir → malzeme `purchase_price`'ınd
   - İade miktarı kalan tavanı aşar → 409.
   - Aynı kaynak SAF + aynı iade fatura no tekrar → 409.
   - İade sil → 122 hareketleri 123 ile geri alınır, MAP yeniden hesaplanır.
-- **Birim boşluğu (X-5):** Malzemenin tanımlı birimlerinden olmayan bir UoM ile satınalma talebi/siparişi/mal kabulü dene → **şu an geçer (bug)**; düzeltme sonrası 400 beklenir.
+- **Birim boşluğu (X-5) — düzeltildi:** Malzemenin tanımlı birimlerinden olmayan bir UoM ile satınalma talebi/siparişi/**standalone** mal kabulü dene → **400** (`assert_uom_for_material`). PO'ya bağlı mal kabulde birim uyumu PO-satır eşitlik kontrolüyle tutulur.
 - **Çok kiracılı:** Tenant A'da oluşturulan SAT/SAS/MAK Tenant B'de görünmemeli; belge numaraları tenant başına bağımsız seri.
 - **MAP doğrulaması:** Ardışık farklı fiyatlı mal kabuller sonrası `average_purchase_unit_price` ağırlıklı ortalamayı yansıtmalı; mal kabul/iade silme sonrası kronolojik yeniden hesap doğru olmalı.
 

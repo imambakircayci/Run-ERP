@@ -58,16 +58,13 @@ export function SendableView() {
     }
   }
 
-  async function handleSend(inv: SendableInvoice, asDraft: boolean) {
-    if (!asDraft && !window.confirm(`${inv.document_no} GİB'e gönderilecek ve geri alınamaz. Devam edilsin mi?`)) return;
+  async function handleSend(inv: SendableInvoice) {
+    if (!window.confirm(`${inv.document_no} GİB'e gönderilecek ve geri alınamaz. Devam edilsin mi?`)) return;
     setBusy(inv.id);
     setNotice(null);
     try {
-      const r = await sendSalesInvoice(inv.id, asDraft);
-      setNotice({
-        kind: 'ok',
-        text: asDraft ? `Taslak oluşturuldu (${r.invoice_no}, ${r.profile === 'EARSIVFATURA' ? 'e-Arşiv' : 'e-Fatura'}).` : `GİB'e gönderildi (${r.invoice_no}).`,
-      });
+      const r = await sendSalesInvoice(inv.id);
+      setNotice({ kind: 'ok', text: `GİB'e gönderildi (${r.invoice_no}).` });
       await load();
     } catch (e) {
       const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
@@ -142,10 +139,7 @@ export function SendableView() {
                           {busy === inv.id ? <Loader2 className="animate-spin" /> : <FileText />}
                           Önizle
                         </button>
-                        <button className="btn" onClick={() => void handleSend(inv, true)} disabled={busy === inv.id}>
-                          Taslak
-                        </button>
-                        <button className="btn btn-primary" onClick={() => void handleSend(inv, false)} disabled={busy === inv.id}>
+                        <button className="btn btn-primary" onClick={() => void handleSend(inv)} disabled={busy === inv.id}>
                           <Send />
                           Gönder
                         </button>
@@ -175,7 +169,7 @@ export function SendableView() {
             <div className="drawer-head">
               <div className="top">
                 <div style={{ flex: 1 }}>
-                  <div className="eyebrow">ÖNİZLEME · TASLAK DEĞİL</div>
+                  <div className="eyebrow">ÖNİZLEME</div>
                   <h2>{preview.no}</h2>
                   <div className="meta">NES render — henüz gönderilmedi</div>
                 </div>

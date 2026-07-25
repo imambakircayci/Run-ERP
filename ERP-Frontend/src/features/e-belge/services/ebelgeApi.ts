@@ -26,22 +26,113 @@ export type DrawerDetail = {
   timeline: TimelineEvent[];
 };
 
-export async function fetchOutgoing(
-  params: { page?: number; pageSize?: number; search?: string } = {},
-): Promise<OutgoingResponse> {
+/** NES'in kabul ettiği sıralamalar (backend beyaz listesiyle birebir). */
+export type EbSort = 'date_desc' | 'date_asc' | 'issue_desc' | 'no_asc';
+
+export type EbListParams = {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  documentNumber?: string;
+  /** YYYY-AA-GG (dahil) */
+  startDate?: string;
+  endDate?: string;
+  invoiceStatus?: string;
+  sort?: EbSort;
+};
+
+export async function fetchOutgoing(params: EbListParams = {}): Promise<OutgoingResponse> {
   const { data } = await api.get<{ data: OutgoingResponse }>('/api/v1/ebelge/outgoing', { params });
   return data.data;
 }
 
+/**
+ * Serbest aramayı NES'in beklediği parametreye ayırır.
+ *
+ * NES giden listesinde tek bir "ara" alanı yoktur: `company` ünvana,
+ * `documentNumber` belge numarasına göre filtreler. Belge no kalıbı (3 harf +
+ * en az 6 rakam, ör. XHF2026000007214) documentNumber'a, diğer her şey
+ * company'ye gider — aksi halde belge no ile arama sessizce boş dönerdi.
+ */
+export function splitOutgoingQuery(q: string): { search?: string; documentNumber?: string } {
+  const t = q.trim();
+  if (!t) return {};
+  return /^[A-Za-z]{3}\d{6,}$/.test(t) ? { documentNumber: t.toUpperCase() } : { search: t };
+}
+
 export async function fetchIncoming(
-  params: { page?: number; pageSize?: number; search?: string } = {},
+  params: { page?: number; pageSize?: number; search?: string; documentNumber?: string; startDate?: string; endDate?: string; sort?: EbSort } = {},
 ): Promise<IncomingResponse> {
   const { data } = await api.get<{ data: IncomingResponse }>('/api/v1/ebelge/incoming', { params });
   return data.data;
 }
 
+
 export async function answerIncoming(uuid: string, decision: 'KABUL' | 'RED', note?: string): Promise<void> {
   await api.post(`/api/v1/ebelge/incoming/${uuid}/answer`, { decision, note: note ?? null });
+}
+
+/** Gelen e-faturanın satıcısı için cari kartı ön-dolgusu (UBL'den okunur). */
+export type SupplierPrefill = {
+  configured?: boolean;
+  message?: string;
+  already_exists: boolean;
+  partner_id: string | null;
+  partner_name: string | null;
+  vkn: string;
+  suggested: {
+    code: string;
+    group_code: string;
+    partner_type: 'ORGANIZATION' | 'PERSON';
+    country: string;
+    tax_id: string;
+    tax_office: string;
+    search_name: string;
+    legal_name?: string;
+    first_name?: string;
+    last_name?: string;
+    phone1: string;
+    email1: string;
+    website: string;
+    roles: { is_customer: boolean; is_supplier: boolean; is_personnel: boolean };
+    address: {
+      label: string;
+      type: string;
+      country: string;
+      city: string;
+      district: string;
+      line1: string;
+      postal_code: string;
+      is_default_invoice: boolean;
+    };
+  } | null;
+  /** UBL'de gelmeyen ama cari kartı için zorunlu olan alanlar (kullanıcı doldurmalı). */
+  missing: string[];
+};
+
+export async function fetchSupplierPrefill(uuid: string): Promise<SupplierPrefill> {
+  const { data } = await api.get<{ data: SupplierPrefill }>(`/api/v1/ebelge/incoming/${uuid}/supplier-prefill`);
+  return data.data;
+}
+
+export type BulkAnswerResult = {
+  succeeded: string[];
+  failed: { uuid: string; error: string }[];
+  decision: 'KABUL' | 'RED';
+};
+
+/** Toplu yanıt — kısmi başarı olabilir; sonucu satır bazında döner. */
+export async function answerIncomingBulk(
+  uuids: string[],
+  decision: 'KABUL' | 'RED',
+  note?: string,
+): Promise<BulkAnswerResult> {
+  const { data } = await api.post<{ data: BulkAnswerResult }>('/api/v1/ebelge/incoming/answer', {
+    uuids,
+    decision,
+    note: note ?? null,
+  });
+  return data.data;
 }
 
 export type CreateInvoiceLine = {
@@ -80,7 +171,7 @@ export type CreateInvoicePayload = {
   return_refs?: CreateInvoiceReturnRef[];
   lines: CreateInvoiceLine[];
   invoice_id?: string | null;
-  as_draft: boolean;
+  partner_id?: string | null;
 };
 
 export type PreviewResult = { ok: boolean; invoice_id?: string; html?: string | null; errors?: unknown };
@@ -90,14 +181,12 @@ export async function previewInvoice(payload: CreateInvoicePayload): Promise<Pre
   return data.data;
 }
 
-export async function createInvoice(payload: CreateInvoicePayload): Promise<{ uuid: string | null; invoice_id: string; sent: boolean }> {
-  const { data } = await api.post<{ data: { uuid: string | null; invoice_id: string; sent: boolean } }>('/api/v1/ebelge/outgoing', payload);
+export type CreateInvoiceResult = { uuid: string | null; invoice_id: string; sent: boolean; voucher?: { posted: boolean; message?: string } | null };
+export async function createInvoice(payload: CreateInvoicePayload): Promise<CreateInvoiceResult> {
+  const { data } = await api.post<{ data: CreateInvoiceResult }>('/api/v1/ebelge/outgoing', payload);
   return data.data;
 }
 
-export async function sendOutgoingDraft(uuid: string): Promise<void> {
-  await api.post(`/api/v1/ebelge/outgoing/${uuid}/send`, {});
-}
 
 export type SendableInvoice = {
   id: string;
@@ -126,11 +215,10 @@ export async function previewSalesInvoice(id: string): Promise<{ ok: boolean; pr
   return data.data;
 }
 
-export async function sendSalesInvoice(id: string, asDraft: boolean): Promise<{ uuid: string | null; invoice_no: string; profile: string; sent: boolean }> {
+export async function sendSalesInvoice(id: string): Promise<{ uuid: string | null; invoice_no: string; profile: string; sent: boolean }> {
   const { data } = await api.post<{ data: { uuid: string | null; invoice_no: string; profile: string; sent: boolean } }>(
     `/api/v1/ebelge/sales/${id}/send`,
     {},
-    { params: { as_draft: asDraft } },
   );
   return data.data;
 }
@@ -310,13 +398,20 @@ export async function fetchIncomingMatches(): Promise<MatchRecord[]> {
   return data.data.items;
 }
 
-export type MatchCreateLine = { incoming_index: number; material_id: string; warehouse_id: string };
+export type MatchCreateLine = {
+  incoming_index: number;
+  mode: 'stock' | 'hizmet';
+  material_id?: string | null;
+  warehouse_id?: string | null;
+  quantity_override?: number | null;
+  unit_price_override?: number | null;
+};
 
 export async function createFromEInvoice(
   uuid: string,
   body: { partner_id?: string | null; lines: MatchCreateLine[] },
-): Promise<{ ok: boolean; receipt_id: string; document_no: string | null }> {
-  const { data } = await api.post<{ data: { ok: boolean; receipt_id: string; document_no: string | null } }>(
+): Promise<{ ok: boolean; receipt_id?: string; document_no?: string | null; invoice_no?: string }> {
+  const { data } = await api.post<{ data: { ok: boolean; receipt_id?: string; document_no?: string | null; invoice_no?: string } }>(
     `/api/v1/ebelge/incoming/${uuid}/create`,
     body,
   );
@@ -324,10 +419,11 @@ export async function createFromEInvoice(
 }
 
 export type MatchReconcileLine = { incoming_index: number; receipt_line_id: string };
+export type ReconcileExtraLine = { incoming_index: number; mode: 'stock' | 'hizmet'; material_id?: string | null; warehouse_id?: string | null };
 
 export async function reconcileFromEInvoice(
   uuid: string,
-  body: { receipt_id: string; matches: MatchReconcileLine[] },
+  body: { receipt_id: string; matches: MatchReconcileLine[]; extra_lines?: ReconcileExtraLine[] },
 ): Promise<{ ok: boolean; receipt_id: string; document_no: string | null }> {
   const { data } = await api.post<{ data: { ok: boolean; receipt_id: string; document_no: string | null } }>(
     `/api/v1/ebelge/incoming/${uuid}/reconcile`,
@@ -453,4 +549,117 @@ export async function reconcileAdjust(
     body,
   );
   return data.data;
+}
+
+// ── Doğrudan kabul: MAK olmadan cariye borç ──
+
+export async function directAcceptFromEInvoice(
+  uuid: string,
+  body: { partner_id?: string | null; note?: string | null },
+): Promise<{ ok: boolean; invoice_no: string }> {
+  const { data } = await api.post<{ data: { ok: boolean; invoice_no: string } }>(
+    `/api/v1/ebelge/incoming/${uuid}/direct-accept`,
+    body,
+  );
+  return data.data;
+}
+
+export type DirectAcceptBulkResult = {
+  succeeded: string[];
+  failed: { uuid: string; error: string }[];
+};
+
+export async function directAcceptBulk(
+  uuids: string[],
+  note?: string,
+): Promise<DirectAcceptBulkResult> {
+  const { data } = await api.post<{ data: DirectAcceptBulkResult }>(
+    '/api/v1/ebelge/incoming/direct-accept-bulk',
+    { uuids, note: note ?? null },
+  );
+  return data.data;
+}
+
+// ── Mal kabul → eşleştirme kaydı sorgulama (iade akışı için) ──
+
+export async function fetchMatchByReceipt(
+  receiptId: string,
+): Promise<(MatchRecord & { found: boolean }) | null> {
+  const { data } = await api.get<{ data: MatchRecord & { found: boolean } }>(
+    `/api/v1/ebelge/match-by-receipt/${receiptId}`,
+  );
+  return data.data.found ? data.data : null;
+}
+
+export async function ignoreIncoming(
+  uuid: string,
+  note?: string,
+): Promise<{ ok: boolean }> {
+  const { data } = await api.post<{ data: { ok: boolean } }>(
+    `/api/v1/ebelge/incoming/${uuid}/ignore`,
+    { note: note || null },
+  );
+  return data.data;
+}
+
+export async function undoIgnoreIncoming(uuid: string): Promise<{ ok: boolean }> {
+  const { data } = await api.delete<{ data: { ok: boolean } }>(
+    `/api/v1/ebelge/incoming/${uuid}/ignore`,
+  );
+  return data.data;
+}
+
+// ─────────────────── Malzeme Eşleştirme Log ───────────────────
+
+export type MaterialMapping = {
+  id: string;
+  supplier_material_code: string | null;
+  supplier_material_name: string | null;
+  our_material_id: string | null;
+  our_material_code: string | null;
+  our_material_name: string | null;
+  partner_id: string | null;
+  partner_name: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export async function fetchMaterialMappings(): Promise<MaterialMapping[]> {
+  const { data } = await api.get<{ data: { items: MaterialMapping[] } }>('/api/v1/ebelge/material-mappings');
+  return data.data.items;
+}
+
+export async function saveMaterialMapping(body: {
+  supplier_material_code?: string | null;
+  supplier_material_name?: string | null;
+  our_material_id: string;
+  our_material_code?: string | null;
+  our_material_name?: string | null;
+  partner_id?: string | null;
+  partner_name?: string | null;
+}): Promise<{ id: string; created?: boolean; updated?: boolean }> {
+  const { data } = await api.post<{ data: { id: string; created?: boolean; updated?: boolean } }>(
+    '/api/v1/ebelge/material-mappings',
+    body,
+  );
+  return data.data;
+}
+
+export async function deleteMaterialMapping(id: string): Promise<{ ok: boolean }> {
+  const { data } = await api.delete<{ data: { ok: boolean } }>(`/api/v1/ebelge/material-mappings/${id}`);
+  return data.data;
+}
+
+export async function suggestMaterialMapping(
+  code?: string,
+  name?: string,
+): Promise<MaterialMapping[]> {
+  const params: Record<string, string> = {};
+  if (code) params.code = code;
+  if (name) params.name = name;
+  const { data } = await api.get<{ data: { suggestions: MaterialMapping[] } }>(
+    '/api/v1/ebelge/material-mappings/suggest',
+    { params },
+  );
+  return data.data.suggestions;
 }

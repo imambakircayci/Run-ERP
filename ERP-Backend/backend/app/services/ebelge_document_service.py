@@ -13,6 +13,7 @@ import httpx
 _TIMEOUT = httpx.Timeout(25.0)
 _DEFAULT_BASE = "https://apitest.nes.com.tr"
 _LIST_PATH = "/einvoice/v1/outgoing/invoices"
+_DRAFTS_PATH = "/einvoice/v1/outgoing/invoices/drafts"
 
 
 def _fmt_date(s: str | None) -> str:
@@ -126,6 +127,54 @@ def _map_item(it: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+"""NES'in GERÇEKTEN uyguladığı sıralama seçenekleri (probe ile doğrulandı).
+
+Beyaz liste şart: NES tanımadığı `sort` değerinde hata vermez, sessizce yok sayar —
+kullanıcı "tarihe göre sırala" der, liste değişmez, kimse fark etmez.
+"""
+EBELGE_SORTS: dict[str, str] = {
+    "date_desc": "createdAt desc",
+    "date_asc": "createdAt asc",
+    "issue_desc": "issueDate desc",
+    "no_asc": "documentNumber asc",
+}
+
+
+def _list_params(
+    *,
+    page: int,
+    page_size: int,
+    sort: str | None,
+    search: str | None,
+    document_number: str | None,
+    start_date: str | None,
+    end_date: str | None,
+    invoice_status: str | None,
+) -> dict[str, Any]:
+    """NES liste sorgusu — parametre adları probe ile DOĞRULANDI (2026-07-17).
+
+    Çalışanlar: `startDate`/`endDate`, `invoiceStatus`, `company`, `documentNumber`, `sort`.
+    Yok sayılanlar (denendi, sessizce göz ardı edildi): issueDateStart/End, dateFrom/To,
+    minIssueDate/maxIssueDate, createdAtStart/End, recordStatus, outgoingStatus.
+    """
+    params: dict[str, Any] = {
+        "page": page,
+        "pageSize": page_size,
+        "sort": EBELGE_SORTS.get(sort or "date_desc", EBELGE_SORTS["date_desc"]),
+    }
+    if document_number:
+        params["documentNumber"] = document_number
+    if search:
+        params["company"] = search
+    if start_date:
+        params["startDate"] = start_date
+    if end_date:
+        params["endDate"] = end_date
+    if invoice_status:
+        params["invoiceStatus"] = invoice_status
+    return params
+
+
 async def list_outgoing(
     *,
     base_url: str | None,
@@ -134,13 +183,22 @@ async def list_outgoing(
     page_size: int = 25,
     search: str | None = None,
     document_number: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    invoice_status: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     base = (base_url or _DEFAULT_BASE).rstrip("/")
-    params: dict[str, Any] = {"page": page, "pageSize": page_size, "sort": "createdAt desc"}
-    if document_number:
-        params["documentNumber"] = document_number
-    if search:
-        params["company"] = search
+    params = _list_params(
+        page=page,
+        page_size=page_size,
+        sort=sort,
+        search=search,
+        document_number=document_number,
+        start_date=start_date,
+        end_date=end_date,
+        invoice_status=invoice_status,
+    )
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.get(f"{base}{_LIST_PATH}", params=params, headers=headers)
@@ -149,6 +207,67 @@ async def list_outgoing(
     rows = payload.get("data") or []
     return {
         "items": [_map_item(r) for r in rows],
+        "total": payload.get("totalCount", len(rows)),
+        "page": payload.get("page", page),
+        "pageSize": payload.get("pageSize", page_size),
+    }
+
+
+def _map_draft_item(it: dict[str, Any]) -> dict[str, Any]:
+    """Taslak satırı — GİB'e gitmemiş belge.
+
+    Ana giden listesindeki durum eşlemesi taslaklar için yanıltıcı olur (NES
+    taslakta da outgoingStatus/recordStatus='Waiting' döndürür → 'GÖNDERİLİYOR'
+    görünürdü). Taslakta yalnız ilk adım tamam; zarf/yanıt yok.
+    """
+    item = _map_item(it)
+    item.update(
+        {
+            "draft": True,
+            "steps": ["done", "", "", ""],
+            "pipelineLabel": "TASLAK",
+            "pipelineError": False,
+            "rejected": False,
+            "response": None,
+            "envNo": "—",
+        }
+    )
+    return item
+
+
+async def list_drafts(
+    *,
+    base_url: str | None,
+    api_key: str,
+    page: int = 1,
+    page_size: int = 25,
+    search: str | None = None,
+    document_number: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    sort: str | None = None,
+) -> dict[str, Any]:
+    """NES taslak listesi — `/outgoing/invoices/drafts` (GİB'e henüz gönderilmemiş)."""
+    base = (base_url or _DEFAULT_BASE).rstrip("/")
+    # Taslakta durum filtresi anlamsız (hepsi gönderilmemiş) → invoice_status geçilmez.
+    params = _list_params(
+        page=page,
+        page_size=page_size,
+        sort=sort,
+        search=search,
+        document_number=document_number,
+        start_date=start_date,
+        end_date=end_date,
+        invoice_status=None,
+    )
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.get(f"{base}{_DRAFTS_PATH}", params=params, headers=headers)
+    resp.raise_for_status()
+    payload = resp.json()
+    rows = payload.get("data") or []
+    return {
+        "items": [_map_draft_item(r) for r in rows],
         "total": payload.get("totalCount", len(rows)),
         "page": payload.get("page", page),
         "pageSize": payload.get("pageSize", page_size),
@@ -525,11 +644,22 @@ async def list_incoming(
     page: int = 1,
     page_size: int = 25,
     search: str | None = None,
+    document_number: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     base = (base_url or _DEFAULT_BASE).rstrip("/")
-    params: dict[str, Any] = {"page": page, "pageSize": page_size, "sort": "createdAt desc"}
-    if search:
-        params["company"] = search
+    params = _list_params(
+        page=page,
+        page_size=page_size,
+        sort=sort,
+        search=search,
+        document_number=document_number,
+        start_date=start_date,
+        end_date=end_date,
+        invoice_status=None,
+    )
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.get(f"{base}{_INCOMING_PATH}", params=params, headers=headers)

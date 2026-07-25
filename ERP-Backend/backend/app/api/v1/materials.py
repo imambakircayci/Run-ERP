@@ -56,6 +56,11 @@ async def list_materials(
         None,
         description="Virgülle tedarik tipleri — örn: production,both (DB değeri küçük harf).",
     ),
+    usable_only: bool = Query(
+        False,
+        description="True ise yalnız aktif + kullanımdan kaldırılmamış malzemeler döner "
+        "(belge seçicileri için). Bağlama özel bloklar satır-kabul guard'ında zorlanır.",
+    ),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
@@ -74,6 +79,7 @@ async def list_materials(
         bundle_type=bundle_type,
         bundles_only=bundles_only,
         procurement_types=procurement_types,
+        usable_only=usable_only,
     )
     bmap = await service.material_branch_ids_map([r.id for r in rows])
     wmap = await service.material_warehouse_ids_map([r.id for r in rows])

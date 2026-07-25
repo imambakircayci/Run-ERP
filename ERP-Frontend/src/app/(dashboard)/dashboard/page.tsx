@@ -91,6 +91,15 @@ function fmtDateLong(d: Date): string {
   return `${TR_DAYS[d.getDay()]}, ${d.getDate()} ${TR_MONTHS_FULL[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+function humanizeHeaderText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const t = raw.trim();
+  if (t.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:')) return 'Satınalma faturası (otomatik)';
+  if (t.startsWith('DIRECT_ACCEPT:')) return 'Doğrudan kabul (e-fatura)';
+  if (t.startsWith('POS:')) return t.replace(/^POS:/, 'POS satış · ');
+  return t;
+}
+
 function todayMidnight(): Date {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -683,7 +692,7 @@ function RecentActivity({ items, loading }: { items: Snapshot['recentVouchers'];
             const meta = voucherKindMeta(voucher);
             const Icon = meta.Icon;
             const docNo = voucher.document_number_10 ? `${voucher.series_code}-${voucher.document_number_10}` : voucher.series_code;
-            const desc = voucher.header_text?.trim() || partnerLabel(partner) || meta.label;
+            const desc = humanizeHeaderText(voucher.header_text) || partnerLabel(partner) || meta.label;
             const channel = voucher.bank_account_id ? 'Banka' : voucher.cash_journal_id ? 'Kasa' : '—';
             const ago = relativeTime(voucher.created_at);
             return (

@@ -116,8 +116,11 @@ function mapVoucherToRow(v: VoucherEntryResponse): TabloSatir {
     kdvPct = Number.isFinite(kn) ? Math.round(kn) : 0;
   }
 
+  const rawHt = v.header_text?.trim() ?? '';
   const aciklama =
-    (v.header_text && v.header_text.trim()) ||
+    (rawHt.startsWith('AUTO_SUPPLIER_PURCHASE_INVOICE:') ? 'Satınalma faturası (otomatik)' :
+     rawHt.startsWith('DIRECT_ACCEPT:') ? 'Doğrudan kabul (e-fatura)' :
+     rawHt || null) ||
     v.lines?.[0]?.description?.trim() ||
     v.voucher_type;
 

@@ -68,16 +68,53 @@ def _parse_line(ln: ET.Element, idx: int) -> dict[str, Any]:
     }
 
 
+def _parse_party(party: ET.Element | None) -> dict[str, Any]:
+    """UBL Party → cari kartı alanları (satıcı otomatik oluşturma ön-dolgusu için).
+
+    UBL-TR'de adres/iletişim alanlarının ÇOĞU OPSİYONELDİR: gerçek gelen
+    faturalarda çoğu zaman yalnızca il + ilçe + vergi dairesi bulunur; sokak,
+    kapı no, posta kodu ve Contact bloğu hiç gelmeyebilir. Bu yüzden burada
+    hiçbir alan zorunlu tutulmaz — eksikleri kullanıcı onay ekranında tamamlar.
+    """
+    if party is None:
+        return {}
+    addr = party.find("cac:PostalAddress", _NS)
+    contact = party.find("cac:Contact", _NS)
+    return {
+        "vkn": _text(party, "cac:PartyIdentification/cbc:ID"),
+        "vkn_scheme": _attr(party, "cac:PartyIdentification/cbc:ID", "schemeID"),  # VKN | TCKN
+        "name": _text(party, "cac:PartyName/cbc:Name"),
+        "first_name": _text(party, "cac:Person/cbc:FirstName"),
+        "last_name": _text(party, "cac:Person/cbc:FamilyName"),
+        "tax_office": _text(party, "cac:PartyTaxScheme/cac:TaxScheme/cbc:Name"),
+        "website": _text(party, "cbc:WebsiteURI"),
+        "city": _text(addr, "cbc:CityName"),
+        "district": _text(addr, "cbc:CitySubdivisionName"),
+        "street": _text(addr, "cbc:StreetName"),
+        "building_number": _text(addr, "cbc:BuildingNumber"),
+        "postal_zone": _text(addr, "cbc:PostalZone"),
+        "country": _text(addr, "cac:Country/cbc:Name"),
+        "phone": _text(contact, "cbc:Telephone"),
+        "fax": _text(contact, "cbc:Telefax"),
+        "email": _text(contact, "cbc:ElectronicMail"),
+    }
+
+
 def parse_incoming_ubl(xml: str) -> dict[str, Any]:
-    """UBL-TR fatura XML'ini {header, lines} sözlüğüne çevirir."""
+    """UBL-TR fatura XML'ini {header, supplier, lines} sözlüğüne çevirir."""
     root = ET.fromstring(xml.encode("utf-8") if isinstance(xml, str) else xml)
     supplier = root.find("cac:AccountingSupplierParty/cac:Party", _NS)
     customer = root.find("cac:AccountingCustomerParty/cac:Party", _NS)
     lmt = root.find("cac:LegalMonetaryTotal", _NS)
+    wht = root.find("cac:WithholdingTaxTotal", _NS)
     exchange = _text(root, "cac:PricingExchangeRate/cbc:CalculationRate")
 
     header = {
-        "uuid": _text(root, "cbc:UUID"),  # ETTN
+        # ETTN — eşleştirme kaydının ANAHTARI. KÜÇÜK HARFE ÇEVRİLİR: gönderenin
+        # sistemi ETTN'yi büyük harf yazabiliyor (ör. MotoERP), NES'in liste
+        # yanıtındaki `id` ise hep küçük harf. Normalize edilmezse aynı belge iki
+        # farklı anahtara düşer → eşleşmiş fatura kuyrukta "Eşleşmemiş" görünür.
+        "uuid": _text(root, "cbc:UUID").lower(),
         "invoice_no": _text(root, "cbc:ID"),
         "profile_id": _text(root, "cbc:ProfileID"),
         "invoice_type_code": _text(root, "cbc:InvoiceTypeCode"),
@@ -93,6 +130,15 @@ def parse_incoming_ubl(xml: str) -> dict[str, Any]:
         "tax_inclusive_amount": _text(lmt, "cbc:TaxInclusiveAmount"),
         "payable_amount": _text(lmt, "cbc:PayableAmount"),
         "tax_total_amount": _text(root, "cac:TaxTotal/cbc:TaxAmount"),
+        # KDV TEVKİFATI: UBL-TR'de ayrı bir blokta gelir ve ödenecek tutarı düşürür
+        # (PayableAmount = TaxInclusiveAmount − WithholdingTaxTotal). Okunmazsa
+        # cariye tevkifat dahil FAZLA borç yazılır. Türkiye'de temizlik/güvenlik/
+        # danışmanlık/işgücü hizmetlerinde çok yaygındır.
+        "withholding_amount": _text(wht, "cbc:TaxAmount"),
+        "withholding_percent": _text(wht, "cac:TaxSubtotal/cbc:Percent"),
+        "withholding_code": _text(wht, "cac:TaxSubtotal/cac:TaxCategory/cac:TaxScheme/cbc:TaxTypeCode"),
+        "withholding_name": _text(wht, "cac:TaxSubtotal/cac:TaxCategory/cac:TaxScheme/cbc:Name"),
+        "has_withholding": bool(_text(wht, "cbc:TaxAmount")),
     }
     lines = [_parse_line(ln, i) for i, ln in enumerate(root.findall(".//cac:InvoiceLine", _NS), start=1)]
-    return {"header": header, "lines": lines}
+    return {"header": header, "supplier": _parse_party(supplier), "lines": lines}

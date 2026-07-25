@@ -76,7 +76,14 @@ import {
   upsertQuote,
   type SavedQuoteRecord,
 } from '@/features/sales/utils/quoteStorage';
-import { printQuoteDocument, type QuotePrintLineRow } from '@/features/sales/utils/quotePrint';
+import {
+  printQuoteDocument,
+  type QuotePrintLineRow,
+  type QuotePrintExchangeRow,
+  QUOTE_PRINT_COMPANY_DEFAULT,
+  QUOTE_PRINT_TERMS_DEFAULT,
+  QUOTE_PRINT_BANK_DEFAULT,
+} from '@/features/sales/utils/quotePrint';
 import { partnerAddressRowToSnapshot } from '@/features/sales/utils/partnerAddressSnapshot';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
@@ -827,7 +834,12 @@ export function SalesQuoteWorkspace({
   }, [effectiveRateToTry, generalRatesByCurrency, selectedCurrencyCode, totalsInput.grandIncVat]);
 
   const handlePrintQuote = useCallback(() => {
+    const cur = currency.toUpperCase();
+    /** 4A satır hücreleri sembolsüz (ör. "1.250,00"). */
+    const plainMoney = (v: number) =>
+      Number.isFinite(v) ? v.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
     const printLines: QuotePrintLineRow[] = [];
+    const vatRates = new Set<number>();
     let n = 0;
     for (const line of lines) {
       if (!line.material_id || !line.unit_of_measure_id || !isWorkspaceLinePayloadRow(line)) continue;
@@ -847,33 +859,27 @@ export function SalesQuoteWorkspace({
         vatP = Number.isFinite(v) ? v : 0;
       }
       vatP = vatP ?? 0;
-      let otvP = parseNum(line.otv_rate);
-      if (otvP == null && mat) {
-        const o = parseFloat(String(mat.special_consumption_tax_rate ?? '0'));
-        otvP = Number.isFinite(o) ? o : 0;
-      }
-      otvP = otvP ?? 0;
+      vatRates.add(vatP);
       const gross = lineGrossExVat(qty, unitEx);
-      const netAfter = applyLineDiscounts(
-        gross,
-        parseNum(line.line_discount_percent),
-        parseNum(line.line_discount_amount),
-      );
-      const otvAmt = lineOtvAmount(netAfter, otvP);
-      const vatAmt = lineVatAmount(netAfter + otvAmt, vatP);
+      const discPct = parseNum(line.line_discount_percent);
+      const discAmt = parseNum(line.line_discount_amount);
+      const netAfter = applyLineDiscounts(gross, discPct, discAmt);
+      let discountDisplay = '–';
+      if (discPct != null && discPct > 0) {
+        discountDisplay = `%${formatPercentInput(String(discPct))}`;
+      } else if (discAmt != null && discAmt > 0) {
+        discountDisplay = plainMoney(discAmt);
+      }
       const uom = units.find((u) => u.id === line.unit_of_measure_id)?.code ?? '—';
       printLines.push({
         lineNo: n,
-        materialCode: mat?.material_number ?? '',
         materialName: mat?.name ?? '',
+        materialCode: mat?.material_number ?? '',
         qty: line.quantity,
         uom,
-        unitPriceEx: formatMoneyTr(unitEx, currency),
-        discPct: line.line_discount_percent || '0',
-        discAmt: line.line_discount_amount || '0',
-        vatPct: String(vatP),
-        otvPct: String(otvP),
-        lineTotalInc: formatMoneyTr(netAfter + otvAmt + vatAmt, currency),
+        unitPriceEx: plainMoney(unitEx),
+        discountDisplay,
+        lineNetEx: plainMoney(netAfter),
       });
     }
     if (!printLines.length) {
@@ -882,28 +888,62 @@ export function SalesQuoteWorkspace({
       return;
     }
     setFormError('');
-    const pLegal = partnerDetail?.legal_name || partnerDetail?.search_name || '';
-    const pTax = partnerDetail?.tax_id ? `VKN/TCKN: ${partnerDetail.tax_id}` : '';
-    const custLines = [pLegal, addressDetailText.trim(), pTax].filter(Boolean);
+
+    const vatLabel = vatRates.size === 1 ? `KDV %${formatPercentInput(String([...vatRates][0]))}` : 'KDV';
+
+    // Kur bilgileri (KUR BİLGİLERİ) — TCMB genel kur tablosundan USD/EUR/GBP.
+    const exchangeRows: QuotePrintExchangeRow[] = [];
+    for (const code of ['USD', 'EUR', 'GBP'] as const) {
+      const rate = generalRatesByCurrency.get(code);
+      if (rate != null && rate > 0) {
+        exchangeRows.push({
+          pair: `${code}/TRY`,
+          value: rate.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }),
+        });
+      }
+    }
+    const rd = generalRatesData?.resolved_date;
+    const rdTr = rd && /^\d{4}-\d{2}-\d{2}$/.test(rd) ? `${rd.slice(8, 10)}.${rd.slice(5, 7)}.${rd.slice(0, 4)}` : rd;
+    const exchangeLabel = rdTr ? `KUR BİLGİLERİ · TCMB ${rdTr}` : 'KUR BİLGİLERİ';
+
+    // Müşteri (SAYIN) künyesi — tek satır: adres · VKN/TCKN · cari kod.
+    const customerName =
+      partnerDetail?.legal_name || partnerDetail?.search_name || selectedPartnerSummary || '—';
+    const subParts = [
+      addressDetailText.trim().replace(/\s*\n\s*/g, ' · '),
+      partnerDetail?.tax_id ? `VKN/TCKN ${partnerDetail.tax_id}` : '',
+      partnerDetail?.code ? `Cari ${partnerDetail.code}` : '',
+    ].filter((x) => x && x.trim());
+
     printQuoteDocument({
-      companyTitle: 'Teklif veren',
-      companyLines: ['Şirket bilgileri (ERP tenant / satış ayarları)'],
+      companyName: QUOTE_PRINT_COMPANY_DEFAULT.name,
+      companyLines: QUOTE_PRINT_COMPANY_DEFAULT.lines,
+      title: 'TEKLİF',
       quoteNo: documentNo.trim() || '—',
       quoteDate: orderDate,
       validUntil: quoteValidUntil.trim() || '—',
-      customerLines: custLines.length ? custLines : ['—'],
-      paymentTerms: 'Ödeme koşulları: müşteri anlaşmasına göre',
+      currency: cur,
+      customerName,
+      customerSubLine: subParts.join(' · ') || '—',
       lines: printLines,
+      exchangeLabel,
+      exchangeRows,
       subtotalEx: formatMoneyTr(totalsInput.subtotalEx, currency),
-      lineDisc: formatMoneyTr(totalsInput.lineLevelDiscountEx, currency),
-      headerDisc: formatMoneyTr(totalsInput.headerDiscountEx, currency),
-      netEx: formatMoneyTr(totalsInput.netExAfterHeader, currency),
-      otvTotal: formatMoneyTr(totalsInput.otvTotal, currency),
+      discountTotal: formatMoneyTr(totalsInput.lineLevelDiscountEx + totalsInput.headerDiscountEx, currency),
+      discountIsZero: totalsInput.lineLevelDiscountEx + totalsInput.headerDiscountEx <= 0,
+      otvTotal: totalsInput.otvTotal > 0 ? formatMoneyTr(totalsInput.otvTotal, currency) : undefined,
+      vatLabel,
       vatTotal: formatMoneyTr(totalsInput.vatTotal, currency),
       grandTotal: formatMoneyTr(totalsInput.grandIncVat, currency),
-      currency: currency.toUpperCase(),
-      notes: [notes.trim(), referenceNo.trim() ? `Ref: ${referenceNo}` : ''].filter(Boolean).join('\n') || '—',
-      signatory: 'Yetkili adı / ünvan',
+      descriptionText: [QUOTE_PRINT_TERMS_DEFAULT.description, notes.trim(), referenceNo.trim() ? `Ref: ${referenceNo.trim()}` : '']
+        .filter(Boolean)
+        .join(' '),
+      paymentText: QUOTE_PRINT_TERMS_DEFAULT.payment,
+      deliveryText: QUOTE_PRINT_TERMS_DEFAULT.delivery,
+      bankHeaderRight: QUOTE_PRINT_BANK_DEFAULT.headerRight,
+      bankAccounts: QUOTE_PRINT_BANK_DEFAULT.accounts,
+      preparedByLabel: 'Hazırlayan',
+      authorizedLabel: 'Yetkili İmza & Kaşe',
     });
   }, [
     lines,
@@ -911,6 +951,7 @@ export function SalesQuoteWorkspace({
     units,
     totalsInput,
     partnerDetail,
+    selectedPartnerSummary,
     addressDetailText,
     documentNo,
     orderDate,
@@ -918,6 +959,8 @@ export function SalesQuoteWorkspace({
     currency,
     notes,
     referenceNo,
+    generalRatesByCurrency,
+    generalRatesData,
   ]);
 
   const applyFromRecord = useCallback((rec: SavedQuoteRecord) => {

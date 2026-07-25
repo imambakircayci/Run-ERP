@@ -510,17 +510,6 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         end=True,
     ),
     CatalogRouteItem(
-        id="dashboard-procurement-einvoice-match",
-        href="/dashboard/procurement/e-fatura-eslestirme",
-        label="e-Fatura Eşleştirme",
-        kind="tab",
-        required=(),
-        icon="arrow-left-right",
-        order=56,
-        section_root="/dashboard/procurement",
-        end=True,
-    ),
-    CatalogRouteItem(
         id="dashboard-procurement-reports",
         href="/dashboard/procurement/raporlar",
         label="Raporlar",
@@ -740,6 +729,17 @@ CATALOG_ROUTES: tuple[CatalogRouteItem, ...] = (
         required=(),
         icon="receipt",
         order=65,
+        section_root="/dashboard/sales",
+    ),
+    # e-Fatura Takibi — satış faturalarının e-Belge (e-Fatura/e-Arşiv) durum izleme ekranı.
+    CatalogRouteItem(
+        id="dashboard-sales-einvoice-tracking",
+        href="/dashboard/sales/e-fatura-takibi",
+        label="e-Fatura Takibi",
+        kind="tab",
+        required=(),
+        icon="send",
+        order=66,
         section_root="/dashboard/sales",
     ),
     CatalogRouteItem(

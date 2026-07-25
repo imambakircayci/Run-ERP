@@ -63,10 +63,21 @@
 
 /* === BODY WRAP === */
 .eb-body {
-  padding: 18px 0 40px;
+  padding: 6px 0 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
+}
+
+/* Kaydırılabilir tabloda başlık satırı sabit kalsın */
+.eb-visual-root table.dense.eb-sticky-head thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f4f6fa;
+}
+.eb-visual-root table.dense.eb-sticky-head thead th:last-child {
+  z-index: 4;
 }
 
 /* === HERO BANNER === */
@@ -84,7 +95,7 @@
 }
 /* Alt sekme başlık şeridi — overview hero'sundan daha kompakt */
 .eb-visual-root .eb-section-banner {
-  padding: 16px 20px;
+  padding: 12px 18px;
 }
 .eb-visual-root .eb-section-banner .pb-title h1 {
   font-size: 18px;
@@ -122,101 +133,6 @@
   font-size: 12.5px;
   color: rgba(255, 255, 255, 0.78);
   max-width: 520px;
-}
-.eb-visual-root .pb-kpis {
-  display: flex;
-  gap: 24px;
-  align-items: center;
-}
-.eb-visual-root .pb-kpi {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-}
-.eb-visual-root .pb-kpi-lbl {
-  font-family: var(--eb-font-geist-mono), monospace;
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.6);
-  font-weight: 600;
-}
-.eb-visual-root .pb-kpi-val {
-  font-family: var(--eb-font-geist-mono), monospace;
-  font-size: 18px;
-  font-weight: 700;
-  color: #fff;
-  margin-top: 3px;
-}
-.eb-visual-root .pb-kpi-sub {
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.68);
-  margin-top: 1px;
-}
-.eb-visual-root .pb-divider {
-  width: 1px;
-  height: 32px;
-  background: rgba(255, 255, 255, 0.18);
-}
-
-/* === SECONDARY TABS === */
-.eb-visual-root .subtabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 6px;
-  border-radius: 12px;
-  background: #fff;
-  border: 1px solid var(--border-soft);
-  box-shadow: var(--shadow-soft);
-  overflow-x: auto;
-}
-.eb-visual-root .subtab {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-3);
-  border: none;
-  cursor: pointer;
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  font-family: inherit;
-  text-decoration: none;
-}
-.eb-visual-root .subtab:hover {
-  background: rgba(15, 45, 98, 0.04);
-  color: var(--ink-2);
-}
-.eb-visual-root .subtab.active {
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  font-weight: 600;
-}
-.eb-visual-root .subtab .count {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  font-family: var(--eb-font-geist-mono), monospace;
-  background: rgba(15, 45, 98, 0.06);
-  color: var(--ink-3);
-}
-.eb-visual-root .subtab.active .count {
-  background: rgba(0, 102, 204, 0.12);
-  color: var(--primary);
-}
-.eb-visual-root .subtab.warn .count {
-  background: var(--warning-soft);
-  color: #92400e;
-}
-.eb-visual-root .subtab svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 1.8;
 }
 
 .eb-visual-root .eb-screen {
@@ -480,6 +396,28 @@
 .eb-visual-root table.dense thead {
   background: rgba(245, 247, 250, 0.7);
 }
+/* Son sütun (Detay / Aksiyon) sağa YAPIŞIK: dense tablolar geniştir ve
+   .table-scroll yatay kayar; kayınca Detay butonu ekrandan çıkıp görünmez
+   oluyordu. Sticky + sol gölge ile hep sağda kalır. */
+.eb-visual-root table.dense thead th:last-child,
+.eb-visual-root table.dense tbody td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -8px 0 8px -8px rgba(15, 23, 42, 0.16);
+}
+.eb-visual-root table.dense thead th:last-child {
+  background: #f4f6fa;
+}
+.eb-visual-root table.dense tbody td:last-child {
+  background: #fff;
+}
+.eb-visual-root table.dense tbody tr:hover td:last-child {
+  background: #f5f8ff;
+}
+.eb-visual-root table.dense tbody tr.row-warning td:last-child {
+  background: #fff9f0;
+}
 .eb-visual-root table.dense th {
   padding: 8px 10px;
   text-align: left;
@@ -491,17 +429,6 @@
   white-space: nowrap;
   border-bottom: 1px solid var(--border-soft);
   cursor: default;
-}
-.eb-visual-root table.dense th.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-.eb-visual-root table.dense th.sortable:hover {
-  color: var(--primary);
-}
-.eb-visual-root table.dense th .sort-ind {
-  margin-left: 4px;
-  color: var(--primary);
 }
 .eb-visual-root table.dense td {
   padding: 7px 10px;
@@ -680,39 +607,6 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-}
-.eb-visual-root .chart-card {
-  padding: 18px;
-}
-.eb-visual-root .chart-card h4 {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.eb-visual-root .chart-card .sub {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-.eb-visual-root .chart-card svg.line {
-  width: 100%;
-  height: 140px;
-  display: block;
-  margin-top: 10px;
-}
-.eb-visual-root .legend {
-  display: flex;
-  gap: 14px;
-  font-size: 11px;
-  color: var(--ink-3);
-  margin-top: 10px;
-}
-.eb-visual-root .legend i {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  margin-right: 6px;
-  vertical-align: middle;
 }
 
 /* === ACTIVITY FEED === */
@@ -898,12 +792,6 @@
   margin-top: 2px;
 }
 
-/* === SETTINGS (e-Belge Ayarları) === */
-.eb-visual-root .settings-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
 .eb-visual-root .form-grid {
   padding: 20px 22px;
   display: grid;
@@ -942,63 +830,6 @@
   border-color: var(--primary);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(0, 102, 204, 0.12);
-}
-.eb-visual-root .toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
-  background: #f8fafc;
-}
-.eb-visual-root .toggle-row .t-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.eb-visual-root .toggle-row .t-sub {
-  font-size: 11px;
-  color: var(--ink-3);
-  margin-top: 2px;
-}
-.eb-visual-root .switch {
-  width: 38px;
-  height: 21px;
-  border-radius: 999px;
-  background: #cbd5e1;
-  position: relative;
-  flex-shrink: 0;
-  cursor: pointer;
-  border: none;
-  transition: background 0.18s;
-}
-.eb-visual-root .switch.on {
-  background: var(--primary);
-}
-.eb-visual-root .switch::after {
-  content: "";
-  position: absolute;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  background: #fff;
-  top: 2px;
-  left: 2px;
-  transition: transform 0.18s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-}
-.eb-visual-root .switch.on::after {
-  transform: translateX(17px);
-}
-.eb-visual-root .logo-drop {
-  border: 1.5px dashed var(--border);
-  border-radius: 12px;
-  padding: 22px;
-  text-align: center;
-  color: var(--ink-3);
-  background: #f8fafc;
 }
 
 /* === EMPTY / PLACEHOLDER === */
@@ -1129,6 +960,16 @@
   }
   to {
     transform: translateX(0);
+  }
+}
+@keyframes eb-slide-up {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
   }
 }
 .eb-visual-root .drawer-head {
@@ -1528,31 +1369,6 @@
   margin-top: 2px;
 }
 
-/* XML preview */
-.eb-visual-root pre.xml {
-  margin: 0;
-  padding: 14px;
-  background: #0c1024;
-  color: #e2e8f0;
-  font-family: var(--eb-font-geist-mono), monospace;
-  font-size: 11px;
-  line-height: 1.55;
-  border-radius: 8px;
-  overflow: auto;
-  max-height: 240px;
-}
-.eb-visual-root pre.xml .tag {
-  color: #7ec5ff;
-}
-.eb-visual-root pre.xml .attr {
-  color: #c4b5fd;
-}
-.eb-visual-root pre.xml .val {
-  color: #fcd34d;
-}
-.eb-visual-root pre.xml .txt {
-  color: #a7f3d0;
-}
 
 /* === RESPONSIVE === */
 @media (max-width: 1100px) {
@@ -1561,7 +1377,6 @@
   }
   .eb-visual-root .grid-2,
   .eb-visual-root .grid-2-eq,
-  .eb-visual-root .settings-grid,
   .eb-visual-root .form-grid {
     grid-template-columns: 1fr;
   }
@@ -1573,7 +1388,43 @@
   .eb-visual-root .metric-grid {
     grid-template-columns: 1fr;
   }
-  .eb-visual-root .pb-kpis {
-    display: none;
-  }
+}
+
+/* ── Katlanabilir bölüm (fatura formunda adres/iletişim gibi opsiyonel alanlar)
+      Ekranı 9 alanla korkutmamak için varsayılan kapalı; başlıkta kaç alanın
+      dolu olduğu yazar, böylece kapalıyken bilgi kaybolmaz. ───────────────── */
+.eb-visual-root .eb-collapse {
+  border-top: 1px solid var(--border-soft);
+  margin: 4px 22px 0;
+  padding-bottom: 6px;
+}
+.eb-visual-root .eb-collapse-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 11px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: left;
+}
+.eb-visual-root .eb-collapse-head:hover { color: var(--primary); }
+.eb-visual-root .eb-collapse-chev {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: transform 0.15s ease;
+}
+.eb-visual-root .eb-collapse-chev.open { transform: rotate(90deg); }
+.eb-visual-root .eb-collapse-note {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-4);
 }

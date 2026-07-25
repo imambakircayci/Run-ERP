@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -46,6 +47,7 @@ class MaterialRepository(BaseRepository[MaterialMaster]):
         bundle_type: str | None = None,
         bundles_only: bool = False,
         procurement_types: list[str] | None = None,
+        usable_only: bool = False,
     ) -> list[MaterialMaster]:
         stmt = select(MaterialMaster)
         if bundle_type is not None:
@@ -54,6 +56,15 @@ class MaterialRepository(BaseRepository[MaterialMaster]):
             stmt = stmt.where(MaterialMaster.bundle_type.is_not(None))
         if procurement_types:
             stmt = stmt.where(MaterialMaster.procurement_type.in_(procurement_types))
+        if usable_only:
+            # Bağlam-bağımsız kullanılabilirlik: aktif + kullanımdan kaldırılmamış.
+            # (Bağlama özel bloklar — sales/purchase/production_blocked — satır-kabul
+            #  guard'ında zorlanır; liste seviyesinde genel filtre bunları içermez.)
+            stmt = stmt.where(MaterialMaster.is_active.is_(True))
+            stmt = stmt.where(
+                (MaterialMaster.discontinuation_date.is_(None))
+                | (MaterialMaster.discontinuation_date > date.today())
+            )
         if procurement_types:
             stmt = stmt.order_by(MaterialMaster.material_number.asc())
         else:

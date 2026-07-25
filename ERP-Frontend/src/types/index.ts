@@ -182,6 +182,9 @@ export interface UserResponse {
   is_primary_admin?: boolean;
   must_change_password?: boolean;
   email_verified?: boolean;
+  is_locked?: boolean;
+  locked_at?: string | null;
+  lock_reason?: string | null;
   created_at: string;
   ui_layout?: UiLayoutState | null;
 }

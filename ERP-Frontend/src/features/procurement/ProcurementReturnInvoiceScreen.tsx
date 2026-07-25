@@ -51,6 +51,7 @@ import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureA
 import { getSuppliers } from '@/features/partners/services/partnerApi';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import { fetchMatchByReceipt, type MatchRecord } from '@/features/e-belge/services/ebelgeApi';
 import {
   formatDecimal,
   parseNum,
@@ -563,6 +564,7 @@ export default function ProcurementReturnInvoiceScreen() {
   const [branches, setBranches] = useState<AccountingBranch[]>([]);
 
   const [rows, setRows] = useState<RowState[]>([]);
+  const [eInvoiceMatch, setEInvoiceMatch] = useState<(MatchRecord & { found: boolean }) | null>(null);
 
   const [receiptDate, setReceiptDate] = useState(todayIsoDate());
   const [invoiceDate, setInvoiceDate] = useState(todayIsoDate());
@@ -585,6 +587,14 @@ export default function ProcurementReturnInvoiceScreen() {
     if (sourceId) setSelectedSourceIds([sourceId]);
     else if (forceBlankNew) setSelectedSourceIds([]);
   }, [forceBlankNew, sourceId, viewReceiptId]);
+
+  useEffect(() => {
+    const id = sourceHeader?.id?.trim();
+    if (!id) { setEInvoiceMatch(null); return; }
+    let cancelled = false;
+    fetchMatchByReceipt(id).then((m) => { if (!cancelled) setEInvoiceMatch(m); }).catch(() => { if (!cancelled) setEInvoiceMatch(null); });
+    return () => { cancelled = true; };
+  }, [sourceHeader?.id]);
 
   const reload = useCallback(async () => {
     const sourceIds = selectedSourceIds;
@@ -1650,6 +1660,53 @@ export default function ProcurementReturnInvoiceScreen() {
               </PrmField>
             </div>
           </PrmFormCard>
+
+          {eInvoiceMatch?.found ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 10,
+                background: 'rgba(139,92,246,0.06)',
+                border: '1px solid rgba(139,92,246,0.18)',
+                fontSize: 12,
+                color: '#5b21b6',
+              }}
+            >
+              <FileText className="h-4 w-4 shrink-0" style={{ color: '#7c3aed' }} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 600 }}>
+                  e-Fatura Eşleşmesi:{' '}
+                  <span style={{ fontWeight: 700 }}>
+                    {eInvoiceMatch.status === 'direct_accepted'
+                      ? 'Doğrudan Kabul'
+                      : eInvoiceMatch.status === 'created'
+                        ? 'Oluşturuldu'
+                        : 'Eşleştirildi'}
+                  </span>
+                </div>
+                {eInvoiceMatch.incoming_uuid ? (
+                  <div style={{ fontSize: 11, color: '#6d28d9', marginTop: 2 }}>
+                    Gelen e-fatura: {eInvoiceMatch.incoming_uuid.slice(0, 12)}…
+                  </div>
+                ) : null}
+              </div>
+              <Link
+                href="/dashboard/e-belge"
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: '#7c3aed',
+                  textDecoration: 'underline',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Eşleştirmeye Git →
+              </Link>
+            </div>
+          ) : null}
 
           {/* İade fatura bilgileri */}
           <PrmFormCard

@@ -105,3 +105,30 @@ class SystemAPIKeyError(ERPException):
             detail="Geçersiz veya eksik System API Key.",
             error_code="INVALID_SYSTEM_KEY",
         )
+
+
+class AccountLockedError(ERPException):
+    """Hesap brute-force veya admin tarafından bloke edildiğinde."""
+    def __init__(
+        self,
+        detail: str = "Hesabınız bloke edildi. Şifrenizi sıfırlayın veya yöneticinizle iletişime geçin.",
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(
+            status_code=423,
+            detail=detail,
+            error_code="ACCOUNT_LOCKED",
+        )
+        self.retry_after = retry_after
+
+
+class RateLimitExceededError(ERPException):
+    """IP veya email bazlı rate limit aşıldığında."""
+    def __init__(self, retry_after: int = 60) -> None:
+        super().__init__(
+            status_code=429,
+            detail=f"Çok fazla istek. Lütfen {retry_after} saniye sonra tekrar deneyin.",
+            error_code="RATE_LIMIT_EXCEEDED",
+        )
+        self.retry_after = retry_after
+

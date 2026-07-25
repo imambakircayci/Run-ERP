@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -237,10 +237,12 @@ async def list_purchase_receipts(
     has_supplier_purchase_invoice: bool | None = None,
     kind: str | None = None,
     source_purchase_receipt_id: uuid.UUID | None = None,
+    year: int | None = Query(None, ge=2000, le=2100, description="Mal kabul tarihi yılı"),
     service: PurchaseReceiptService = Depends(get_purchase_receipt_service),
     session: AsyncSession = Depends(get_tenant_session),
     _user: User = Depends(get_current_user),
 ) -> APIResponse:
+    receipt_repo = PurchaseReceiptRepository(session)
     rows = await service.list_recent(
         skip=skip,
         limit=limit,
@@ -249,17 +251,27 @@ async def list_purchase_receipts(
         has_supplier_purchase_invoice=has_supplier_purchase_invoice,
         kind=kind,
         source_purchase_receipt_id=source_purchase_receipt_id,
+        year=year,
+    )
+    # Sayfalama için filtreye uyan TOPLAM — istemci "sayfa 3/40" diyebilsin ve
+    # sessizce ilk N kaydı gösterip gerisini yutmasın.
+    total = await receipt_repo.count_recent(
+        partner_id=partner_id,
+        status=status,
+        has_supplier_purchase_invoice=has_supplier_purchase_invoice,
+        kind=kind,
+        source_purchase_receipt_id=source_purchase_receipt_id,
+        year=year,
     )
     creator_names = await creator_display_map(session, (r.created_by for r in rows))
-    receipt_repo = PurchaseReceiptRepository(session)
     out: list[dict] = []
     for r in rows:
-        rid = r.id
+        # `list_recent` satırları selectinload ile getirir; eskiden burada her satır
+        # için ayrıca get_with_lines() çağrılıyordu (N+1). Numara ataması `r`'yi
+        # yerinde günceller, yeniden çekmeye gerek yok.
         await service.ensure_header_document_numbers(r)
-        fresh = await receipt_repo.get_with_lines(rid)
-        if fresh is not None:
-            out.append(await _header_to_response(session, fresh, creator_names=creator_names))
-    return APIResponse(data=out)
+        out.append(await _header_to_response(session, r, creator_names=creator_names))
+    return APIResponse(data={"items": out, "total": total, "skip": skip, "limit": limit})
 
 
 @router.post(

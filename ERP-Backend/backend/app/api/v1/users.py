@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select, text
@@ -6,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_tenant_session, require_tenant_user_manager
 from app.core.constants import normalize_email
-from app.core.exceptions import DuplicateRecordError, ERPException
+from app.core.exceptions import DuplicateRecordError, ERPException, ForbiddenError
 from app.core.security import hash_password
 from app.models.tenant import Tenant
 from app.models.user import User
@@ -263,3 +264,57 @@ async def update_my_tasks(
     raw = user.tasks or {}
     payload = TasksResponse(tasks=raw.get("tasks", []))
     return APIResponse(message="Görevler kaydedildi.", data=payload.model_dump())
+
+
+@router.patch("/{user_id}/lock", response_model=APIResponse)
+async def lock_user(
+    user_id: uuid.UUID,
+    _: User = Depends(require_tenant_user_manager),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    """Kullanıcıyı bloke eder (admin işlemi)."""
+    repo = UserRepository(session)
+    user = await repo.get_by_id(user_id)
+    if not user:
+        raise ForbiddenError("Kullanıcı bulunamadı.")
+    if user.is_primary_admin:
+        raise ForbiddenError("Ana yönetici hesabı bloke edilemez.")
+    if user.is_locked:
+        return APIResponse(message="Kullanıcı zaten bloke durumunda.")
+
+    await repo.update(user, {
+        "is_locked": True,
+        "locked_at": datetime.now(timezone.utc),
+        "lock_reason": "Admin tarafından bloke edildi.",
+    })
+    return APIResponse(
+        message="Kullanıcı bloke edildi.",
+        data=UserResponse.model_validate(user).model_dump(mode="json"),
+    )
+
+
+@router.patch("/{user_id}/unlock", response_model=APIResponse)
+async def unlock_user(
+    user_id: uuid.UUID,
+    _: User = Depends(require_tenant_user_manager),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> APIResponse:
+    """Kullanıcının blokesini kaldırır ve şifre değişikliğini zorunlu kılar."""
+    repo = UserRepository(session)
+    user = await repo.get_by_id(user_id)
+    if not user:
+        raise ForbiddenError("Kullanıcı bulunamadı.")
+    if not user.is_locked:
+        return APIResponse(message="Kullanıcı zaten bloke değil.")
+
+    await repo.update(user, {
+        "is_locked": False,
+        "locked_at": None,
+        "lock_reason": None,
+        "must_change_password": True,
+    })
+    return APIResponse(
+        message="Kullanıcı blokesi kaldırıldı. Kullanıcı bir sonraki girişte şifresini değiştirmek zorundadır.",
+        data=UserResponse.model_validate(user).model_dump(mode="json"),
+    )
+
