@@ -48,11 +48,14 @@ import {
 import { createSalesCreditNoteDraft, postSalesCreditNote } from '@/features/sales/services/salesReturnInvoiceApi';
 import {
   applyLineDiscounts,
+  computeTaxBreakdown,
   lineGrossExVat,
   lineOtvAmount,
   lineVatAmount,
   parseSalesDecimal,
+  type LineMoneyInput,
 } from '@/features/sales/utils/salesTotals';
+import { useWithholdingRatioMap } from '@/features/sales/utils/useWithholdingRatioMap';
 import {
   canSendSalesInvoiceEInvoice,
   isSalesInvoiceEInvoiceLocked,
@@ -119,6 +122,8 @@ type Totals = {
   otv: number;
   vat: number;
   grand: number;
+  withheld: number; // tevkif edilen toplam KDV (iade faturasında 0)
+  payable: number; // ödenecek = grand − withheld
   filledCount: number;
   validLines: number;
 };
@@ -2067,9 +2072,10 @@ export function SalesInvoiceWorkspace() {
     [directReturnableLines],
   );
 
+  const whtRatioByCode = useWithholdingRatioMap();
   const totals: Totals = useMemo(() => {
     if (!mergedDetail) {
-      return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, filledCount: 0, validLines: 0 };
+      return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, withheld: 0, payable: 0, filledCount: 0, validLines: 0 };
     }
 
     let subtotal = 0;
@@ -2079,6 +2085,7 @@ export function SalesInvoiceWorkspace() {
     let vat = 0;
     let filledCount = 0;
     let validLines = 0;
+    let withheld = 0;
 
     const addLineTotals = (q: number, ln: SalesOrderLineResponse) => {
       if (q <= 0) return;
@@ -2092,6 +2099,10 @@ export function SalesInvoiceWorkspace() {
       net += lineDiscount;
       otv += otvAmt;
       vat += vatAmt;
+      // Tevkifat: satırın malzemesindeki koddan oran çözülür (backend snapshot mantığı: malzemeden).
+      const wcode = ln.material_id ? (materialCardById[ln.material_id]?.withholding_tax_code ?? '') : '';
+      const wratio = wcode ? (whtRatioByCode[wcode] ?? 0) : 0;
+      if (wratio > 0 && vatAmt > 0) withheld += vatAmt * wratio;
     };
 
     if (invoiceViewMode && savedInvoice) {
@@ -2145,6 +2156,8 @@ export function SalesInvoiceWorkspace() {
       otv,
       vat,
       grand: net + otv + vat,
+      withheld,
+      payable: net + otv + vat - withheld,
       filledCount,
       validLines,
     };
@@ -2160,11 +2173,14 @@ export function SalesInvoiceWorkspace() {
     invoiceViewMode,
     savedInvoice,
     lineUnitPrice,
+    materialCardById,
+    whtRatioByCode,
   ]);
 
   const directReturnTotals: Totals = useMemo(() => {
+    // İade faturasında (CREDIT_NOTE) belge tipi IADE kalır; tevkifat uygulanmaz → withheld 0.
     if (!directReturnInvoiceMode) {
-      return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, filledCount: 0, validLines: 0 };
+      return { subtotal: 0, discount: 0, net: 0, otv: 0, vat: 0, grand: 0, withheld: 0, payable: 0, filledCount: 0, validLines: 0 };
     }
     let subtotal = 0;
     let discount = 0;
@@ -2190,10 +2206,57 @@ export function SalesInvoiceWorkspace() {
       otv += otvAmt;
       vat += vatAmt;
     }
-    return { subtotal, discount, net, otv, vat, grand: net + otv + vat, filledCount, validLines };
+    return { subtotal, discount, net, otv, vat, grand: net + otv + vat, withheld: 0, payable: net + otv + vat, filledCount, validLines };
   }, [directReturnInvoiceMode, directReturnDisplayRows, qtyByLine]);
 
   const activeTotals = directReturnInvoiceMode ? directReturnTotals : totals;
+
+  /**
+   * Dip toplam için oran-bazlı KDV kırılımı. `totals`/`directReturnTotals` ile AYNI kaynak
+   * ve aynı hesap (lineGrossExVat→applyLineDiscounts→ÖTV→KDV) kullanılır; yalnız gösterim
+   * amaçlıdır (para toplamlarına dokunmaz), bu yüzden `activeTotals.vat` ile birebir uyumludur.
+   */
+  const activeVatBreakdown = useMemo(() => {
+    const inputs: LineMoneyInput[] = [];
+    if (directReturnInvoiceMode) {
+      for (const ln of directReturnDisplayRows) {
+        const open = ln.maxReturnable;
+        if (open <= 0) continue;
+        const q = Math.min(parseQty(qtyByLine[ln.key] ?? ''), open);
+        if (q <= 0) continue;
+        inputs.push({
+          quantity: q,
+          unitPriceEx: ln.unitPrice,
+          vatRatePercent: ln.vatRate,
+          otvRatePercent: ln.otvRate,
+          lineDiscountPercent: ln.discountPercent,
+          lineDiscountAmount: ln.discountAmount,
+        });
+      }
+    } else if (mergedDetail) {
+      for (const [id, q] of invoiceQtyMap.entries()) {
+        if (q <= 0) continue;
+        const ln = mergedDetail.lines.find((l) => l.id === id);
+        if (!ln) continue;
+        inputs.push({
+          quantity: q,
+          unitPriceEx: lineUnitPrice(ln),
+          vatRatePercent: Number(ln.vat_rate ?? 0),
+          otvRatePercent: Number(ln.otv_rate ?? 0),
+          lineDiscountPercent: Number(ln.line_discount_percent ?? 0),
+          lineDiscountAmount: Number(ln.line_discount_amount ?? 0),
+        });
+      }
+    }
+    return computeTaxBreakdown({ lines: inputs, headerDiscountType: 'none', headerDiscountValue: null });
+  }, [
+    directReturnInvoiceMode,
+    directReturnDisplayRows,
+    qtyByLine,
+    mergedDetail,
+    invoiceQtyMap,
+    lineUnitPrice,
+  ]);
 
   const selectedCurrencyCode = useMemo(
     () => (detail?.currency_code ?? directReturnSourceInvoice?.currency_code ?? 'TRY').trim().toUpperCase(),
@@ -4202,12 +4265,27 @@ export function SalesInvoiceWorkspace() {
                   ...(activeTotals.otv > 0
                     ? [{ label: 'ÖTV', value: `${fmt(activeTotals.otv)} ${selectedCurrencyCode}` }]
                     : []),
-                  { label: 'KDV', value: `${fmt(activeTotals.vat)} ${selectedCurrencyCode}` },
+                  ...(activeVatBreakdown.vatByRate.length > 0
+                    ? activeVatBreakdown.vatByRate.map((r) => ({
+                        label: `KDV %${r.ratePercent}`,
+                        value: `${fmt(r.amount)} ${selectedCurrencyCode}`,
+                      }))
+                    : [{ label: 'KDV', value: `${fmt(activeTotals.vat)} ${selectedCurrencyCode}` }]),
                   {
-                    label: 'GENEL TOPLAM',
+                    label: activeTotals.withheld > 0 ? 'KDV Dahil Toplam' : 'GENEL TOPLAM',
                     value: `${fmt(activeTotals.grand)} ${selectedCurrencyCode}`,
-                    highlight: true,
+                    highlight: activeTotals.withheld <= 0,
                   },
+                  ...(activeTotals.withheld > 0
+                    ? [
+                        { label: 'Tevkifat', value: `− ${fmt(activeTotals.withheld)} ${selectedCurrencyCode}` },
+                        {
+                          label: 'ÖDENECEK TUTAR',
+                          value: `${fmt(activeTotals.payable)} ${selectedCurrencyCode}`,
+                          highlight: true,
+                        },
+                      ]
+                    : []),
                   ...(usdApprox != null ? [{ label: 'USD karşılığı', value: `${fmt(usdApprox)} USD` }] : []),
                 ]}
               />
@@ -4270,9 +4348,12 @@ export function SalesInvoiceWorkspace() {
                   <SalesFooterMetric label="Kalem" value={`${activeTotals.validLines} adet`} />
                   <SalesFooterMetric label="Net" value={`${fmt(activeTotals.net)} ₺`} />
                   <SalesFooterMetric label="KDV" value={`${fmt(activeTotals.vat)} ₺`} />
+                  {activeTotals.withheld > 0 ? (
+                    <SalesFooterMetric label="Tevkifat" value={`− ${fmt(activeTotals.withheld)} ₺`} />
+                  ) : null}
                   <SalesFooterMetric
-                    label="Genel toplam"
-                    value={`${fmt(activeTotals.grand)} ₺`}
+                    label={activeTotals.withheld > 0 ? 'Ödenecek' : 'Genel toplam'}
+                    value={`${fmt(activeTotals.withheld > 0 ? activeTotals.payable : activeTotals.grand)} ₺`}
                     currency={selectedCurrencyCode}
                     highlight
                     last

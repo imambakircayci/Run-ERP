@@ -638,6 +638,14 @@ function SubeFormModal({
     is_active: existing?.is_active ?? true,
     is_default: existing?.is_default ?? false,
     sort_order: existing?.sort_order ?? nextSort,
+    // e-Belge (GİB gönderen) vergi + adres bilgileri
+    legal_name: existing?.legal_name ?? '',
+    tax_office: existing?.tax_office ?? '',
+    address_line: existing?.address_line ?? '',
+    city: existing?.city ?? '',
+    district: existing?.district ?? '',
+    postal_code: existing?.postal_code ?? '',
+    country: existing?.country ?? 'TR',
   });
   const [saving, setSaving] = useState(false);
   const valid = form.code.trim().length > 0 && form.name.trim().length > 0;
@@ -648,6 +656,15 @@ function SubeFormModal({
   async function submit() {
     if (!valid || saving) return;
     setSaving(true);
+    const taxPayload = {
+      legal_name: form.legal_name.trim() || null,
+      tax_office: form.tax_office.trim() || null,
+      address_line: form.address_line.trim() || null,
+      city: form.city.trim() || null,
+      district: form.district.trim() || null,
+      postal_code: form.postal_code.trim() || null,
+      country: form.country.trim().toUpperCase() || null,
+    };
     try {
       if (isNew) {
         await createBranch({
@@ -657,6 +674,7 @@ function SubeFormModal({
           is_active: form.is_active,
           is_default: form.is_default,
           sort_order: form.sort_order,
+          ...taxPayload,
         });
       } else if (existing) {
         await updateBranch(existing.id, {
@@ -665,6 +683,7 @@ function SubeFormModal({
           is_active: form.is_active,
           is_default: form.is_default,
           sort_order: form.sort_order,
+          ...taxPayload,
         });
       }
       await onSaved();
@@ -798,6 +817,90 @@ function SubeFormModal({
               </div>
             </div>
           </label>
+        </div>
+
+        {/* e-Belge / Vergi bilgileri (GİB gönderen) */}
+        <div className="mx-5 mb-4 rounded-[10px] border border-[color:var(--border-soft)] bg-[#f8fafc] px-3.5 py-3">
+          <div className="mb-2.5 flex items-center gap-2">
+            <Flag className="h-3.5 w-3.5 text-[color:var(--ink-3)]" />
+            <span className="text-[12px] font-semibold uppercase tracking-wider text-[color:var(--ink-2)]">
+              e-Belge / Vergi Bilgileri
+            </span>
+            <span className="text-[11px] text-[color:var(--ink-3)]">— e-Fatura/e-Arşiv gönderen bilgisi</span>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-3">
+              <Field label="Resmi ünvan" hint="e-Faturada görünen firma ünvanı (boşsa NES kaydı kullanılır)">
+                <input
+                  value={form.legal_name}
+                  onChange={(e) => setF('legal_name', e.target.value)}
+                  placeholder="Ör. ACME Sanayi ve Ticaret A.Ş."
+                  maxLength={512}
+                  className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+                />
+              </Field>
+            </div>
+            <Field label="Vergi dairesi">
+              <input
+                value={form.tax_office}
+                onChange={(e) => setF('tax_office', e.target.value)}
+                placeholder="Ör. Boğaziçi Kurumlar"
+                maxLength={255}
+                className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+              />
+            </Field>
+            <Field label="Posta kodu">
+              <input
+                value={form.postal_code}
+                onChange={(e) => setF('postal_code', e.target.value)}
+                placeholder="34000"
+                maxLength={16}
+                className="font-mono h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+              />
+            </Field>
+            <Field label="Ülke" hint="ISO kod (TR)">
+              <input
+                value={form.country}
+                onChange={(e) => setF('country', e.target.value.toUpperCase().slice(0, 2))}
+                placeholder="TR"
+                maxLength={2}
+                className="font-mono h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] uppercase outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+              />
+            </Field>
+            <div className="col-span-3">
+              <Field label="Açık adres" hint="Cadde/sokak/no — e-Fatura gönderen adresi">
+                <textarea
+                  rows={2}
+                  value={form.address_line}
+                  onChange={(e) => setF('address_line', e.target.value)}
+                  placeholder="Atatürk OSB 10. Cad. No:5"
+                  className="w-full resize-y rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 py-2 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+                />
+              </Field>
+            </div>
+            <div className="col-span-1">
+              <Field label="İl">
+                <input
+                  value={form.city}
+                  onChange={(e) => setF('city', e.target.value)}
+                  placeholder="İzmir"
+                  maxLength={128}
+                  className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+                />
+              </Field>
+            </div>
+            <div className="col-span-2">
+              <Field label="İlçe">
+                <input
+                  value={form.district}
+                  onChange={(e) => setF('district', e.target.value)}
+                  placeholder="Çiğli"
+                  maxLength={128}
+                  className="h-9 w-full rounded-[10px] border border-[color:var(--border-soft)] bg-white px-3 text-[12.5px] outline-none transition focus:border-[color:var(--primary)] focus:ring-[3px] focus:ring-[color:var(--primary)]/15"
+                />
+              </Field>
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

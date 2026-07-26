@@ -59,6 +59,9 @@ class AccountingSetupService:
         if make_default:
             await self._clear_default_except(None)
 
+        def _clean(v: str | None) -> str | None:
+            return v.strip() or None if isinstance(v, str) else v
+
         b = Branch(
             code=code,
             name=body.name.strip(),
@@ -66,6 +69,13 @@ class AccountingSetupService:
             is_default=make_default,
             sort_order=body.sort_order,
             description=(body.description.strip() if body.description else None),
+            legal_name=_clean(body.legal_name),
+            tax_office=_clean(body.tax_office),
+            address_line=_clean(body.address_line),
+            city=_clean(body.city),
+            district=_clean(body.district),
+            postal_code=_clean(body.postal_code),
+            country=(body.country.strip().upper()[:2] if body.country and body.country.strip() else None),
         )
         self._session.add(b)
         await self._session.flush()
@@ -84,6 +94,12 @@ class AccountingSetupService:
             b.sort_order = body.sort_order
         if body.description is not None:
             b.description = body.description.strip() or None
+        for attr in ("legal_name", "tax_office", "address_line", "city", "district", "postal_code"):
+            val = getattr(body, attr)
+            if val is not None:
+                setattr(b, attr, val.strip() or None)
+        if body.country is not None:
+            b.country = body.country.strip().upper()[:2] or None
         if body.is_default is True:
             await self._clear_default_except(b.id)
             b.is_default = True

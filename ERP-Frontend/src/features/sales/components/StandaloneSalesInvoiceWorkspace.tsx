@@ -66,12 +66,14 @@ import {
 import {
   applyLineDiscounts,
   computeOrderMoneyTotals,
+  computeTaxBreakdown,
   formatMoneyTr,
   lineGrossExVat,
   lineOtvAmount,
   lineVatAmount,
   type LineMoneyInput,
 } from '@/features/sales/utils/salesTotals';
+import { useWithholdingRatioMap } from '@/features/sales/utils/useWithholdingRatioMap';
 import type { BomTreeNode, ExchangeRateDatePayload, MaterialResponse, PartnerAddressDto, PartnerResponse, UnitOfMeasureResponse, WarehouseResponse } from '@/types';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/cn';
@@ -811,21 +813,33 @@ export function StandaloneSalesInvoiceWorkspace() {
     };
   }, [queryInvoiceId]);
 
-  const totals = useMemo(() => {
-    const moneyLines: LineMoneyInput[] = lines.map((l) => ({
-      quantity: parseNum(l.quantity),
-      unitPriceEx: parseNum(l.unit_price),
-      vatRatePercent: parseNum(l.vat_rate),
-      otvRatePercent: parseNum(l.otv_rate),
-      lineDiscountPercent: l.line_discount_percent.trim() ? parseNum(l.line_discount_percent) : null,
-      lineDiscountAmount: l.line_discount_amount.trim() ? parseNum(l.line_discount_amount) : null,
-    }));
-    return computeOrderMoneyTotals({
-      lines: moneyLines,
-      headerDiscountType: 'none',
-      headerDiscountValue: null,
-    });
-  }, [lines]);
+  const whtRatioByCode = useWithholdingRatioMap();
+  const moneyLines = useMemo<LineMoneyInput[]>(
+    () =>
+      lines.map((l) => {
+        // Tevkifat oranı satırın malzemesindeki koddan çözülür (backend snapshot mantığı: malzemeden).
+        const wcode = l.material_id ? (materialById.get(l.material_id)?.withholding_tax_code ?? '') : '';
+        return {
+          quantity: parseNum(l.quantity),
+          unitPriceEx: parseNum(l.unit_price),
+          vatRatePercent: parseNum(l.vat_rate),
+          otvRatePercent: parseNum(l.otv_rate),
+          withholdingRatio: wcode ? (whtRatioByCode[wcode] ?? null) : null,
+          lineDiscountPercent: l.line_discount_percent.trim() ? parseNum(l.line_discount_percent) : null,
+          lineDiscountAmount: l.line_discount_amount.trim() ? parseNum(l.line_discount_amount) : null,
+        };
+      }),
+    [lines, materialById, whtRatioByCode],
+  );
+  const totals = useMemo(
+    () => computeOrderMoneyTotals({ lines: moneyLines, headerDiscountType: 'none', headerDiscountValue: null }),
+    [moneyLines],
+  );
+  // Dip toplam için oran-bazlı KDV kırılımı (totals ile aynı kaynak/hesap).
+  const vatBreakdown = useMemo(
+    () => computeTaxBreakdown({ lines: moneyLines, headerDiscountType: 'none', headerDiscountValue: null }),
+    [moneyLines],
+  );
 
   const validLineCount = useMemo(
     () => lines.filter((l) => l.material_id.trim() && l.unit_of_measure_id.trim() && parseNum(l.quantity) > 0).length,
@@ -2059,12 +2073,30 @@ export function StandaloneSalesInvoiceWorkspace() {
                     ...(totals.otvTotal > 0
                       ? [{ label: 'ÖTV', value: formatMoneyTr(totals.otvTotal, selectedCurrencyCode) }]
                       : []),
-                    { label: 'KDV', value: formatMoneyTr(totals.vatTotal, selectedCurrencyCode) },
+                    ...(vatBreakdown.vatByRate.length > 0
+                      ? vatBreakdown.vatByRate.map((r) => ({
+                          label: `KDV %${r.ratePercent}`,
+                          value: formatMoneyTr(r.amount, selectedCurrencyCode),
+                        }))
+                      : [{ label: 'KDV', value: formatMoneyTr(totals.vatTotal, selectedCurrencyCode) }]),
                     {
-                      label: 'GENEL TOPLAM',
+                      label: totals.withheldTotal > 0 ? 'KDV Dahil Toplam' : 'GENEL TOPLAM',
                       value: formatMoneyTr(totals.grandIncVat, selectedCurrencyCode),
-                      highlight: true,
+                      highlight: totals.withheldTotal <= 0,
                     },
+                    ...(totals.withheldTotal > 0
+                      ? [
+                          {
+                            label: 'Tevkifat',
+                            value: `− ${formatMoneyTr(totals.withheldTotal, selectedCurrencyCode)}`,
+                          },
+                          {
+                            label: 'ÖDENECEK TUTAR',
+                            value: formatMoneyTr(totals.payable, selectedCurrencyCode),
+                            highlight: true,
+                          },
+                        ]
+                      : []),
                     ...(usdApprox != null ? [{ label: '≈ USD', value: fmt(usdApprox) }] : []),
                   ]}
                 />
@@ -2119,9 +2151,12 @@ export function StandaloneSalesInvoiceWorkspace() {
                   <SalesFooterMetric label="Net" value={formatMoneyTr(totals.netExAfterHeader, selectedCurrencyCode)} />
                   <SalesFooterMetric label="ÖTV" value={formatMoneyTr(totals.otvTotal, selectedCurrencyCode)} />
                   <SalesFooterMetric label="KDV" value={formatMoneyTr(totals.vatTotal, selectedCurrencyCode)} />
+                  {totals.withheldTotal > 0 ? (
+                    <SalesFooterMetric label="Tevkifat" value={`− ${formatMoneyTr(totals.withheldTotal, selectedCurrencyCode)}`} />
+                  ) : null}
                   <SalesFooterMetric
-                    label="Genel"
-                    value={formatMoneyTr(totals.grandIncVat, selectedCurrencyCode)}
+                    label={totals.withheldTotal > 0 ? 'Ödenecek' : 'Genel'}
+                    value={formatMoneyTr(totals.withheldTotal > 0 ? totals.payable : totals.grandIncVat, selectedCurrencyCode)}
                     currency={selectedCurrencyCode}
                     highlight
                     last

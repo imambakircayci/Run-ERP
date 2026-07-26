@@ -9,6 +9,25 @@ export type AccountingBranch = {
   is_default: boolean;
   sort_order: number;
   description?: string | null;
+  // e-Belge gönderen (GİB supplier) kimlik + adres
+  legal_name?: string | null;
+  tax_office?: string | null;
+  address_line?: string | null;
+  city?: string | null;
+  district?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+};
+
+/** Şube e-Belge/vergi alanları (create + update ortak). */
+export type BranchTaxFields = {
+  legal_name?: string | null;
+  tax_office?: string | null;
+  address_line?: string | null;
+  city?: string | null;
+  district?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
 };
 
 export type GlAccountRow = {
@@ -71,7 +90,7 @@ export async function createBranch(payload: {
   is_default?: boolean;
   sort_order?: number;
   description?: string | null;
-}): Promise<AccountingBranch> {
+} & BranchTaxFields): Promise<AccountingBranch> {
   const { data } = await api.post<APIResponse<AccountingBranch>>('/api/v1/accounting/branches', payload);
   return data.data!;
 }
@@ -84,7 +103,7 @@ export async function updateBranch(
     is_default?: boolean;
     sort_order?: number;
     description?: string | null;
-  },
+  } & BranchTaxFields,
 ): Promise<AccountingBranch> {
   const { data } = await api.patch<APIResponse<AccountingBranch>>(
     `/api/v1/accounting/branches/${branchId}`,

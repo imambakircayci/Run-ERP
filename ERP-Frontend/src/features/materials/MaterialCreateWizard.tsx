@@ -44,6 +44,7 @@ import { partnerDisplayName } from '@/features/partners/partnerLabels';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listMaterialGroups } from '@/features/materials/services/materialGroupApi';
 import { materialTypeToNumberCategory } from '@/features/materials/materialNumberCategory';
+import { OTV_CODE_OPTIONS } from '@/features/materials/otvCodes';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { listBranches, type AccountingBranch } from '@/features/finance/services/accountingSetupApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -304,6 +305,7 @@ export default function MaterialCreateWizard() {
   const [purchaseVat, setPurchaseVat] = useState('');
   const [salesVat, setSalesVat] = useState('');
   const [otv, setOtv] = useState('0');
+  const [otvCode, setOtvCode] = useState('');
   const [withholding, setWithholding] = useState('');
   const [glAccount, setGlAccount] = useState('');
   const [gtip, setGtip] = useState('');
@@ -463,6 +465,7 @@ export default function MaterialCreateWizard() {
         purchase_vat_rate: purchaseVat === '' ? null : num(purchaseVat),
         sales_vat_rate: salesVat === '' ? null : num(salesVat),
         special_consumption_tax_rate: num(otv),
+        special_consumption_tax_code: otvCode || null,
         withholding_tax_code: withholding || null,
         gl_account_code: glAccount.trim() || null,
         customs_tariff_number: gtip.trim() || null,
@@ -916,6 +919,19 @@ export default function MaterialCreateWizard() {
               </Field>
               <Field label="ÖTV (%)">
                 <input className={cn(monoInputClass, 'text-right')} value={otv} onChange={(e) => setOtv(e.target.value)} />
+              </Field>
+              <Field
+                label="ÖTV Vergi Türü Kodu (GİB)"
+                hint={Number(parseDecimalFlexible(otv) ?? 0) > 0 && !otvCode ? 'ÖTV oranı girildi; kod da seçilmeli' : undefined}
+              >
+                <select className={selectClass} value={otvCode} onChange={(e) => setOtvCode(e.target.value)}>
+                  <option value="">Yok</option>
+                  {OTV_CODE_OPTIONS.map((o) => (
+                    <option key={o.code} value={o.code}>
+                      {o.code} — {o.name} ({o.list_label})
+                    </option>
+                  ))}
+                </select>
               </Field>
               <Field label="Tevkifat Kodu" className="sm:col-span-2">
                 <select className={selectClass} value={withholding} onChange={(e) => setWithholding(e.target.value)}>

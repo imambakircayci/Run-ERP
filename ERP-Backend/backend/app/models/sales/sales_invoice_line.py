@@ -64,6 +64,10 @@ class SalesInvoiceLine(TenantBase):
     otv_rate: Mapped[Decimal] = mapped_column(
         Numeric(5, 2), nullable=False, default=Decimal("0"), server_default="0",
     )
+    # GİB ÖTV vergi türü kodu (malzemeden snapshot); ÖTV oranı > 0 ise e-Fatura için gerekli.
+    otv_tax_type_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # KDV tevkifat kodu (KDVGUT Tablo III; malzemeden snapshot); doluysa e-Faturada tevkifat uygulanır.
+    withholding_tax_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
     description_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

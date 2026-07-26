@@ -800,6 +800,8 @@ class SalesInvoiceService:
                     line_discount_amount=sl.line_discount_amount,
                     vat_rate=sl.vat_rate,
                     otv_rate=sl.otv_rate,
+                    otv_tax_type_code=sl.otv_tax_type_code,
+                    withholding_tax_code=sl.withholding_tax_code,
                     description_snapshot=sl.description_snapshot,
                 ),
             )
@@ -1444,6 +1446,8 @@ class SalesInvoiceService:
                 line_discount_amount=ol.line_discount_amount,
                 vat_rate=ol.vat_rate,
                 otv_rate=ol.otv_rate,
+                otv_tax_type_code=getattr(mat, "special_consumption_tax_code", None),
+                withholding_tax_code=getattr(mat, "withholding_tax_code", None),
                 description_snapshot=ol.description_snapshot,
             )
             self._session.add(inv_line)
@@ -1554,10 +1558,14 @@ class SalesInvoiceService:
         self._session.add(header)
         await self._session.flush()
         for li in data.lines:
+            _otv_code: str | None = None
+            _wht_code: str | None = None
             if li.material_id is not None:
                 _gmat = await self._mat_repo.get_by_id(li.material_id)
                 if _gmat is not None:
                     assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
+                    _otv_code = getattr(_gmat, "special_consumption_tax_code", None)
+                    _wht_code = getattr(_gmat, "withholding_tax_code", None)
             self._session.add(
                 SalesInvoiceLine(
                     header_id=header.id,
@@ -1574,6 +1582,8 @@ class SalesInvoiceService:
                     line_discount_amount=li.line_discount_amount,
                     vat_rate=li.vat_rate,
                     otv_rate=li.otv_rate,
+                    otv_tax_type_code=_otv_code,
+                    withholding_tax_code=_wht_code,
                     description_snapshot=li.description_snapshot.strip() if li.description_snapshot else None,
                 )
             )
@@ -1628,10 +1638,14 @@ class SalesInvoiceService:
             await self._session.delete(old)
         await self._session.flush()
         for li in data.lines:
+            _otv_code: str | None = None
+            _wht_code: str | None = None
             if li.material_id is not None:
                 _gmat = await self._mat_repo.get_by_id(li.material_id)
                 if _gmat is not None:
                     assert_material_usable(_gmat, "sales", line_label=f"Satır {li.line_no}")
+                    _otv_code = getattr(_gmat, "special_consumption_tax_code", None)
+                    _wht_code = getattr(_gmat, "withholding_tax_code", None)
             self._session.add(
                 SalesInvoiceLine(
                     header_id=inv.id,
@@ -1648,6 +1662,8 @@ class SalesInvoiceService:
                     line_discount_amount=li.line_discount_amount,
                     vat_rate=li.vat_rate,
                     otv_rate=li.otv_rate,
+                    otv_tax_type_code=_otv_code,
+                    withholding_tax_code=_wht_code,
                     description_snapshot=li.description_snapshot.strip() if li.description_snapshot else None,
                 )
             )

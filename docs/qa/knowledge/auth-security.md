@@ -85,6 +85,19 @@ Tablo `users`; **tenant'a global değil, şemaya bağlı** — kullanıcı kayd�
   7. `email_verified=False` (ve must_change yoksa) ise yalnız e-posta doğrulama uçları izinli.
 - **Refresh** (`auth_service.refresh`): refresh token decode → tenant `TenantRepository`'den çözülür (token'daki `tenant_id`), şema set edilir, kullanıcı + e-posta eşleşmesi tekrar kontrol edilir, yeni token çifti döner.
 
+### 3.2b Oturum sertleştirme — YENİ 2026-07 (tenant JWT Aşama 1–5, `docs/guvenlik/jwt-mimari-gelistirme.md`)
+> Tümü **geriye tam uyumlu**: yeni claim'ler eski token'larda yoksa ilgili kontrol atlanır → deploy'da zorunlu re-login YOK (244+ test yeşil, güvenlik checklist C).
+- **`token_version` (tv) claim** (`deps.py:221`): `if token_tv is not None and token_tv != user.token_version → reddet`. `_bump_token_version` (şifre değişimi / "tüm oturumları kapat") kullanıcının tüm token'larını topluca iptal eder. **Geçiş notu:** deploy öncesi üretilmiş (tv'siz) token'lar bu iptalden **muaf** — doğal süreleri dolana dek geçerli (access TTL kısa → pencere dar).
+- **jti + Redis denylist:** her token benzersiz `jti` taşır; `logout` jti'yi Redis denylist'e yazar (tekil token iptali). Redis erişilemezse `logout` sessiz geçer (`auth_service.py:163`).
+- **Refresh rotation + reuse tespiti:** her refresh yeni çift üretir + eski refresh'i geçersiz kılar; kullanılmış bir refresh yeniden gelirse **reuse** olarak işaretlenip zincir iptal edilir (çalınmış token savunması).
+- **HttpOnly refresh cookie:** refresh cookie olarak taşınır; `COOKIE_SECURE=true` (prod HTTPS) — **deploy-kritik** varsayılan.
+- **DATA_ENCRYPTION_KEY ayrımı (M4, `app/core/encryption.py`):** şifreli sırlar (e-Belge entegratör `api_key_enc`/`password_enc`, admin TOTP) artık JWT'den ayrı `DATA_ENCRYPTION_KEY` ile şifrelenir. `MultiFernet([DATA-türevli, JWT-türevli])` — **eski JWT-şifreli değerler fallback ile çözülür**, deploy'da kesinti yok. `DATA_ENCRYPTION_KEY` boşsa eski davranış (yalnız JWT). JWT_SECRET_KEY rotasyonundan **önce** `app.scripts.reencrypt_secrets` çalıştırılmalı (idempotent; çözülemeyen kaydı asla üzerine yazmaz). Reencrypt deploy için gerekli değil, yalnız JWT rotasyonu öncesi.
+
+### 3.2c Login kilit & abuse throttle — YENİ 2026-07 (`login_rate_limiter.py`, Redis)
+- **Progresif kilit (N2):** aynı `{schema}:{email}` için 30 dk pencerede hatalı denemeler — **3.→60 sn**, **6.→5 dk**, **10.→kalıcı** (DB `is_locked=True` + `must_change_password=True`; yalnız admin `unlock` açar). Başarılı giriş sayacı sıfırlar. Kilit anahtarı şema-bazlı → çapraz-tenant sızıntısı yok.
+- **Signup IP throttle (M1):** public kayıtta aynı IP'den 3'ten fazla kayıt → 429 (`X-Real-IP`). IP login limiti (`rl:ip:{ip}`) global 10/dk — paylaşımlı NAT arkasında meşru kullanıcı erken takılabilir (**DOĞRULANMALI**).
+- **Yan etki:** parolasını 10 kez yanlış giren meşru kullanıcı kalıcı kilitlenir → admin müdahalesi gerekir (kabul edilebilir, dokümante).
+
 ### 3.3 Şifre politikası
 - `validate_password_strength` (`security.py`): regex — en az 1 küçük, 1 büyük, 1 rakam, 1 özel karakter, uzunluk 8–128.
 - **Uygulandığı yerler:** şifre değiştirme (`user_service.change_password`), şifre sıfırlama (`security_service.reset_password`).

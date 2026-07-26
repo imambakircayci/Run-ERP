@@ -34,6 +34,12 @@ export type LineMoneyInput = {
   vatRatePercent: number;
   /** ÖTV % — net (iskonto sonrası) üzerinden hesaplanır; KDV matrahı net+ÖTV. */
   otvRatePercent?: number | null;
+  /**
+   * KDV tevkifat oranı **kesir** olarak (ör. 4/10 → 0.4). Malzemenin tevkifat kodundan
+   * (`rate_numerator/10`) çözülür. Doluysa satırın KDV'sinin bu oranı tevkif edilir;
+   * ödenecek tutar bu kadar düşer (backend `ebelge_ubl` ile aynı mantık).
+   */
+  withholdingRatio?: number | null;
   lineDiscountPercent: number | null;
   lineDiscountAmount: number | null;
 };
@@ -83,6 +89,10 @@ export type OrderTotalsResult = {
   otvTotal: number;
   vatTotal: number;
   grandIncVat: number;
+  /** Tevkif edilen toplam KDV (satırların withholdingRatio'suyla). Tevkifat yoksa 0. */
+  withheldTotal: number;
+  /** Ödenecek tutar = KDV-dahil toplam − tevkif edilen KDV. Tevkifat yoksa grandIncVat'a eşit. */
+  payable: number;
 };
 
 export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsResult {
@@ -90,7 +100,8 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     const gross = lineGrossExVat(l.quantity, l.unitPriceEx);
     const after = applyLineDiscounts(gross, l.lineDiscountPercent, l.lineDiscountAmount);
     const otv = l.otvRatePercent != null && Number.isFinite(l.otvRatePercent) ? l.otvRatePercent : 0;
-    return { netEx: after, vat: l.vatRatePercent, otv };
+    const wht = l.withholdingRatio != null && Number.isFinite(l.withholdingRatio) ? l.withholdingRatio : 0;
+    return { netEx: after, vat: l.vatRatePercent, otv, wht };
   });
 
   const subtotalEx = input.lines.reduce((s, l) => s + lineGrossExVat(l.quantity, l.unitPriceEx), 0);
@@ -105,7 +116,7 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     if (Number.isFinite(p) && p > 0) {
       const factor = 1 - p / 100;
       headerDiscountEx = afterLineDiscountEx * (p / 100);
-      adjusted = lineNets.map((x) => ({ netEx: x.netEx * factor, vat: x.vat, otv: x.otv }));
+      adjusted = lineNets.map((x) => ({ netEx: x.netEx * factor, vat: x.vat, otv: x.otv, wht: x.wht }));
     }
   } else if (input.headerDiscountType === 'amount' && input.headerDiscountValue != null) {
     const amt = input.headerDiscountValue;
@@ -114,7 +125,7 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
       headerDiscountEx = applied;
       adjusted = lineNets.map((x) => {
         const ratio = x.netEx / afterLineDiscountEx;
-        return { netEx: Math.max(0, x.netEx - applied * ratio), vat: x.vat, otv: x.otv };
+        return { netEx: Math.max(0, x.netEx - applied * ratio), vat: x.vat, otv: x.otv, wht: x.wht };
       });
     }
   }
@@ -126,6 +137,14 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     return s + lineVatAmount(x.netEx + otvAmt, x.vat);
   }, 0);
   const grandIncVat = netExAfterHeader + otvTotal + vatTotal;
+  // Tevkifat: satırın KDV'sinin withholdingRatio kadarı tevkif edilir (backend `ebelge_ubl` ile aynı).
+  const withheldTotal = adjusted.reduce((s, x) => {
+    if (!(x.wht > 0)) return s;
+    const otvAmt = lineOtvAmount(x.netEx, x.otv);
+    const vatAmt = lineVatAmount(x.netEx + otvAmt, x.vat);
+    return vatAmt > 0 ? s + vatAmt * x.wht : s;
+  }, 0);
+  const payable = grandIncVat - withheldTotal;
 
   return {
     subtotalEx,
@@ -136,7 +155,74 @@ export function computeOrderMoneyTotals(input: OrderTotalsInput): OrderTotalsRes
     otvTotal,
     vatTotal,
     grandIncVat,
+    withheldTotal,
+    payable,
   };
+}
+
+/** Dip toplam için oran-bazlı vergi kırılımı: her KDV oranı ayrı, ÖTV toplam. */
+export type TaxBreakdownRow = { ratePercent: number; baseEx: number; amount: number };
+export type TaxBreakdown = {
+  vatByRate: TaxBreakdownRow[]; // KDV oranına göre (azalan), base = KDV matrahı (ÖTV dahil)
+  otvTotal: number;
+  vatTotal: number;
+  withholdingTotal: number; // tevkif edilen toplam KDV (satır withholdingRatio'suyla); yoksa 0
+};
+
+/**
+ * `computeOrderMoneyTotals` ile AYNI iskonto/başlık mantığını kullanarak KDV'yi oran
+ * bazında kırar (dip toplamda "KDV %20 / KDV %10" ayrı satırlar). ÖTV KDV matrahına eklenir.
+ */
+export function computeTaxBreakdown(input: OrderTotalsInput): TaxBreakdown {
+  const lineNets = input.lines.map((l) => {
+    const gross = lineGrossExVat(l.quantity, l.unitPriceEx);
+    const after = applyLineDiscounts(gross, l.lineDiscountPercent, l.lineDiscountAmount);
+    const otv = l.otvRatePercent != null && Number.isFinite(l.otvRatePercent) ? l.otvRatePercent : 0;
+    const wht = l.withholdingRatio != null && Number.isFinite(l.withholdingRatio) ? l.withholdingRatio : 0;
+    return { netEx: after, vat: l.vatRatePercent, otv, wht };
+  });
+  const afterLineDiscountEx = lineNets.reduce((s, x) => s + x.netEx, 0);
+
+  let adjusted = lineNets.map((x) => ({ ...x }));
+  if (input.headerDiscountType === 'percent' && input.headerDiscountValue != null) {
+    const p = input.headerDiscountValue;
+    if (Number.isFinite(p) && p > 0) {
+      const factor = 1 - p / 100;
+      adjusted = lineNets.map((x) => ({ netEx: x.netEx * factor, vat: x.vat, otv: x.otv, wht: x.wht }));
+    }
+  } else if (input.headerDiscountType === 'amount' && input.headerDiscountValue != null) {
+    const amt = input.headerDiscountValue;
+    if (Number.isFinite(amt) && amt > 0 && afterLineDiscountEx > 0) {
+      const applied = Math.min(amt, afterLineDiscountEx);
+      adjusted = lineNets.map((x) => {
+        const ratio = x.netEx / afterLineDiscountEx;
+        return { netEx: Math.max(0, x.netEx - applied * ratio), vat: x.vat, otv: x.otv, wht: x.wht };
+      });
+    }
+  }
+
+  const byRate = new Map<number, { baseEx: number; amount: number }>();
+  let otvTotal = 0;
+  let vatTotal = 0;
+  let withholdingTotal = 0;
+  for (const x of adjusted) {
+    const otvAmt = lineOtvAmount(x.netEx, x.otv);
+    const kdvBase = x.netEx + otvAmt;
+    const vatAmt = lineVatAmount(kdvBase, x.vat);
+    otvTotal += otvAmt;
+    vatTotal += vatAmt;
+    if (x.wht > 0 && vatAmt > 0) withholdingTotal += vatAmt * x.wht;
+    const key = Number(x.vat) || 0;
+    const cur = byRate.get(key) ?? { baseEx: 0, amount: 0 };
+    cur.baseEx += kdvBase;
+    cur.amount += vatAmt;
+    byRate.set(key, cur);
+  }
+  const vatByRate = [...byRate.entries()]
+    .map(([ratePercent, v]) => ({ ratePercent, baseEx: v.baseEx, amount: v.amount }))
+    .sort((a, b) => b.ratePercent - a.ratePercent);
+
+  return { vatByRate, otvTotal, vatTotal, withholdingTotal };
 }
 
 export function formatMoneyTr(n: number, currency = 'TRY'): string {

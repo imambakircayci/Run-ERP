@@ -42,6 +42,7 @@ import { listMaterialGroups } from '@/features/materials/services/materialGroupA
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { listTurkeyVatRates } from '@/features/materials/services/vatRatesApi';
 import { listWithholdingCodes } from '@/features/materials/services/withholdingCodeApi';
+import { OTV_CODE_OPTIONS } from '@/features/materials/otvCodes';
 import { getBalance, listMovements } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
 import { materialTypeLabel } from '@/features/materials/materialLabels';
@@ -492,6 +493,7 @@ export default function MaterialForm({
   const [purchaseVatRate, setPurchaseVatRate] = useState('');
   const [salesVatRate, setSalesVatRate] = useState('');
   const [otvRate, setOtvRate] = useState('0');
+  const [otvCode, setOtvCode] = useState('');
   const [withholdingCode, setWithholdingCode] = useState('');
 
   const [purchasePrice, setPurchasePrice] = useState('0');
@@ -674,6 +676,7 @@ export default function MaterialForm({
     setPurchaseVatRate(m.purchase_vat_rate != null ? canonicalVatRateKey(numFromApi(m.purchase_vat_rate, '')) : '');
     setSalesVatRate(m.sales_vat_rate != null ? canonicalVatRateKey(numFromApi(m.sales_vat_rate, '')) : '');
     setOtvRate(numFromApi(m.special_consumption_tax_rate, '0'));
+    setOtvCode(m.special_consumption_tax_code ?? '');
     setWithholdingCode(m.withholding_tax_code ?? '');
     setPurchasePrice(numFromApi(m.purchase_price, '0'));
     setSalesPrice(numFromApi(m.sales_price, '0'));
@@ -1340,6 +1343,7 @@ export default function MaterialForm({
           purchase_vat_rate: purchaseVatRate ? Number(purchaseVatRate) : undefined,
           sales_vat_rate: salesVatRate ? Number(salesVatRate) : undefined,
           special_consumption_tax_rate: Number(otvRate) || 0,
+          special_consumption_tax_code: otvCode.trim() || undefined,
           withholding_tax_code: withholdingCode.trim() || undefined,
           stock_management_enabled: isService ? false : stockManagement,
           batch_tracking_enabled: isService ? false : batchTracking,
@@ -1386,6 +1390,7 @@ export default function MaterialForm({
           purchase_vat_rate: purchaseVatRate ? Number(purchaseVatRate) : null,
           sales_vat_rate: salesVatRate ? Number(salesVatRate) : null,
           special_consumption_tax_rate: Number(otvRate) || 0,
+          special_consumption_tax_code: otvCode.trim() || null,
           withholding_tax_code: withholdingCode.trim() || null,
           stock_management_enabled: isService ? false : stockManagement,
           batch_tracking_enabled: isService ? false : batchTracking,
@@ -2481,6 +2486,8 @@ export default function MaterialForm({
                   setSalesVatRate={setSalesVatRate}
                   otvRate={otvRate}
                   setOtvRate={setOtvRate}
+                  otvCode={otvCode}
+                  setOtvCode={setOtvCode}
                   withholdingCode={withholdingCode}
                   setWithholdingCode={setWithholdingCode}
                   withholdingOptions={enabledWithholdingOptions}
@@ -3563,6 +3570,8 @@ function TaxStep(p: {
   setSalesVatRate: (v: string) => void;
   otvRate: string;
   setOtvRate: (v: string) => void;
+  otvCode: string;
+  setOtvCode: (v: string) => void;
   withholdingCode: string;
   setWithholdingCode: (v: string) => void;
   withholdingOptions: WithholdingCodeOption[];
@@ -3615,6 +3624,28 @@ function TaxStep(p: {
             className={inputClass}
           />
         </div>
+      </div>
+      <div className="mt-3">
+        <Field label="ÖTV vergi türü kodu (GİB)">
+          <select
+            value={p.otvCode}
+            onChange={(e) => p.setOtvCode(e.target.value)}
+            disabled={p.isReadOnly}
+            className={selectCls(!!p.otvCode)}
+          >
+            <option value="">— Yok —</option>
+            {OTV_CODE_OPTIONS.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.code} — {o.name} ({o.list_label})
+              </option>
+            ))}
+          </select>
+        </Field>
+        {Number(p.otvRate) > 0 && !p.otvCode ? (
+          <p className="mt-1 text-[11px] font-medium text-amber-600">
+            ÖTV oranı girildi; e-Fatura için ÖTV vergi türü kodu da seçilmelidir.
+          </p>
+        ) : null}
       </div>
       <div className="mt-3">
         <Field label="Tevkifat kodu">
