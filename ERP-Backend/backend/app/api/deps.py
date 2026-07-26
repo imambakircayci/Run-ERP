@@ -327,9 +327,15 @@ async def get_admin_principal(
 
 
 def _client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64] or None
+    """Denetim (audit) için GÜVENİLİR istemci IP'si (O3).
+
+    nginx `X-Real-IP`'yi `$remote_addr` ile ezer → istemci sahteleyemez. `X-Forwarded-For`
+    ise istemci tarafından öne değer eklenerek sahtelenebildiğinden audit bütünlüğü için
+    KULLANILMAZ. nginx arkasında değilsek `request.client.host`'a düşülür.
+    """
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()[:64] or None
     return request.client.host if request.client else None
 
 

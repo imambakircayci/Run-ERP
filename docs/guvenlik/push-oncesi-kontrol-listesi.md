@@ -104,6 +104,36 @@ Bunlar boş/varsayılan bırakılırsa deploy çalışır ama prod güvenliği e
 
 ---
 
+## G. 🔴 Bu tura eklenen — canlı öncesi ZORUNLU (2026-07-26 analizi)
+
+> Kaynak: `docs/guvenlik/guvenlik-analizi-2026-07-26.md`
+
+- [ ] **R1 (KRİTİK) — Sızmış R2 yedek anahtarları:** `test_r2.py` (kökte, `c704fe0`'da commit'li)
+  gerçek Cloudflare R2 `access_key`+`secret_key` içerir → **tüm tenant yedeklerine** erişim/silme.
+  1) Cloudflare'de anahtarı **HEMEN döndür (rotate)**; 2) `test_r2.py`/`test_login.js`/`test_nav.js` sil;
+  3) git **geçmişinden temizle** (`git filter-repo`/BFG) + force-push; 4) repo'nun **private** olduğunu doğrula;
+  5) R2 erişim loglarında yetkisiz indirme var mı bak.
+- [ ] **O4 — TLS/HSTS operasyonel doğrulama:** internetten backend'e kadar uçtan uca HTTPS; HTTP→HTTPS 301;
+  `COOKIE_SECURE=true`; `curl -sD- https://<domain>/login | grep -i strict-transport` HSTS dönüyor mu;
+  securityheaders.com / Mozilla Observatory skoru. Prod'a çıkarken **tüm dev sırlarını** (JWT_SECRET_KEY,
+  SYSTEM_API_KEY, DB/Redis/SMTP parolaları) yeniden üret.
+- [ ] **O2 — e-Belge base_url SSRF (canlıda geliştirilecek):** `ebelge_nes_service.py` +
+  `ebelge_document_service.py` içindeki `base_url` dış isteklerine allowlist + iç-IP (loopback/özel/
+  link-local `169.254.169.254`) engeli + `follow_redirects=False` + yalnız https ekle. (Kod içinde
+  `GÜVENLİK / YAPILACAK (O2)` notu bırakıldı.)
+
+## H. ✅ Bu turda kod'da kapatılanlar (2026-07-26)
+
+- [x] **Y1 — nginx bypass:** frontend host publish `127.0.0.1`'e bağlandı (`docker-compose.yml`) +
+  Next `/api` rewrite yalnız dev'de (`next.config.ts`) → `:3000/api` ile nginx atlama kapandı.
+- [x] **O1 — Access token localStorage'dan bellek'e:** `authStore` token'ı artık yazmıyor;
+  `api.ts` bellekten okuyor; reload'da HttpOnly refresh cookie ile bootstrap (`(dashboard)/layout.tsx`).
+  → XSS access token'ı çalamaz.
+- [x] **O3 — Audit IP sahteciliği:** admin denetim izi IP'si artık `X-Real-IP` (nginx doğrular),
+  `X-Forwarded-For` değil (`app/api/deps.py:_client_ip`).
+
+---
+
 ## Sonuç
 8 commit push'a hazır, bilinen bug yok, testler yeşil (244). Push → CI otomatik deploy.
 Push etmeden önce E bölümündeki sunucu `.env` ön koşullarını ve F'deki deploy-sonrası

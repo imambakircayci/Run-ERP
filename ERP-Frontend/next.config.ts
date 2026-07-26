@@ -54,7 +54,15 @@ const nextConfig: NextConfig = {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
   async rewrites() {
-    return [{ source: '/api/:path*', destination: `${apiProxyTarget}/api/:path*` }];
+    // GÜVENLİK (Y1): Bu rewrite Next sunucusunu bir /api proxy'sine çevirir. Prod'da tüm
+    // /api trafiği nginx (`location /api/`) üzerinden backend'e gider — Next hiç devreye
+    // girmez; rewrite'ı prod'da AÇIK bırakmak nginx'i (rate-limit + güvenlik başlıkları +
+    // güvenilir X-Real-IP) atlatan bir yan kapı oluşturur. Bu yüzden yalnız geliştirmede
+    // (backend'e nginx'siz erişim gerekli) etkin; prod build'de kapalı.
+    if (isDev) {
+      return [{ source: '/api/:path*', destination: `${apiProxyTarget}/api/:path*` }];
+    }
+    return [];
   },
 };
 

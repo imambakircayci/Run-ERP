@@ -58,7 +58,7 @@ function shouldAttemptRefresh401(urlPath: string): boolean {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-function refreshAccessTokenSilently(): Promise<string | null> {
+export function refreshAccessTokenSilently(): Promise<string | null> {
   if (!refreshPromise) {
     refreshPromise = (async (): Promise<string | null> => {
       try {
@@ -164,7 +164,8 @@ api.interceptors.request.use(
       return config;
     }
 
-    const token = localStorage.getItem('token');
+    // O1: Access token localStorage'da değil, bellekte (zustand store) tutulur.
+    const token = useAuthStore.getState().token;
     const tenantId = localStorage.getItem('tenantId');
 
     if (token) {

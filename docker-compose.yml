@@ -105,8 +105,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 45s
+    # GÜVENLİK (Y1): yalnız 127.0.0.1'e publish et — dış ağdan doğrudan erişilemesin.
+    # Next.js `/api/*` isteklerini backend'e rewrite ediyor; host'a açık kalırsa saldırgan
+    # :3000/api ile nginx'i (rate-limit + güvenlik başlıkları) ATLAYABİLİR. nginx bu servise
+    # iç `erp` docker ağından (frontend:3000) erişir — localhost bind bunu bozmaz, yalnız
+    # geliştiricinin makinesinden http://localhost:3000 erişimi kalır. Dışarı yalnız nginx açıktır.
     ports:
-      - "${FRONTEND_HOST_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-3000}:3000"
     restart: unless-stopped
     depends_on:
       backend:

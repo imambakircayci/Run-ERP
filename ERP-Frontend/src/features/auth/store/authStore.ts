@@ -43,7 +43,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setAuth: (token, refreshToken, mustChangePassword = false, emailVerified = false) => {
     const tenantId = extractTenantId(token) ?? '';
-    localStorage.setItem('token', token);
+    /**
+     * O1: Access token yalnız BELLEKTE (zustand) tutulur — localStorage'a YAZILMAZ.
+     * Böylece bir XSS access token'ı çalamaz. Reload'da bellek boşalır; oturum HttpOnly
+     * refresh cookie'sinden sessizce tazelenir (bkz. layout bootstrap + api.ts 401 akışı).
+     * Eski sürümden kalan token varsa temizle.
+     */
+    localStorage.removeItem('token');
     /**
      * Aşama 4: refresh token artık HttpOnly cookie'de tutulur; XSS ile okunamasın diye
      * localStorage'a YAZILMAZ. Web'de sunucu gövdede boş ('') döner. Varsa eski kaydı temizle.
@@ -120,13 +126,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   hydrate: () => {
     if (typeof window === 'undefined') return;
-    const token = localStorage.getItem('token');
+    /**
+     * O1: Access token artık localStorage'da tutulmaz — reload'da bellekten okunamaz.
+     * hydrate yalnız hassas OLMAYAN durumu (tenantId + bayraklar) geri yükler; access
+     * token oturumu layout bootstrap'ında HttpOnly refresh cookie'sinden tazelenir.
+     * Eski sürümden kalan token değeri varsa temizle.
+     */
+    localStorage.removeItem('token');
     const tenantId = localStorage.getItem('tenantId');
     const mustChangePassword = localStorage.getItem(MUST_CHANGE_KEY) === '1';
     const emailVerified = localStorage.getItem(EMAIL_VERIFIED_KEY) === '1';
-    /** Refresh cookie'de tutulduğundan artık gerekli değil; access + tenant yeterli (Aşama 4). */
-    if (token && tenantId) {
-      set({ token, refreshToken: null, tenantId, mustChangePassword, emailVerified });
+    if (tenantId) {
+      set({ tenantId, mustChangePassword, emailVerified });
     }
   },
 }));

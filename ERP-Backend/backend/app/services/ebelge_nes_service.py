@@ -14,6 +14,15 @@ import httpx
 
 _TIMEOUT = httpx.Timeout(20.0)
 _DEFAULT_BASE = "https://apitest.nes.com.tr"
+# ── GÜVENLİK / YAPILACAK (O2 — yetkili SSRF) ─────────────────────────────────
+# `base_url` entegratör/şirket ayarından (admin girişi) gelir ve buradan DIŞ istek atılır.
+# Şu an allowlist/iç-IP engeli YOK: ele geçmiş ya da kötü niyetli bir admin base_url'i
+# `http://169.254.169.254` (cloud metadata) veya iç servislere çevirip sunucuyu proxy'leyebilir.
+# CANLI ORTAMDA yapılacak sertleştirme (bkz. docs/guvenlik/push-oncesi-kontrol-listesi.md, O2):
+#   1) base_url'i bilinen sağlayıcı host allowlist'iyle sınırla (nes.com.tr vb.),
+#   2) çözümlenen IP loopback/özel/link-local aralıklardaysa isteği reddet,
+#   3) redirect'leri takip etme (follow_redirects=False) + yalnız https.
+# Aynı not ebelge_document_service.py'deki base_url kullanımları için de geçerlidir.
 # Hafif, yan etkisiz doğrulama ucu (anahtar geçerliyse 200 döner).
 _PROBE_PATH = "/einvoice/v1/tags"
 
