@@ -42,3 +42,11 @@ backup/
 # Yedekleme sırları ve geri yükleme çıktısı (asla commit edilmez)
 .backup.env
 restore-out/
+
+# Kök dizin geçici test/deneme script'leri (R1: test_r2.py'de R2 sırrı sızmıştı — asla commit edilmez)
+/test_r2.py
+/test_login.js
+/test_nav.js
+# Konteyner/araç cache artıkları
+ERP-Backend/backend/.cache/
+ERP-Backend/backend/.local/
