@@ -139,3 +139,51 @@ async def test_standalone_invoice_otv_tevkifat_snapshot_and_ubl(integration_engi
     finally:
         async with integration_engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+
+
+@pytest.mark.asyncio
+async def test_material_patch_otv_rate_requires_code(integration_engine) -> None:
+    """MaterialPatch'te 'ÖTV oranı>0 ⇒ kod zorunlu' guard'ı (efektif değer) — düzenleme yolu tuzağı."""
+    from app.core.exceptions import ERPException
+    from app.schemas.material import MaterialPatch
+    from app.services.material_service import MaterialService
+
+    schema = f"tenant_{uuid.uuid4().hex[:12]}"
+    try:
+        async with integration_engine.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+            await conn.execute(text(f'SET search_path TO "{schema}"'))
+            await conn.run_sync(TenantBase.metadata.create_all)
+
+        factory = async_sessionmaker(integration_engine, expire_on_commit=False, class_=AsyncSession)
+        async with factory() as session:
+            await session.execute(text(f'SET search_path TO "{schema}", public'))
+            uom = UnitOfMeasure(id=uuid.uuid4(), code="ADET", name="Adet", international_code="NIU", is_active=True)
+            mat = MaterialMaster(
+                id=uuid.uuid4(), material_number="M-OTV-PATCH", name="ÖTV patch test",
+                material_type="finished_good", procurement_type="production",
+                base_unit_of_measure_id=uom.id, sales_price=100, vat_rate=20,
+                special_consumption_tax_rate=0, special_consumption_tax_code=None, is_active=True,
+            )
+            session.add(uom)
+            await session.flush()
+            session.add(mat)
+            await session.flush()
+
+            svc = MaterialService(session)
+            # (1) oran>0, kod yok → 400 (tuzak engellenir)
+            with pytest.raises(ERPException):
+                await svc.patch(mat.id, MaterialPatch(special_consumption_tax_rate=Decimal("18")))
+            # (2) oran>0 + kod → geçer
+            await svc.patch(mat.id, MaterialPatch(
+                special_consumption_tax_rate=Decimal("18"), special_consumption_tax_code="0071",
+            ))
+            refreshed = await session.get(MaterialMaster, mat.id)
+            assert refreshed.special_consumption_tax_code == "0071"
+            # (3) sadece ad değişikliği (oran 0) → guard tetiklenmez
+            await svc.patch(mat.id, MaterialPatch(name="Yeni ad"))
+
+            await session.rollback()
+    finally:
+        async with integration_engine.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

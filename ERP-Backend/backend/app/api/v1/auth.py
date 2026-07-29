@@ -54,6 +54,11 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
+    # Denetim kaydına DENENEN e-postayı bırak (parola asla saklanmaz; giriş uçlarının
+    # gövdesi hiç kaydedilmez). "Kullanıcı giriş yapamıyor" destek vakasında hangi
+    # e-postanın denendiği tek ipucudur. Bkz. middlewares/activity_audit._merge_login_context
+    request.state.attempted_email = str(body.email)[:255]
+
     # IP bazlı rate limit kontrolü
     client_ip = request.headers.get("X-Real-IP") or (
         request.client.host if request.client else "unknown"

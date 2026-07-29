@@ -61,7 +61,9 @@ def _pick_invoice_address(addresses: object) -> dict[str, object]:
         if a.get("is_default_invoice"):
             return a
     for a in dicts:
-        if str(a.get("address_type", "")).strip().upper() == "INVOICE":
+        # Cari adres JSONB'unda tip anahtarı 'type' (PartnerAddressCreate.type). Bazı eski/harici
+        # kayıtlar 'address_type' kullanabilir — ikisini de tara (aksi halde INVOICE dalı ölürdü).
+        if str(a.get("type") or a.get("address_type") or "").strip().upper() == "INVOICE":
             return a
     return dicts[0]
 

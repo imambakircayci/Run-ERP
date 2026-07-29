@@ -73,9 +73,15 @@ from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.platform_admin import AdminBackupCode, PlatformAdmin
 from app.models.admin_audit_log import AdminAuditLog
+from app.models.activity_log import ActivityLog
+from app.models.error_log import ErrorLog
+from app.models.support_session import SupportSession
 from app.models.system_job import SystemJob
 
 __all__ = [
+    "ActivityLog",
+    "ErrorLog",
+    "SupportSession",
     "AdminAuditLog",
     "SystemJob",
     "AdminBackupCode",

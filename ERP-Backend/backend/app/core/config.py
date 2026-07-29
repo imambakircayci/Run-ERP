@@ -92,6 +92,27 @@ class Settings(BaseSettings):
     ADMIN_STEP_UP_WINDOW_MINUTES: int = 5
     ADMIN_BACKUP_CODE_COUNT: int = 10
 
+    # ── Destek portalı: aktivite denetimi & hata kaydı ───────────────
+    # Tenant kullanıcılarının yazma işlemleri public.activity_log'a yazılır (Aşama 1).
+    # Kapatma anahtarı: olağandışı yük/olay durumunda denetim yazımı devre dışı bırakılabilir.
+    ACTIVITY_AUDIT_ENABLED: bool = True
+    # İstek gövdesinin kayda geçen azami boyutu; üstü "_truncated" olarak işaretlenir.
+    ACTIVITY_AUDIT_BODY_MAX_BYTES: int = 8192
+    ACTIVITY_AUDIT_RETENTION_DAYS: int = 365
+    ERROR_LOG_RETENTION_DAYS: int = 180
+
+    # Sentry — İSTEĞE BAĞLI. Boşsa hiç kurulmaz ve hiçbir veri dış servise çıkmaz;
+    # hatalar yalnız kendi error_log tablomuza yazılır. Bulut Sentry kullanılacaksa
+    # müşteri verisinin aktarımı sözleşme/KVKK tarafında teyit edilmelidir.
+    SENTRY_DSN: str = ""
+    SENTRY_ENVIRONMENT: str = ""
+    SENTRY_TRACES_SAMPLE_RATE: float = 0.0
+    # Ön yüz hata bildirimi (POST /client-errors) kullanıcı başına dakikalık kota.
+    CLIENT_ERROR_RATE_LIMIT_PER_MINUTE: int = 20
+    # Destek oturumu (impersonation) ömrü. Refresh YOKTUR: süre dolarsa admin yeni sebep
+    # girip yeniden step-up yaparak yeni oturum açar.
+    SUPPORT_SESSION_EXPIRE_MINUTES: int = 30
+
     # Email / security
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587

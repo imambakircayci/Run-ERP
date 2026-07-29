@@ -773,6 +773,24 @@ class MaterialService:
         if user_id is not None:
             payload["updated_by"] = user_id
 
+        # ÖTV oranı > 0 ⇒ GİB kodu zorunlu (patch) — efektif (mevcut + patch) değer üzerinden.
+        # MaterialCreate'teki validate_otv_rate_requires_code_create'in patch karşılığı: düzenleme
+        # yolunda da "oran var ama kod yok" durumunu engeller (aksi halde bu malzemeyle üretilen
+        # faturalar POST olur ama e-Fatura üretiminde 400 verir → kalıcı gönderilemez fatura tuzağı).
+        _eff_otv_rate = payload.get(
+            "special_consumption_tax_rate", float(entity.special_consumption_tax_rate or 0),
+        )
+        _eff_otv_code = (
+            payload["special_consumption_tax_code"]
+            if "special_consumption_tax_code" in payload
+            else entity.special_consumption_tax_code
+        )
+        if _eff_otv_rate and _eff_otv_rate > 0 and not _eff_otv_code:
+            raise ERPException(
+                status_code=400,
+                detail="ÖTV oranı girildiğinde ÖTV vergi türü kodu (GİB) da seçilmelidir.",
+            )
+
         ext_touched = _extended_material_patch_fields_touched(data)
 
         if (

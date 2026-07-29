@@ -29,7 +29,12 @@ coverage/
 .nyc_output/
 
 # Docker (local overrides)
+# Yerel port açma / geliştirme ayarları buraya: docker-compose.local.yml
 *.local.yml
+# Emniyet ağı: compose bu dosyayı OTOMATİK uygular; DB portu açan bir sürümü
+# fark edilmeden commit'lenmesin. Tercih edilen yol *.local.yml'dir (bkz. docker-compose.yml).
+docker-compose.override.yml
+docker-compose.override.yaml
 
 # Claude Code local config
 .claude/

@@ -7,6 +7,7 @@ import bcrypt
 import jwt
 
 from app.core.config import get_settings
+from app.core.exceptions import PasswordTooLongError
 
 _settings = get_settings()
 
@@ -15,25 +16,59 @@ _PASSWORD_PATTERN = re.compile(
     r".{8,128}$",
 )
 
+#: bcrypt'in algoritmik sınırı. KARAKTER DEĞİL **BAYT** sayılır.
+#:
+#: Bu ayrım Türkçe için kritiktir: ş, ğ, ü, ö, ç, İ gibi harfler UTF-8'de 2 bayt tutar,
+#: yani 45 karakterlik bir Türkçe parola 87 bayt edip sınırı aşabilir. Sınır aşıldığında
+#: bcrypt `ValueError` fırlatır; bu, canlıda kimlik doğrulaması gerektirmeyen giriş
+#: uçlarında 500'e dönüşüyordu (destek portalı hata kaydıyla tespit edildi).
+BCRYPT_MAX_PASSWORD_BYTES = 72
+
+
+def exceeds_bcrypt_limit(password: str) -> bool:
+    return len(password.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES
+
 
 def hash_password(password: str) -> str:
+    """Parolayı hash'ler. Sınırı aşan parola için ham `ValueError` yerine tipli hata."""
+    if exceeds_bcrypt_limit(password):
+        raise PasswordTooLongError()
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    """Parolayı doğrular. Sınırı aşan girdi 500 ÜRETMEZ, sessizce eşleşmez.
+
+    Sınırı aşan bir parola hiçbir zaman hash'lenemediğinden kayıtlı bir parolayla
+    eşleşmesi de imkânsızdır; doğru davranış "geçersiz kimlik bilgileri"dir.
+    """
+    if exceeds_bcrypt_limit(plain):
+        return False
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except ValueError:
+        # Bozuk/eski biçimli hash — kilitlenmek yerine reddet.
+        return False
 
 
 def validate_password_strength(password: str) -> bool:
     """Şifrenin karmaşıklık kurallarına uygunluğunu kontrol eder.
 
-    En az 1 küçük harf, 1 büyük harf, 1 rakam, 1 özel karakter ve 8-128 uzunluk.
+    En az 1 küçük harf, 1 büyük harf, 1 rakam, 1 özel karakter, 8-128 karakter ve
+    bcrypt'in 72 baytlık sınırı. Bayt kontrolü olmadan kullanıcı geçerli sayılan bir
+    parola belirleyip ardından kayıt/giriş sırasında 500 alıyordu.
     """
+    if exceeds_bcrypt_limit(password):
+        return False
     return bool(_PASSWORD_PATTERN.match(password))
 
 
-def _standard_claims(now: datetime) -> dict[str, Any]:
-    """Aşama 5 — her token'a eklenen standart claim'ler (iat/nbf/iss/aud)."""
+def standard_claims(now: datetime) -> dict[str, Any]:
+    """Aşama 5 — her token'a eklenen standart claim'ler (iat/nbf/iss/aud).
+
+    Destek oturumu token'ı (app.core.auth.support_tokens) da aynı claim setini kullanır;
+    böylece `decode_token` tek bir doğrulama yolundan geçer.
+    """
     return {
         "iat": now,
         "nbf": now,
@@ -47,7 +82,7 @@ def create_access_token(payload: dict[str, Any]) -> str:
     expire = now + timedelta(minutes=_settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     # Her token benzersiz `jti` taşır → sunucu-tarafı iptal (denylist) mümkün olur.
     data = {
-        **payload, **_standard_claims(now), "exp": expire,
+        **payload, **standard_claims(now), "exp": expire,
         "type": "access", "jti": str(uuid.uuid4()),
     }
     return jwt.encode(data, _settings.JWT_SECRET_KEY, algorithm=_settings.JWT_ALGORITHM)
@@ -57,7 +92,7 @@ def create_refresh_token(payload: dict[str, Any]) -> str:
     now = datetime.now(timezone.utc)
     expire = now + timedelta(days=_settings.REFRESH_TOKEN_EXPIRE_DAYS)
     data = {
-        **payload, **_standard_claims(now), "exp": expire,
+        **payload, **standard_claims(now), "exp": expire,
         "type": "refresh", "jti": str(uuid.uuid4()),
     }
     return jwt.encode(data, _settings.JWT_SECRET_KEY, algorithm=_settings.JWT_ALGORITHM)

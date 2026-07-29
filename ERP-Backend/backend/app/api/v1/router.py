@@ -12,6 +12,7 @@ from app.api.v1 import (
     authorization,
     bom,
     checks,
+    client_errors,
     ebelge,
     ebelge_admin,
     exchange_rates,
@@ -37,6 +38,8 @@ from app.api.v1 import (
     sales_reports,
     sales_settings,
     stock,
+    support,
+    tenant_support_sessions,
     tenants,
     warehouses,
     uom_conversions,
@@ -60,11 +63,18 @@ api_v1_router.include_router(admin_management.router, prefix="/admin", tags=["Ad
 api_v1_router.include_router(admin.router, prefix="/admin", tags=["Admin"])
 api_v1_router.include_router(admin_tables.router, prefix="/admin", tags=["Admin tables"])
 api_v1_router.include_router(admin_backups.router, prefix="/admin/backups", tags=["Admin backups"])
+api_v1_router.include_router(support.router, prefix="/admin", tags=["Admin support"])
 api_v1_router.include_router(ebelge_admin.router, prefix="/admin", tags=["Admin e-Belge"])
 api_v1_router.include_router(ebelge.router, prefix="/ebelge", tags=["e-Belge"])
 api_v1_router.include_router(registrations.router, prefix="/registrations", tags=["Registrations"])
 api_v1_router.include_router(tenants.router, prefix="/tenants", tags=["Tenants"])
 api_v1_router.include_router(users.router, prefix="/users", tags=["Users"])
+api_v1_router.include_router(
+    client_errors.router, prefix="/client-errors", tags=["Client errors"],
+)
+api_v1_router.include_router(
+    tenant_support_sessions.router, prefix="/support-sessions", tags=["Support transparency"],
+)
 api_v1_router.include_router(authorization.router, prefix="/authorization", tags=["Authorization"])
 api_v1_router.include_router(partners.router, prefix="/partners", tags=["Partners"])
 api_v1_router.include_router(
