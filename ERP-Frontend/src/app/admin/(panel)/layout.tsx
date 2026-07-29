@@ -4,16 +4,21 @@ import { useEffect, useMemo, useState, type ComponentType, type CSSProperties } 
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
+  Activity,
+  Bug,
   Building2,
   ChevronDown,
   CircleDollarSign,
   Database,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   Link2,
   LogOut,
   ScrollText,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   UserCog,
   X,
@@ -41,6 +46,16 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
     routes: [{ href: '/admin/companies', label: 'Şirket listesi', icon: Building2 }],
   },
   {
+    key: 'destek',
+    label: 'Destek',
+    routes: [
+      { href: '/admin/support', label: 'Destek Konsolu', icon: LifeBuoy },
+      { href: '/admin/support/activity', label: 'Aktivite Kayıtları', icon: Activity },
+      { href: '/admin/support/errors', label: 'Hata Kayıtları', icon: Bug },
+      { href: '/admin/support/sessions', label: 'Destek Oturumları', icon: KeyRound },
+    ],
+  },
+  {
     key: 'tablolar',
     label: 'Tablolar',
     routes: [{ href: '/admin/tables', label: 'Tablo Görüntüleyici', icon: Database }],
@@ -65,7 +80,10 @@ const ADMIN_GROUPS: AdminNavGroup[] = [
     key: 'sistem',
     label: 'Sistem Yönetimi',
     superOnly: true,
-    routes: [{ href: '/admin/backups', label: 'Yedeklemeler', icon: HardDrive }],
+    routes: [
+      { href: '/admin/backups', label: 'Yedeklemeler', icon: HardDrive },
+      { href: '/admin/audit', label: 'Denetim İzi', icon: ShieldCheck },
+    ],
   },
   {
     key: 'yoneticiler',

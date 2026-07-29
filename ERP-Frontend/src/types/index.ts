@@ -173,6 +173,15 @@ export interface UiLayoutState {
   favorite_route_ids?: string[];
 }
 
+/** Aktif destek oturumu (impersonation) — yalnız destek token'ıyla gelen yanıtta dolu olur. */
+export interface ActiveSupportSession {
+  id: string;
+  admin_email: string;
+  reason: string;
+  started_at: string;
+  expires_at: string;
+}
+
 export interface UserResponse {
   id: string;
   email: string;
@@ -187,6 +196,7 @@ export interface UserResponse {
   lock_reason?: string | null;
   created_at: string;
   ui_layout?: UiLayoutState | null;
+  support_session?: ActiveSupportSession | null;
 }
 
 export interface TenantUserCreatePayload {

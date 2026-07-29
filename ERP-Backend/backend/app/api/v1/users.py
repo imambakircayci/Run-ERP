@@ -37,10 +37,27 @@ router = APIRouter()
 
 
 @router.get("/me", response_model=APIResponse)
-async def get_me(current_user: User = Depends(get_current_user)) -> APIResponse:
-    return APIResponse(
-        data=UserResponse.model_validate(current_user).model_dump(mode="json"),
+async def get_me(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    data = UserResponse.model_validate(current_user).model_dump(mode="json")
+
+    # Destek oturumu şeffaflığı: arayüz bu bilgiyle "destek ekibi bağlı" bandını gösterir.
+    # Oturum yoksa alan None kalır (mevcut istemciler etkilenmez).
+    support_session = getattr(request.state, "support_session", None)
+    data["support_session"] = (
+        {
+            "id": str(support_session.id),
+            "admin_email": support_session.admin_email,
+            "reason": support_session.reason,
+            "started_at": support_session.started_at.isoformat(),
+            "expires_at": support_session.expires_at.isoformat(),
+        }
+        if support_session is not None
+        else None
     )
+    return APIResponse(data=data)
 
 
 @router.get("", response_model=APIResponse)

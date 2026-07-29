@@ -27,6 +27,8 @@ PERM_SETTINGS_MANAGE = "settings.manage"  # global ayarlar: banka kodları, kur,
 PERM_ADMIN_VIEW = "admin.view"  # admin listesini görüntüle (yalnız super_admin)
 PERM_ADMIN_MANAGE = "admin.manage"  # admin oluştur/rol/devre dışı/MFA sıfırla
 PERM_AUDIT_VIEW = "audit.view"
+#: Bir tenant kullanıcısı adına destek oturumu açma (impersonation). Step-up + sebep zorunlu.
+PERM_SUPPORT_IMPERSONATE = "support.impersonate"
 
 # ── Rol -> izin eşlemesi ─────────────────────────────────────────────────────
 _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -42,6 +44,7 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             PERM_EBELGE_MANAGE,
             PERM_SETTINGS_MANAGE,
             PERM_AUDIT_VIEW,
+            PERM_SUPPORT_IMPERSONATE,
         },
     ),
     ROLE_SUPER_ADMIN: frozenset(
@@ -56,13 +59,14 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             PERM_ADMIN_VIEW,
             PERM_ADMIN_MANAGE,
             PERM_AUDIT_VIEW,
+            PERM_SUPPORT_IMPERSONATE,
         },
     ),
 }
 
 # Hangi izinler ek olarak step-up (yeniden TOTP) ister
 STEP_UP_PERMISSIONS: frozenset[str] = frozenset(
-    {PERM_TABLE_WRITE, PERM_TENANT_MANAGE, PERM_ADMIN_MANAGE},
+    {PERM_TABLE_WRITE, PERM_TENANT_MANAGE, PERM_ADMIN_MANAGE, PERM_SUPPORT_IMPERSONATE},
 )
 
 # Salt-okuma izinleri — denetim izi (audit) yazılmaz
@@ -71,7 +75,9 @@ READ_PERMISSIONS: frozenset[str] = frozenset(
 )
 
 # Kendi detaylı audit'ini yazan izinler — require_admin_permission jenerik audit yazmaz
-SELF_AUDITED_PERMISSIONS: frozenset[str] = frozenset({PERM_ADMIN_MANAGE})
+SELF_AUDITED_PERMISSIONS: frozenset[str] = frozenset(
+    {PERM_ADMIN_MANAGE, PERM_SUPPORT_IMPERSONATE},
+)
 
 
 def is_mutating(permission: str) -> bool:

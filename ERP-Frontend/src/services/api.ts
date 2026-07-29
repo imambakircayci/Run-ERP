@@ -2,6 +2,7 @@ import axios, { type AxiosInstance, type InternalAxiosRequestConfig, type AxiosE
 import type { APIResponse, TokenResponse } from '@/types';
 import { useAuthStore } from '@/features/auth/store/authStore';
 import { useAdminStore } from '@/features/admin/store/adminStore';
+import type { ErrorWithRequestId } from '@/utils/apiError';
 
 /**
  * Tarayıcıda: boş baseURL → istekler sayfanın host:port’una gider (/api…); Next rewrites backend’e iletir.
@@ -182,6 +183,13 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError<APIResponse>) => {
+    // Korelasyon kimliğini (destek kodu) hatanın kendisine iliştir: yeniden denemede
+    // yanıt nesnesi değişse de kod elimizde kalır, ekranlar tek yerden okur.
+    const requestId = error.response?.headers?.['x-request-id'];
+    if (typeof requestId === 'string' && requestId) {
+      (error as ErrorWithRequestId).requestId = requestId;
+    }
+
     const cfg = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
     const path = cfg?.url ?? '';
     const systemAdmin = isSystemAdminApiUrl(path);

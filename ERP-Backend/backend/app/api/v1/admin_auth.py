@@ -38,6 +38,8 @@ async def admin_login(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
+    # Denenen e-posta denetim kaydına düşsün (parola değil) — bkz. auth.login.
+    request.state.attempted_email = str(body.email)[:255]
     service = PlatformAdminService(session)
     result = await service.login(str(body.email), body.password, _client_ip(request))
     # status: 'mfa_required' | 'enrollment_required'

@@ -20,8 +20,14 @@ services:
     env_file:
       - ./ERP-Backend/.env
     # GÜVENLİK (H3): host'a PUBLISH ETME — yalnız iç `erp` ağından erişilir (backend).
-    # Host'tan erişim gerekiyorsa: `docker compose exec db psql ...` veya gitignore'lu
-    # docker-compose.override.yml ile geçici `ports` eklenir. Dışarı yalnız nginx açıktır.
+    # Dışarı yalnız nginx açıktır. Host'tan erişim gerekiyorsa iki yol var:
+    #   1) Port gerektirmez:  docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    #   2) GUI istemci (DBeaver/pgAdmin) için: docker-compose.local.yml — `*.local.yml`
+    #      .gitignore'da olduğu için commit'lenemez; portu YALNIZ 127.0.0.1'e bağlar.
+    #      docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+    # `docker-compose.override.yml` de .gitignore'dadır ama TERCİH EDİLMEZ: compose onu
+    # sessizce ve otomatik uygular; DB portunun açık olduğu fark edilmeden unutulabilir.
+    # `*.local.yml` ise ancak açıkça `-f` ile verildiğinde devreye girer.
     expose:
       - "5432"
     volumes:
@@ -42,6 +48,7 @@ services:
     env_file:
       - ./ERP-Backend/.env
     # GÜVENLİK (H3): host'a PUBLISH ETME — yalnız iç `erp` ağından erişilir (backend/worker).
+    # Host'tan erişim gerekiyorsa `db` servisindeki nota bakın (docker-compose.local.yml).
     expose:
       - "6379"
     command: ["sh", "-c", "exec redis-server --requirepass $$REDIS_PASSWORD"]

@@ -19,6 +19,8 @@ import {
 } from '@/features/authorization/navigationCatalog';
 import { useAuthorizationStore } from '@/features/authorization/store/authorizationStore';
 import { getCurrentTenantSummary } from '@/features/tenant/services/tenantApi';
+import SupportSessionBanner from '@/features/support/components/SupportSessionBanner';
+import { consumeSupportHandoff } from '@/features/support/supportHandoff';
 import type { TenantCurrentSummary } from '@/types';
 import { cn } from '@/utils/cn';
 
@@ -283,6 +285,9 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   
   useEffect(() => {
     let cancelled = false;
+    // Admin portalından gelen destek oturumu devri (varsa) token'ı burada kurar;
+    // kurulursa aşağıdaki sessiz yenileme adımı zaten atlanır (token dolu olur).
+    consumeSupportHandoff();
     hydrate();
     /**
      * O1: Access token artık bellekte tutulduğundan reload'da boştur. Login'e yönlendirmeden
@@ -663,7 +668,12 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   void setSettingsMenuOpen;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-text-heading">
+    <div className="flex h-screen flex-col overflow-hidden bg-background text-text-heading">
+      {/* Destek oturumu asla gizli değildir: bant her ekranın üstünde kalır. */}
+      {user.support_session ? (
+        <SupportSessionBanner session={user.support_session} onEnd={handleLogout} />
+      ) : null}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       <RunErpSidebar
         items={primaryNavItems}
         allRoutes={effectiveRoutes}
@@ -711,6 +721,8 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
           ) : null}
           {children}
         </main>
+      </div>
+
       </div>
 
       <ConfirmDialog

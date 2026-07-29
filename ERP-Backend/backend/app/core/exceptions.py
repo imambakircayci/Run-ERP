@@ -41,6 +41,20 @@ class TenantAccessDeniedError(ERPException):
         )
 
 
+class PasswordTooLongError(ERPException):
+    """bcrypt 72 BAYTtan uzun parolayı hash'leyemez (Türkçe harfler 2 bayt tutar)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Parola çok uzun. Türkçe karakterler iki katı yer kapladığından "
+                "parolanızı kısaltın (en fazla 72 bayt)."
+            ),
+            error_code="PASSWORD_TOO_LONG",
+        )
+
+
 class InvalidCredentialsError(ERPException):
     def __init__(self) -> None:
         super().__init__(
