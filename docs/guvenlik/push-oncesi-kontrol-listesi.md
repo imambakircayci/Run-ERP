@@ -108,11 +108,12 @@ Bunlar boş/varsayılan bırakılırsa deploy çalışır ama prod güvenliği e
 
 > Kaynak: `docs/guvenlik/guvenlik-analizi-2026-07-26.md`
 
-- [ ] **R1 (KRİTİK) — Sızmış R2 yedek anahtarları:** `test_r2.py` (kökte, `c704fe0`'da commit'li)
+- **R1 (KRİTİK) — Sızmış R2 yedek anahtarları:** `test_r2.py` (kökte, `c704fe0`'da commit'li)
   gerçek Cloudflare R2 `access_key`+`secret_key` içerir → **tüm tenant yedeklerine** erişim/silme.
-  1) Cloudflare'de anahtarı **HEMEN döndür (rotate)**; 2) `test_r2.py`/`test_login.js`/`test_nav.js` sil;
-  3) git **geçmişinden temizle** (`git filter-repo`/BFG) + force-push; 4) repo'nun **private** olduğunu doğrula;
-  5) R2 erişim loglarında yetkisiz indirme var mı bak.
+  - [x] 2) `test_r2.py`/`test_login.js`/`test_nav.js` **silindi** + `.gitignore` guard (`6d08d27`, ofu'ya push'lu).
+  - [ ] 1) Cloudflare'de anahtarı **HEMEN döndür (rotate)** — TEK gerçek çözüm; silme yeterli değil.
+  - [ ] 3) git **geçmişinden temizle** (`git filter-repo`/BFG) + force-push (anahtar `c704fe0`+ geçmişte duruyor).
+  - [ ] 4) repo'nun **private** olduğunu doğrula; 5) R2 erişim loglarında yetkisiz indirme var mı bak.
 - [ ] **O4 — TLS/HSTS operasyonel doğrulama:** internetten backend'e kadar uçtan uca HTTPS; HTTP→HTTPS 301;
   `COOKIE_SECURE=true`; `curl -sD- https://<domain>/login | grep -i strict-transport` HSTS dönüyor mu;
   securityheaders.com / Mozilla Observatory skoru. Prod'a çıkarken **tüm dev sırlarını** (JWT_SECRET_KEY,

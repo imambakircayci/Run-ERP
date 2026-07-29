@@ -16,8 +16,36 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.exceptions import ERPException
-from app.services.ebelge_sales_service import build_supplier_party, sales_to_ubl
+from app.services.ebelge_sales_service import _pick_invoice_address, build_supplier_party, sales_to_ubl
 from app.services.ebelge_ubl import UblParty, UblReturnRef, build_invoice_ubl
+
+
+def test_pick_invoice_address_type_key():
+    # Gerçek cari adres JSONB'u 'type' anahtarı kullanır; is_default_invoice yoksa INVOICE tipli seçilmeli.
+    addrs = [
+        {"type": "HQ", "city": "Ankara"},
+        {"type": "INVOICE", "city": "İzmir"},
+    ]
+    assert _pick_invoice_address(addrs)["city"] == "İzmir"
+
+
+def test_pick_invoice_address_default_flag_wins():
+    addrs = [
+        {"type": "INVOICE", "city": "İzmir"},
+        {"type": "HQ", "city": "Ankara", "is_default_invoice": True},
+    ]
+    assert _pick_invoice_address(addrs)["city"] == "Ankara"
+
+
+def test_pick_invoice_address_legacy_address_type_key():
+    # Eski/harici 'address_type' anahtarı da desteklenmeli.
+    addrs = [{"city": "Bursa"}, {"address_type": "INVOICE", "city": "İzmir"}]
+    assert _pick_invoice_address(addrs)["city"] == "İzmir"
+
+
+def test_pick_invoice_address_fallback_first():
+    addrs = [{"type": "HQ", "city": "Ankara"}, {"type": "SHIPPING", "city": "İzmir"}]
+    assert _pick_invoice_address(addrs)["city"] == "Ankara"
 
 NS = {
     "i": "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2",
