@@ -37,6 +37,27 @@ def _scheme(vkn: str) -> str:
     return "TCKN" if len((vkn or "").strip()) == 11 else "VKN"
 
 
+def _tax_subtotal(
+    *,
+    currency: str,
+    taxable: Decimal,
+    tax_amount: Decimal,
+    scheme_name: str,
+    type_code: str,
+    percent: Decimal | None = None,
+) -> str:
+    """Tek bir cac:TaxSubtotal (KDV/ÖTV) üretir. percent None ise (başlık toplamı) atlanır."""
+    percent_xml = f"\n        <cbc:Percent>{_money(percent)}</cbc:Percent>" if percent is not None else ""
+    return (
+        f"""<cac:TaxSubtotal>
+        <cbc:TaxableAmount currencyID="{currency}">{_money(taxable)}</cbc:TaxableAmount>
+        <cbc:TaxAmount currencyID="{currency}">{_money(tax_amount)}</cbc:TaxAmount>{percent_xml}
+        <cac:TaxCategory><cac:TaxScheme><cbc:Name>{_esc(scheme_name)}</cbc:Name>"""
+        f"""<cbc:TaxTypeCode>{_esc(type_code)}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+      </cac:TaxSubtotal>"""
+    )
+
+
 @dataclass
 class UblParty:
     vkn: str
@@ -61,6 +82,10 @@ class UblLine:
     vat_rate: Decimal  # yüzde, örn. 20
     discount_rate: Decimal = Decimal("0")  # yüzde, kalem bazında iskonto
     note: str = ""  # kalem açıklaması
+    otv_rate: Decimal = Decimal("0")  # ÖTV yüzdesi (matrah üzerinden); KDV matrahına eklenir
+    otv_tax_type_code: str = ""  # GİB ÖTV vergi türü kodu (0071/0073/...); otv_rate>0 ise zorunlu
+    withholding_tax_code: str = ""  # KDV tevkifat kodu (601/624/...); doluysa KDV'nin bir kısmı tevkif edilir
+    withholding_ratio: Decimal = Decimal("0")  # tevkifat oranı kesir olarak (ör. 4/10 → 0.4)
 
 
 @dataclass
@@ -126,8 +151,18 @@ def _party_xml(tag: str, p: UblParty) -> str:
 
 
 def build_invoice_ubl(inv: UblInvoice) -> str:
-    line_total = Decimal("0")
-    tax_total = Decimal("0")
+    cur = inv.currency
+    line_total = Decimal("0")       # ÖTV/KDV hariç net (mal-hizmet) toplamı
+    kdv_total = Decimal("0")        # toplam KDV
+    otv_total = Decimal("0")        # toplam ÖTV
+    tax_grand_total = Decimal("0")  # tüm vergiler (ÖTV + KDV)
+    # ÖTV kod bazında başlık kırılımı: kod -> [matrah (ÖTV hariç net), ÖTV tutarı]
+    otv_by_code: dict[str, list[Decimal]] = {}
+    # #10 — KDV oran bazında başlık kırılımı: oran -> [matrah (ÖTV dahil), KDV tutarı]
+    kdv_by_rate: dict[Decimal, list[Decimal]] = {}
+    # Tevkifat kod bazında: kod -> [matrah (KDV tutarı), tevkif edilen, yüzde]
+    wht_by_code: dict[str, list[Decimal]] = {}
+    wht_total = Decimal("0")  # toplam tevkif edilen KDV
     lines_xml: list[str] = []
 
     for idx, ln in enumerate(inv.lines, start=1):
@@ -138,9 +173,29 @@ def build_invoice_ubl(inv: UblInvoice) -> str:
         discount = (gross * disc_rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         ext = gross - discount
         rate = _d(ln.vat_rate)
-        line_tax = (ext * rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        otv_rate = _d(ln.otv_rate)
+        otv_amount = (ext * otv_rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        kdv_base = ext + otv_amount  # KDV matrahı ÖTV'yi içerir
+        kdv_amount = (kdv_base * rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        line_tax = otv_amount + kdv_amount
+
         line_total += ext
-        tax_total += line_tax
+        kdv_total += kdv_amount
+        otv_total += otv_amount
+        tax_grand_total += line_tax
+        kdv_bucket = kdv_by_rate.setdefault(rate, [Decimal("0"), Decimal("0")])
+        kdv_bucket[0] += kdv_base
+        kdv_bucket[1] += kdv_amount
+
+        # KDV tevkifatı: kodlu satırda KDV'nin bir kısmı tevkif edilir (matrah = KDV tutarı).
+        wht_ratio = _d(ln.withholding_ratio)
+        wht_code = (ln.withholding_tax_code or "").strip()
+        if wht_code and wht_ratio > 0 and kdv_amount > 0:
+            withheld = (kdv_amount * wht_ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            wht_total += withheld
+            bucket = wht_by_code.setdefault(wht_code, [Decimal("0"), Decimal("0"), (wht_ratio * Decimal("100"))])
+            bucket[0] += kdv_amount
+            bucket[1] += withheld
 
         note_xml = f"\n    <cbc:Note>{_esc(ln.note)}</cbc:Note>" if ln.note else ""
         allowance_xml = ""
@@ -149,31 +204,75 @@ def build_invoice_ubl(inv: UblInvoice) -> str:
     <cac:AllowanceCharge>
       <cbc:ChargeIndicator>false</cbc:ChargeIndicator>
       <cbc:MultiplierFactorNumeric>{_money(disc_rate / Decimal('100'))}</cbc:MultiplierFactorNumeric>
-      <cbc:Amount currencyID="{inv.currency}">{_money(discount)}</cbc:Amount>
-      <cbc:BaseAmount currencyID="{inv.currency}">{_money(gross)}</cbc:BaseAmount>
+      <cbc:Amount currencyID="{cur}">{_money(discount)}</cbc:Amount>
+      <cbc:BaseAmount currencyID="{cur}">{_money(gross)}</cbc:BaseAmount>
     </cac:AllowanceCharge>"""
+
+        # Kalem vergileri: ÖTV (varsa) matrah üzerinden, ardından KDV (ÖTV dahil matrah üzerinden).
+        subtotals = ""
+        if otv_amount > 0:
+            otv_code = (ln.otv_tax_type_code or "").strip()
+            subtotals += "\n      " + _tax_subtotal(
+                currency=cur, taxable=ext, tax_amount=otv_amount,
+                scheme_name="ÖTV", type_code=otv_code, percent=otv_rate,
+            )
+            bucket = otv_by_code.setdefault(otv_code, [Decimal("0"), Decimal("0")])
+            bucket[0] += ext
+            bucket[1] += otv_amount
+        subtotals += "\n      " + _tax_subtotal(
+            currency=cur, taxable=kdv_base, tax_amount=kdv_amount,
+            scheme_name="KDV", type_code="0015", percent=rate,
+        )
 
         lines_xml.append(
             f"""<cac:InvoiceLine>
     <cbc:ID>{idx}</cbc:ID>{note_xml}
     <cbc:InvoicedQuantity unitCode="{_esc(ln.unit_code)}">{_qty(qty)}</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="{inv.currency}">{_money(ext)}</cbc:LineExtensionAmount>{allowance_xml}
+    <cbc:LineExtensionAmount currencyID="{cur}">{_money(ext)}</cbc:LineExtensionAmount>{allowance_xml}
     <cac:TaxTotal>
-      <cbc:TaxAmount currencyID="{inv.currency}">{_money(line_tax)}</cbc:TaxAmount>
-      <cac:TaxSubtotal>
-        <cbc:TaxableAmount currencyID="{inv.currency}">{_money(ext)}</cbc:TaxableAmount>
-        <cbc:TaxAmount currencyID="{inv.currency}">{_money(line_tax)}</cbc:TaxAmount>
-        <cbc:Percent>{_money(rate)}</cbc:Percent>
-        <cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
-      </cac:TaxSubtotal>
+      <cbc:TaxAmount currencyID="{cur}">{_money(line_tax)}</cbc:TaxAmount>{subtotals}
     </cac:TaxTotal>
     <cac:Item><cbc:Name>{_esc(ln.name)}</cbc:Name></cac:Item>
-    <cac:Price><cbc:PriceAmount currencyID="{inv.currency}">{_money(price)}</cbc:PriceAmount></cac:Price>
+    <cac:Price><cbc:PriceAmount currencyID="{cur}">{_money(price)}</cbc:PriceAmount></cac:Price>
   </cac:InvoiceLine>"""
         )
 
-    payable = line_total + tax_total
-    cur = inv.currency
+    # Tevkifat: KDV-dahil toplam değişmez; ödenecek tutar tevkif edilen KDV kadar düşer.
+    tax_inclusive = line_total + tax_grand_total
+    payable = tax_inclusive - wht_total
+
+    # KDV tevkifatı başlık bloğu (WithholdingTaxTotal) — her tevkifat kodu için ayrı subtotal.
+    withholding_xml = ""
+    if wht_total > 0:
+        wht_subs = ""
+        for code, (taxable, amt, percent) in wht_by_code.items():
+            wht_subs += "\n    " + _tax_subtotal(
+                currency=cur, taxable=taxable, tax_amount=amt,
+                scheme_name="KDV Tevkifatı", type_code=code, percent=percent,
+            )
+        withholding_xml = (
+            f"""
+  <cac:WithholdingTaxTotal>
+    <cbc:TaxAmount currencyID="{cur}">{_money(wht_total)}</cbc:TaxAmount>{wht_subs}
+  </cac:WithholdingTaxTotal>"""
+        )
+
+    # Başlık vergi kırılımı: her ÖTV kodu için ayrı TaxSubtotal + KDV her oran için ayrı (#10).
+    header_subs = ""
+    for code, (taxable, amt) in otv_by_code.items():
+        header_subs += "\n    " + _tax_subtotal(
+            currency=cur, taxable=taxable, tax_amount=amt, scheme_name="ÖTV", type_code=code,
+        )
+    for rate in sorted(kdv_by_rate, reverse=True):
+        taxable, amt = kdv_by_rate[rate]
+        header_subs += "\n    " + _tax_subtotal(
+            currency=cur, taxable=taxable, tax_amount=amt, scheme_name="KDV", type_code="0015", percent=rate,
+        )
+    header_taxtotal_xml = (
+        f"""<cac:TaxTotal>
+    <cbc:TaxAmount currencyID="{cur}">{_money(tax_grand_total)}</cbc:TaxAmount>{header_subs}
+  </cac:TaxTotal>"""
+    )
 
     notes_xml = "".join(f"\n  <cbc:Note>{_esc(n)}</cbc:Note>" for n in inv.notes if n)
 
@@ -236,18 +335,11 @@ def build_invoice_ubl(inv: UblInvoice) -> str:
   </cac:Signature>
   {_party_xml('AccountingSupplierParty', inv.supplier)}
   {_party_xml('AccountingCustomerParty', inv.customer)}{payment_means_xml}{exchange_xml}
-  <cac:TaxTotal>
-    <cbc:TaxAmount currencyID="{cur}">{_money(tax_total)}</cbc:TaxAmount>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="{cur}">{_money(line_total)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="{cur}">{_money(tax_total)}</cbc:TaxAmount>
-      <cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
-    </cac:TaxSubtotal>
-  </cac:TaxTotal>
+  {header_taxtotal_xml}{withholding_xml}
   <cac:LegalMonetaryTotal>
     <cbc:LineExtensionAmount currencyID="{cur}">{_money(line_total)}</cbc:LineExtensionAmount>
     <cbc:TaxExclusiveAmount currencyID="{cur}">{_money(line_total)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="{cur}">{_money(payable)}</cbc:TaxInclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="{cur}">{_money(tax_inclusive)}</cbc:TaxInclusiveAmount>
     <cbc:PayableAmount currencyID="{cur}">{_money(payable)}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
   {chr(10).join('  ' + x for x in lines_xml)}

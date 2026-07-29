@@ -94,6 +94,14 @@ class BranchCreate(BaseModel):
     is_default: bool = False
     sort_order: int = 0
     description: str | None = Field(None, max_length=2000)
+    # e-Belge gönderen (GİB supplier) kimlik + adres
+    legal_name: str | None = Field(None, max_length=512)
+    tax_office: str | None = Field(None, max_length=255)
+    address_line: str | None = Field(None, max_length=2000)
+    city: str | None = Field(None, max_length=128)
+    district: str | None = Field(None, max_length=128)
+    postal_code: str | None = Field(None, max_length=16)
+    country: str | None = Field(None, max_length=2)
 
 
 class BranchUpdate(BaseModel):
@@ -102,6 +110,13 @@ class BranchUpdate(BaseModel):
     is_default: bool | None = None
     sort_order: int | None = Field(None, ge=0)
     description: str | None = Field(None, max_length=2000)
+    legal_name: str | None = Field(None, max_length=512)
+    tax_office: str | None = Field(None, max_length=255)
+    address_line: str | None = Field(None, max_length=2000)
+    city: str | None = Field(None, max_length=128)
+    district: str | None = Field(None, max_length=128)
+    postal_code: str | None = Field(None, max_length=16)
+    country: str | None = Field(None, max_length=2)
 
 
 class BranchResponse(BaseModel):
@@ -114,6 +129,13 @@ class BranchResponse(BaseModel):
     is_default: bool
     sort_order: int
     description: str | None
+    legal_name: str | None = None
+    tax_office: str | None = None
+    address_line: str | None = None
+    city: str | None = None
+    district: str | None = None
+    postal_code: str | None = None
+    country: str | None = None
 
 
 class BankAccountCreate(BaseModel):

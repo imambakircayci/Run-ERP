@@ -9,6 +9,7 @@ import RunErpSidebar from '@/components/dashboard-shell/RunErpSidebar';
 import RunErpTopBar from '@/components/dashboard-shell/RunErpTopBar';
 import axios from 'axios';
 import { useAuthStore } from '@/features/auth/store/authStore';
+import { refreshAccessTokenSilently } from '@/services/api';
 import { getMe, updateMyFavorites } from '@/features/auth/services/userApi';
 import {
   getEffectiveRoutes,
@@ -281,9 +282,21 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   const searchResults: { href: string; label: string }[] = useMemo(() => [], []);
   
   useEffect(() => {
+    let cancelled = false;
     hydrate();
-    const timer = window.setTimeout(() => setReady(true), 0);
-    return () => window.clearTimeout(timer);
+    /**
+     * O1: Access token artık bellekte tutulduğundan reload'da boştur. Login'e yönlendirmeden
+     * ÖNCE HttpOnly refresh cookie'sinden sessizce tazelemeyi dene; başarısızsa token null
+     * kalır ve aşağıdaki effect /login'e yönlendirir. Bellekte token zaten varsa (aynı SPA
+     * oturumu) refresh'e gerek yok.
+     */
+    (async () => {
+      if (!useAuthStore.getState().token) {
+        await refreshAccessTokenSilently();
+      }
+      if (!cancelled) setReady(true);
+    })();
+    return () => { cancelled = true; };
   }, [hydrate]);
 
   /** Sidebar footer'ında şirket adı için tenant summary — best-effort. */

@@ -103,8 +103,10 @@ vat_satır         = (net_after_header + otv_satır) * (vat_rate/100)   # KDV, �
 genel_toplam      = Σ(net_after_header) + Σ otv + Σ vat
 ```
 
-> **Tevkifat (withholding):** Kod tabanında satış tutar hesabında **ayrı tevkifat alanı yoktur** (yalnız VAT + ÖTV). DOĞRULANMALI — gerekiyorsa eksik özellik.
-> Fatura cari fişi tutarı aynı kırılımı `_line_amount_breakdown_for_voucher` ile satır satır hesaplar (başlık iskontosu DOĞRULANMALI: voucher kırılımı satır bazlıdır, başlık iskontosunu satıra dağıtıp dağıtmadığı incelenmeli).
+> **Tevkifat (withholding) — GÜNCELLENDİ 2026-07-25 (2. tur ile önyüz eklendi):**
+> - **Önyüz satış tutarı (`salesTotals.ts`):** `computeOrderMoneyTotals` artık `withheldTotal` + `payable` döndürür; `LineMoneyInput.withholdingRatio` satırın **malzemesindeki** `withholding_tax_code`'tan (`useWithholdingRatioMap` → `rate_numerator/10`) çözülür. 4 workspace (Standalone/Invoice/Order/Quote) dip toplam + footer'da **"Tevkifat"** ve **"Ödenecek Tutar"** gösterir. İade faturasında tevkifat uygulanmaz (backend IADE ile tutarlı). *Not: satır-bazlı kuruş yuvarlama paritesi (M1) hâlâ ayrı iş.*
+> - **e-Fatura UBL zinciri (`ebelge_sales_service.sales_to_ubl` + `ebelge_ubl.build_invoice_ubl`):** Fatura satırındaki `withholding_tax_code` (malzemeden snapshot) katalogdan (`app.core.withholding_codes`) oranı çözer; herhangi bir satırda tevkifat varsa **belge tipi `TEVKIFAT`**, `WithholdingTaxTotal` bloğu üretilir ve `PayableAmount = TaxInclusive − Σ(tevkif edilen KDV)`. İadede belge tipi `IADE` kalır (tevkifata dönmez).
+> Fatura cari fişi tutarı aynı KDV/ÖTV kırılımını `_line_amount_breakdown_for_voucher` ile satır satır hesaplar (tevkifat finans fişini etkilemez; yalnız e-Fatura ödenecek tutarını).
 
 ### 3.3 Kısmi teslimat / kısmi fatura ve miktar denetimi
 

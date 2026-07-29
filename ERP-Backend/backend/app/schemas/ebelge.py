@@ -94,6 +94,9 @@ class EBelgeLineInput(BaseModel):
     unit_price: float = Field(ge=0)
     vat_rate: float = Field(default=20, ge=0, le=100)
     discount_rate: float = Field(default=0, ge=0, le=100)
+    otv_rate: float = Field(default=0, ge=0, le=100)
+    otv_tax_type_code: str | None = Field(default=None, max_length=10)
+    withholding_tax_code: str | None = Field(default=None, max_length=10)
     note: str | None = Field(default=None, max_length=500)
 
 

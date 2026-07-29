@@ -26,6 +26,7 @@ from app.core import security  # noqa: E402
 from app.core.auth import revocation  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.exceptions import (  # noqa: E402
+    AccountLockedError,
     ForbiddenError,
     InvalidCredentialsError,
     TokenInvalidError,
@@ -50,6 +51,35 @@ class _FakeRedis:
         if self.raise_on_op:
             raise ConnectionError("redis down")
         return 1 if key in self.store else 0
+
+    # login_rate_limiter / signup_rate_limiter için ek işlemler.
+    async def incr(self, key: str) -> int:
+        if self.raise_on_op:
+            raise ConnectionError("redis down")
+        val = int(self.store.get(key, "0")) + 1
+        self.store[key] = str(val)
+        return val
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        return True  # TTL takibi gerekmiyor (testler kalan süreyi doğrulamıyor)
+
+    async def ttl(self, key: str) -> int:
+        return 60 if key in self.store else -2  # Redis: -2 = anahtar yok
+
+    async def setex(self, key: str, seconds: int, value: str) -> None:
+        self.store[key] = value
+
+    async def delete(self, *keys: str) -> int:
+        n = 0
+        for k in keys:
+            if self.store.pop(k, None) is not None:
+                n += 1
+        return n
+
+    async def get(self, key: str) -> str | None:
+        if self.raise_on_op:
+            raise ConnectionError("redis down")
+        return self.store.get(key)
 
 
 @pytest.fixture
@@ -153,6 +183,7 @@ class _FakeUser:
         self.hashed_password = hashed_password
         self.failed_attempts = 0
         self.locked_until = None
+        self.is_locked = False  # kalıcı DB bloke (Redis progresif kilit → PERMANENT_LOCK)
 
 
 class _FakeRepo:
@@ -164,6 +195,11 @@ class _FakeRepo:
 
     async def get_by_email(self, email: str) -> _FakeUser | None:
         return self._user if email == self._user.email else None
+
+    async def update(self, user: _FakeUser, fields: dict) -> _FakeUser:
+        for k, v in fields.items():
+            setattr(user, k, v)
+        return user
 
 
 class _FakeSession:
@@ -301,52 +337,70 @@ def test_finalize_non_web_returns_body_no_cookie() -> None:
     assert resp.headers.get("set-cookie") is None
 
 
-# ── Brute-force koruması: hatalı giriş sayacı + geçici kilit ──────────────────
+# ── Brute-force koruması: Redis progresif kilit (endpoint check_email_lockout ile eşleşir) ──
+# NOT: Aktif login Redis tabanlı login_rate_limiter kullanır (DB failed_attempts DEĞİL).
+#      Bu yüzden login_rate_limiter'ın Redis'i (app.db.redis._redis_pool) sahte istemciyle
+#      değiştirilir. Bkz. fix(guvenlik/N2): merge'de oluşan çift login tekleştirildi.
 _CORRECT_PW = "Correct1!aA"
-_MAX_ATTEMPTS = get_settings().LOGIN_MAX_FAILED_ATTEMPTS
+_SCHEMA = "tenant_x"
+_EMAIL = "a@b.com"
+_TEMP_LOCK_1_THRESHOLD = get_settings().LOGIN_FAIL_THRESHOLD_TEMP_LOCK_1
 
 
 def _login_user() -> _FakeUser:
     return _FakeUser(
-        uuid.uuid4(), "a@b.com", hashed_password=security.hash_password(_CORRECT_PW),
+        uuid.uuid4(), _EMAIL, hashed_password=security.hash_password(_CORRECT_PW),
     )
 
 
-async def test_login_wrong_password_increments_counter() -> None:
+@pytest.fixture
+def login_rl_redis(monkeypatch: pytest.MonkeyPatch) -> _FakeRedis:
+    """login_rate_limiter'ın kullandığı app.db.redis havuzunu sahte Redis ile değiştirir."""
+    import app.db.redis as app_redis
+
+    fake = _FakeRedis()
+    monkeypatch.setattr(app_redis, "_redis_pool", fake)
+    return fake
+
+
+async def test_login_wrong_password_increments_counter(login_rl_redis: _FakeRedis) -> None:
     user = _login_user()
     svc = _make_service(user, uuid.uuid4())
     with pytest.raises(InvalidCredentialsError):
-        await svc.login("a@b.com", "wrong")
-    assert user.failed_attempts == 1
-    assert user.locked_until is None
+        await svc.login(_EMAIL, "wrong")
+    assert login_rl_redis.store.get(f"rl:fail:{_SCHEMA}:{_EMAIL}") == "1"
 
 
-async def test_login_locks_after_threshold() -> None:
+async def test_login_locks_after_threshold(login_rl_redis: _FakeRedis) -> None:
     user = _login_user()
-    user.failed_attempts = _MAX_ATTEMPTS - 1
+    svc = _make_service(user, uuid.uuid4())
+    # Eşiğin bir altına kadar sadece geçersiz kimlik.
+    for _ in range(_TEMP_LOCK_1_THRESHOLD - 1):
+        with pytest.raises(InvalidCredentialsError):
+            await svc.login(_EMAIL, "wrong")
+    # Eşikte geçici kilit devreye girer.
+    with pytest.raises(AccountLockedError):
+        await svc.login(_EMAIL, "wrong")
+
+
+async def test_login_rejects_when_locked_even_with_correct_password(
+    login_rl_redis: _FakeRedis,
+) -> None:
+    user = _login_user()
+    user.is_locked = True  # kalıcı DB bloke
+    svc = _make_service(user, uuid.uuid4())
+    with pytest.raises(AccountLockedError):
+        await svc.login(_EMAIL, _CORRECT_PW)  # doğru şifre bile bloke iken reddedilir
+
+
+async def test_login_success_resets_counter(login_rl_redis: _FakeRedis) -> None:
+    user = _login_user()
     svc = _make_service(user, uuid.uuid4())
     with pytest.raises(InvalidCredentialsError):
-        await svc.login("a@b.com", "wrong")
-    assert user.failed_attempts == _MAX_ATTEMPTS
-    assert user.locked_until is not None  # kilit uygulandı
-
-
-async def test_login_rejects_when_locked_even_with_correct_password() -> None:
-    user = _login_user()
-    user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=5)
-    svc = _make_service(user, uuid.uuid4())
-    with pytest.raises(ForbiddenError):
-        await svc.login("a@b.com", _CORRECT_PW)  # doğru şifre bile kilitliyken reddedilir
-
-
-async def test_login_success_resets_counter() -> None:
-    user = _login_user()
-    user.failed_attempts = 3
-    svc = _make_service(user, uuid.uuid4())
-    tokens = await svc.login("a@b.com", _CORRECT_PW)
+        await svc.login(_EMAIL, "wrong")  # sayaç = 1
+    tokens = await svc.login(_EMAIL, _CORRECT_PW)  # başarı → sayaç sıfırlanır
     assert tokens.access_token
-    assert user.failed_attempts == 0
-    assert user.locked_until is None
+    assert login_rl_redis.store.get(f"rl:fail:{_SCHEMA}:{_EMAIL}") is None
 
 
 # ── Aşama 5: standart claim sertleştirmesi (iss/aud/iat/nbf) ──────────────────

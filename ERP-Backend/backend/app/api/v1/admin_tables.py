@@ -1211,8 +1211,12 @@ async def search_lookup(
     session: AsyncSession = Depends(get_db_session),
 ) -> APIResponse:
     """FK alanı düzenlerken isimle arama yardımı (malzeme, cari, belge…)."""
+    # GÜVENLİK (N-1): gizli sistem tabloları (users/tenants/registration_requests) bu serbest
+    # metin aramasıyla listelenemez — aksi halde table.read yetkili (read_only dahil) bir admin
+    # tenant kullanıcı e-postalarını/adlarını sayabilirdi. FK etiketi çözümü (_fetch_labels)
+    # yalnız bilinen id kümesiyle çalıştığından bundan etkilenmez.
     table = _ALL_TABLES.get(ref_table)
-    if table is None:
+    if table is None or ref_table in HIDDEN_TABLES:
         raise ERPException(status_code=404, detail="Tanımsız referans tablosu.")
     await _resolve_schema(session, tenant_id)
 

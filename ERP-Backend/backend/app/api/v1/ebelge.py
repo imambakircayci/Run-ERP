@@ -60,7 +60,22 @@ from app.services.ebelge_document_service import (
     query_taxpayer,
     send_drafts,
 )
-from app.services.ebelge_sales_service import list_sendable, load_invoice, sales_to_ubl
+from app.services.ebelge_sales_service import (
+    build_supplier_party,
+    list_sendable,
+    load_invoice,
+    load_line_uom_codes,
+    load_return_ref,
+    sales_to_ubl,
+)
+from app.services.accounting_setup_service import AccountingSetupService
+from app.core.withholding_codes import WITHHOLDING_CODE_BY_CODE
+
+
+def _wht_ratio(code: str | None) -> Decimal:
+    """Tevkifat kodunun oranı (rate_numerator/10); geçersiz/boşsa 0."""
+    cat = WITHHOLDING_CODE_BY_CODE.get((code or "").strip())
+    return Decimal(cat.rate_numerator) / Decimal("10") if cat else Decimal("0")
 from app.services.ebelge_serial_service import allocate_serial
 from app.services.ebelge_settings_service import EBelgeSettingsService
 from app.services.ebelge_incoming_parse import parse_incoming_ubl
@@ -357,6 +372,8 @@ async def _prepare_invoice(
     if not conn.vkn:
         raise _NotConfigured("Gönderici VKN tanımlı değil. Şirket Atamaları'nda VKN girin.")
     sup = await get_supplier_info(base_url=conn.base_url, api_key=conn.api_key, vkn=conn.vkn)
+    branch = await AccountingSetupService(session).get_default_branch()
+    supplier_party = build_supplier_party(vkn=conn.vkn, branch=branch, fallback_name=sup.get("title") or "Şirket")
     prefix = (conn.earchive_prefix if req.profile == "EARSIVFATURA" else conn.einvoice_prefix) or "AAA"
     year = datetime.now().year
     if req.invoice_id:
@@ -376,7 +393,7 @@ async def _prepare_invoice(
         due_date=req.due_date or "",
         notes=[n for n in (req.notes or []) if n and n.strip()],
         return_refs=[UblReturnRef(invoice_id=r.invoice_id, issue_date=r.issue_date) for r in (req.return_refs or [])],
-        supplier=UblParty(vkn=conn.vkn, name=sup.get("title") or "Şirket"),
+        supplier=supplier_party,
         customer=UblParty(
             vkn=req.customer_vkn,
             name=req.customer_name,
@@ -398,6 +415,10 @@ async def _prepare_invoice(
                 vat_rate=Decimal(str(ln.vat_rate)),
                 discount_rate=Decimal(str(ln.discount_rate or 0)),
                 note=ln.note or "",
+                otv_rate=Decimal(str(ln.otv_rate or 0)),
+                otv_tax_type_code=(ln.otv_tax_type_code or "").strip(),
+                withholding_tax_code=(ln.withholding_tax_code or "").strip(),
+                withholding_ratio=_wht_ratio(ln.withholding_tax_code),
             )
             for ln in req.lines
         ],
@@ -473,8 +494,25 @@ async def create_outgoing_document(
     )
 
 
-async def _profile_for(conn: EffectiveConn, vkn: str | None) -> str:
-    """Alıcı e-Fatura mükellefi ise TEMELFATURA, değilse EARSIVFATURA."""
+def _partner_e_invoice_status(partner: object) -> str:
+    """G3 — Cari'nin e-Fatura mükellef durumu (customer_json.e_invoice_status): UNKNOWN|YES|NO."""
+    cj = getattr(partner, "customer_json", None)
+    if isinstance(cj, dict):
+        return str(cj.get("e_invoice_status") or "UNKNOWN").strip().upper()
+    return "UNKNOWN"
+
+
+async def _profile_for(conn: EffectiveConn, vkn: str | None, *, e_invoice_status: str | None = None) -> str:
+    """Profil kararı: önce cari'deki mükellef durumu, UNKNOWN ise NES canlı sorgusu.
+
+    - Cari YES → TEMELFATURA (e-Fatura), NO → EARSIVFATURA (e-Arşiv).
+    - UNKNOWN → GİB mükellef sorgusu (bulunur+e-Fatura ise TEMEL, aksi halde EARSIV).
+    """
+    status = (e_invoice_status or "").strip().upper()
+    if status == "YES":
+        return "TEMELFATURA"
+    if status == "NO":
+        return "EARSIVFATURA"
     if not vkn or vkn == "—":
         return "EARSIVFATURA"
     try:
@@ -511,11 +549,19 @@ async def sales_invoice_preview(
     if not conn.vkn:
         raise ERPException(status_code=409, detail="Gönderici VKN tanımlı değil.")
     sup = await get_supplier_info(base_url=conn.base_url, api_key=conn.api_key, vkn=conn.vkn)
-    profile = await _profile_for(conn, partner.tax_id if partner else None)
+    profile = await _profile_for(
+        conn, partner.tax_id if partner else None,
+        e_invoice_status=_partner_e_invoice_status(partner),
+    )
     prefix = (conn.earchive_prefix if profile == "EARSIVFATURA" else conn.einvoice_prefix) or "AAA"
+    branch = await AccountingSetupService(session).get_default_branch()
+    supplier_party = build_supplier_party(vkn=conn.vkn, branch=branch, fallback_name=sup.get("title") or "Şirket")
+    uom_codes = await load_line_uom_codes(session, header)
+    return_ref = await load_return_ref(session, header)
     inv = sales_to_ubl(
-        header=header, partner=partner, supplier_vkn=conn.vkn, supplier_name=sup.get("title") or "Şirket",
+        header=header, partner=partner, supplier=supplier_party,
         profile=profile, invoice_id=f"{prefix[:3]}{datetime.now().year}000000000",
+        uom_codes=uom_codes, return_ref=return_ref,
     )
     try:
         res = await preview_document(base_url=conn.base_url, api_key=conn.api_key, xml=build_invoice_ubl(inv))
@@ -550,12 +596,20 @@ async def sales_invoice_send(
     if header.e_invoice_uuid:
         raise ERPException(status_code=409, detail="Bu fatura zaten e-Belge'ye gönderilmiş.")
     sup = await get_supplier_info(base_url=conn.base_url, api_key=conn.api_key, vkn=conn.vkn)
-    profile = await _profile_for(conn, partner.tax_id if partner else None)
+    profile = await _profile_for(
+        conn, partner.tax_id if partner else None,
+        e_invoice_status=_partner_e_invoice_status(partner),
+    )
     prefix = (conn.earchive_prefix if profile == "EARSIVFATURA" else conn.einvoice_prefix) or "AAA"
     no = await allocate_serial(session, prefix=prefix, year=datetime.now().year)
+    branch = await AccountingSetupService(session).get_default_branch()
+    supplier_party = build_supplier_party(vkn=conn.vkn, branch=branch, fallback_name=sup.get("title") or "Şirket")
+    uom_codes = await load_line_uom_codes(session, header)
+    return_ref = await load_return_ref(session, header)
     inv = sales_to_ubl(
-        header=header, partner=partner, supplier_vkn=conn.vkn, supplier_name=sup.get("title") or "Şirket",
+        header=header, partner=partner, supplier=supplier_party,
         profile=profile, invoice_id=no,
+        uom_codes=uom_codes, return_ref=return_ref,
     )
     sender_alias = conn.sender_alias or sup.get("gb_alias") or ""
     try:

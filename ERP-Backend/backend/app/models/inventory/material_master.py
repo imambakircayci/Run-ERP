@@ -81,6 +81,8 @@ class MaterialMaster(TenantBase):
     special_consumption_tax_rate: Mapped[float] = mapped_column(
         Numeric(5, 2), nullable=False, default=0,
     )
+    # GİB ÖTV vergi türü kodu (0071/0073/0074/…); ÖTV oranı > 0 ise e-Fatura için zorunlu.
+    special_consumption_tax_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
     withholding_tax_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     stock_management_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

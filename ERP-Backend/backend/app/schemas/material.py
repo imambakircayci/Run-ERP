@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.inventory_constants import MaterialType, ProcurementType
+from app.core.otv_codes import OTV_CODE_BY_CODE
 from app.core.turkey_vat_rates import normalize_and_validate_kdv_rate
 from app.core.withholding_codes import WITHHOLDING_CODE_BY_CODE
 
@@ -32,6 +33,7 @@ class MaterialCreate(BaseModel):
     purchase_vat_rate: Annotated[Decimal | None, Field(None)] = None
     sales_vat_rate: Annotated[Decimal | None, Field(None)] = None
     special_consumption_tax_rate: Annotated[Decimal, Field(default=Decimal("0"))] = Decimal("0")
+    special_consumption_tax_code: str | None = Field(None, max_length=10)
     withholding_tax_code: str | None = Field(None, max_length=10)
 
     stock_management_enabled: bool = True
@@ -188,6 +190,18 @@ class MaterialCreate(BaseModel):
             raise ValueError("Geçersiz tevkifat kodu (katalogda yok).")
         return code
 
+    @field_validator("special_consumption_tax_code")
+    @classmethod
+    def validate_otv_code_create(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        code = v.strip()
+        if code == "":
+            return None
+        if code not in OTV_CODE_BY_CODE:
+            raise ValueError("Geçersiz ÖTV vergi türü kodu (GİB katalogunda yok).")
+        return code
+
     @field_validator("country_of_origin")
     @classmethod
     def validate_country_of_origin_create(cls, v: str | None) -> str | None:
@@ -243,6 +257,15 @@ class MaterialCreate(BaseModel):
             raise ValueError("humidity_min, humidity_max değerinden büyük olamaz.")
         return data
 
+    @model_validator(mode="after")
+    def validate_otv_rate_requires_code_create(cls, data: "MaterialCreate") -> "MaterialCreate":
+        # ÖTV oranı > 0 ise GİB vergi türü kodu zorunlu: aksi halde bu malzemeyle üretilen
+        # satış faturaları POST edilir ama e-Fatura üretiminde kod eksikliği 400 verir ve
+        # POSTED fatura düzeltilemediği için kalıcı "gönderilemez fatura" tuzağı oluşur.
+        if data.special_consumption_tax_rate and data.special_consumption_tax_rate > 0 and not data.special_consumption_tax_code:
+            raise ValueError("ÖTV oranı girildiğinde ÖTV vergi türü kodu (GİB) da seçilmelidir.")
+        return data
+
 
 class MaterialPatch(BaseModel):
     name: str | None = Field(None, max_length=200)
@@ -261,6 +284,7 @@ class MaterialPatch(BaseModel):
     purchase_vat_rate: Decimal | None = None
     sales_vat_rate: Decimal | None = None
     special_consumption_tax_rate: Decimal | None = None
+    special_consumption_tax_code: str | None = Field(None, max_length=10)
     withholding_tax_code: str | None = Field(None, max_length=10)
     stock_management_enabled: bool | None = None
     batch_tracking_enabled: bool | None = None
@@ -392,6 +416,18 @@ class MaterialPatch(BaseModel):
             raise ValueError("Geçersiz tevkifat kodu (katalogda yok).")
         return code
 
+    @field_validator("special_consumption_tax_code")
+    @classmethod
+    def validate_otv_code_patch(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        code = v.strip()
+        if code == "":
+            return None
+        if code not in OTV_CODE_BY_CODE:
+            raise ValueError("Geçersiz ÖTV vergi türü kodu (GİB katalogunda yok).")
+        return code
+
     @field_validator("country_of_origin")
     @classmethod
     def validate_country_of_origin_patch(cls, v: str | None) -> str | None:
@@ -483,6 +519,7 @@ class MaterialResponse(BaseModel):
     purchase_vat_rate: Decimal | None
     sales_vat_rate: Decimal | None
     special_consumption_tax_rate: Decimal
+    special_consumption_tax_code: str | None = None
     withholding_tax_code: str | None
     stock_management_enabled: bool
     batch_tracking_enabled: bool

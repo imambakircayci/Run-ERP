@@ -38,6 +38,7 @@ Malzeme modülü, SAP MARA/MARC/MBEW benzeri bir **malzeme ana verisi** katmanı
 - **PK:** `id` (UUID)
 - **Benzersizlik:** `UniqueConstraint("material_number")` → `uq_material_master_number` (kiracı şeması içinde tekil malzeme no)
 - **Zorunlu (NOT NULL):** `material_number(40)`, `name(200)`, `material_type(40)`, `procurement_type(40)`, `base_unit_of_measure_id`, `purchase_price`(def 0), `sales_price`(def 0), `currency`(def TRY), `vat_rate`(def 20), `special_consumption_tax_rate`(def 0)
+- **e-Fatura vergi kodları (nullable) — YENİ 2026-07-25:** `special_consumption_tax_code(10)` (GİB ÖTV vergi türü kodu; `app.core.otv_codes` kataloğu — 0071/9077/0073/0075/0076/0077/0074) ve `withholding_tax_code(10)` (KDV tevkifat kodu). Satış faturası satırına **snapshot**'lanır ve e-Fatura UBL'inde ÖTV/tevkifat üretimini sürükler. **Kural (`MaterialCreate`):** `special_consumption_tax_rate > 0` iken `special_consumption_tax_code` **zorunlu** (aksi halde faturalar POST olur ama e-Fatura üretiminde kod eksikliği 400 verir → kalıcı "gönderilemez fatura" tuzağı). *Kaynak: `schemas/material.py` `validate_otv_rate_requires_code_create`.*
 - **FK ilişkileri:**
   - `material_group_id` → `material_groups.id` (ondelete SET NULL, nullable)
   - `base/purchase/sales/stock_unit_of_measure_id` → `units_of_measure.id` (base zorunlu, diğerleri nullable)
@@ -185,6 +186,11 @@ GET `` (material_id / global_only filtreli), GET `/{id}`, POST ``, PATCH `/{id}`
 
 ### Tevkifat kodları (`withholding_codes.py`)
 GET `` (statik katalog + DB is_enabled), PATCH `/{code}` (enable/disable).
+
+### ÖTV vergi türü kodları (`app.core.otv_codes` — YENİ 2026-07-25)
+Statik GİB kataloğu (7 kod: 0071/9077/0073/0075/0076/0077/0074); ayrı API ucu yok. Malzeme kartında
+`special_consumption_tax_code` olarak seçilir (önyüz `features/materials/otvCodes.ts` sabiti backend'le birebir).
+`schemas/material.py` `validate_otv_code_create/patch` katalog-dışı kodu 422 ile reddeder.
 
 ---
 

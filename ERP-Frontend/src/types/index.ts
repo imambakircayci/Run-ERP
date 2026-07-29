@@ -523,6 +523,7 @@ export interface MaterialResponse {
   purchase_vat_rate: string | null;
   sales_vat_rate: string | null;
   special_consumption_tax_rate: string;
+  special_consumption_tax_code: string | null;
   withholding_tax_code: string | null;
   stock_management_enabled: boolean;
   batch_tracking_enabled: boolean;
@@ -654,6 +655,7 @@ export interface MaterialPatchPayload {
   purchase_vat_rate?: number | null;
   sales_vat_rate?: number | null;
   special_consumption_tax_rate?: number;
+  special_consumption_tax_code?: string | null;
   withholding_tax_code?: string | null;
   stock_management_enabled?: boolean;
   batch_tracking_enabled?: boolean;
@@ -761,6 +763,7 @@ export interface MaterialCreatePayload {
   purchase_vat_rate?: number | null;
   sales_vat_rate?: number | null;
   special_consumption_tax_rate?: number;
+  special_consumption_tax_code?: string | null;
   withholding_tax_code?: string | null;
   stock_management_enabled?: boolean;
   batch_tracking_enabled?: boolean;

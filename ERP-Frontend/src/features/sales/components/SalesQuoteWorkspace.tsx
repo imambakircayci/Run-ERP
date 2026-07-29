@@ -39,11 +39,13 @@ import { partnerDisplayName } from '@/features/partners/partnerLabels';
 import {
   applyLineDiscounts,
   computeOrderMoneyTotals,
+  computeTaxBreakdown,
   formatMoneyTr,
   lineGrossExVat,
   lineOtvAmount,
   lineVatAmount,
 } from '@/features/sales/utils/salesTotals';
+import { useWithholdingRatioMap } from '@/features/sales/utils/useWithholdingRatioMap';
 import { computeSalesProfitabilityRows, materialListPriceInDocumentCurrency, sumProfitabilityTry } from '@/features/sales/utils/salesProfitability';
 import { workspaceLinesDisplayTree, visibleWorkspaceTreeRows, mergeWorkspaceLinesWithOrderMetrics } from '@/features/sales/utils/salesOrderLineTree';
 import {
@@ -715,8 +717,9 @@ export function SalesQuoteWorkspace({
     [materials],
   );
 
-  const totalsInput = useMemo(() => {
-    const moneyLines = lines
+  const whtRatioByCode = useWithholdingRatioMap();
+  const moneyLines = useMemo(() => {
+    return lines
       .filter((l) => l.material_id && l.unit_of_measure_id && isWorkspaceLinePayloadRow(l))
       .map((l) => {
         const mat = materialById.get(l.material_id);
@@ -739,24 +742,30 @@ export function SalesQuoteWorkspace({
           otv = Number.isFinite(o) ? o : 0;
         }
         otv = otv ?? 0;
+        const wcode = mat?.withholding_tax_code ?? '';
         return {
           quantity: qty,
           unitPriceEx: unitEx,
           vatRatePercent: vat,
           otvRatePercent: otv,
+          withholdingRatio: wcode ? (whtRatioByCode[wcode] ?? null) : null,
           lineDiscountPercent: parseNum(l.line_discount_percent),
           lineDiscountAmount: parseNum(l.line_discount_amount),
         };
       })
       .filter((l) => l.quantity > 0);
+  }, [lines, materialById, whtRatioByCode]);
 
+  const totalsInput = useMemo(() => {
     const hdv = parseNum(headerDiscountValue);
-    return computeOrderMoneyTotals({
-      lines: moneyLines,
-      headerDiscountType,
-      headerDiscountValue: hdv,
-    });
-  }, [lines, materialById, headerDiscountType, headerDiscountValue]);
+    return computeOrderMoneyTotals({ lines: moneyLines, headerDiscountType, headerDiscountValue: hdv });
+  }, [moneyLines, headerDiscountType, headerDiscountValue]);
+
+  // Dip toplam için oran-bazlı KDV kırılımı (totalsInput ile aynı kaynak/hesap).
+  const vatBreakdown = useMemo(() => {
+    const hdv = parseNum(headerDiscountValue);
+    return computeTaxBreakdown({ lines: moneyLines, headerDiscountType, headerDiscountValue: hdv });
+  }, [moneyLines, headerDiscountType, headerDiscountValue]);
 
   const selectedCurrencyCode = useMemo(() => currency.trim().toUpperCase(), [currency]);
   const generalRatesByCurrency = useMemo(() => {
@@ -2138,18 +2147,43 @@ export function SalesQuoteWorkspace({
                   {formatMoneyTr(totalsInput.otvTotal, currency)}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-[#f0f0f0] py-2 text-[12px]">
-                <span className="shrink-0 text-[#666]">KDV</span>
-                <span className="min-w-0 break-words text-right tabular-nums text-[#333]">
-                  {formatMoneyTr(totalsInput.vatTotal, currency)}
-                </span>
-              </div>
+              {(vatBreakdown.vatByRate.length > 0
+                ? vatBreakdown.vatByRate
+                : [{ ratePercent: 0, baseEx: 0, amount: totalsInput.vatTotal }]
+              ).map((r) => (
+                <div
+                  key={`kdv-${r.ratePercent}`}
+                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-[#f0f0f0] py-2 text-[12px]"
+                >
+                  <span className="shrink-0 text-[#666]">
+                    {vatBreakdown.vatByRate.length > 0 ? `KDV %${r.ratePercent}` : 'KDV'}
+                  </span>
+                  <span className="min-w-0 break-words text-right tabular-nums text-[#333]">
+                    {formatMoneyTr(r.amount, currency)}
+                  </span>
+                </div>
+              ))}
+              {totalsInput.withheldTotal > 0 ? (
+                <div className="flex items-center justify-between border-b border-[#f0f0f0] py-2 text-[12px]">
+                  <span className="text-[#666]">Tevkifat</span>
+                  <span className="tabular-nums text-[#333]">−{formatMoneyTr(totalsInput.withheldTotal, currency)}</span>
+                </div>
+              ) : null}
               <div className="mt-3 rounded-[10px] border border-primary/25 bg-primary-soft px-3 py-2.5">
-                <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-primary">Genel toplam</div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-primary">
+                  {totalsInput.withheldTotal > 0 ? 'Ödenecek tutar' : 'Genel toplam'}
+                </div>
                 <div className="mt-1 flex flex-wrap items-baseline gap-1">
-                  <span className="text-xl font-bold tabular-nums text-primary-strong">{formatMoneyTr(totalsInput.grandIncVat, currency)}</span>
+                  <span className="text-xl font-bold tabular-nums text-primary-strong">
+                    {formatMoneyTr(totalsInput.withheldTotal > 0 ? totalsInput.payable : totalsInput.grandIncVat, currency)}
+                  </span>
                   <span className="text-[12px] font-semibold text-primary">{currency.toUpperCase()}</span>
                 </div>
+                {totalsInput.withheldTotal > 0 ? (
+                  <div className="mt-0.5 text-[10px] text-primary/70">
+                    KDV dahil {formatMoneyTr(totalsInput.grandIncVat, currency)}
+                  </div>
+                ) : null}
               </div>
               {tryEquivalent != null ? (
                 <p className="mt-3 text-[11px] text-[#666]">
@@ -2751,9 +2785,12 @@ export function SalesQuoteWorkspace({
               <SalesFooterMetric label="Net" value={formatMoneyTr(totalsInput.netExAfterHeader, currency)} />
               <SalesFooterMetric label="ÖTV" value={formatMoneyTr(totalsInput.otvTotal, currency)} />
               <SalesFooterMetric label="KDV" value={formatMoneyTr(totalsInput.vatTotal, currency)} />
+              {totalsInput.withheldTotal > 0 ? (
+                <SalesFooterMetric label="Tevkifat" value={`−${formatMoneyTr(totalsInput.withheldTotal, currency)}`} />
+              ) : null}
               <SalesFooterMetric
-                label="Genel"
-                value={formatMoneyTr(totalsInput.grandIncVat, currency)}
+                label={totalsInput.withheldTotal > 0 ? 'Ödenecek' : 'Genel'}
+                value={formatMoneyTr(totalsInput.withheldTotal > 0 ? totalsInput.payable : totalsInput.grandIncVat, currency)}
                 currency={currency.toUpperCase()}
                 highlight
                 last={tryEquivalent == null}

@@ -71,6 +71,41 @@ def test_bom_line_input_accepts_unit_price_snapshot() -> None:
     assert li.unit_price_snapshot is not None
 
 
+_UOM = "00000000-0000-4000-8000-000000000001"
+
+
+def _otv_material(**kw) -> MaterialCreate:
+    base = dict(
+        material_number="T-OTV-1", name="ÖTV Malzeme",
+        material_type="finished_good", procurement_type="production",
+        base_unit_of_measure_id=_UOM,
+    )
+    base.update(kw)
+    return MaterialCreate(**base)
+
+
+def test_material_create_otv_rate_requires_code() -> None:
+    """ÖTV oranı > 0 iken ÖTV vergi türü kodu zorunlu (gönderilemez fatura tuzağını önler)."""
+    with pytest.raises(ValidationError):
+        _otv_material(special_consumption_tax_rate=10)
+
+
+def test_material_create_otv_rate_with_code_ok() -> None:
+    m = _otv_material(special_consumption_tax_rate=10, special_consumption_tax_code="0071")
+    assert m.special_consumption_tax_code == "0071"
+
+
+def test_material_create_otv_zero_without_code_ok() -> None:
+    """ÖTV oranı 0 iken kod zorunlu değil — yanlış pozitif olmamalı."""
+    m = _otv_material(special_consumption_tax_rate=0)
+    assert m.special_consumption_tax_code is None
+
+
+def test_material_create_invalid_otv_code_rejected() -> None:
+    with pytest.raises(ValidationError):
+        _otv_material(special_consumption_tax_rate=10, special_consumption_tax_code="9999")
+
+
 def test_material_patch_bundle_type_model_fields_set() -> None:
     """PATCH'te bundle_type'ı sıfırlamak için gönderilen null model_fields_set'te olmalı."""
     empty = MaterialPatch()

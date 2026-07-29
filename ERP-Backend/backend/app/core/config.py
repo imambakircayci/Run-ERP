@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = "lax"
 
+    # ── Veri şifreleme (M4) ──────────────────────────────────────────
+    # e-Belge kimlik bilgilerini şifrelemek için JWT'DEN AYRI anahtar. Boşsa geriye uyum
+    # için JWT_SECRET_KEY türevli anahtar kullanılır (bkz. app/core/encryption.py).
+    # PRODÜKSİYONDA güçlü ve JWT'den FARKLI bir değer atanmalı; böylece JWT rotasyonu
+    # e-Belge verisini bozmaz. Değiştirmeden önce mevcut kayıtları re-encrypt edin.
+    DATA_ENCRYPTION_KEY: str = ""
+
     # System
     SYSTEM_API_KEY: str
     # Login brute-force koruması
@@ -67,6 +74,11 @@ class Settings(BaseSettings):
     # Tenant kullanıcı girişi brute-force koruması (admin'den ayrı eşikler).
     LOGIN_MAX_FAILED_ATTEMPTS: int = 10
     LOGIN_LOCKOUT_MINUTES: int = 15
+
+    # Public signup (kayıt) abuse koruması (M1) — her kayıt yeni Postgres şeması yaratır
+    # (ağır) ve kimlik doğrulaması yok. IP bazlı kısa (burst) + uzun (sürekli) pencere.
+    SIGNUP_IP_RATE_LIMIT_PER_MINUTE: int = 3
+    SIGNUP_IP_RATE_LIMIT_PER_DAY: int = 15
 
     # ── Admin auth (C1) ──────────────────────────────────────────────
     # Geçiş kill-switch: true iken ham X-System-API-Key hâlâ kabul edilir (Aşama 2-4).
