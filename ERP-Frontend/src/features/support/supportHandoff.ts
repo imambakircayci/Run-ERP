@@ -20,6 +20,34 @@ export interface SupportHandoff {
   tenantName: string;
   targetEmail: string;
   expiresAt: string;
+  /**
+   * Bağlanınca doğrudan açılacak ekran. Hata kaydından gelindiğinde kullanıcının
+   * hatayı aldığı ekrandır — destek personeli sorunu bulunduğu yerde görür.
+   * Verilmezse `/dashboard` açılır.
+   */
+  targetPath?: string;
+}
+
+/** Devirle açılacak ekranı güvenli bir uygulama-içi yola indirger. */
+export function safeTargetPath(path: string | null | undefined): string {
+  const value = (path ?? '').trim();
+  // Yalnız tek eğik çizgiyle başlayan göreli yollar: `//host` ve `http://…` açık
+  // yönlendirme (open redirect) olurdu.
+  if (!value.startsWith('/') || value.startsWith('//')) return '/dashboard';
+
+  const [pathname, query] = value.split('?');
+  if (!query) return pathname;
+
+  /**
+   * Maskelenmiş parametreler (`token=***`) kayıtta gizlilik için tutulur ama
+   * gezinirken taşınmaz: gerçek değeri olmayan bir parametre hedef ekranı
+   * yanıltmaktan başka işe yaramaz.
+   */
+  const kept = query
+    .split('&')
+    .filter((pair) => pair && !pair.endsWith('=***'));
+
+  return kept.length > 0 ? `${pathname}?${kept.join('&')}` : pathname;
 }
 
 export function stageSupportHandoff(payload: SupportHandoff): void {

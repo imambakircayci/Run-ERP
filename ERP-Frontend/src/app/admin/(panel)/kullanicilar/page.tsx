@@ -100,7 +100,7 @@ export default function AdminUsersPage() {
     setError('');
     setNotice('');
     try {
-      await withStepUp(fn);
+      await withStepUp(fn, 'Admin kullanıcı yönetimi');
       if (successMsg) setNotice(successMsg);
       await load();
     } catch (e) {

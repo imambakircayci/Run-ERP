@@ -79,6 +79,11 @@ export interface SupportActivityItem {
   error_code: string | null;
   error_message: string | null;
   error_detail: SupportErrorDetail | null;
+  /** Kullanıcının bulunduğu ekran yolu (`/dashboard/sales/siparis`). */
+  screen_path: string | null;
+  /** Menü kataloğundan okuma anında çözülür — kayda yazılmaz. */
+  screen_name: string | null;
+  process_name: string | null;
   user_agent?: string | null;
   request_body?: Record<string, unknown> | null;
 }
@@ -99,6 +104,10 @@ export interface SupportErrorItem {
   method: string | null;
   path: string | null;
   fingerprint: string | null;
+  /** Hatanın alındığı ekran yolu + kataloğdan çözülmüş süreç/ekran adı. */
+  screen_path: string | null;
+  screen_name: string | null;
+  process_name: string | null;
 }
 
 export interface SupportErrorDetail extends SupportErrorItem {

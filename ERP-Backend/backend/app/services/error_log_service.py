@@ -20,6 +20,7 @@ from typing import Any
 from starlette.requests import Request
 
 from app.core.masking import body_snapshot, mask_sensitive
+from app.core.screen_catalog import sanitize_screen_path
 from app.db.session import AsyncSessionFactory
 from app.models.error_log import (
     LEVEL_ERROR,
@@ -93,6 +94,7 @@ def _request_context(request: Request | None) -> dict[str, Any]:
         "user_email": state.get("actor_email"),
         "method": request.method,
         "path": str(request.url.path)[:512],
+        "screen_path": sanitize_screen_path(request.headers.get("x-screen-path")),
         "route_template": getattr(route, "path", None),
         "request_body": body_snapshot(bytes(captured), int(meta.get("total") or len(captured))),
         "user_agent": (request.headers.get("user-agent") or None),
@@ -130,6 +132,7 @@ async def record_server_error(
         stack_trace=stack,
         method=context.get("method"),
         path=context.get("path"),
+        screen_path=context.get("screen_path"),
         request_body=context.get("request_body"),
         user_agent=(context.get("user_agent") or None),
         fingerprint=build_fingerprint(
@@ -152,6 +155,7 @@ async def record_client_error(
     user_id: Any,
     user_email: str | None,
     user_agent: str | None,
+    screen_path: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> None:
     """Tarayıcıdan bildirilen ön yüz hatasını kaydeder."""
@@ -168,6 +172,8 @@ async def record_client_error(
         stack_trace=stack[:_MAX_STACK_CHARS] if stack else None,
         method=None,
         path=path[:512] if path else None,
+        # Ön yüz hatasında ekran = hatanın oluştuğu sayfa.
+        screen_path=sanitize_screen_path(screen_path or path),
         request_body=mask_sensitive(extra) if extra else None,
         user_agent=user_agent[:512] if user_agent else None,
         fingerprint=build_fingerprint(SOURCE_FRONTEND, component, path, message[:120]),

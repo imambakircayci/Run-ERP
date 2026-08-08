@@ -10,7 +10,7 @@ import {
   startSupportSession,
   type SupportTenantUser,
 } from '@/features/support/services/supportApi';
-import { stageSupportHandoff } from '@/features/support/supportHandoff';
+import { safeTargetPath, stageSupportHandoff } from '@/features/support/supportHandoff';
 import { ADMIN_INPUT_CLASS, C } from '@/features/admin/adminUi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -26,12 +26,17 @@ export default function SupportConnectModal({
   tenantId,
   tenantName,
   preselectedUserId,
+  targetPath,
+  defaultReason,
   onClose,
   onConnected,
 }: {
   tenantId: string;
   tenantName: string;
   preselectedUserId?: string | null;
+  /** Bağlanınca açılacak ekran (hata kaydından gelindiğinde hatanın alındığı ekran). */
+  targetPath?: string | null;
+  defaultReason?: string;
   onClose: () => void;
   onConnected?: () => void;
 }) {
@@ -39,7 +44,7 @@ export default function SupportConnectModal({
 
   const [users, setUsers] = useState<SupportTenantUser[]>([]);
   const [userId, setUserId] = useState(preselectedUserId ?? '');
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(defaultReason ?? '');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -72,14 +77,17 @@ export default function SupportConnectModal({
     setError('');
     try {
       // Sunucu step-up isterse withStepUp authenticator kodunu sorup işlemi tekrarlar.
-      const result = await withStepUp(() =>
-        startSupportSession(token, {
-          tenant_id: tenantId,
-          target_user_id: userId,
-          reason: reason.trim(),
-        }),
+      const result = await withStepUp(
+        () =>
+          startSupportSession(token, {
+            tenant_id: tenantId,
+            target_user_id: userId,
+            reason: reason.trim(),
+          }),
+        'Destek oturumu açma',
       );
 
+      const openPath = safeTargetPath(targetPath);
       stageSupportHandoff({
         token: result.access_token,
         sessionId: result.session_id,
@@ -87,8 +95,9 @@ export default function SupportConnectModal({
         tenantName: result.tenant_name,
         targetEmail: result.target_email,
         expiresAt: result.expires_at,
+        targetPath: openPath,
       });
-      window.open('/dashboard', '_blank', 'noopener');
+      window.open(openPath, '_blank', 'noopener');
       onConnected?.();
       onClose();
     } catch (e) {
@@ -130,6 +139,16 @@ export default function SupportConnectModal({
             tarafından görülebilir. Kullanıcının ekranında “destek oturumu” bandı görünür.
           </span>
         </div>
+
+        {targetPath ? (
+          <div
+            className="mt-3 rounded-[10px] px-3 py-2 text-[12px]"
+            style={{ background: C.primarySoft, color: C.primaryStrong }}
+          >
+            Bağlandığınızda doğrudan şu ekran açılacak:{' '}
+            <span className="font-mono font-semibold">{safeTargetPath(targetPath)}</span>
+          </div>
+        ) : null}
 
         <div className="mt-4 flex flex-col gap-3">
           <label className="flex flex-col gap-1.5">

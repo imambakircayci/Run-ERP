@@ -33,6 +33,8 @@ class ClientErrorRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=32)
     #: Hatanın çıktığı bileşen/ekran — gruplamayı anlamlı kılar.
     component: str | None = Field(default=None, max_length=128)
+    #: Kullanıcının bulunduğu ekran yolu; verilmezse `path` kullanılır.
+    screen_path: str | None = Field(default=None, max_length=512)
     extra: dict | None = None
 
 
@@ -66,6 +68,7 @@ async def report_client_error(
         user_id=current_user.id,
         user_email=current_user.email,
         user_agent=request.headers.get("user-agent"),
+        screen_path=body.screen_path,
         extra=body.extra,
     )
     return APIResponse(success=True, message="Hata kaydı alındı.")

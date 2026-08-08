@@ -2,14 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, Loader2, X } from 'lucide-react';
+import { AlertCircle, Loader2, LogIn, X } from 'lucide-react';
 
 import { useAdminStore } from '@/features/admin/store/adminStore';
 import { ADMIN_SURFACE, C } from '@/features/admin/adminUi';
+import SupportConnectModal from '@/features/support/components/SupportConnectModal';
 import {
   getSupportActivityDetail,
+  getSupportTenants,
   type SupportActivityItem,
   type SupportErrorDetail,
+  type SupportTenantOverview,
 } from '@/features/support/services/supportApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -128,8 +131,21 @@ export default function ActivityDetailPanel({
 }) {
   const token = useAdminStore((s) => s.token);
   const [item, setItem] = useState<SupportActivityItem | null>(null);
+  const [tenants, setTenants] = useState<SupportTenantOverview[]>([]);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    getSupportTenants(token).then(setTenants).catch(() => undefined);
+  }, [token]);
+
+  const tenant = tenants.find((t) => t.id === item?.tenant_id) ?? null;
+  // Bağlanmak için şirket, kullanıcı ve gidilecek ekran belli olmalı.
+  const canConnect = Boolean(
+    item?.tenant_id && item?.actor_user_id && item?.screen_path && tenant?.is_active,
+  );
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -154,14 +170,33 @@ export default function ActivityDetailPanel({
         <h3 className="text-[13px] font-semibold" style={{ color: C.ink }}>
           İstek detayı #{activityId}
         </h3>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
-          aria-label="Detayı kapat"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {item ? (
+            <button
+              type="button"
+              onClick={() => setConnectOpen(true)}
+              disabled={!canConnect}
+              title={
+                canConnect
+                  ? undefined
+                  : 'Bağlanmak için şirket, kullanıcı ve ekran bilgisi gerekli.'
+              }
+              className="inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[12px] font-semibold text-white transition disabled:opacity-40"
+              style={{ background: C.primary }}
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              {item.screen_name ? `"${item.screen_name}" ekranına bağlan` : 'Kullanıcı olarak bağlan'}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Detayı kapat"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -183,6 +218,21 @@ export default function ActivityDetailPanel({
               Künye
             </h4>
             <Row label="Zaman" value={fmtDateTime(item.occurred_at)} />
+            <Row label="Şirket" value={tenant?.name ?? item.tenant_id ?? '—'} />
+            <Row label="Süreç" value={item.process_name ?? '—'} />
+            <Row
+              label="Ekran"
+              value={
+                <>
+                  {item.screen_name ?? '—'}
+                  {item.screen_path ? (
+                    <div className="font-mono text-[11px]" style={{ color: C.ink4 }}>
+                      {item.screen_path}
+                    </div>
+                  ) : null}
+                </>
+              }
+            />
             <Row
               label="Kullanıcı"
               value={
@@ -269,6 +319,20 @@ export default function ActivityDetailPanel({
             ) : null}
           </section>
         </div>
+      ) : null}
+
+      {connectOpen && item?.tenant_id ? (
+        <SupportConnectModal
+          tenantId={item.tenant_id}
+          tenantName={tenant?.name ?? 'Şirket'}
+          preselectedUserId={item.actor_user_id}
+          targetPath={item.screen_path}
+          defaultReason={
+            `Aktivite #${item.id} inceleniyor: ${item.method} ${item.path} → ` +
+            `${item.status_code}${item.error_message ? ` (${item.error_message.slice(0, 80)})` : ''}`
+          }
+          onClose={() => setConnectOpen(false)}
+        />
       ) : null}
     </div>
   );

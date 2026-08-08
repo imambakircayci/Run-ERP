@@ -38,6 +38,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
 from app.core.masking import body_snapshot
+from app.core.screen_catalog import sanitize_screen_path
 from app.core.validation_errors import KIND_LOGIN, normalize_validation_errors, summarize
 from app.db.session import AsyncSessionFactory
 from app.models.activity_log import ACTOR_ANONYMOUS, ACTOR_USER, ActivityLog
@@ -87,6 +88,18 @@ def _client_ip(headers: Headers, scope: Scope) -> str | None:
         return real_ip.strip()[:64] or None
     client = scope.get("client")
     return client[0] if client else None
+
+
+#: Tarayıcının "kullanıcı şu an hangi ekranda" bilgisini taşıdığı başlık.
+SCREEN_PATH_HEADER = "x-screen-path"
+
+
+def _screen_path(headers: Headers) -> str | None:
+    """Kullanıcının bulunduğu ekran yolu (query parametreleriyle birlikte).
+
+    Doğrulama ve maskeleme `app.core.screen_catalog.sanitize_screen_path` içinde.
+    """
+    return sanitize_screen_path(headers.get(SCREEN_PATH_HEADER))
 
 
 def _as_uuid(value: Any) -> uuid.UUID | None:
@@ -284,6 +297,7 @@ class ActivityAuditMiddleware:
                 support_session_id=_as_uuid(state.get("support_session_id")),
                 method=method,
                 path=path[:512],
+                screen_path=_screen_path(headers),
                 route_template=route_template,
                 status_code=status_code,
                 duration_ms=duration_ms,

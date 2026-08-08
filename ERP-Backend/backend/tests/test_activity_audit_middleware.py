@@ -161,6 +161,38 @@ async def test_varlik_turu_ve_kimligi_rotadan_cikarilir(kayitlar: list[ActivityL
 
 
 @pytest.mark.asyncio
+async def test_kullanicinin_bulundugu_ekran_kaydedilir(kayitlar: list[ActivityLog]) -> None:
+    """Sunucu yalnız API yolunu bilir; ekran bilgisini tarayıcı başlıkla gönderir."""
+    async with await _client(_build_app()) as client:
+        await client.post(
+            "/api/v1/sales-orders",
+            json={"partner": "OFU"},
+            headers={"X-Screen-Path": "/dashboard/sales/siparis"},
+        )
+
+    assert kayitlar[0].screen_path == "/dashboard/sales/siparis"
+
+
+@pytest.mark.asyncio
+async def test_uygulama_disi_ekran_yolu_reddedilir(kayitlar: list[ActivityLog]) -> None:
+    """Başlık istemciden gelir: mutlak URL / protokol-göreli değerler kayda geçmemeli."""
+    async with await _client(_build_app()) as client:
+        await client.post(
+            "/api/v1/sales-orders",
+            json={"partner": "OFU"},
+            headers={"X-Screen-Path": "https://kotu-site.example/calinti"},
+        )
+        await client.post(
+            "/api/v1/sales-orders",
+            json={"partner": "OFU"},
+            headers={"X-Screen-Path": "//kotu-site.example"},
+        )
+
+    assert kayitlar[0].screen_path is None
+    assert kayitlar[1].screen_path is None
+
+
+@pytest.mark.asyncio
 async def test_rota_sablonu_tam_yol_olarak_uretilir(kayitlar: list[ActivityLog]) -> None:
     """Canlı testte yakalandı: `scope["route"].path` iç router'a göreli geliyor
     (`/login`) ve `@router.post("")` uçlarında BOŞ kalıyordu. Şablon gerçek yoldan

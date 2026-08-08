@@ -96,7 +96,13 @@ export function StepUpModal() {
           
           <h2 className="mb-2 text-xl font-bold text-gray-900">Ek Doğrulama Gerekli</h2>
           <p className="mb-8 text-sm text-gray-500">
-            Gerçekleştirmek istediğiniz işlem (Yedekleme/Geri Yükleme) çok kritik bir işlem olduğu için ek doğrulama (step-up) gerektiriyor. Lütfen Authenticator uygulamanızdaki 6 haneli kodu girin.
+            {/* Metin işleme göre değişir: step-up yalnız yedeklemede değil, tablo yazma,
+                şirket/admin yönetimi ve destek oturumu açmada da istenir. Sabit
+                "Yedekleme/Geri Yükleme" ifadesi diğer akışlarda yanıltıcıydı. */}
+            {stepUpRequest.actionLabel
+              ? `"${stepUpRequest.actionLabel}" işlemi kritik olduğu için ek doğrulama (step-up) gerekiyor.`
+              : 'Gerçekleştirmek istediğiniz işlem kritik olduğu için ek doğrulama (step-up) gerekiyor.'}{' '}
+            Lütfen Authenticator uygulamanızdaki 6 haneli kodu girin.
           </p>
 
           <form onSubmit={handleSubmit} className="w-full">

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import SCHEMA_NAME_PATTERN
 from app.core.exceptions import ERPException
+from app.core.screen_catalog import resolve_screen
 from app.models.activity_log import ActivityLog
 from app.models.admin_audit_log import AdminAuditLog
 from app.models.error_log import ErrorLog
@@ -37,7 +38,14 @@ def _serialize(value: Any) -> Any:
 
 
 def _row_to_dict(obj: Any, fields: tuple[str, ...]) -> dict[str, Any]:
-    return {name: _serialize(getattr(obj, name)) for name in fields}
+    data = {name: _serialize(getattr(obj, name)) for name in fields}
+    # Süreç/ekran adı kayda YAZILMAZ; menü kataloğundan okuma anında çözülür.
+    # Böylece menü etiketi değişince eski kayıtlar da yeni adı gösterir.
+    if "screen_path" in data:
+        process, screen = resolve_screen(data.get("screen_path"))
+        data["process_name"] = process
+        data["screen_name"] = screen
+    return data
 
 
 _ACTIVITY_FIELDS = (
@@ -45,6 +53,7 @@ _ACTIVITY_FIELDS = (
     "actor_type", "impersonator_id", "impersonator_email", "support_session_id",
     "method", "path", "route_template", "status_code", "duration_ms", "ip",
     "entity_type", "entity_id", "error_code", "error_message", "error_detail",
+    "screen_path",
 )
 #: Liste görünümünde gövde/user-agent taşınmaz — detayda gösterilir.
 _ACTIVITY_DETAIL_FIELDS = _ACTIVITY_FIELDS + ("user_agent", "request_body")
@@ -52,7 +61,7 @@ _ACTIVITY_DETAIL_FIELDS = _ACTIVITY_FIELDS + ("user_agent", "request_body")
 _ERROR_LIST_FIELDS = (
     "id", "occurred_at", "request_id", "tenant_id", "user_id", "user_email",
     "source", "level", "http_status", "error_code", "exc_type", "message",
-    "method", "path", "fingerprint",
+    "method", "path", "fingerprint", "screen_path",
 )
 _ERROR_DETAIL_FIELDS = _ERROR_LIST_FIELDS + (
     "stack_trace", "request_body", "user_agent", "sentry_event_id",

@@ -414,7 +414,7 @@ export default function AdminTablesPage() {
         if (v !== undefined && v !== '') payload[c.name] = v;
       }
       try {
-        await withStepUp(() => insertAdminTableRow(systemKey, tenantId, tableKey, payload));
+        await withStepUp(() => insertAdminTableRow(systemKey, tenantId, tableKey, payload), 'Tabloya kayıt ekleme');
         inserted += 1;
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, 'Yeni kayıt eklenemedi.'));
@@ -426,7 +426,7 @@ export default function AdminTablesPage() {
       const payload: Record<string, unknown> = {};
       for (const [col, val] of Object.entries(diff)) payload[col] = val === '' ? null : val;
       try {
-        await withStepUp(() => updateAdminTableRow(systemKey, tenantId, tableKey, pk, payload));
+        await withStepUp(() => updateAdminTableRow(systemKey, tenantId, tableKey, pk, payload), 'Tablo kaydı güncelleme');
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} güncellenemedi.`));
       }
@@ -435,7 +435,7 @@ export default function AdminTablesPage() {
     // 3. Silmeler
     for (const pk of deleted) {
       try {
-        await withStepUp(() => deleteAdminTableRow(systemKey, tenantId, tableKey, pk));
+        await withStepUp(() => deleteAdminTableRow(systemKey, tenantId, tableKey, pk), 'Tablo kaydı silme');
         removed += 1;
       } catch (e) {
         errors.push(getAxiosErrorMessage(e, `Kayıt ${shortId(pk)} silinemedi.`));

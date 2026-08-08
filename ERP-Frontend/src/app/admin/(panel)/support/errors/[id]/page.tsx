@@ -3,14 +3,24 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { ArrowLeft, Loader2, LogIn } from 'lucide-react';
 
 import { useAdminStore } from '@/features/admin/store/adminStore';
-import { ADMIN_SURFACE, AdminHero, C, adminTd, adminTh } from '@/features/admin/adminUi';
+import {
+  ADMIN_SURFACE,
+  AdminHero,
+  AdminHeroButton,
+  C,
+  adminTd,
+  adminTh,
+} from '@/features/admin/adminUi';
 import { ValidationBreakdown } from '@/features/support/components/ActivityDetailPanel';
+import SupportConnectModal from '@/features/support/components/SupportConnectModal';
 import {
   getSupportErrorDetail,
+  getSupportTenants,
   type SupportErrorDetail,
+  type SupportTenantOverview,
 } from '@/features/support/services/supportApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
 
@@ -42,8 +52,19 @@ export default function SupportErrorDetailPage() {
   const errorId = Number(params?.id);
 
   const [detail, setDetail] = useState<SupportErrorDetail | null>(null);
+  const [tenants, setTenants] = useState<SupportTenantOverview[]>([]);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    getSupportTenants(token).then(setTenants).catch(() => undefined);
+  }, [token]);
+
+  const tenant = tenants.find((t) => t.id === detail?.tenant_id) ?? null;
+  // Bağlanma ancak hangi şirket ve hangi kullanıcı olduğu biliniyorsa anlamlı.
+  const canConnect = Boolean(detail?.tenant_id && detail?.user_id && tenant?.is_active);
 
   const load = useCallback(async () => {
     if (!token || !Number.isFinite(errorId)) return;
@@ -68,6 +89,16 @@ export default function SupportErrorDetailPage() {
         eyebrow="Destek"
         title={detail ? `${detail.exc_type ?? 'Hata'} #${detail.id}` : 'Hata kaydı'}
         description={detail?.message ?? 'Stack trace, istek gövdesi ve aynı istekteki kullanıcı aktivitesi.'}
+        trailing={
+          detail ? (
+            <AdminHeroButton onClick={() => setConnectOpen(true)} disabled={!canConnect}>
+              <LogIn className="h-3.5 w-3.5" />
+              {detail.screen_name
+                ? `"${detail.screen_name}" ekranına bağlan`
+                : 'Kullanıcı olarak bağlan'}
+            </AdminHeroButton>
+          ) : null
+        }
       />
 
       <Link
@@ -95,6 +126,21 @@ export default function SupportErrorDetailPage() {
           <section className="rounded-[14px] px-4 py-3" style={ADMIN_SURFACE}>
             <h2 className="mb-2 text-[13.5px] font-semibold" style={{ color: C.ink }}>Künye</h2>
             <InfoRow label="Zaman" value={fmtDateTime(detail.occurred_at)} />
+            <InfoRow label="Şirket" value={tenant?.name ?? detail.tenant_id ?? '—'} />
+            <InfoRow label="Süreç" value={detail.process_name ?? '—'} />
+            <InfoRow
+              label="Ekran"
+              value={
+                <>
+                  {detail.screen_name ?? '—'}
+                  {detail.screen_path ? (
+                    <div className="font-mono text-[11px]" style={{ color: C.ink4 }}>
+                      {detail.screen_path}
+                    </div>
+                  ) : null}
+                </>
+              }
+            />
             <InfoRow label="Kaynak" value={detail.source === 'frontend' ? 'Ön yüz (tarayıcı)' : 'Sunucu'} />
             <InfoRow label="Kullanıcı" value={detail.user_email ?? '—'} />
             <InfoRow
@@ -205,6 +251,20 @@ export default function SupportErrorDetailPage() {
             </div>
           </section>
         </>
+      ) : null}
+
+      {connectOpen && detail?.tenant_id ? (
+        <SupportConnectModal
+          tenantId={detail.tenant_id}
+          tenantName={tenant?.name ?? 'Şirket'}
+          preselectedUserId={detail.user_id}
+          targetPath={detail.screen_path}
+          defaultReason={
+            `#${detail.id} hata kaydı inceleniyor: ` +
+            `${detail.exc_type ?? 'hata'} — ${(detail.message || '').slice(0, 120)}`
+          }
+          onClose={() => setConnectOpen(false)}
+        />
       ) : null}
     </div>
   );

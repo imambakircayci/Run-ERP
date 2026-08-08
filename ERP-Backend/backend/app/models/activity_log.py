@@ -65,6 +65,10 @@ class ActivityLog(Base):
 
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     path: Mapped[str] = mapped_column(String(512), nullable=False)
+    #: Kullanıcının O ANDA BULUNDUĞU EKRAN (tarayıcıdan `X-Screen-Path` ile gelir).
+    #: `path` API ucudur; destek personelinin sorusu ise "hangi ekrandaydı". Süreç/ekran
+    #: adı burada saklanmaz, okuma anında menü kataloğundan çözülür (app.core.screen_catalog).
+    screen_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     route_template: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
