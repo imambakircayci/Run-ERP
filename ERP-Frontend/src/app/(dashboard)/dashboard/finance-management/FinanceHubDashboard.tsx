@@ -37,6 +37,8 @@ import {
   listBankAccounts,
   listCashJournals,
 } from '@/features/finance/services/accountingSetupApi';
+import { getGeneralExchangeRatesByDate } from '@/features/sales/services/salesApi';
+import type { ExchangeRateDatePayload } from '@/types';
 
 /* ------------------------- helpers ------------------------- */
 
@@ -52,8 +54,17 @@ function fmtMoney(value: number, currency: string = 'TRY'): string {
   }
 }
 
-/** Yaklaşık TL karşılığı için sabit kur — gerçek FX servisi yokken UI yaklaşığı. */
-const FX_TO_TRY: Record<string, number> = { TRY: 1, USD: 34, EUR: 37 };
+/** `GET /exchange-rates` yanıtından birim başına TL kuru haritası. */
+function buildRateMap(payload: ExchangeRateDatePayload | null): Record<string, number> {
+  const map: Record<string, number> = { TRY: 1 };
+  for (const row of payload?.rates ?? []) {
+    const unit = Number(row.unit) > 0 ? Number(row.unit) : 1;
+    const value = Number.parseFloat(row.value);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    map[row.currency_code.toUpperCase()] = value / unit;
+  }
+  return map;
+}
 
 /* =========================== PAGE =========================== */
 
@@ -63,17 +74,23 @@ export default function FinanceHubDashboard() {
   const [cashCount, setCashCount] = useState(0);
   const [bankCount, setBankCount] = useState(0);
   const [balances, setBalances] = useState<Record<string, number>>({}); // currency totals (TRY/USD/EUR) from kasa+banka
+  /** Birim başına TL kuru; kur servisi boşsa yalnızca TRY bulunur. */
+  const [rates, setRates] = useState<Record<string, number>>({ TRY: 1 });
 
   const load = useCallback(async () => {
     setLoading(true);
     setErr('');
     try {
-      const [cjs, bas, cBal, bBal] = await Promise.all([
+      const [cjs, bas, cBal, bBal, fx] = await Promise.all([
         listCashJournals().catch(() => []),
         listBankAccounts().catch(() => []),
         getCashJournalVoucherBalanceSummary().catch(() => []),
         getBankAccountVoucherBalanceSummary().catch(() => []),
+        getGeneralExchangeRatesByDate({ date: new Date().toISOString().slice(0, 10) }).catch(
+          () => null,
+        ),
       ]);
+      setRates(buildRateMap(fx));
       const activeCash = cjs.filter((c) => c.is_active);
       const activeBank = bas.filter((b) => b.is_active);
       setCashCount(activeCash.length);
@@ -105,13 +122,20 @@ export default function FinanceHubDashboard() {
     void load();
   }, [load]);
 
-  const tlEq = useMemo(
-    () =>
-      (balances.TRY ?? 0) +
-      (balances.USD ?? 0) * (FX_TO_TRY.USD ?? 1) +
-      (balances.EUR ?? 0) * (FX_TO_TRY.EUR ?? 1),
-    [balances],
-  );
+  /** Kuru bilinmeyen para birimleri toplama katılmaz; `missing` ile bildirilir. */
+  const { tlEq, missingRates } = useMemo(() => {
+    let sum = 0;
+    const missing: string[] = [];
+    for (const [cur, val] of Object.entries(balances)) {
+      const rate = rates[cur];
+      if (rate == null) {
+        if (val !== 0) missing.push(cur);
+        continue;
+      }
+      sum += val * rate;
+    }
+    return { tlEq: sum, missingRates: missing };
+  }, [balances, rates]);
 
   return (
     <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
@@ -159,7 +183,11 @@ export default function FinanceHubDashboard() {
           tone="accent"
           label="Toplam Likidite (TL)"
           value={loading ? '…' : fmtMoney(tlEq, 'TRY')}
-          sub="Kasa + Banka, güncel kur"
+          sub={
+            missingRates.length > 0
+              ? `Kasa + Banka · kur yok: ${missingRates.join(', ')}`
+              : 'Kasa + Banka, güncel kur'
+          }
         />
         <KpiCard
           tone="success"

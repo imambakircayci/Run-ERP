@@ -28,6 +28,21 @@ const VOUCHER_LABEL: Record<string, string> = {
   VIRMAN_CASH_BANK: 'Virman',
 };
 
+/**
+ * Satır altındaki küçük etiket — fişin **para kenarı**.
+ *
+ * CASH_RECEIPT tipi hem kasa hem banka kenarlı olabilir (POS tahsilatı ve banka fiş
+ * girişi de bu tipi üretir, bkz. `rowMatchesKasa`). Yalnızca voucher_type'a bakan
+ * eşleme banka kenarlı fişleri "Kasa" diye etiketler; kenar cash_journal_id /
+ * bank_account_id ile belirlenir.
+ */
+function voucherSideLabel(r: VoucherEntryResponse): string {
+  if (r.voucher_type === 'CASH_RECEIPT' && !r.cash_journal_id && r.bank_account_id) {
+    return 'Banka';
+  }
+  return VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type;
+}
+
 function formatTrAmount(value: string | undefined): string {
   if (value == null || value === '') return '—';
   const n = Number(value);
@@ -35,15 +50,18 @@ function formatTrAmount(value: string | undefined): string {
   return new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
+// Bir fişin kasa/banka defterine ait olması voucher_type'a değil, üzerindeki
+// kasa/banka referansına bağlıdır (ör. POS tahsilatı CASH_RECEIPT tipindedir
+// ama cash_journal_id'si yoktur, bank_account_id'si vardır).
 function rowMatchesKasa(r: VoucherEntryResponse): boolean {
-  if (r.voucher_type === 'CASH_RECEIPT') return true;
+  if (r.voucher_type === 'CASH_RECEIPT') return Boolean(r.cash_journal_id);
   if (r.voucher_type === 'BANK_PAYMENT') return false;
   if (
     r.voucher_type === 'PARTNER_DEBIT' ||
     r.voucher_type === 'PARTNER_CREDIT' ||
     r.voucher_type === 'PARTNER_VIRMAN'
   )
-    return false;
+    return Boolean(r.cash_journal_id);
   if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'CASH';
   if (r.voucher_type === 'VIRMAN_CASH_BANK') return Boolean(r.cash_journal_id);
   return false;
@@ -51,7 +69,8 @@ function rowMatchesKasa(r: VoucherEntryResponse): boolean {
 
 function rowMatchesBanka(r: VoucherEntryResponse): boolean {
   if (r.voucher_type === 'BANK_PAYMENT') return true;
-  if (r.voucher_type === 'CASH_RECEIPT') return false;
+  if (r.voucher_type === 'CASH_RECEIPT')
+    return Boolean(r.bank_account_id || r.counter_bank_account_id);
   if (r.voucher_type === 'EXPENSE') return r.expense_settlement_type === 'BANK';
   if (r.voucher_type === 'VIRMAN_CASH_BANK')
     return Boolean(r.bank_account_id || r.counter_bank_account_id);
@@ -138,7 +157,7 @@ export default function FinanceFisListesiPanel({
     if (!q) return list;
     return list.filter((r) => {
       const num = `${r.fiscal_year} ${r.document_number_10 ?? ''}`.toLowerCase();
-      const t = (VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type).toLowerCase();
+      const t = voucherSideLabel(r).toLowerCase();
       const tipDetay = bankFisListesiTipMetni(r).toLowerCase();
       const ctn = (r.cash_trans_type_num ?? '').trim().toLowerCase();
       return num.includes(q) || t.includes(q) || tipDetay.includes(q) || ctn.includes(q);
@@ -271,7 +290,7 @@ export default function FinanceFisListesiPanel({
                     <td className="max-w-[340px] px-4 py-2 text-xs leading-snug text-text-body">
                       <span className="font-medium text-text-heading">{bankFisListesiTipMetni(r)}</span>
                       <span className="mt-0.5 block text-[11px] text-text-muted">
-                        {VOUCHER_LABEL[r.voucher_type] ?? r.voucher_type}
+                        {voucherSideLabel(r)}
                         {(r.cash_trans_type_num ?? '').trim()
                           ? ` · ${(r.cash_trans_type_num ?? '').trim()}`
                           : null}

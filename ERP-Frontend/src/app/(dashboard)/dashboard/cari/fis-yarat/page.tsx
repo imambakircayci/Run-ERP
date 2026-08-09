@@ -58,7 +58,6 @@ type FormState = {
   branch_id: string;
   series_code: string;
   fiscal_year: number;
-  invoice_no: string;
   document_date: string;
   document_time: string;
   dc_indicator: 'B' | 'A';
@@ -230,7 +229,11 @@ function PartnerCard({ p, role, balance }: { p: PartnerResponse; role?: string; 
 function YeniCariFisPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialType = (searchParams.get('voucher_type') as CariVoucherType | null);
+  const rawType = searchParams.get('voucher_type');
+  const initialType: CariVoucherType =
+    rawType && ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN'].includes(rawType)
+      ? (rawType as CariVoucherType)
+      : 'PARTNER_DEBIT';
   const initialPartner = searchParams.get('partner_id') || '';
   /** Düzenleme modu — entry_id query parametresi varsa mevcut fişi yükle. */
   const entryId = searchParams.get('entry_id') || '';
@@ -238,11 +241,10 @@ function YeniCariFisPageInner() {
   const today = new Date();
 
   const [form, setForm] = useState<FormState>({
-    voucher_type: initialType && ['PARTNER_DEBIT', 'PARTNER_CREDIT', 'PARTNER_VIRMAN'].includes(initialType) ? initialType : 'PARTNER_DEBIT',
+    voucher_type: initialType,
     branch_id: '',
-    series_code: TYPE_META[initialType || 'PARTNER_DEBIT'].defaultSeries,
+    series_code: TYPE_META[initialType].defaultSeries,
     fiscal_year: today.getFullYear(),
-    invoice_no: '',
     document_date: today.toISOString().slice(0, 10),
     document_time: `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`,
     dc_indicator: initialType === 'PARTNER_CREDIT' ? 'A' : 'B',
@@ -315,7 +317,6 @@ function YeniCariFisPageInner() {
           branch_id: v.branch_id || f.branch_id,
           series_code: v.series_code || TYPE_META[vType].defaultSeries,
           fiscal_year: v.fiscal_year || f.fiscal_year,
-          invoice_no: '',
           document_date: v.document_date || f.document_date,
           document_time: v.document_time || f.document_time,
           dc_indicator: (v.dc_indicator as 'B' | 'A') || (vType === 'PARTNER_CREDIT' ? 'A' : 'B'),
@@ -509,7 +510,8 @@ function YeniCariFisPageInner() {
     if (!partner) return 0;
     if (form.voucher_type === 'PARTNER_DEBIT') return partnerBalance + effectiveAmount;
     if (form.voucher_type === 'PARTNER_CREDIT') return partnerBalance - effectiveAmount;
-    return partnerBalance - effectiveAmount;
+    // PARTNER_VIRMAN: partner_id borç carisidir → bakiyesi artar (karşı cari alacaklanır).
+    return partnerBalance + effectiveAmount;
   }, [partner, partnerBalance, form.voucher_type, effectiveAmount]);
 
   return (
@@ -630,9 +632,6 @@ function YeniCariFisPageInner() {
               </Field>
               <Field label="Belge No" hint="Sistem otomatik atayacak">
                 <input className={monoInputCls} disabled placeholder="(oto)" />
-              </Field>
-              <Field label="Fatura No" hint="İlgili fatura referansı">
-                <input className={monoInputCls} value={form.invoice_no} onChange={(e) => setF('invoice_no', e.target.value)} placeholder="FAT-2451" />
               </Field>
               <Field label="Belge Tarihi" required>
                 <input type="date" className={inputCls} value={form.document_date} onChange={(e) => setF('document_date', e.target.value)} />
@@ -862,11 +861,11 @@ function YeniCariFisPageInner() {
               </div>
               <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
                 <span className="text-[color:var(--ink-3)]">
-                  {form.voucher_type === 'PARTNER_DEBIT' ? '+ Borç' : form.voucher_type === 'PARTNER_CREDIT' ? '+ Alacak' : '− Aktarım'}
+                  {form.voucher_type === 'PARTNER_CREDIT' ? '+ Alacak' : '+ Borç'}
                 </span>
                 <span
                   className="font-mono tabular-nums"
-                  style={{ color: form.voucher_type === 'PARTNER_DEBIT' ? 'var(--error)' : 'var(--success)' }}
+                  style={{ color: form.voucher_type === 'PARTNER_CREDIT' ? 'var(--success)' : 'var(--error)' }}
                 >
                   {fmtMoney(effectiveAmount)}
                 </span>
@@ -897,13 +896,13 @@ function YeniCariFisPageInner() {
                     </span>
                   </div>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
-                    <span className="text-[color:var(--ink-3)]">+ Alınacak</span>
+                    <span className="text-[color:var(--ink-3)]">+ Alacak</span>
                     <span className="font-mono tabular-nums text-[color:var(--success)]">{fmtMoney(effectiveAmount)}</span>
                   </div>
                   <div className="mt-2 border-t border-dashed border-border pt-2">
                     <div className="flex items-center justify-between gap-2 text-[12.5px]">
                       <span className="text-[color:var(--ink-3)]">Yeni bakiye</span>
-                      <span className="font-mono font-bold tabular-nums">{fmtMoney(partner2Balance + effectiveAmount)}</span>
+                      <span className="font-mono font-bold tabular-nums">{fmtMoney(partner2Balance - effectiveAmount)}</span>
                     </div>
                   </div>
                 </div>

@@ -187,7 +187,9 @@ class PosService:
             partner_id=body.partner_id,
             bank_account_id=terminal.settlement_bank_account_id,
             header_text=pos_header_text(terminal.code, body.header_text, pending=pending),
-            dc_indicator="A",
+            # POS tahsilatı bankaya para GİRİŞİdir → banka kenarı borç ("B");
+            # cari kenar aynasıdır (ALACAK, alacağı azaltır).
+            dc_indicator="B",
             due_date=value_date,
             created_by=created_by,
         )
@@ -213,7 +215,8 @@ class PosService:
                     terminal.code,
                     (body.header_text or "") + " " + COMMISSION_MARKER.replace("· ", ""),
                 ),
-                dc_indicator="B",
+                # Komisyon bankadan para ÇIKIŞIdır → "A".
+                dc_indicator="A",
                 due_date=value_date,
                 created_by=created_by,
             )
@@ -295,7 +298,8 @@ class PosService:
                     terminal.code,
                     COMMISSION_MARKER.replace("· ", ""),
                 ),
-                dc_indicator="B",
+                # Komisyon bankadan para ÇIKIŞIdır → "A".
+                dc_indicator="A",
                 due_date=settle_date,
                 created_by=created_by,
             )

@@ -649,8 +649,18 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   void settingsMenuOpen;
   void setSettingsMenuOpen;
 
+  /**
+   * Kabuk yüksekliği `h-dvh` (dynamic viewport height) — `h-screen`/100vh DEĞİL.
+   *
+   * Sayfa gövdesi kaydırılmıyor; kaydırma `main`'in `overflow-y-auto`'sunda. Kabuk
+   * `overflow-hidden` olduğu için kabuğun boyu görünür alandan büyük olursa taşan kısım
+   * hiçbir şekilde kaydırılamaz. Mobil tarayıcılarda 100vh, daralabilen adres çubuğu
+   * dahil ölçüldüğünden görünür alandan yüksektir; bu da `main`'in alt kısmının ekran
+   * dışında kalıp "scroll çalışmıyor" gibi görünmesine yol açıyordu. dvh gerçek görünür
+   * yüksekliği verir.
+   */
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-text-heading">
+    <div className="flex h-dvh overflow-hidden bg-background text-text-heading">
       <RunErpSidebar
         items={primaryNavItems}
         allRoutes={effectiveRoutes}

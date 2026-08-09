@@ -212,7 +212,7 @@ export default function YaslandirmaPage() {
         byPartner.set(ln.partner_id, row);
       }
 
-      /** Yaşlandırma için tutarın MUTLAK büyüklüğü dilime düşer; net ayrı tutulur. */
+      /** Dilime **işaretli** tutar düşer (+ cari borçlu, − cari lehine). */
       const key = bucketKeyForDays(diff);
       row.buckets[key] += signedAmount;
       row.net += signedAmount;
@@ -243,36 +243,43 @@ export default function YaslandirmaPage() {
       .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
   }, [aggregated, tip, query, activeBucket]);
 
-  /** Toplam bucket KPI'ları (mutlak değer üzerinden, taraf değişimi olduğu için |net|). */
+  /**
+   * Dilim toplamları **işaretli** tutulur: bir tahsilat (alacak) satırı borcu azaltır,
+   * mutlak değerle toplanırsa vadesi geçmiş tutarı şişirir ve tablonun kendi "Net"
+   * sütunuyla çelişir. Grafik ve oran çubuğu görsel oran için büyüklüğe ihtiyaç
+   * duyduğundan mutlak toplamlar ayrıca (`*Abs`) tutulur.
+   */
   const totals = useMemo(() => {
     const t: Buckets = { ...EMPTY_BUCKETS };
-    let grand = 0;
-    // Tablo satırlarındaki "Net" sütunu işaretli (r.net) — footer toplamı da işaretli
-    // toplanmalı, aksi halde |bucket| toplamı (grand) net sütunuyla uyuşmuyordu.
+    const tAbs: Buckets = { ...EMPTY_BUCKETS };
+    let grandAbs = 0;
     let netTotal = 0;
     let pastTotal = 0;
     let futureTotal = 0;
+    let pastAbs = 0;
+    let futureAbs = 0;
     let overdueCount = 0;
     for (const r of filtered) {
       for (const b of BUCKETS) {
-        const v = Math.abs(r.buckets[b.key] || 0);
+        const v = r.buckets[b.key] || 0;
         t[b.key] += v;
-        grand += v;
-        if (b.side === 'past') pastTotal += v;
-        else if (b.side === 'future') futureTotal += v;
+        tAbs[b.key] += Math.abs(v);
+        grandAbs += Math.abs(v);
+        if (b.side === 'past') { pastTotal += v; pastAbs += Math.abs(v); }
+        else if (b.side === 'future') { futureTotal += v; futureAbs += Math.abs(v); }
       }
       netTotal += r.net;
-      const hasOverdue = BUCKETS.some((b) => b.side === 'past' && Math.abs(r.buckets[b.key]) > 0);
+      const hasOverdue = BUCKETS.some((b) => b.side === 'past' && (r.buckets[b.key] || 0) !== 0);
       if (hasOverdue) overdueCount += 1;
     }
-    return { buckets: t, grand, netTotal, pastTotal, futureTotal, overdueCount };
+    return { buckets: t, bucketsAbs: tAbs, grandAbs, netTotal, pastTotal, futureTotal, pastAbs, futureAbs, overdueCount };
   }, [filtered]);
 
   /* --------------------------------------------------------- */
   /* Render                                                    */
   /* --------------------------------------------------------- */
 
-  const bucketBarMax = useMemo(() => Math.max(...BUCKETS.map((b) => totals.buckets[b.key] || 0), 1), [totals]);
+  const bucketBarMax = useMemo(() => Math.max(...BUCKETS.map((b) => totals.bucketsAbs[b.key] || 0), 1), [totals]);
 
   return (
     <div className="page-enter flex flex-col gap-3.5 px-4 py-4 pb-7 sm:px-6 lg:px-8">
@@ -370,7 +377,7 @@ export default function YaslandirmaPage() {
           <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">
             <AlertTriangle size={12} className="text-[color:var(--ink-2)]" /> Genel Toplam
           </div>
-          <div className="mt-1 font-mono text-[22px] font-bold tabular-nums text-[color:var(--ink)]">{fmtMoney(totals.grand)}</div>
+          <div className="mt-1 font-mono text-[22px] font-bold tabular-nums text-[color:var(--ink)]">{fmtMoney(totals.netTotal)}</div>
           <div className="mt-1 text-[11.5px] text-[color:var(--ink-3)]">{filtered.length} cari · tüm dilimler</div>
         </div>
       </div>
@@ -399,7 +406,9 @@ export default function YaslandirmaPage() {
         <div className="grid grid-cols-9 gap-1.5 items-end" style={{ height: 140 }}>
           {BUCKETS.map((b) => {
             const v = totals.buckets[b.key] || 0;
-            const pct = bucketBarMax > 0 ? (v / bucketBarMax) * 100 : 0;
+            // Çubuk yüksekliği büyüklüğe, etiket/tooltip işaretli değere göre.
+            const mag = totals.bucketsAbs[b.key] || 0;
+            const pct = bucketBarMax > 0 ? (mag / bucketBarMax) * 100 : 0;
             const active = activeBucket === b.key;
             return (
               <button
@@ -417,13 +426,13 @@ export default function YaslandirmaPage() {
                 <div
                   className="w-full rounded-t-[6px] transition-all"
                   style={{
-                    height: `${Math.max(pct, v > 0 ? 6 : 0)}%`,
+                    height: `${Math.max(pct, mag > 0 ? 6 : 0)}%`,
                     background: b.stripe,
                     boxShadow: active ? `0 4px 14px ${b.color}40` : undefined,
                   }}
                 />
                 <div className="pointer-events-none absolute inset-x-0 -top-5 text-center text-[10px] font-mono tabular-nums text-[color:var(--ink-3)] opacity-0 group-hover:opacity-100">
-                  {v > 0 ? fmtCompact(v) : ''}
+                  {mag > 0 ? fmtCompact(v) : ''}
                 </div>
               </button>
             );
@@ -448,11 +457,11 @@ export default function YaslandirmaPage() {
         <div className="mt-3 flex items-center gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[color:var(--error)]">Geçmiş</span>
           <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-[color:var(--neutral-soft,#f1f5f9)]">
-            {totals.grand > 0 && (
+            {totals.grandAbs > 0 && (
               <>
-                <div style={{ width: `${(totals.pastTotal / totals.grand) * 100}%`, background: 'linear-gradient(90deg,#dc2626,#fb923c)' }} />
-                <div style={{ width: `${(totals.buckets.current / totals.grand) * 100}%`, background: '#0f766e' }} />
-                <div style={{ width: `${(totals.futureTotal / totals.grand) * 100}%`, background: 'linear-gradient(90deg,#93c5fd,#1e3a8a)' }} />
+                <div style={{ width: `${(totals.pastAbs / totals.grandAbs) * 100}%`, background: 'linear-gradient(90deg,#dc2626,#fb923c)' }} />
+                <div style={{ width: `${(Math.abs(totals.bucketsAbs.current) / totals.grandAbs) * 100}%`, background: '#0f766e' }} />
+                <div style={{ width: `${(totals.futureAbs / totals.grandAbs) * 100}%`, background: 'linear-gradient(90deg,#93c5fd,#1e3a8a)' }} />
               </>
             )}
           </div>
@@ -551,18 +560,19 @@ export default function YaslandirmaPage() {
                     </div>
                   </td>
                   {BUCKETS.map((b) => {
-                    const v = Math.abs(r.buckets[b.key] || 0);
+                    // İşaretli gösterilir: negatif dilim = o vadede cari lehine bakiye.
+                    const v = r.buckets[b.key] || 0;
                     return (
                       <td
                         key={b.key}
                         className="px-2 py-2 text-right font-mono tabular-nums"
                         style={{
-                          color: v > 0 ? b.color : 'var(--ink-4)',
-                          fontWeight: v > 0 && b.side === 'past' ? 600 : 400,
-                          background: activeBucket === b.key && v > 0 ? `${b.color}0d` : undefined,
+                          color: v === 0 ? 'var(--ink-4)' : v < 0 ? 'var(--success)' : b.color,
+                          fontWeight: v !== 0 && b.side === 'past' ? 600 : 400,
+                          background: activeBucket === b.key && v !== 0 ? `${b.color}0d` : undefined,
                         }}
                       >
-                        {v > 0 ? fmtCompact(v) : '—'}
+                        {v !== 0 ? fmtCompact(v) : '—'}
                       </td>
                     );
                   })}
@@ -583,8 +593,8 @@ export default function YaslandirmaPage() {
                   {BUCKETS.map((b) => {
                     const v = totals.buckets[b.key] || 0;
                     return (
-                      <td key={b.key} className="px-2 py-2.5 text-right font-mono text-[12px] font-bold tabular-nums" style={{ color: v > 0 ? b.color : 'var(--ink-4)' }}>
-                        {v > 0 ? fmtCompact(v) : '—'}
+                      <td key={b.key} className="px-2 py-2.5 text-right font-mono text-[12px] font-bold tabular-nums" style={{ color: v === 0 ? 'var(--ink-4)' : v < 0 ? 'var(--success)' : b.color }}>
+                        {v !== 0 ? fmtCompact(v) : '—'}
                       </td>
                     );
                   })}

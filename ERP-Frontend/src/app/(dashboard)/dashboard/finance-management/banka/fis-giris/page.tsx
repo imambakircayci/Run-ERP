@@ -9,11 +9,11 @@
  *   - Sağ: sticky işlem özet paneli
  *
  * Backend:
- *   POST /api/v1/voucher-entries
- *     TAHSILAT  → CASH_RECEIPT, dc='A' (hesaba giriş için BANK kanalı)
- *     ODEME     → CASH_RECEIPT, dc='B' (hesaptan çıkış)
- *     MASRAF    → EXPENSE,      dc='B', expense_settlement_type='BANK'
- *     VIRMAN    → VIRMAN_CASH_BANK, virman_from_bank=true
+ *   POST /api/v1/voucher-entries — dc_indicator banka kenarını gösterir.
+ *     TAHSILAT  → CASH_RECEIPT, dc='B' (hesaba giriş)
+ *     ODEME     → CASH_RECEIPT, dc='A' (hesaptan çıkış)
+ *     MASRAF    → EXPENSE,      dc='A', expense_settlement_type='BANK'
+ *     VIRMAN    → VIRMAN_CASH_BANK, virman_from_bank=true (Banka → Kasa)
  */
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
@@ -119,9 +119,10 @@ const TYPE_PAYLOAD_META: Record<FisTipi, {
   cash_trans_type_num: string | null;
   series_code: string;
 }> = {
-  TAHSILAT: { voucher_type: 'CASH_RECEIPT', dc: 'A', cash_trans_type_num: null, series_code: 'BTH' },
-  ODEME: { voucher_type: 'CASH_RECEIPT', dc: 'B', cash_trans_type_num: null, series_code: 'BOD' },
-  MASRAF: { voucher_type: 'EXPENSE', dc: 'B', cash_trans_type_num: null, series_code: 'BMS' },
+  // dc_indicator banka kenarını gösterir: "B" = bankaya para girişi, "A" = bankadan çıkış.
+  TAHSILAT: { voucher_type: 'CASH_RECEIPT', dc: 'B', cash_trans_type_num: null, series_code: 'BTH' },
+  ODEME: { voucher_type: 'CASH_RECEIPT', dc: 'A', cash_trans_type_num: null, series_code: 'BOD' },
+  MASRAF: { voucher_type: 'EXPENSE', dc: 'A', cash_trans_type_num: null, series_code: 'BMS' },
   VIRMAN: { voucher_type: 'VIRMAN_CASH_BANK', dc: null, cash_trans_type_num: null, series_code: 'BVR' },
 };
 

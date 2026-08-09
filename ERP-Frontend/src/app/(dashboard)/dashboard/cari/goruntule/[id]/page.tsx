@@ -174,7 +174,19 @@ function voucherDisplayDesc(voucherType: string, headerText?: string | null): st
   return map[voucherType] || voucherType;
 }
 
-function voucherKindMeta(voucherType: string, headerText?: string | null): { bg: string; fg: string; label: string } {
+const TAH_META = { bg: '#dcfce7', fg: '#15803d', label: 'TAH' };
+const ODM_META = { bg: 'var(--primary-soft)', fg: 'var(--primary-strong)', label: 'ÖDM' };
+
+/**
+ * `isDebit` = satırın cari kenarı borç mu (borc_local > 0). CASH_RECEIPT /
+ * BANK_PAYMENT her iki yönde de kullanıldığı için tür tek başına yeterli değil;
+ * yön satırın borç/alacak kenarından okunur.
+ */
+function voucherKindMeta(
+  voucherType: string,
+  headerText?: string | null,
+  isDebit?: boolean,
+): { bg: string; fg: string; label: string } {
   /** HTML mock: AÇL / FAT / ÇEK / TAH / ÖDM / K.S. / VRM / MAS */
   const ht = (headerText || '').toLowerCase();
   if (ht.includes('açılış') || ht.includes('acilis')) return { bg: '#f1f5f9', fg: '#64748b', label: 'AÇL' };
@@ -182,11 +194,12 @@ function voucherKindMeta(voucherType: string, headerText?: string | null): { bg:
   if (ht.includes('çek') || ht.includes('cek')) return { bg: '#fef3c7', fg: '#a16207', label: 'ÇEK' };
   switch (voucherType) {
     case 'CASH_RECEIPT':
-    case 'PARTNER_CREDIT':
-      return { bg: '#dcfce7', fg: '#15803d', label: 'TAH' };
     case 'BANK_PAYMENT':
+      return isDebit ? ODM_META : TAH_META;
+    case 'PARTNER_CREDIT':
+      return TAH_META;
     case 'PARTNER_DEBIT':
-      return { bg: 'var(--primary-soft)', fg: 'var(--primary-strong)', label: 'ÖDM' };
+      return ODM_META;
     case 'PARTNER_VIRMAN':
     case 'VIRMAN_CASH_BANK':
       return { bg: '#dbeafe', fg: '#1d4ed8', label: 'VRM' };
@@ -414,8 +427,16 @@ export default function CariDetailPage() {
         ? { bg: 'linear-gradient(135deg,#fef3c7,#fde68a)', fg: '#a16207' }
         : { bg: 'linear-gradient(135deg,#e0e7ff,#c7d2fe)', fg: '#4338ca' };
 
-  const openCheckSum = checks
-    .filter((c) => c.status === 'portfoy' || c.status === 'ibrazda')
+  /**
+   * Açık çek = portföydeki + ibrazdaki çekler. Alınan ve verilen çekler ters yönlü
+   * olduğundan toplanamaz; net gösterilir, kırılım alt satırda verilir.
+   */
+  const openChecks = checks.filter((c) => c.status === 'portfoy' || c.status === 'ibrazda');
+  const openCheckIn = openChecks
+    .filter((c) => c.type === 'alinan')
+    .reduce((s, c) => s + num(c.amount), 0);
+  const openCheckOut = openChecks
+    .filter((c) => c.type === 'verilen')
     .reduce((s, c) => s + num(c.amount), 0);
 
   const tabDefs = [
@@ -552,24 +573,30 @@ export default function CariDetailPage() {
               sub={avgTermDays === null ? 'Vadeli hareket yok' : `${termSampleCount} vadeli hareket`}
             />
             <KV
-              label="Açık Çek Tutarı"
+              label="Açık Çek Tutarı (net)"
               mono
-              value={fmtMoney(openCheckSum)}
+              value={fmtMoney(openCheckIn - openCheckOut)}
+              sub={
+                openChecks.length === 0
+                  ? 'Açık çek yok'
+                  : `Alınan ${fmtMoney(openCheckIn)} · Verilen ${fmtMoney(openCheckOut)}`
+              }
             />
+            {/* ledger yeniden eskiye sıralıdır → ilk işlem son elemandır */}
             <KV
               label="İlk İşlem"
-              value={ledger.length > 0 ? fmtDate(ledger[0].document_date) : '—'}
+              value={ledger.length > 0 ? fmtDate(ledger[ledger.length - 1].document_date) : '—'}
             />
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
             <Link
-              href={`/dashboard/cari/fis-yarat?partner_id=${encodeURIComponent(partner.id)}&type=tahsilat`}
+              href={`/dashboard/cari/fis-yarat?partner_id=${encodeURIComponent(partner.id)}&voucher_type=PARTNER_CREDIT`}
               className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-border bg-white px-3.5 text-[13px] font-medium text-[color:var(--ink-2)] hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:text-primary"
             >
               <PlusCircle size={14} /> Tahsilat Al
             </Link>
             <Link
-              href={`/dashboard/cari/fis-yarat?partner_id=${encodeURIComponent(partner.id)}&type=odeme`}
+              href={`/dashboard/cari/fis-yarat?partner_id=${encodeURIComponent(partner.id)}&voucher_type=PARTNER_DEBIT`}
               className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-border bg-white px-3.5 text-[13px] font-medium text-[color:var(--ink-2)] hover:border-primary/30 hover:bg-[color:var(--primary-soft)] hover:text-primary"
             >
               <MinusCircle size={14} /> Ödeme Yap
@@ -705,10 +732,10 @@ export default function CariDetailPage() {
                   <tr><td colSpan={6} className="px-4 py-8 text-center text-[12px] text-[color:var(--ink-4)]">Bu cari için henüz hareket yok.</td></tr>
                 ) : (
                   ledgerView.map((r, i) => {
-                    const meta = voucherKindMeta(r.voucher_type, r.header_text);
+                    const debit = num(r.borc_local);
+                    const meta = voucherKindMeta(r.voucher_type, r.header_text, debit > 0);
                     const docNo = r.document_number_10 ? `${r.series_code}-${r.document_number_10}` : r.series_code;
                     const desc = voucherDisplayDesc(r.voucher_type, r.header_text);
-                    const debit = num(r.borc_local);
                     const credit = num(r.alacak_local);
                     return (
                       <tr key={r.voucher_id} style={{ background: i % 2 === 1 ? 'rgba(248,251,255,0.5)' : '#fff' }}>

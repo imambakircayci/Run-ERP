@@ -125,7 +125,8 @@ function KpiCard({
   active, onClick, label, value, count, valueTone, sub,
 }: {
   active: boolean;
-  onClick: () => void;
+  /** Verilmezse kart tıklanamaz (filtre karşılığı olmayan özet KPI'lar için). */
+  onClick?: () => void;
   label: string;
   value: string;
   count?: number;
@@ -138,13 +139,8 @@ function KpiCard({
       : valueTone === 'good'
         ? 'linear-gradient(180deg,#34d399,#16a34a)'
         : 'linear-gradient(180deg,#00a8e8,#0066cc)';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="surface-panel relative h-full overflow-hidden rounded-[14px] px-4 pl-5 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-[0_24px_55px_rgba(8,31,72,0.10)]"
-      style={{ outline: active ? '2px solid var(--primary)' : 'none', outlineOffset: '-1px' }}
-    >
+  const body = (
+    <>
       <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: stripe }} />
       <div className="mb-1.5 flex items-center gap-2">
         <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--ink-3)]">{label}</span>
@@ -157,6 +153,20 @@ function KpiCard({
         {value}
       </div>
       <div className="mt-1 text-[11.5px] text-[color:var(--ink-3)]">{sub}</div>
+    </>
+  );
+  const base = 'surface-panel relative h-full overflow-hidden rounded-[14px] px-4 pl-5 py-3.5 text-left';
+  if (!onClick) {
+    return <div className={base}>{body}</div>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${base} transition hover:-translate-y-0.5 hover:shadow-[0_24px_55px_rgba(8,31,72,0.10)]`}
+      style={{ outline: active ? '2px solid var(--primary)' : 'none', outlineOffset: '-1px' }}
+    >
+      {body}
     </button>
   );
 }
@@ -166,7 +176,7 @@ function KpiCard({
 /* ------------------------------------------------------------------ */
 
 type ChipKey = 'hepsi' | 'musteri' | 'tedarikci' | 'karma' | 'gecikmis';
-type KpiKey = 'alacak' | 'borc' | 'gecikmis' | 'net' | null;
+type KpiKey = 'alacak' | 'borc' | 'gecikmis' | null;
 
 type SortKey = 'code' | 'name' | 'type' | 'balance';
 type SortDir = 'asc' | 'desc';
@@ -394,9 +404,9 @@ export default function CariListPage() {
           valueTone={totals.overdue > 0 ? 'bad' : undefined}
           sub={`${totals.overdueCount} cari · Yaşlandırma Raporu ile aynı kaynak`}
         />
+        {/* Özet KPI — karşılığı olan bir liste filtresi yok, bu yüzden tıklanamaz. */}
         <KpiCard
-          active={kpi === 'net'}
-          onClick={() => setKpi(kpi === 'net' ? null : 'net')}
+          active={false}
           label="Net bakiye"
           value={fmtMoney(totals.net)}
           valueTone={totals.net < 0 ? 'bad' : 'good'}
