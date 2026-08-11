@@ -40,6 +40,7 @@ import {
   listVoucherEntries,
   type VoucherEntryResponse,
 } from '@/features/finance/services/voucherEntryApi';
+import { kasaVoucherIsInflow } from '@/features/finance/utils/kasaFisPrint';
 
 /* ------------------------- helpers ------------------------- */
 
@@ -75,12 +76,12 @@ type ChipId = 'hepsi' | FisType;
 function detectFisType(v: VoucherEntryResponse): FisType {
   if (v.voucher_type === 'EXPENSE') return 'MASRAF';
   if (v.voucher_type === 'VIRMAN_CASH_BANK' || v.voucher_type === 'PARTNER_VIRMAN') return 'VIRMAN';
-  // B = borç = kasaya para girişi = Tahsilat; A = alacak = kasadan çıkış = Ödeme.
+  // "B" = kasa kenarı borç → para girişi (tahsilat); "A" = çıkış (ödeme).
   if (v.dc_indicator === 'B') return 'TAHSILAT';
   if (v.dc_indicator === 'A') return 'ODEME';
-  // Fallback by partner voucher_type
-  if (v.voucher_type === 'PARTNER_DEBIT') return 'TAHSILAT';
-  if (v.voucher_type === 'PARTNER_CREDIT') return 'ODEME';
+  // Fallback by partner voucher_type — cari borçlanıyorsa para çıkmıştır.
+  if (v.voucher_type === 'PARTNER_DEBIT') return 'ODEME';
+  if (v.voucher_type === 'PARTNER_CREDIT') return 'TAHSILAT';
   return 'TAHSILAT';
 }
 
@@ -150,7 +151,11 @@ function KasaDefteriViewInner() {
     }
     setLoadingV(true);
     try {
-      const list = await listVoucherEntries({ cash_journal_id: cashFilter, limit: 500 });
+      const list = await listVoucherEntries({
+        cash_journal_id: cashFilter,
+        limit: 500,
+        status: 'APPROVED',
+      });
       setVouchers(list);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Fişler yüklenemedi.');
@@ -175,9 +180,10 @@ function KasaDefteriViewInner() {
     let outTot = 0;
     for (const v of vouchers) {
       const amt = Number.parseFloat(v.amount_local) || 0;
-      // B = borç = giriş (tahsilat); A = alacak = çıkış (ödeme).
-      if (v.dc_indicator === 'B') inTot += amt;
-      else if (v.dc_indicator === 'A') outTot += amt;
+      // Virmanlarda dc_indicator NULL; yön virman_from_bank'ta taşınır. Sadece dc'ye
+      // bakılırsa virman ne girişe ne çıkışa yazılır ve özet bakiye ile çelişir.
+      if (kasaVoucherIsInflow(v)) inTot += amt;
+      else outTot += amt;
     }
     return { in: inTot, out: outTot, net: inTot - outTot };
   }, [vouchers]);
@@ -444,7 +450,7 @@ function VoucherTable({
               rows.map((v) => {
                 const t = detectFisType(v);
                 const amt = Number.parseFloat(v.amount_local) || 0;
-                const isDebit = v.dc_indicator === 'B';
+                const isDebit = kasaVoucherIsInflow(v);
                 return (
                   <tr
                     key={v.id}

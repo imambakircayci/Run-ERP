@@ -17,6 +17,7 @@ import {
   Ban,
   Download,
   Eye,
+  FileText,
   Filter,
   Flag,
   Layers,
@@ -42,7 +43,8 @@ import type { PartnerResponse } from '@/types';
 /* ------------------------------------------------------------------ */
 
 type CariVoucherType = 'PARTNER_DEBIT' | 'PARTNER_CREDIT' | 'PARTNER_VIRMAN';
-type ChipKey = 'hepsi' | CariVoucherType;
+/** 'FATURA' = satış/satınalma faturalarından doğan cari hareketler. */
+type ChipKey = 'hepsi' | CariVoucherType | 'FATURA';
 type KpiKey = CariVoucherType | null;
 type SortKey = 'date' | 'docNo' | 'amount';
 type SortDir = 'asc' | 'desc';
@@ -79,6 +81,35 @@ const TYPE_META: Record<CariVoucherType, {
     fgChip: '#1d4ed8',
   },
 };
+
+/** TYPE_META dışındaki (fatura kaynaklı) fişler için nötr başlık/renk. */
+const NEUTRAL_META: (typeof TYPE_META)['PARTNER_DEBIT'] = {
+  label: 'Cari Hareket',
+  tone: 'info',
+  icon: FileText,
+  sub: 'Fatura kaynaklı cari hareket',
+  stripe: 'linear-gradient(180deg,#a5b4fc,#4338ca)',
+  bgChip: '#e0e7ff',
+  fgChip: '#4338ca',
+};
+
+/** Yalnız cari modülünden düzenlenebilen (elle girilen) fiş türleri. */
+function isEditableCariVoucher(voucherType: string): boolean {
+  return (
+    voucherType === 'PARTNER_DEBIT' ||
+    voucherType === 'PARTNER_CREDIT' ||
+    voucherType === 'PARTNER_VIRMAN'
+  );
+}
+
+/** Cariyi alacaklandıran (bakiyeyi azaltan) fiş türleri. */
+function isCreditVoucher(voucherType: string): boolean {
+  return (
+    voucherType === 'PARTNER_CREDIT' ||
+    voucherType === 'SUPPLIER_PURCHASE_INVOICE' ||
+    voucherType === 'CUSTOMER_SALES_RETURN_INVOICE'
+  );
+}
 
 /** Fiş açıklaması — sistem içi marker / boş header_text yerine okunabilir metin. */
 function voucherDisplayDesc(voucherType: string, headerText: string | null | undefined): string {
@@ -339,7 +370,8 @@ function CariFisleriPageInner() {
   /* Filter + sort */
   const visible = useMemo(() => {
     let list = vouchers;
-    if (chip !== 'hepsi') list = list.filter((v) => v.voucher_type === chip);
+    if (chip === 'FATURA') list = list.filter((v) => !isEditableCariVoucher(v.voucher_type));
+    else if (chip !== 'hepsi') list = list.filter((v) => v.voucher_type === chip);
     if (kpi) list = list.filter((v) => v.voucher_type === kpi);
     if (query.trim()) {
       const q = query.toLowerCase();
@@ -374,6 +406,7 @@ function CariFisleriPageInner() {
     PARTNER_DEBIT:   totals.borcCount,
     PARTNER_CREDIT:  totals.alacakCount,
     PARTNER_VIRMAN:  totals.virmanCount,
+    FATURA:          vouchers.length - totals.borcCount - totals.alacakCount - totals.virmanCount,
   }), [vouchers.length, totals]);
 
   function toggleSort(key: SortKey) {
@@ -472,6 +505,7 @@ function CariFisleriPageInner() {
             { id: 'PARTNER_DEBIT' as const,  label: 'Borç' },
             { id: 'PARTNER_CREDIT' as const, label: 'Alacak' },
             { id: 'PARTNER_VIRMAN' as const, label: 'Virman' },
+            { id: 'FATURA' as const,         label: 'Fatura' },
           ]).map((c) => {
             const active = chip === c.id;
             return (
@@ -553,10 +587,7 @@ function CariFisleriPageInner() {
                   const p1 = v.partner_id ? partnerMap.get(v.partner_id) : null;
                   const p2 = v.counterparty_partner_id ? partnerMap.get(v.counterparty_partner_id) : null;
                   const desc = voucherDisplayDesc(v.voucher_type, v.header_text);
-                  const isCredit =
-                    v.voucher_type === 'PARTNER_CREDIT' ||
-                    v.voucher_type === 'SUPPLIER_PURCHASE_INVOICE' ||
-                    v.voucher_type === 'CUSTOMER_SALES_RETURN_INVOICE';
+                  const isCredit = isCreditVoucher(v.voucher_type);
                   return (
                     <tr
                       key={v.id}
@@ -677,7 +708,7 @@ function VoucherPreviewDrawer({
   const docNo = voucher.document_number_10
     ? `${voucher.series_code}-${voucher.document_number_10}`
     : voucher.series_code;
-  const meta = (TYPE_META as Record<string, typeof TYPE_META.PARTNER_DEBIT>)[voucher.voucher_type] ?? TYPE_META.PARTNER_DEBIT;
+  const meta = (TYPE_META as Record<string, typeof TYPE_META.PARTNER_DEBIT>)[voucher.voucher_type] ?? NEUTRAL_META;
   const p1 = voucher.partner_id ? partnerMap.get(voucher.partner_id) : null;
   const p2 = voucher.counterparty_partner_id ? partnerMap.get(voucher.counterparty_partner_id) : null;
   const desc = voucherDisplayDesc(voucher.voucher_type, voucher.header_text);
@@ -735,7 +766,7 @@ function VoucherPreviewDrawer({
               id="voucher-preview-title"
               className="mt-0.5 break-words text-[16px] font-semibold leading-tight text-[color:var(--ink)]"
             >
-              {meta.label}
+              {meta === NEUTRAL_META ? voucherDisplayDesc(voucher.voucher_type, null) : meta.label}
             </h2>
           </div>
           <button
@@ -769,18 +800,9 @@ function VoucherPreviewDrawer({
           </div>
           <div
             className="mt-1 font-mono text-[30px] font-bold tracking-tight"
-            style={{
-              color:
-                voucher.voucher_type === 'PARTNER_CREDIT' ||
-                voucher.voucher_type === 'SUPPLIER_PURCHASE_INVOICE'
-                  ? 'var(--success)'
-                  : 'var(--ink)',
-            }}
+            style={{ color: isCreditVoucher(voucher.voucher_type) ? 'var(--success)' : 'var(--ink)' }}
           >
-            {voucher.voucher_type === 'PARTNER_CREDIT' ||
-            voucher.voucher_type === 'SUPPLIER_PURCHASE_INVOICE'
-              ? '+'
-              : ''}
+            {isCreditVoucher(voucher.voucher_type) ? '+' : ''}
             {fmtMoney(amt)}
           </div>
           <div className="mt-1 text-[12px] text-[color:var(--ink-3)]">
@@ -855,13 +877,17 @@ function VoucherPreviewDrawer({
             </div>
             {!confirmCancel ? (
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={onEdit}
-                  className="inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3 py-2 text-[13px] font-semibold text-white shadow-[0_8px_18px_rgba(0,102,204,0.30)]"
-                >
-                  <Pencil size={13} /> Düzenle
-                </button>
+                {/* Cari fiş formu yalnız PARTNER_* türlerini düzenleyebilir; fatura
+                    kaynaklı fişler açıldığında tür sessizce cari borca dönüşürdü. */}
+                {isEditableCariVoucher(voucher.voucher_type) ? (
+                  <button
+                    type="button"
+                    onClick={onEdit}
+                    className="inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-r from-primary to-[#0a3f8e] px-3 py-2 text-[13px] font-semibold text-white shadow-[0_8px_18px_rgba(0,102,204,0.30)]"
+                  >
+                    <Pencil size={13} /> Düzenle
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => setConfirmCancel(true)}

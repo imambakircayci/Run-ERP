@@ -39,6 +39,7 @@ import {
   listVoucherEntries,
   type VoucherEntryResponse,
 } from '@/features/finance/services/voucherEntryApi';
+import { bankaVoucherIsInflow } from '@/features/finance/utils/kasaFisPrint';
 
 /* ------------------------- helpers ------------------------- */
 
@@ -73,11 +74,13 @@ type ChipId = 'hepsi' | FisType;
 function detectFisType(v: VoucherEntryResponse): FisType {
   if (v.voucher_type === 'EXPENSE') return 'MASRAF';
   if (v.voucher_type === 'VIRMAN_CASH_BANK' || v.voucher_type === 'PARTNER_VIRMAN') return 'VIRMAN';
-  // B = borç = hesaba para girişi = Tahsilat; A = alacak = hesaptan çıkış = Ödeme.
+  // "B" = banka kenarı borç → para girişi (tahsilat); "A" = çıkış (ödeme).
   if (v.dc_indicator === 'B') return 'TAHSILAT';
   if (v.dc_indicator === 'A') return 'ODEME';
-  if (v.voucher_type === 'PARTNER_DEBIT') return 'TAHSILAT';
-  if (v.voucher_type === 'PARTNER_CREDIT') return 'ODEME';
+  // dc_indicator boşsa cari yönünden türet: borç fişi cariyi borçlandırır, yani parayı
+  // biz öderiz (banka çıkışı); alacak fişi bunun tersidir.
+  if (v.voucher_type === 'PARTNER_DEBIT') return 'ODEME';
+  if (v.voucher_type === 'PARTNER_CREDIT') return 'TAHSILAT';
   return 'TAHSILAT';
 }
 
@@ -140,7 +143,10 @@ function Inner() {
   const loadVouchers = useCallback(async () => {
     setLoadingV(true);
     try {
-      const params: { bank_account_id?: string; limit?: number } = { limit: 500 };
+      const params: { bank_account_id?: string; limit?: number; status?: string } = {
+        limit: 500,
+        status: 'APPROVED',
+      };
       if (bankFilter !== 'hepsi') params.bank_account_id = bankFilter;
       const list = await listVoucherEntries(params);
       // Sadece banka kanalı: bank_account_id olanlar veya EXPENSE/VIRMAN_CASH_BANK with bank
@@ -401,7 +407,8 @@ function VoucherTable({
               rows.map((v) => {
                 const t = detectFisType(v);
                 const amt = Number.parseFloat(v.amount_local) || 0;
-                const isDebit = v.dc_indicator === 'B';
+                // Virmanda dc_indicator NULL; banka kenarının yönü virman_from_bank'tan gelir.
+                const isDebit = bankaVoucherIsInflow(v);
                 return (
                   <tr
                     key={v.id}

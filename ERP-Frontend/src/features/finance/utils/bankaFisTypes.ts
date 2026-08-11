@@ -1,3 +1,5 @@
+import { kasaFisBelgeTuruLabel } from './kasaFisTypes';
+
 /** Banka fişi — FisGirisForm ile aynı (`cash_trans_type_num` banka fişlerinde). */
 export const BANK_FIS_TYPES = [
   { num: '0001', label: 'BANKA GİRİŞ / BORÇ HAREKETİ', dc: 'B' as const, belgeTuru: 'BG' },
@@ -33,20 +35,41 @@ export function bankFisListesiTipMetni(v: {
   cash_trans_type_num?: string | null;
   series_code?: string | null;
   expense_settlement_type?: string | null;
+  cash_journal_id?: string | null;
   bank_account_id?: string | null;
   counter_bank_account_id?: string | null;
   virman_from_bank?: boolean | null;
+  dc_indicator?: string | null;
 }): string {
   const vt = v.voucher_type;
   if (vt === 'BANK_PAYMENT') {
     return bankaFisBelgeTuruLabel(v.cash_trans_type_num, v.series_code);
   }
+  if (vt === 'CASH_RECEIPT') {
+    if ((v.cash_journal_id ?? '').trim()) {
+      const label = kasaFisBelgeTuruLabel(v.cash_trans_type_num, v.series_code);
+      return label === '—' ? 'Kasa fişi' : label;
+    }
+    if ((v.series_code ?? '').trim().toUpperCase() === 'POS') return 'POS tahsilatı';
+    // Banka kenarlı CASH_RECEIPT hem tahsilat hem ödeme olabilir: banka fiş girişi
+    // ODEME'yi de CASH_RECEIPT olarak yazar, yönü yalnızca dc_indicator taşır
+    // ("B" bankaya giriş, "A" bankadan çıkış). Yön okunmazsa ödeme fişi listede
+    // "Tahsilat fişi" görünür.
+    if ((v.dc_indicator ?? '').trim() === 'A') return 'Ödeme fişi';
+    return 'Tahsilat fişi';
+  }
   if (vt === 'EXPENSE' && v.expense_settlement_type === 'BANK') {
     return 'Gider fişi (banka ödemesi)';
   }
+  if (vt === 'EXPENSE' && v.expense_settlement_type === 'CASH') {
+    return 'Gider fişi (kasa ödemesi)';
+  }
   if (vt === 'VIRMAN_CASH_BANK') {
-    if (v.virman_from_bank === true) return 'Kasa–banka virmanı (bankadan çıkış)';
-    if (v.virman_from_bank === false) return 'Kasa–banka virmanı (bankaya giriş)';
+    // Aynı yardımcı hem kasa hem banka fiş listesinde kullanılıyor; "bankaya giriş"
+    // gibi banka merkezli ifade kasa listesinde ters okunuyordu (kasadan çıkan para
+    // "giriş" görünüyor). Yön okla yazılınca iki listede de aynı anlama geliyor.
+    if (v.virman_from_bank === true) return 'Virman: Banka → Kasa';
+    if (v.virman_from_bank === false) return 'Virman: Kasa → Banka';
     return 'Kasa–banka virmanı';
   }
   const hasBank = Boolean((v.bank_account_id ?? '').trim() || (v.counter_bank_account_id ?? '').trim());

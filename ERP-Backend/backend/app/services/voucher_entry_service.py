@@ -162,8 +162,14 @@ def _validate_voucher_rules(
         if partner_id == counterparty_partner_id:
             raise ValueError("Borç cari ve alacak cari farklı olmalıdır.")
     elif voucher_type == "CASH_RECEIPT":
-        if not cash_journal_id:
-            raise ValueError("Kasa fişi için kasa defteri zorunludur.")
+        # Tahsilat/ödeme fişinin para kenarı ya kasa defteri ya banka hesabıdır; defter
+        # üyeliği voucher_type'a değil bu iki alana bakar (bkz. cash_journal_ /
+        # bank_account_voucher_balance_rows). POS tahsilatları da banka kenarlı
+        # CASH_RECEIPT üretir, banka fiş girişi de aynı tipi kullanır.
+        if not cash_journal_id and not bank_account_id and not _user_bank_ok():
+            raise ValueError(
+                "Tahsilat/ödeme fişi için kasa defteri veya banka hesabı zorunludur.",
+            )
         # Yön göstergesi zorunlu: kasa bakiyesi de cari bakiyesi de dc_indicator'a bağlı;
         # null bırakılırsa tutar her iki defterde de 0 katkı verir (para kaydı görünmez olur).
         if dc_indicator not in ("B", "A"):
@@ -290,6 +296,8 @@ def _synthetic_voucher_lines(
     partner_id: uuid.UUID | None,
     counterparty_partner_id: uuid.UUID | None = None,
     cash_trans_type_num: str | None,
+    cash_journal_id: uuid.UUID | None = None,
+    bank_account_id: uuid.UUID | None = None,
     counter_bank_account_id: uuid.UUID | None,
     expense_settlement_type: str | None,
     amount_local: Decimal,
@@ -331,9 +339,11 @@ def _synthetic_voucher_lines(
         return two("Borç cari", "Alacak cari")
 
     if voucher_type == "CASH_RECEIPT":
+        # Para kenarı banka hesabı da olabilir (POS tahsilatı, banka fiş girişi).
+        side = "Banka" if (bank_account_id and not cash_journal_id) else "Kasa"
         if partner_id and _kasa_partner_split_num(ctn):
-            return two("Kasa tarafı", "Cari tarafı")
-        return one("Kasa hareketi")
+            return two(f"{side} tarafı", "Cari tarafı")
+        return one(f"{side} hareketi")
 
     if voucher_type == "BANK_PAYMENT":
         if ctn == "0007" and counter_bank_account_id:
@@ -426,6 +436,8 @@ class VoucherEntryService:
         ba = await self._session.get(BankAccount, bank_account_id)
         if not ba or not ba.is_active:
             raise ValueError(f"{label} bulunamadı veya pasif.")
+        # gl_account_id opsiyoneldir (BankAccount.gl_account_id nullable). Hesap planı bağı
+        # yoksa uygulanacak para birimi kısıtı da yoktur; fişi reddetmek yerine kontrol atlanır.
         if ba.gl_account_id is None:
             return
         gl = await self._session.get(GlAccount, ba.gl_account_id)
@@ -669,6 +681,8 @@ class VoucherEntryService:
                 partner_id=body.partner_id,
                 counterparty_partner_id=body.counterparty_partner_id,
                 cash_trans_type_num=body.cash_trans_type_num,
+                cash_journal_id=body.cash_journal_id,
+                bank_account_id=body.bank_account_id,
                 counter_bank_account_id=body.counter_bank_account_id,
                 expense_settlement_type=body.expense_settlement_type,
                 amount_local=body.total_money.amount_local,
@@ -909,6 +923,8 @@ class VoucherEntryService:
                     partner_id=hdr.partner_id,
                     counterparty_partner_id=hdr.counterparty_partner_id,
                     cash_trans_type_num=hdr.cash_trans_type_num,
+                    cash_journal_id=hdr.cash_journal_id,
+                    bank_account_id=hdr.bank_account_id,
                     counter_bank_account_id=hdr.counter_bank_account_id,
                     expense_settlement_type=hdr.expense_settlement_type,
                     amount_local=hdr.amount_local,
@@ -1441,7 +1457,8 @@ class VoucherEntryService:
         """Onaylı fişlerden kasa defteri bazında borç / alacak / bakiye (yerel para).
 
         dc_indicator B → kasa borç hareketi, A → alacak. VIRMAN fişinde dc boşsa
-        virman_from_bank=False iken kasa girişi (borç), True iken çıkış (alacak) varsayılır.
+        virman_from_bank=True (Banka → Kasa) iken kasa girişi (borç),
+        False (Kasa → Banka) iken kasa çıkışı (alacak) varsayılır.
         """
         amt = VoucherEntryHeader.amount_local
         vt = VoucherEntryHeader.voucher_type
@@ -1457,7 +1474,7 @@ class VoucherEntryService:
                     cj.isnot(None),
                     dc.is_(None),
                     vt == "VIRMAN_CASH_BANK",
-                    vfb.is_(False),
+                    vfb.is_(True),
                 ),
                 amt,
             ),
@@ -1470,7 +1487,7 @@ class VoucherEntryService:
                     cj.isnot(None),
                     dc.is_(None),
                     vt == "VIRMAN_CASH_BANK",
-                    vfb.is_(True),
+                    vfb.is_(False),
                 ),
                 amt,
             ),
@@ -1506,7 +1523,8 @@ class VoucherEntryService:
     async def bank_account_voucher_balance_rows(self) -> list[dict[str, object]]:
         """Onaylı fişlerden banka hesabı (GL banka satırı) bazında borç / alacak / bakiye.
 
-        dc_indicator B → borç, A → alacak. VIRMAN'da dc boşsa: bankaya giriş borç, çıkış alacak.
+        dc_indicator B → borç, A → alacak. VIRMAN'da dc boşsa: virman_from_bank=False
+        (Kasa → Banka) bankaya giriş (borç), True (Banka → Kasa) bankadan çıkış (alacak).
         """
         amt = VoucherEntryHeader.amount_local
         vt = VoucherEntryHeader.voucher_type
@@ -1522,7 +1540,7 @@ class VoucherEntryService:
                     ba.isnot(None),
                     dc.is_(None),
                     vt == "VIRMAN_CASH_BANK",
-                    vfb.is_(True),
+                    vfb.is_(False),
                 ),
                 amt,
             ),
@@ -1535,7 +1553,7 @@ class VoucherEntryService:
                     ba.isnot(None),
                     dc.is_(None),
                     vt == "VIRMAN_CASH_BANK",
-                    vfb.is_(False),
+                    vfb.is_(True),
                 ),
                 amt,
             ),

@@ -159,13 +159,38 @@ function formatTrAmountForSlip(amountRaw: string, currency: string): string {
   }
 }
 
-function voucherIsTahsilat(v: VoucherEntryResponse): boolean {
+/**
+ * Fişin **kasa kenarında** para girişi olup olmadığı.
+ *
+ * dc_indicator kasa kenarını gösterir: "B" giriş, "A" çıkış. Virman fişlerinde
+ * dc_indicator NULL'dur; yön `virman_from_bank` ile taşınır (true → Banka → Kasa,
+ * yani kasaya giriş). Yalnızca dc_indicator'a bakan kod virmanı ne giriş ne çıkış
+ * sayar; bu yüzden defter özeti ve borç/alacak sütunu bu ortak yardımcıyı kullanır.
+ */
+export function kasaVoucherIsInflow(v: VoucherEntryResponse): boolean {
   const dc = (v.dc_indicator ?? '').trim();
   if (dc === 'A') return false;
   if (dc === 'B') return true;
-  if (v.voucher_type === 'VIRMAN_CASH_BANK') return v.virman_from_bank !== true;
+  if (v.voucher_type === 'VIRMAN_CASH_BANK') return v.virman_from_bank === true;
   return true;
 }
+
+/**
+ * Fişin **banka kenarında** para girişi olup olmadığı.
+ *
+ * dc_indicator banka kenarı için de "B" giriş / "A" çıkış anlamındadır; fark yalnızca
+ * virmandadır: virman_from_bank=false (Kasa → Banka) bankaya giriş, true (Banka → Kasa)
+ * bankadan çıkıştır — yani kasa kenarının tam tersi.
+ */
+export function bankaVoucherIsInflow(v: VoucherEntryResponse): boolean {
+  const dc = (v.dc_indicator ?? '').trim();
+  if (dc === 'A') return false;
+  if (dc === 'B') return true;
+  if (v.voucher_type === 'VIRMAN_CASH_BANK') return v.virman_from_bank === false;
+  return true;
+}
+
+const voucherIsTahsilat = kasaVoucherIsInflow;
 
 /**
  * Kayıtlı fiş (API) + seçili kasa defteri / şube ile kasa fişi slip payload'ı.
@@ -238,6 +263,8 @@ export function buildBankaFisPrintPayloadFromVoucher(
       : '—';
   return {
     ...base,
+    // base.isTahsilat kasa kenarına göre hesaplanır; banka slipinde virman yönü terstir.
+    isTahsilat: bankaVoucherIsInflow(v),
     kasaHesap: bankLine,
     odemeSekli: 'Banka / Havale – EFT',
     footerLeft: `${base.companyName} · ${bankLine}`,
