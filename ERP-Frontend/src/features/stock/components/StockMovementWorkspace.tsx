@@ -37,6 +37,7 @@ import { cn } from '@/utils/cn';
 import FullscreenWizardShell from '@/components/ui/FullscreenWizardShell';
 import { getBalance, postMovementBatch, postWarehouseTransferBatch } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
+import { isServiceMaterial } from '@/features/materials/materialLabels';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { listUnitsOfMeasure } from '@/features/materials/services/unitOfMeasureApi';
 import { getAxiosErrorMessage } from '@/utils/apiError';
@@ -239,7 +240,7 @@ export default function StockMovementWorkspace() {
   function submitBarcode() {
     const v = barcode.trim();
     if (!v) return;
-    const m = materials.find((x) => x.material_number.toLowerCase() === v.toLowerCase() || x.gtin === v);
+    const m = materials.find((x) => !isServiceMaterial(x) && (x.material_number.toLowerCase() === v.toLowerCase() || x.gtin === v));
     if (m) {
       void addMaterial(m);
       setBarcode('');
@@ -262,7 +263,7 @@ export default function StockMovementWorkspace() {
     () =>
       q
         ? materials
-            .filter((m) => m.name.toLowerCase().includes(q) || m.material_number.toLowerCase().includes(q))
+            .filter((m) => !isServiceMaterial(m) && (m.name.toLowerCase().includes(q) || m.material_number.toLowerCase().includes(q)))
             .slice(0, 6)
         : [],
     [q, materials],

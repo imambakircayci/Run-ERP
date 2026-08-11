@@ -77,7 +77,7 @@ export function EBelgeWorkspace({ tab }: { tab: EbTab }) {
   const meta = tab === 'overview' ? null : SECTION_META[tab];
 
   return (
-    <div className="eb-body">
+    <div className="eb-body" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Genel bakış: KPI'lı tam hero; diğer alt sekmeler: kompakt başlık şeridi */}
       {tab === 'overview' ? (
         <div className="page-banner">

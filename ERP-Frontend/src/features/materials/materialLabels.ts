@@ -39,3 +39,7 @@ export function procurementTypeLabel(value: string): string {
 export function materialActiveLabel(isActive: boolean): string {
   return isActive ? 'Aktif' : 'Pasif';
 }
+
+export function isServiceMaterial(m: { material_type: string } | undefined | null): boolean {
+  return m?.material_type === 'service';
+}

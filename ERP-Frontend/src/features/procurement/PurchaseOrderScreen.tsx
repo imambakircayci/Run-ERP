@@ -68,6 +68,7 @@ import {
   formatDecimal,
   formatMoneyDisplayTr,
   isProcurementMaterialSelectable,
+  isServiceMaterial,
   lineTotal,
   materialMatchesProcurementBranchOnly,
   materialMatchesProcurementCurrency,
@@ -1375,7 +1376,10 @@ export function PurchaseOrderCreateScreen() {
 
   const validationChecks = useMemo(() => {
     const hasBranch = Boolean(branchId.trim());
-    const lineWarehousesOk = linesForSubmit.every((l) => Boolean(l.warehouse_id?.trim()));
+    const lineWarehousesOk = linesForSubmit.every((l) => {
+      const service = isServiceMaterial(materialById.get(l.material_id));
+      return service || Boolean(l.warehouse_id?.trim());
+    });
     const hasSupplier = Boolean(partnerId);
     const hasLines = linesForSubmit.length > 0;
     const hasOrderDate = Boolean(orderDate.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(orderDate.trim());
@@ -1440,13 +1444,14 @@ export function PurchaseOrderCreateScreen() {
     }
     const payloadLines = linesForSubmit.map((l) => {
       const up = l.unit_price.trim();
+      const service = isServiceMaterial(materialById.get(l.material_id));
       return {
         material_id: l.material_id,
         unit_of_measure_id: l.unit_of_measure_id,
         ordered_quantity: parseNum(l.ordered_quantity) ?? 0,
         unit_price: up === '' ? null : parseNum(up),
         purchase_requisition_line_id: l.purchase_requisition_line_id,
-        warehouse_id: l.warehouse_id.trim(),
+        warehouse_id: service ? null : l.warehouse_id.trim(),
       };
     });
     if (!payloadLines.length) {
@@ -1454,7 +1459,7 @@ export function PurchaseOrderCreateScreen() {
       return;
     }
     for (const pl of payloadLines) {
-      if (!pl.warehouse_id?.trim()) {
+      if (pl.warehouse_id !== null && !pl.warehouse_id?.trim()) {
         setFormError('Her sipariş satırı için teslimat deposu seçilmelidir.');
         return;
       }
@@ -2449,24 +2454,28 @@ export function PurchaseOrderCreateScreen() {
                               ) : null}
                             </td>
                             <td style={{ ...cellTd, minWidth: 170 }}>
-                              <ProcurementSearchableSelect
-                                key={`po-wh-${branchId}-${line.key}`}
-                                value={line.warehouse_id}
-                                onChange={(v) => updateLine(line.key, { warehouse_id: v })}
-                                options={lineWarehouseOptsByKey.get(line.key) ?? []}
-                                placeholder={branchId ? 'Depo seçiniz' : 'Önce şube seçin'}
-                                searchPlaceholder="Depo kodu veya adı…"
-                                searchHelp="Depo kodu veya adı."
-                                disabled={poViewOnly || !branchId.trim() || loadingRefs || satGateLocked}
-                                presentation="modal"
-                                modalTitle="Satır teslimat deposu"
-                                modalSubtitle="Seçili şubeye bağlı depolar listelenir."
-                                triggerAppearance="picker"
-                                triggerTitle={warehouseDepotTitle}
-                                aria-label="Sipariş satırı teslimat deposu"
-                                className="w-full min-w-0"
-                                compact
-                              />
+                              {isServiceMaterial(materialById.get(line.material_id)) ? (
+                                <span style={{ fontSize: 11, color: 'var(--pm-ink-3)', fontStyle: 'italic' }}>Hizmet — depo yok</span>
+                              ) : (
+                                <ProcurementSearchableSelect
+                                  key={`po-wh-${branchId}-${line.key}`}
+                                  value={line.warehouse_id}
+                                  onChange={(v) => updateLine(line.key, { warehouse_id: v })}
+                                  options={lineWarehouseOptsByKey.get(line.key) ?? []}
+                                  placeholder={branchId ? 'Depo seçiniz' : 'Önce şube seçin'}
+                                  searchPlaceholder="Depo kodu veya adı…"
+                                  searchHelp="Depo kodu veya adı."
+                                  disabled={poViewOnly || !branchId.trim() || loadingRefs || satGateLocked}
+                                  presentation="modal"
+                                  modalTitle="Satır teslimat deposu"
+                                  modalSubtitle="Seçili şubeye bağlı depolar listelenir."
+                                  triggerAppearance="picker"
+                                  triggerTitle={warehouseDepotTitle}
+                                  aria-label="Sipariş satırı teslimat deposu"
+                                  className="w-full min-w-0"
+                                  compact
+                                />
+                              )}
                             </td>
                             <td style={{ ...cellTd, width: 110 }}>
                               <ProcurementSearchableSelect

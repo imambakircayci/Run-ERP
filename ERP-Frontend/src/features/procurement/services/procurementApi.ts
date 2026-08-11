@@ -11,8 +11,8 @@ export type PurchaseReceiptLineInput = {
   /** ÖTV vb. ek vergi % (0–100) */
   additional_tax_rate_percent?: number;
   purchase_order_line_id?: string | null;
-  /** Stok giriş deposu (101); SAS satırındaki teslimat deposu ile uyumlu olmalıdır. */
-  warehouse_id: string;
+  /** Stok giriş deposu (101); hizmet malzemelerinde null olabilir. */
+  warehouse_id: string | null;
 };
 
 export type PurchaseReceiptCreatePayload = {
@@ -114,7 +114,7 @@ export type PurchaseOrderLineInput = {
   unit_price: number;
   /** Onaylı SAT seçildiyse ilgili talep satırı */
   purchase_requisition_line_id?: string | null;
-  warehouse_id: string;
+  warehouse_id: string | null;
 };
 
 export type PurchaseOrderCreatePayload = {
@@ -450,7 +450,7 @@ export type PurchaseRequisitionLineInput = {
   unit_of_measure_id: string;
   quantity: number;
   unit_price: number;
-  warehouse_id: string;
+  warehouse_id: string | null;
 };
 
 export type PurchaseRequisitionPriority = 'yuksek' | 'normal' | 'dusuk';

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -10,6 +11,7 @@ import {
   FileCode,
   FileText,
   HelpCircle,
+  Inbox,
   Info,
   Loader2,
   RefreshCw,
@@ -57,7 +59,7 @@ const remainingColor: Record<IncomingDoc['remainingVariant'], string | undefined
   muted: 'var(--ink-3)',
 };
 
-const PAGE_SIZES = [25, 50, 100];
+const ROW_HEIGHT = 38;
 
 const money = (v: string | undefined) => {
   const n = parseFloat((v || '0').replace(/[^\d.,-]/g, '').replace(',', '.'));
@@ -149,23 +151,38 @@ function DetailModal({
       >
         {/* Modal başlık — koyu şerit */}
         <div style={{
-          padding: '16px 22px',
-          background: 'linear-gradient(135deg, rgba(0,45,98,0.97), rgba(0,102,204,0.93))',
+          padding: '20px 24px',
+          background: 'linear-gradient(135deg, #002d62 0%, #003d82 40%, #0066cc 100%)',
           color: '#fff',
           display: 'flex', alignItems: 'flex-start', gap: 16,
+          position: 'relative', overflow: 'hidden',
         }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{
+            position: 'absolute', top: -40, right: -40,
+            width: 140, height: 140, borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(255,255,255,0.06) 0%, transparent 70%)',
+            pointerEvents: 'none',
+          }} />
+          <div style={{
+            position: 'absolute', bottom: -20, left: '30%',
+            width: 100, height: 100, borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(255,255,255,0.03) 0%, transparent 70%)',
+            pointerEvents: 'none',
+          }} />
+          <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="mono" style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em' }}>
+              <span className="mono" style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em' }}>
                 {header?.invoice_no || doc.no}
               </span>
               <span style={{
                 fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-                background: 'rgba(255,255,255,0.15)', color: '#fff',
+                background: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.9)',
+                backdropFilter: 'blur(4px)',
               }}>{doc.type}</span>
               <span style={{
                 fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-                background: 'rgba(255,255,255,0.15)', color: '#fff',
+                background: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.9)',
+                backdropFilter: 'blur(4px)',
               }}>{doc.scenario}</span>
               {matchStatus && (
                 <span style={{
@@ -179,53 +196,96 @@ function DetailModal({
                 </span>
               )}
             </div>
-            <div style={{ marginTop: 5, fontSize: 12.5, color: 'rgba(255,255,255,0.85)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ marginTop: 8, fontSize: 12.5, color: 'rgba(255,255,255,0.85)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span style={{ fontWeight: 600, color: '#fff' }}>{header?.supplier_name || doc.sender}</span>
-              <span style={{ color: 'rgba(255,255,255,0.5)' }}>·</span>
-              <span className="mono" style={{ fontSize: 11 }}>VKN {doc.vkn}</span>
-              <span style={{ color: 'rgba(255,255,255,0.5)' }}>·</span>
-              <span className="mono" style={{ fontSize: 11 }}>{header?.issue_date || doc.date}</span>
+              <span style={{ color: 'rgba(255,255,255,0.35)' }}>|</span>
+              <span className="mono" style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)' }}>VKN {doc.vkn}</span>
+              <span style={{ color: 'rgba(255,255,255,0.35)' }}>|</span>
+              <span className="mono" style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)' }}>{header?.issue_date || doc.date}</span>
             </div>
           </div>
-          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-            <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' as const, color: 'rgba(255,255,255,0.6)' }}>
+          <div style={{ textAlign: 'right', flexShrink: 0, position: 'relative' }}>
+            <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' as const, color: 'rgba(255,255,255,0.5)' }}>
               ÖDENECEK
             </div>
-            <div className="mono" style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.5px', marginTop: 2 }}>
+            <div className="mono" style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.5px', marginTop: 2 }}>
               {header?.payable_amount ? money(header.payable_amount) : doc.amount}
             </div>
           </div>
           <button
             onClick={onClose}
             style={{
-              width: 32, height: 32, borderRadius: 8, flexShrink: 0,
-              background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)',
-              color: '#fff', cursor: 'pointer', display: 'grid', placeItems: 'center',
+              width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+              background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)',
+              color: 'rgba(255,255,255,0.8)', cursor: 'pointer', display: 'grid', placeItems: 'center',
+              transition: 'background 0.15s, color 0.15s',
+              position: 'relative',
             }}
             title="Kapat (Esc)"
+            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.2)'; e.currentTarget.style.color = '#fff'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'rgba(255,255,255,0.8)'; }}
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
 
-        {/* Gövde — kaydırılabilir */}
-        <div style={{ flex: 1, overflow: 'auto', background: '#f8fafc' }}>
-          {/* Durum + kalan süre satırı */}
+        {/* Özet çubuğu */}
+        {!loading && (lines.length > 0 || matchStatus) && (
           <div style={{
-            padding: '10px 22px', display: 'flex', alignItems: 'center', gap: 12,
-            borderBottom: '1px solid var(--border-soft)', background: '#fff', flexWrap: 'wrap',
+            padding: '0 24px', display: 'flex', alignItems: 'center', gap: 0,
+            borderBottom: '1px solid var(--border-soft)', background: '#fff',
+            fontSize: 11.5, color: 'var(--ink-3)', flexWrap: 'wrap',
           }}>
-            <StatusBadge status={doc.status} />
-            {doc.remaining && doc.remainingVariant !== 'muted' && (
-              <span className="mono" style={{
-                color: remainingColor[doc.remainingVariant],
-                fontWeight: doc.remainingVariant === 'critical' ? 700 : 500,
-                fontSize: 11.5,
+            <div style={{
+              padding: '9px 14px 9px 0', display: 'flex', alignItems: 'center', gap: 5,
+              borderRight: '1px solid var(--border-soft)',
+            }}>
+              <FileText size={12} style={{ color: 'var(--primary)' }} />
+              <strong style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{lines.length}</strong> kalem
+            </div>
+            {header?.tax_amount && (
+              <div style={{
+                padding: '9px 14px', display: 'flex', alignItems: 'center', gap: 5,
+                borderRight: '1px solid var(--border-soft)',
               }}>
-                Kalan süre: {doc.remaining}
-              </span>
+                KDV: <strong className="mono" style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{money(header.tax_amount)}</strong>
+              </div>
+            )}
+            <div style={{ padding: '9px 14px', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <StatusBadge status={doc.status} />
+              {doc.remaining && doc.remainingVariant !== 'muted' && (
+                <span className="mono" style={{
+                  color: remainingColor[doc.remainingVariant],
+                  fontWeight: doc.remainingVariant === 'critical' ? 700 : 500,
+                  fontSize: 11,
+                }}>
+                  {doc.remaining}
+                </span>
+              )}
+            </div>
+            {matchStatus && (
+              <div style={{
+                padding: '9px 0 9px 14px', marginLeft: 'auto',
+                display: 'flex', alignItems: 'center', gap: 4,
+              }}>
+                <span style={{
+                  fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
+                  background: 'rgba(52,211,153,0.08)', color: '#059669',
+                  border: '1px solid rgba(52,211,153,0.2)',
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                }}>
+                  <Check size={10} />
+                  {matchStatus.status === 'reconciled' || matchStatus.status === 'reconciled_adjusted' ? 'Eşleştirildi' :
+                    matchStatus.status === 'created' ? 'Oluşturuldu' :
+                      matchStatus.status === 'direct_accepted' ? 'Doğrudan Kabul' : matchStatus.status}
+                </span>
+              </div>
             )}
           </div>
+        )}
+
+        {/* Gövde — kaydırılabilir */}
+        <div style={{ flex: 1, overflow: 'auto', background: '#f8fafc' }}>
 
           {/* Aksiyon rehberi */}
           {isWaiting && !matchStatus && !loading && (
@@ -272,13 +332,20 @@ function DetailModal({
               {lines.length > 0 ? (
                 <div style={{
                   borderRadius: 12, border: '1px solid var(--border-soft)', background: '#fff', overflow: 'hidden',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.02)',
                 }}>
                   <div style={{
-                    padding: '10px 16px', borderBottom: '1px solid var(--border-soft)',
+                    padding: '11px 16px', borderBottom: '1px solid var(--border-soft)',
                     fontSize: 12, fontWeight: 600, color: 'var(--ink-2)',
                     display: 'flex', alignItems: 'center', gap: 8,
+                    background: 'linear-gradient(180deg, #fff, rgba(248,250,252,0.5))',
                   }}>
-                    <FileText size={14} style={{ color: 'var(--primary)' }} />
+                    <div style={{
+                      width: 24, height: 24, borderRadius: 6,
+                      background: 'rgba(0,102,204,0.06)', display: 'grid', placeItems: 'center',
+                    }}>
+                      <FileText size={12} style={{ color: 'var(--primary)' }} />
+                    </div>
                     Kalem Bilgileri
                     <span style={{ fontSize: 10.5, color: 'var(--ink-4)', fontWeight: 500 }}>({lines.length} kalem)</span>
                   </div>
@@ -344,12 +411,12 @@ function DetailModal({
 
         {/* Alt aksiyon çubuğu — sabit */}
         <div style={{
-          padding: '12px 22px',
+          padding: '14px 24px',
           borderTop: '1px solid var(--border-soft)',
-          background: '#fff',
-          display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+          background: 'linear-gradient(180deg, rgba(248,250,252,0.5), #fff)',
+          display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
         }}>
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
             <button className="btn" onClick={handleShowHtml} disabled={htmlLoading} style={{ height: 32, fontSize: 11.5 }}>
               {htmlLoading ? <Loader2 className="animate-spin" /> : <Eye size={12} />}
               Önizle
@@ -367,47 +434,55 @@ function DetailModal({
           <div style={{ flex: 1 }} />
 
           {doc.actionable ? (
-            <>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {/* Yanıt bekleyen: Reddet doğrudan; Kabul → eşleştirme (eşleştirince kabul olur). */}
               <button
                 style={{
-                  height: 36, padding: '0 16px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
-                  background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca',
-                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
-                  fontFamily: 'inherit',
+                  height: 36, padding: '0 18px', borderRadius: 9, fontSize: 12.5, fontWeight: 600,
+                  background: '#fff', color: '#dc2626', border: '1px solid rgba(239,68,68,0.25)',
+                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                  fontFamily: 'inherit', transition: 'all 0.15s ease',
                 }}
                 disabled={busy}
                 onClick={() => onAnswer([doc], 'RED')}
+                onMouseEnter={(e) => { e.currentTarget.style.background = '#fef2f2'; e.currentTarget.style.borderColor = 'rgba(239,68,68,0.4)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = '#fff'; e.currentTarget.style.borderColor = 'rgba(239,68,68,0.25)'; }}
               >
                 <XCircle size={13} />
                 Reddet
               </button>
               <button
                 style={{
-                  height: 36, padding: '0 16px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
-                  background: 'linear-gradient(90deg, #16a34a, #15803d)', color: '#fff', border: 'none',
-                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
-                  fontFamily: 'inherit', boxShadow: '0 3px 10px rgba(22,163,74,0.25)',
+                  height: 36, padding: '0 20px', borderRadius: 9, fontSize: 12.5, fontWeight: 600,
+                  background: 'linear-gradient(135deg, #16a34a, #15803d)', color: '#fff', border: 'none',
+                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                  fontFamily: 'inherit', boxShadow: '0 2px 8px rgba(22,163,74,0.3), 0 1px 2px rgba(22,163,74,0.2)',
+                  transition: 'all 0.15s ease',
                 }}
                 disabled={busy}
                 onClick={() => onMatch()}
                 title="Eşleştirerek kabul et"
+                onMouseEnter={(e) => { e.currentTarget.style.boxShadow = '0 4px 14px rgba(22,163,74,0.35), 0 1px 3px rgba(22,163,74,0.25)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.boxShadow = '0 2px 8px rgba(22,163,74,0.3), 0 1px 2px rgba(22,163,74,0.2)'; }}
               >
                 <CheckCircle size={13} />
                 Kabul Et
               </button>
-            </>
+            </div>
           ) : canMatch ? (
             /* Kabul edilmiş ama eşleştirilmemiş: sadece eşleştir. */
             <button
               style={{
-                height: 36, padding: '0 16px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
-                background: 'linear-gradient(90deg, var(--primary), #0052a3)', color: '#fff',
+                height: 36, padding: '0 20px', borderRadius: 9, fontSize: 12.5, fontWeight: 600,
+                background: 'linear-gradient(135deg, var(--primary), #0052a3)', color: '#fff',
                 border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
-                fontFamily: 'inherit', boxShadow: '0 3px 10px rgba(0,102,204,0.25)',
+                fontFamily: 'inherit', boxShadow: '0 2px 8px rgba(0,102,204,0.3), 0 1px 2px rgba(0,102,204,0.2)',
+                transition: 'all 0.15s ease',
               }}
               onClick={() => { onMatch(); }}
               title="Mal kabul ile eşleştir"
+              onMouseEnter={(e) => { e.currentTarget.style.boxShadow = '0 4px 14px rgba(0,102,204,0.35), 0 1px 3px rgba(0,102,204,0.25)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,102,204,0.3), 0 1px 2px rgba(0,102,204,0.2)'; }}
             >
               <ArrowLeftRight size={14} />
               Eşleştir
@@ -533,8 +608,26 @@ export function InboxView() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(0); // 0 = henüz hesaplanmadı
   const [total, setTotal] = useState(0);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+
+  // Viewport'a sığan satır sayısını otomatik hesapla
+  useEffect(() => {
+    function calc() {
+      const el = tableWrapRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      // toolbar (~40px) + footer (~40px) + biraz margin = toplam ~120px
+      const available = window.innerHeight - rect.top - 120;
+      const rows = Math.max(5, Math.floor(available / ROW_HEIGHT));
+      setPageSize(rows);
+    }
+    // İlk hesaplama için kısa bir gecikme (DOM hazır olsun)
+    const t = setTimeout(calc, 50);
+    window.addEventListener('resize', calc);
+    return () => { clearTimeout(t); window.removeEventListener('resize', calc); };
+  }, []);
 
   const [docs, setDocs] = useState<IncomingDoc[]>([]);
   const [matchMap, setMatchMap] = useState<Map<string, MatchRecord>>(new Map());
@@ -545,7 +638,13 @@ export function InboxView() {
   const [detailDoc, setDetailDoc] = useState<IncomingDoc | null>(null);
   const [matchDoc, setMatchDoc] = useState<IncomingDoc | null>(null);
 
+  // Cari oluşturma ekranından ?match=<uuid> ile dönünce ilgili faturanın eşleştirmesini aç.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+
   const load = useCallback(async () => {
+    if (pageSize === 0) return; // Henüz viewport hesaplanmadı
     setLoading(true);
     setNotice(null);
     try {
@@ -577,6 +676,15 @@ export function InboxView() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Cari oluşturulup ?match=<uuid> ile dönüldüyse: fatura yüklenince eşleştirmeyi aç, param'ı temizle.
+  const matchParam = searchParams.get('match');
+  useEffect(() => {
+    if (!matchParam || loading) return;
+    const doc = docs.find((d) => d.id === matchParam);
+    if (doc) setMatchDoc(doc);
+    router.replace(pathname);
+  }, [matchParam, loading, docs, router, pathname]);
+
   useEffect(() => {
     const t = setTimeout(() => { setDebouncedSearch(search); setPage(1); }, 400);
     return () => clearTimeout(t);
@@ -595,6 +703,12 @@ export function InboxView() {
       return true;
     });
   }, [docs, statusChip]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: docs.length, waiting: 0, accepted: 0, rejected: 0 };
+    docs.forEach((d) => { const key = statusKey(d); if (key in counts) counts[key]++; });
+    return counts;
+  }, [docs]);
 
   const selectableOnPage = useMemo(() => filtered.filter((d) => d.actionable), [filtered]);
   const selectedDocs = useMemo(() => selectableOnPage.filter((d) => selected.has(d.id)), [selectableOnPage, selected]);
@@ -650,14 +764,14 @@ export function InboxView() {
     // GİB'den henüz yanıtlanmamış (yanıt bekleyen) fatura eşleştirilirken önce KABUL edilir.
     const needsGibAccept = matchDoc.actionable;
     return (
-      <div className="eb-screen">
+      <div className="eb-screen" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' }}>
         <div style={{
           background: '#fff',
-          border: '1px solid var(--border)',
-          borderRadius: 14,
-          boxShadow: 'var(--shadow-card)',
-          padding: '12px 16px',
-          minHeight: '60vh',
+          border: '1px solid var(--border-soft)',
+          borderRadius: 16,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.03)',
+          padding: '16px 20px',
+          flex: 1,
         }}>
           <EInvoiceMatchPanel
             uuid={matchDoc.id}
@@ -671,7 +785,7 @@ export function InboxView() {
   }
 
   return (
-    <div className="eb-screen">
+    <div className="eb-screen" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       {/* Filter bar */}
       <div className="filter-bar">
         <div className="input-wrap">
@@ -699,6 +813,19 @@ export function InboxView() {
                   {c.label}
                 </span>
               ) : c.label}
+              {statusCounts[c.key] != null && (
+                <span style={{
+                  marginLeft: 5, fontSize: 10, fontWeight: 700, lineHeight: 1,
+                  minWidth: 18, height: 18, borderRadius: 9,
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  padding: '0 5px',
+                  background: statusChip === c.key ? 'rgba(0,102,204,0.12)' : 'rgba(0,0,0,0.05)',
+                  color: statusChip === c.key ? 'var(--primary)' : 'var(--ink-4)',
+                  transition: 'all 0.15s ease',
+                }}>
+                  {statusCounts[c.key]}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -712,54 +839,90 @@ export function InboxView() {
 
       {notice ? (
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', borderRadius: 10,
-          background: 'rgba(0,168,232,0.06)', border: '1px solid rgba(0,102,204,0.20)', fontSize: 12.5, color: 'var(--ink-2)',
+          display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderRadius: 12,
+          background: 'linear-gradient(135deg, rgba(0,168,232,0.05), rgba(0,102,204,0.03))',
+          border: '1px solid rgba(0,102,204,0.12)', fontSize: 12.5, color: 'var(--ink-2)',
+          boxShadow: '0 1px 4px rgba(0,102,204,0.04)',
+          animation: 'eb-modal-fade 0.3s ease',
         }}>
-          <Info size={15} style={{ color: 'var(--primary)', flexShrink: 0 }} />
-          {notice}
+          <div style={{
+            width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+            background: 'rgba(0,102,204,0.07)', display: 'grid', placeItems: 'center',
+          }}>
+            <Info size={14} style={{ color: 'var(--primary)' }} />
+          </div>
+          <span style={{ flex: 1 }}>{notice}</span>
         </div>
       ) : null}
 
       {result ? (
         <div style={{
-          padding: '12px 16px', borderRadius: 10, fontSize: 13, fontWeight: 500,
-          background: result.kind === 'ok' ? 'var(--success-soft)' : 'var(--danger-soft)',
+          padding: '14px 18px', borderRadius: 12, fontSize: 13, fontWeight: 500,
+          background: result.kind === 'ok'
+            ? 'linear-gradient(135deg, rgba(22,163,74,0.06), rgba(21,128,61,0.03))'
+            : 'linear-gradient(135deg, rgba(239,68,68,0.06), rgba(220,38,38,0.03))',
+          border: result.kind === 'ok' ? '1px solid rgba(22,163,74,0.12)' : '1px solid rgba(239,68,68,0.12)',
           color: result.kind === 'ok' ? '#15803d' : '#991b1b',
-          display: 'flex', alignItems: 'center', gap: 8,
+          display: 'flex', alignItems: 'center', gap: 12,
+          boxShadow: result.kind === 'ok' ? '0 1px 4px rgba(22,163,74,0.04)' : '0 1px 4px rgba(239,68,68,0.04)',
+          animation: 'eb-modal-fade 0.3s ease',
         }}>
-          {result.kind === 'ok' ? <CheckCircle size={15} /> : <AlertCircle size={15} />}
-          {result.text}
+          <div style={{
+            width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+            background: result.kind === 'ok' ? 'rgba(22,163,74,0.08)' : 'rgba(239,68,68,0.08)',
+            display: 'grid', placeItems: 'center',
+          }}>
+            {result.kind === 'ok' ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
+          </div>
+          <span style={{ flex: 1 }}>{result.text}</span>
+          <button
+            onClick={() => setResult(null)}
+            style={{
+              width: 26, height: 26, borderRadius: 7, border: 'none',
+              background: 'transparent', color: 'inherit', cursor: 'pointer',
+              display: 'grid', placeItems: 'center', opacity: 0.4,
+              flexShrink: 0, transition: 'opacity 0.15s',
+            }}
+            title="Kapat"
+            onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.8'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.opacity = '0.4'; }}
+          >
+            <X size={14} />
+          </button>
         </div>
       ) : null}
 
-      <div className="dense-table-wrap">
-        <div className="dt-toolbar">
-          <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>
+      <div ref={tableWrapRef} style={{ background: '#fff', borderRadius: 16, border: '1px solid var(--border-soft)', boxShadow: '0 4px 20px rgba(0,0,0,0.03)', overflow: 'hidden', display: 'flex', flexDirection: 'column', flex: 1 }}>
+        <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--border-soft)', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-3)', fontWeight: 500 }}>
             Yalnız <strong style={{ color: 'var(--ink-2)' }}>TİCARİ</strong> faturalar yanıt bekler; TEMEL faturalar kaydedilir.
           </span>
+          {selectedDocs.length > 0 && (
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>
+              {selectedDocs.length} belge seçili
+            </span>
+          )}
         </div>
 
-        <div className="table-scroll" style={{ maxHeight: 'calc(100vh - 250px)', overflowY: 'auto' }}>
-          <table className="dense eb-sticky-head">
-            <thead>
+        <div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(248,250,252,0.95)', backdropFilter: 'blur(8px)' }}>
               <tr>
-                <th style={{ width: 26 }}>
+                <th style={{ width: 44, padding: '12px 16px', borderBottom: '1px solid var(--border-soft)' }}>
                   <button
                     className={['checkbox', allSelectableSelected ? 'on' : ''].filter(Boolean).join(' ')}
                     onClick={toggleAll}
                     disabled={selectableOnPage.length === 0}
                     title={allSelectableSelected ? 'Seçimi kaldır' : 'Yanıt bekleyenlerin tümünü seç'}
+                    style={{ transform: 'scale(1.1)' }}
                   />
                 </th>
-                <th style={{ width: 28 }} />
-                <th>BELGE NO</th>
-                <th>TARİH</th>
-                <th>GÖNDEREN</th>
-                <th>TİP</th>
-                <th style={{ textAlign: 'right' }}>TUTAR</th>
-                <th>SÜRE</th>
-                <th>DURUM</th>
-                <th>AKSİYON</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)' }}>BELGE & TARİH</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)' }}>GÖNDEREN</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)' }}>TUTAR & TİP</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)' }}>SÜRE</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)' }}>DURUM</th>
+                <th style={{ padding: '8px 12px', fontSize: 10, fontWeight: 600, color: 'var(--ink-4)', borderBottom: '1px solid var(--border-soft)', textAlign: 'right' }}>İŞLEM</th>
               </tr>
             </thead>
             {filtered.map((d) => {
@@ -773,72 +936,63 @@ export function InboxView() {
               return (
                 <tbody key={d.id}>
                   <tr
+                    onClick={() => setDetailDoc(d)}
                     style={{
-                      ...(isCritical ? { borderLeft: '3px solid var(--error)' } : isWaiting ? { borderLeft: '3px solid var(--warning)' } : { borderLeft: '3px solid transparent' }),
+                      background: '#fff',
+                      borderBottom: '1px solid var(--border-soft)',
+                      transition: 'background 0.1s ease',
+                      cursor: 'pointer',
                     }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = '#f8fafc'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = '#fff'; }}
                   >
-                    <td>
+                    <td style={{ padding: '6px 12px', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+                      {isWaiting && (
+                        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: isCritical ? 'var(--error)' : 'var(--warning)' }} />
+                      )}
                       <button
                         className={['checkbox', selected.has(d.id) ? 'on' : ''].filter(Boolean).join(' ')}
                         onClick={(e) => { e.stopPropagation(); toggleRow(d.id); }}
                         disabled={!d.actionable}
                         title={d.actionable ? 'Seç' : 'Bu belge yanıt beklemiyor'}
-                        style={!d.actionable ? { opacity: 0.3, cursor: 'not-allowed' } : undefined}
+                        style={!d.actionable ? { opacity: 0.3, cursor: 'not-allowed' } : {}}
                       />
                     </td>
-                    <td>
-                      <button
-                        onClick={() => setDetailDoc(d)}
-                        style={{
-                          width: 24, height: 24, borderRadius: 7, border: '1px solid var(--border-soft)',
-                          background: '#fff', color: 'var(--ink-3)',
-                          cursor: 'pointer', display: 'inline-grid', placeItems: 'center', padding: 0,
-                          fontFamily: 'inherit', transition: 'all 0.15s ease',
-                        }}
-                        title="Detayı aç"
-                      >
-                        <ChevronRight style={{ width: 12, height: 12 }} />
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        onClick={() => setDetailDoc(d)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
-                      >
-                        <strong className="mono" style={{ color: 'var(--primary)', fontSize: 11.5 }}>{d.no}</strong>
-                      </button>
-                    </td>
-                    <td className="mono" style={{ color: 'var(--ink-2)', fontSize: 11 }}>{d.date}</td>
-                    <td>
-                      <div style={{ lineHeight: 1.15 }}>
-                        <div style={{ color: 'var(--ink)', fontWeight: 500, fontSize: 11.5 }}>{d.sender}</div>
-                        <div className="mono" style={{ fontSize: 10, color: 'var(--ink-4)' }}>VKN {d.vkn}</div>
+                    <td style={{ padding: '6px 12px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <span className="mono" style={{ color: 'var(--primary)', fontSize: 12, fontWeight: 600 }}>{d.no}</span>
+                        <span className="mono" style={{ color: 'var(--ink-4)', fontSize: 10.5 }}>{d.date}</span>
                       </div>
                     </td>
-                    <td>
-                      <span className={`pill ${d.typePill}`}>{d.type}</span>
+                    <td style={{ padding: '6px 12px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <span style={{ color: 'var(--ink)', fontWeight: 500, fontSize: 12, maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={d.sender}>{d.sender}</span>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--ink-4)' }}>VKN {d.vkn}</span>
+                      </div>
                     </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>{d.amount}</span>
+                    <td style={{ padding: '6px 12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="mono" style={{ fontWeight: 600, fontSize: 12, color: 'var(--ink)' }}>{d.amount}</span>
+                        <span style={{
+                          fontSize: 9, fontWeight: 600, padding: '1px 5px', borderRadius: 4,
+                          background: d.type === 'e-Fatura' ? 'rgba(59,130,246,0.1)' : 'rgba(139,92,246,0.1)',
+                          color: d.type === 'e-Fatura' ? '#2563eb' : '#7c3aed',
+                        }}>
+                          {d.type}
+                        </span>
+                      </div>
                     </td>
-                    <td>
+                    <td style={{ padding: '6px 12px' }}>
                       {d.remaining ? (
-                        <span
-                          className="mono"
-                          style={{
-                            color: remainingColor[d.remainingVariant],
-                            fontWeight: d.remainingVariant === 'critical' ? 700 : d.remainingVariant === 'warning' ? 600 : 400,
-                            fontSize: 11,
-                          }}
-                        >
+                        <span className="mono" style={{ color: remainingColor[d.remainingVariant], fontWeight: d.remainingVariant === 'critical' ? 700 : d.remainingVariant === 'warning' ? 600 : 400, fontSize: 11 }}>
                           {d.remaining}
                         </span>
                       ) : (
-                        <span style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>—</span>
+                        <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>—</span>
                       )}
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <td style={{ padding: '6px 12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                         <StatusBadge status={d.status} />
                         {(() => {
                           if (!m) return null;
@@ -861,61 +1015,60 @@ export function InboxView() {
                         })()}
                       </div>
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <td style={{ padding: '6px 12px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center', justifyContent: 'flex-end' }}>
                         {d.actionable ? (
                           <>
-                            {/* Yanıt bekleyen: Kabul → eşleştirme ekranı (eşleştirince kabul olur). Red → doğrudan. */}
                             <button
                               style={{
-                                height: 28, padding: '0 10px', borderRadius: 7, fontSize: 11, fontWeight: 600,
-                                background: 'linear-gradient(90deg, #16a34a, #15803d)', color: '#fff', border: 'none',
+                                height: 26, padding: '0 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+                                background: '#16a34a', color: '#fff', border: 'none',
                                 cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit',
-                                boxShadow: '0 2px 6px rgba(22,163,74,0.2)',
                               }}
                               disabled={busy}
                               onClick={() => setMatchDoc(d)}
                               title="Eşleştirerek kabul et"
                             >
-                              <Check style={{ width: 11, height: 11 }} />
+                              <CheckCircle size={12} />
                               Kabul
                             </button>
                             <button
                               style={{
-                                height: 28, padding: '0 10px', borderRadius: 7, fontSize: 11, fontWeight: 600,
-                                background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca',
+                                height: 26, padding: '0 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+                                background: '#fff', color: '#dc2626', border: '1px solid rgba(239,68,68,0.3)',
                                 cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit',
                               }}
                               disabled={answering === d.id || busy}
                               onClick={() => askAnswer([d], 'RED')}
                               title="Bu faturayı reddet"
                             >
-                              <X style={{ width: 11, height: 11 }} />
+                              {answering === d.id ? <Loader2 size={12} className="animate-spin" /> : <XCircle size={12} />}
                               Red
                             </button>
                           </>
                         ) : canMatch ? (
-                          /* Kabul edilmiş ama eşleştirilmemiş: sadece eşleştir. */
                           <button
                             style={{
-                              height: 28, padding: '0 10px', borderRadius: 7, fontSize: 11, fontWeight: 600,
-                              background: 'var(--primary-soft)', color: 'var(--primary)', border: '1px solid rgba(0,102,204,0.2)',
+                              height: 26, padding: '0 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+                              background: '#f8fafc', color: 'var(--primary)', border: '1px solid var(--border-soft)',
                               cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit',
                             }}
                             onClick={() => setMatchDoc(d)}
                             title="Mal kabul ile eşleştir"
                           >
-                            <ArrowLeftRight style={{ width: 11, height: 11 }} />
+                            <ArrowLeftRight size={12} />
                             Eşleştir
                           </button>
                         ) : null}
                         <button
-                          className="btn"
-                          style={{ height: 28, padding: '0 8px', fontSize: 10.5 }}
+                          style={{
+                            height: 26, width: 26, borderRadius: 6, background: '#fff', color: 'var(--ink-3)', border: '1px solid var(--border-soft)',
+                            cursor: 'pointer', display: 'grid', placeItems: 'center',
+                          }}
                           onClick={() => setDetailDoc(d)}
                           title="Fatura detayını aç"
                         >
-                          <Eye size={11} />
+                          <Eye size={13} />
                         </button>
                       </div>
                     </td>
@@ -926,24 +1079,42 @@ export function InboxView() {
             {loading ? (
               <tbody>
                 <tr>
-                  <td colSpan={10} style={{ textAlign: 'center', padding: 28, color: 'var(--ink-3)' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      <Loader2 className="animate-spin" /> Gelen belgeler yükleniyor…
-                    </span>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '48px 28px', color: 'var(--ink-3)' }}>
+                    <div style={{
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10,
+                      animation: 'eb-modal-fade 0.3s ease',
+                    }}>
+                      <Loader2 className="animate-spin" style={{ width: 22, height: 22, color: 'var(--primary)', opacity: 0.6 }} />
+                      <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>Gelen belgeler yükleniyor...</span>
+                    </div>
                   </td>
                 </tr>
               </tbody>
             ) : filtered.length === 0 ? (
               <tbody>
                 <tr>
-                  <td colSpan={10} style={{ textAlign: 'center', padding: 40, color: 'var(--ink-3)' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                      <FileText size={32} style={{ color: 'var(--ink-4)' }} />
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>
-                        {notice ? 'Görüntülenecek belge yok.' : 'Filtreye uygun gelen belge bulunamadı.'}
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '56px 40px', color: 'var(--ink-3)' }}>
+                    <div style={{
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14,
+                      animation: 'eb-modal-fade 0.4s ease',
+                    }}>
+                      <div style={{
+                        width: 56, height: 56, borderRadius: 16,
+                        background: 'linear-gradient(135deg, rgba(0,102,204,0.06), rgba(0,102,204,0.02))',
+                        border: '1px solid rgba(0,102,204,0.08)',
+                        display: 'grid', placeItems: 'center',
+                      }}>
+                        <Inbox size={24} style={{ color: 'var(--ink-4)' }} />
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>
-                        Farklı bir filtre seçin veya sayfayı yenileyin.
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>
+                          {notice ? 'Görüntülenecek belge yok' : 'Filtreye uygun belge bulunamadı'}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-4)', lineHeight: 1.5 }}>
+                          {notice
+                            ? 'e-Belge entegratör bağlantınızı kontrol edin.'
+                            : 'Farklı bir filtre seçin veya arama terimini değiştirin.'}
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -953,30 +1124,33 @@ export function InboxView() {
           </table>
         </div>
 
-        <div className="dt-foot">
-          <span>
-            Bu sayfada <strong style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{filtered.length}</strong> belge
-            {selectedDocs.length ? (
+        <div style={{ padding: '10px 20px', background: '#fff', borderTop: '1px solid var(--border-soft)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottomLeftRadius: 16, borderBottomRightRadius: 16 }}>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+            <strong style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{filtered.length}</strong> belge
+            {selectedDocs.length > 0 && (
               <> · seçili: <strong style={{ color: 'var(--primary)' }}>{selectedDocs.length}</strong></>
-            ) : null}
-            <span style={{ color: 'var(--ink-4)' }}> · toplam {total} kayıt</span>
+            )}
+            <span style={{ color: 'var(--ink-4)' }}> · toplam {total}</span>
           </span>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span>Sayfa başı:</span>
-            <select
-              className="select"
-              style={{ height: 26, padding: '0 22px 0 8px', fontSize: 11 }}
-              value={pageSize}
-              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-            >
-              {PAGE_SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <div className="pager">
-              <button className="mini-ico" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>‹</button>
-              <span style={{ fontSize: 11, color: 'var(--ink-3)', padding: '0 6px' }}>{page} / {pageCount}</span>
-              <button className="mini-ico" disabled={page >= pageCount || loading} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>›</button>
+          {pageCount > 1 && (
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <button
+                style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid var(--border-soft)', background: '#fff', cursor: 'pointer', display: 'grid', placeItems: 'center', color: 'var(--ink-2)', opacity: page <= 1 || loading ? 0.4 : 1 }}
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronRight size={14} style={{ transform: 'rotate(180deg)' }} />
+              </button>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-2)', fontWeight: 500, padding: '0 6px' }}>{page} / {pageCount}</span>
+              <button
+                style={{ width: 28, height: 28, borderRadius: 6, border: '1px solid var(--border-soft)', background: '#fff', cursor: 'pointer', display: 'grid', placeItems: 'center', color: 'var(--ink-2)', opacity: page >= pageCount || loading ? 0.4 : 1 }}
+                disabled={page >= pageCount || loading}
+                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+              >
+                <ChevronRight size={14} />
+              </button>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

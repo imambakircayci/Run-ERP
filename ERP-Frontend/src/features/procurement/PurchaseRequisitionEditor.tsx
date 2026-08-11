@@ -43,6 +43,7 @@ import {
   formatCurrencyLikeInputTr,
   formatDecimal,
   isProcurementMaterialSelectable,
+  isServiceMaterial,
   materialMatchesProcurementBranchOnly,
   materialMatchesProcurementCurrency,
   materialMatchesProcurementLocation,
@@ -652,12 +653,14 @@ function EditorInner() {
   const validLineCount = useMemo(
     () =>
       lines.filter((l) => {
-        if (!l.material_id || !l.unit_of_measure_id || !l.warehouse_id?.trim()) return false;
+        if (!l.material_id || !l.unit_of_measure_id) return false;
+        const service = isServiceMaterial(materialById.get(l.material_id));
+        if (!service && !l.warehouse_id?.trim()) return false;
         if ((parseNum(l.quantity) ?? 0) <= 0) return false;
         const up = parseNum(l.unit_price);
         return up != null && Number.isFinite(up) && up >= 0;
       }).length,
-    [lines],
+    [lines, materialById],
   );
 
   /** Satır bazlı malzeme–şube/depo uyumsuzlukları — anlık hata için. */
@@ -709,7 +712,7 @@ function EditorInner() {
       });
       return null;
     }
-    const payload = buildPayload(lines, requestDate, notes, headerContext);
+    const payload = buildPayload(lines, requestDate, notes, headerContext, materialById);
     if (!payload) {
       setReqNotice({
         ok: false,
@@ -722,7 +725,7 @@ function EditorInner() {
       return updatePurchaseRequisition(requisitionId, payload);
     }
     return createPurchaseRequisition(payload);
-  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, hasLocationError]);
+  }, [lines, notes, requisitionId, requestDate, headerContext, branchId, hasLocationError, materialById]);
 
   /** Taslak / onay sürecindeki kayıtta içerik güncellemesi (onaya göndermeden). */
   const saveDraft = useCallback(async () => {
@@ -779,7 +782,7 @@ function EditorInner() {
       });
       return;
     }
-    if (!buildPayload(lines, requestDate, notes, headerContext)) {
+    if (!buildPayload(lines, requestDate, notes, headerContext, materialById)) {
       setReqNotice({
         ok: false,
         text:
@@ -788,7 +791,7 @@ function EditorInner() {
       return;
     }
     setSubmitConfirmOpen(true);
-  }, [requestDate, branchId, hasLocationError, lines, notes, headerContext]);
+  }, [requestDate, branchId, hasLocationError, lines, notes, headerContext, materialById]);
 
   const sendForApproval = useCallback(async () => {
     setReqNotice(null);
@@ -811,7 +814,7 @@ function EditorInner() {
       });
       return;
     }
-    const payload = buildPayload(lines, requestDate, notes, headerContext);
+    const payload = buildPayload(lines, requestDate, notes, headerContext, materialById);
     if (!payload) {
       setReqNotice({
         ok: false,
@@ -1306,23 +1309,27 @@ function EditorInner() {
                               ) : null}
                             </td>
                             <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)', minWidth: 170 }}>
-                              <ProcurementSearchableSelect
-                                key={`prm-wh-${branchId}-${line.key}`}
-                                value={line.warehouse_id}
-                                onChange={(v) => updateLine(line.key, { warehouse_id: v })}
-                                options={whOpts}
-                                placeholder={branchId ? 'Depo seçiniz' : 'Önce şube seçin'}
-                                searchPlaceholder="Depo kodu veya adı…"
-                                searchHelp="Depo kodu veya adı."
-                                disabled={isReadOnly || !branchId}
-                                presentation="modal"
-                                modalTitle="Talep satırı giriş deposu"
-                                modalSubtitle="Seçili şubeye bağlı depolar listelenir."
-                                triggerAppearance="picker"
-                                aria-label={`Satır ${idx + 1} giriş deposu`}
-                                className="w-full min-w-0"
-                                compact
-                              />
+                              {isServiceMaterial(materialById.get(line.material_id)) ? (
+                                <span style={{ fontSize: 11, color: 'var(--pm-ink-3)', fontStyle: 'italic' }}>Hizmet — depo yok</span>
+                              ) : (
+                                <ProcurementSearchableSelect
+                                  key={`prm-wh-${branchId}-${line.key}`}
+                                  value={line.warehouse_id}
+                                  onChange={(v) => updateLine(line.key, { warehouse_id: v })}
+                                  options={whOpts}
+                                  placeholder={branchId ? 'Depo seçiniz' : 'Önce şube seçin'}
+                                  searchPlaceholder="Depo kodu veya adı…"
+                                  searchHelp="Depo kodu veya adı."
+                                  disabled={isReadOnly || !branchId}
+                                  presentation="modal"
+                                  modalTitle="Talep satırı giriş deposu"
+                                  modalSubtitle="Seçili şubeye bağlı depolar listelenir."
+                                  triggerAppearance="picker"
+                                  aria-label={`Satır ${idx + 1} giriş deposu`}
+                                  className="w-full min-w-0"
+                                  compact
+                                />
+                              )}
                             </td>
                             <td style={{ padding: '6px 8px', borderBottom: '1px solid var(--pm-border-soft)', width: 110 }}>
                               <ProcurementSearchableSelect

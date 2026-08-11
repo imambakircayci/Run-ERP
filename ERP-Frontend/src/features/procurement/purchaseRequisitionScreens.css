@@ -2464,7 +2464,7 @@
 }
 .prm-root .prm-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 26%, 400px);
   gap: 14px;
   align-items: start;
 }
@@ -2478,7 +2478,7 @@
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
 }
-@media (max-width: 1180px) {
+@media (max-width: 1080px) {
   .prm-root .prm-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {

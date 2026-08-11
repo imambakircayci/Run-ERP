@@ -6,6 +6,7 @@ import type {
 } from '@/features/procurement/services/procurementApi';
 import { cn } from '@/utils/cn';
 import { randomUUID } from '@/utils/randomUUID';
+import { isServiceMaterial } from '@/features/materials/materialLabels';
 
 /** Satınalma belgelerinde seçilebilen para birimleri. */
 export const PROCUREMENT_CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP'] as const;
@@ -17,6 +18,8 @@ export const PROCUREMENT_CURRENCY_LABELS: Record<string, string> = {
   EUR: 'Euro',
   GBP: 'İngiliz Sterlini',
 };
+
+export { isServiceMaterial } from '@/features/materials/materialLabels';
 
 export const fieldBase =
   'h-8 w-full rounded-lg border border-slate-200/80 bg-white/90 px-2.5 text-xs text-slate-800 shadow-sm shadow-slate-900/5 outline-none transition-all placeholder:text-slate-500 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-60';
@@ -275,6 +278,7 @@ export function buildPayload(
     priority?: PurchaseRequisitionPriority;
     currencyCode?: string;
   },
+  materialMap?: Map<string, MaterialResponse>,
 ): {
   request_date: string;
   priority: PurchaseRequisitionPriority;
@@ -288,20 +292,25 @@ export function buildPayload(
     unit_of_measure_id: string;
     quantity: number;
     unit_price: number;
-    warehouse_id: string;
+    warehouse_id: string | null;
   }[];
 } | null {
   const br = context?.branchId?.trim() || '';
   if (!br) return null;
   const payloadLines = lines
-    .filter((l) => l.material_id && l.unit_of_measure_id && l.warehouse_id?.trim())
+    .filter((l) => {
+      if (!l.material_id || !l.unit_of_measure_id) return false;
+      const service = isServiceMaterial(materialMap?.get(l.material_id));
+      return service || Boolean(l.warehouse_id?.trim());
+    })
     .map((l) => {
       const q = parseNum(l.quantity);
       const up = parseNum(l.unit_price);
+      const service = isServiceMaterial(materialMap?.get(l.material_id));
       return {
         material_id: l.material_id,
         unit_of_measure_id: l.unit_of_measure_id,
-        warehouse_id: l.warehouse_id.trim(),
+        warehouse_id: service ? null : l.warehouse_id.trim(),
         quantity: q ?? 0,
         unit_price: up,
       };
@@ -465,9 +474,11 @@ export function procurementLineLocationError(
   if (!materialMatchesProcurementBranchOnly(material, branchId)) {
     return 'Bu malzeme seçili şubede tanımlı değil. Şubeyi ya da malzemeyi değiştirin.';
   }
-  const wh = (warehouseId ?? '').trim();
-  if (wh && !materialMatchesProcurementLocation(material, branchId, wh)) {
-    return 'Bu malzeme seçili depoya uygun değil — malzeme kartındaki varsayılan depo farklı.';
+  if (!isServiceMaterial(material)) {
+    const wh = (warehouseId ?? '').trim();
+    if (wh && !materialMatchesProcurementLocation(material, branchId, wh)) {
+      return 'Bu malzeme seçili depoya uygun değil — malzeme kartındaki varsayılan depo farklı.';
+    }
   }
   const cur = (currencyCode ?? '').trim();
   if (cur && !materialMatchesProcurementCurrency(material, cur)) {

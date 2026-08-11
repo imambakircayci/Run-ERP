@@ -8,7 +8,7 @@ import { randomUUID } from '@/utils/randomUUID';
  * yatay gutter burada; çok geniş ekranlarda okunabilirlik için üst sınır.
  */
 export const PROCUREMENT_SECTION_MAX_CLASS =
-  'mx-auto w-full max-w-[1920px] px-4 pb-6 pt-2 sm:px-5 sm:pb-8 sm:pt-3 lg:px-8';
+  'mx-auto w-full px-4 pb-6 pt-2 sm:px-5 sm:pb-8 sm:pt-3 lg:px-8';
 
 /** Belge listesi «Kaydı oluşturan» hücresi: tam ad veya kullanıcı id kısaltması. */
 export function procurementCreatorDisplayCell(r: {

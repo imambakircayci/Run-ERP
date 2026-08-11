@@ -1,14 +1,18 @@
 import type { ReactNode } from 'react';
 import { EbVisualFontRoot } from './EbVisualFontRoot';
-import { cn } from '@/utils/cn';
 
-/** e-Belge yönetimi: dashboard içinde tam genişlik çalışma alanı (zemin + iç sütun gutter). */
+/**
+ * e-Belge yönetimi: MaterialsWorkspaceShell ile birebir aynı kabuk yapısı.
+ * Workspace viewport-fill olduğundan scroll layout'ta değil sayfa içinde yönetilir.
+ */
 export default function EBelgeLayout({ children }: { children: ReactNode }) {
   return (
     <EbVisualFontRoot>
-      <div className={cn('flex h-full min-h-0 w-full flex-col', 'bg-gradient-to-b from-slate-100/95 via-white to-sky-50/35')}>
-        <div className={cn('mx-auto w-full max-w-[1920px] px-4 pb-6 pt-4 sm:px-6 lg:px-8', 'min-h-0 flex-1')}>{children}</div>
-      </div>
+      <section className="flex h-full min-h-0 w-full flex-1 flex-col bg-[#f4f6f9] overflow-hidden">
+        <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden px-3 pt-4 sm:px-4 lg:px-6">
+          {children}
+        </div>
+      </section>
     </EbVisualFontRoot>
   );
 }

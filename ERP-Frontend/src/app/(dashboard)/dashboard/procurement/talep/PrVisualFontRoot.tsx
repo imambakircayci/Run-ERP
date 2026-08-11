@@ -37,7 +37,7 @@ const prMono = JetBrains_Mono({
 export function PrVisualFontRoot({ children }: { children: React.ReactNode }) {
   return (
     <div
-      className={`${prSans.variable} ${prSerif.variable} ${prMono.variable} ${prGeist.variable} ${prGeistMono.variable} pr-visual-root`}
+      className={`${prSans.variable} ${prSerif.variable} ${prMono.variable} ${prGeist.variable} ${prGeistMono.variable} pr-visual-root flex h-full min-h-0 flex-col`}
     >
       {children}
     </div>

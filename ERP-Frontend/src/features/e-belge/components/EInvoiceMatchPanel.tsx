@@ -1,16 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Building2,
   CheckCircle2,
+  FileText,
   Info,
   Loader2,
   Package,
   Plus,
   RotateCcw,
+  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -30,7 +34,6 @@ import type { MaterialResponse, WarehouseResponse } from '@/types';
 import { ProcurementSearchableSelect, type ProcurementSelectOption } from '@/features/procurement/ProcurementSearchableSelect';
 import { ProcurementConfirmDialog } from '@/features/procurement/ProcurementConfirmDialog';
 import A2ReconcilePanel from '@/features/procurement/A2ReconcilePanel';
-import SupplierFromEInvoiceDialog from '@/features/procurement/SupplierFromEInvoiceDialog';
 import { cn } from '@/utils/cn';
 
 // ────────────────────────── Yardımcılar ──────────────────────────
@@ -61,6 +64,48 @@ type LineMapping = {
   warehouse_id: string;
   unit_price: string;
 };
+
+type StepStatus = 'complete' | 'current' | 'upcoming';
+type StepDef = { label: string; status: StepStatus };
+
+function StepIndicator({ steps }: { steps: StepDef[] }) {
+  return (
+    <div className="flex items-center rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+      {steps.map((step, i) => (
+        <Fragment key={i}>
+          {i > 0 && (
+            <div className={cn(
+              'mx-1 h-0.5 flex-1 rounded-full transition-colors',
+              step.status !== 'upcoming' ? 'bg-emerald-400' : 'bg-slate-200',
+            )} />
+          )}
+          <div className="flex items-center gap-2">
+            <div className={cn(
+              'flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all',
+              step.status === 'complete'
+                ? 'bg-emerald-500 text-white'
+                : step.status === 'current'
+                  ? 'border-2 border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)] ring-2 ring-[var(--primary)]/20'
+                  : 'border-2 border-slate-300 bg-white text-slate-400',
+            )}>
+              {step.status === 'complete' ? <CheckCircle2 className="h-3.5 w-3.5" /> : i + 1}
+            </div>
+            <span className={cn(
+              'text-[11px] font-medium whitespace-nowrap',
+              step.status === 'complete'
+                ? 'text-emerald-600'
+                : step.status === 'current'
+                  ? 'font-semibold text-[var(--primary)]'
+                  : 'text-slate-400',
+            )}>
+              {step.label}
+            </span>
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
 
 // ────────────────────────── Ana bileşen ──────────────────────────
 
@@ -119,8 +164,8 @@ export default function EInvoiceMatchPanel({ uuid, needsGibAccept = false, onClo
 
   if (loading) {
     return (
-      <div className="flex h-[60vh] items-center justify-center gap-2 text-sm text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" /> Fatura yükleniyor…
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '50vh', gap: 10, color: 'var(--ink-3)', fontSize: 13 }}>
+        <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--primary)' }} /> Fatura yükleniyor…
       </div>
     );
   }
@@ -139,15 +184,24 @@ export default function EInvoiceMatchPanel({ uuid, needsGibAccept = false, onClo
   }
 
   return (
-    <div className="space-y-4 pb-6">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={onClose} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-600 transition hover:bg-slate-50">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              height: 32, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+              background: '#f8fafc', color: 'var(--ink-2)', border: '1px solid var(--border-soft)',
+              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit',
+              transition: 'all 0.15s ease',
+            }}
+          >
             <ArrowLeft className="h-3.5 w-3.5" /> Listeye dön
           </button>
           <div>
-            <div className="text-[13px] font-bold text-slate-800">Fatura Eşleştirme</div>
-            <div className="text-[10.5px] text-slate-400">Gelen faturayı satınalma kayıtlarınıza bağlayın</div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', letterSpacing: '-0.01em' }}>Fatura Eşleştirme</div>
+            <div style={{ fontSize: 11, color: 'var(--ink-4)', marginTop: 2 }}>Gelen faturayı satınalma kayıtlarınıza bağlayın</div>
           </div>
         </div>
       </div>
@@ -187,10 +241,16 @@ function MatchPanel({
   warehouses: WarehouseResponse[];
   onApplied: () => void;
 }) {
-  const [supplierDialog, setSupplierDialog] = useState(false);
+  const router = useRouter();
   const cur = view.header?.currency || 'TRY';
   const reconcile = view.scenario === 'reconcile';
   const processed = Boolean(view.already_processed);
+  // Satıcı yoksa hiçbir eşleştirme/kayıt işlemi yapılamaz — önce tedarikçi kartı oluşturulur.
+  const supplierMissing = !view.partner.found && !processed;
+  const goCreateSupplier = useCallback(
+    () => router.push(`/dashboard/cari/yeni?einvoice=${uuid}`),
+    [router, uuid],
+  );
 
   const defaultWh = warehouses[0]?.id ?? '';
 
@@ -282,15 +342,17 @@ function MatchPanel({
           unit_price_override: Number.isFinite(priceOverride) && priceOverride !== priceOrig ? priceOverride : null,
         };
       });
-      // Fatura GİB'den henüz yanıtlanmadıysa önce KABUL gönder, sonra eşleştir.
+      // Önce kaydı oluştur; kayıt başarısız olursa fatura GİB'de KABUL EDİLMEZ,
+      // beklemede kalır (kullanıcı vazgeçmiş gibi). Kabul yalnız eşleştirme
+      // başarıyla bittikten sonra gönderilir.
+      const r = await createFromEInvoice(uuid, { partner_id: view.partner.id, lines });
       if (needsGibAccept) {
         await answerIncoming(uuid, 'KABUL', 'Eşleştirme ile kabul edildi');
       }
-      const r = await createFromEInvoice(uuid, { partner_id: view.partner.id, lines });
       setNotice({
         kind: 'ok',
         text: needsGibAccept
-          ? `Fatura kabul edildi ve kayıt oluşturuldu: ${r.document_no || r.receipt_id || r.invoice_no || ''}`
+          ? `Kayıt oluşturuldu ve fatura kabul edildi: ${r.document_no || r.receipt_id || r.invoice_no || ''}`
           : `Oluşturuldu: ${r.document_no || r.receipt_id || r.invoice_no || ''}`,
       });
       // Başarılı işlem sonrası malzeme eşleştirmelerini kaydet
@@ -320,7 +382,14 @@ function MatchPanel({
   }
 
   // ── Reconcile (Senaryo A) ──
-  const singleReceipt = view.candidates.length === 1 ? view.candidates[0] : null;
+  // Birden çok aday mal kabul varsa kullanıcı hangisiyle eşleşeceğini seçer.
+  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(
+    view.candidates.length === 1 ? view.candidates[0].receipt_id : null,
+  );
+  const singleReceipt = useMemo(
+    () => view.candidates.find((c) => c.receipt_id === selectedReceiptId) ?? null,
+    [view.candidates, selectedReceiptId],
+  );
   const reconcileMatches = useMemo(() => {
     if (!singleReceipt) return [] as { incoming_index: number; receipt_line_id: string }[];
     const ids = new Set(singleReceipt.lines.map((l) => l.receipt_line_id));
@@ -376,6 +445,20 @@ function MatchPanel({
     return true;
   }, [processed, singleReceipt, reconcileMatches, unmatchedIncoming, extraMapping]);
 
+  const stepsDone = notice?.kind === 'ok' || processed;
+  const matchSteps: StepDef[] = reconcile
+    ? [
+        { label: 'Fatura Bilgileri', status: 'complete' },
+        { label: 'Mal Kabul Seçimi', status: supplierMissing ? 'upcoming' : selectedReceiptId ? 'complete' : 'current' },
+        { label: 'Kalem Eşleştirme', status: supplierMissing ? 'upcoming' : stepsDone ? 'complete' : selectedReceiptId ? (reconcileReady ? 'complete' : 'current') : 'upcoming' },
+        { label: 'Onay', status: supplierMissing ? 'upcoming' : stepsDone ? 'complete' : reconcileReady ? 'current' : 'upcoming' },
+      ]
+    : [
+        { label: 'Fatura Bilgileri', status: 'complete' },
+        { label: 'Malzeme Eşleme', status: supplierMissing ? 'upcoming' : stepsDone ? 'complete' : createReady ? 'complete' : 'current' },
+        { label: 'Onay', status: supplierMissing ? 'upcoming' : stepsDone ? 'complete' : createReady ? 'current' : 'upcoming' },
+      ];
+
   async function handleReconcile() {
     if (!reconcileReady || !singleReceipt) return;
     setBusy(true);
@@ -390,19 +473,20 @@ function MatchPanel({
           warehouse_id: em.mode === 'stock' ? em.warehouse_id : null,
         };
       });
-      // Fatura GİB'den henüz yanıtlanmadıysa önce KABUL gönder, sonra eşleştir.
-      if (needsGibAccept) {
-        await answerIncoming(uuid, 'KABUL', 'Eşleştirme ile kabul edildi');
-      }
+      // Önce faturalandır; başarısız olursa fatura GİB'de KABUL EDİLMEZ, beklemede
+      // kalır. Kabul yalnız eşleştirme başarıyla bittikten sonra gönderilir.
       const r = await reconcileFromEInvoice(uuid, {
         receipt_id: singleReceipt.receipt_id,
         matches: reconcileMatches,
         extra_lines: extra_lines.length > 0 ? extra_lines : undefined,
       });
+      if (needsGibAccept) {
+        await answerIncoming(uuid, 'KABUL', 'Eşleştirme ile kabul edildi');
+      }
       setNotice({
         kind: 'ok',
         text: needsGibAccept
-          ? `Fatura kabul edildi ve faturalandı: ${r.document_no || r.receipt_id}`
+          ? `Faturalandı ve fatura kabul edildi: ${r.document_no || r.receipt_id}`
           : `Faturalandı: ${r.document_no || r.receipt_id}`,
       });
       // Eşleşen + extra satırlar için malzeme mapping kaydet
@@ -456,6 +540,8 @@ function MatchPanel({
         </div>
       ) : null}
 
+      {!processed && <StepIndicator steps={matchSteps} />}
+
       {/* Kabul uyarısı — fatura henüz GİB'den yanıtlanmadıysa */}
       {needsGibAccept && !processed ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
@@ -500,13 +586,21 @@ function MatchPanel({
       )}
 
       {/* Fatura başlığı */}
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-100 bg-gradient-to-r from-slate-50/80 to-white p-4">
-        <div className="min-w-0">
+      <div className="flex items-start gap-4 rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-slate-50/50 p-4 shadow-sm">
+        <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+          <FileText className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
             <h2 className="font-mono text-lg font-bold tracking-tight text-slate-900">{view.header?.invoice_no || '—'}</h2>
             <span className={cn('rounded-lg border px-2.5 py-0.5 text-[10.5px] font-semibold', reconcile ? 'border-indigo-200 bg-indigo-50 text-indigo-700' : 'border-sky-200 bg-sky-50 text-sky-700')}>
               {reconcile ? 'Mal kabul mevcut' : 'Yeni kayıt'}
             </span>
+            {cur !== 'TRY' ? (
+              <span className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10.5px] font-semibold text-violet-700">
+                {cur}
+              </span>
+            ) : null}
             {processed ? (
               <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[10.5px] font-semibold text-slate-500">
                 İşlenmiş: {view.already_processed}
@@ -523,22 +617,46 @@ function MatchPanel({
                 <CheckCircle2 className="h-3.5 w-3.5" /> Cari bulundu: {view.partner.name}
               </span>
             ) : (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                <span className="text-amber-600">Bu VKN için cari kartı bulunamadı.</span>
-                <button type="button" onClick={() => setSupplierDialog(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary-soft)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--primary)] transition hover:bg-white">
-                  <UserPlus className="h-3.5 w-3.5" /> Faturadan tedarikçi oluştur
-                </button>
+              <span className="inline-flex items-center gap-1.5 text-amber-600">
+                <AlertTriangle className="h-3.5 w-3.5" /> Bu VKN için cari kartı bulunamadı.
               </span>
             )}
           </div>
         </div>
-        <div className="text-right">
+        <div className="flex-shrink-0 rounded-xl border border-slate-100 bg-white px-4 py-2.5 text-right shadow-sm">
           <div className="text-[10.5px] uppercase tracking-wide text-slate-400">Ödenecek</div>
           <div className="font-mono text-xl font-bold text-[var(--primary-strong)]">
             {money(view.header?.payable_amount, cur)}
           </div>
         </div>
       </div>
+
+      {/* ═══ SATICI KONTROLÜ — cari yoksa tüm işlemler kilitli ═══ */}
+      {supplierMissing ? (
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-b from-amber-50/80 to-white p-8 text-center">
+          <div className="mx-auto flex h-14 w-14 animate-pulse items-center justify-center rounded-full bg-amber-100 ring-4 ring-amber-100/50">
+            <UserPlus className="h-7 w-7 text-amber-600" />
+          </div>
+          <h3 className="mt-4 text-[16px] font-bold text-slate-800">Tedarikçi Kartı Gerekli</h3>
+          <p className="mx-auto mt-2 max-w-md text-[12.5px] leading-relaxed text-slate-500">
+            <span className="font-semibold text-slate-700">{view.header?.supplier_name || 'Bu tedarikçi'}</span>{' '}
+            (VKN {view.partner.vkn || '—'}) henüz sisteminizde kayıtlı değil. Bu faturayı eşleştirmek
+            veya kayıt oluşturmak için önce cari kartını oluşturmanız gerekir. Faturadaki bilgiler
+            otomatik olarak forma aktarılacak.
+          </p>
+          <button
+            type="button"
+            onClick={goCreateSupplier}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-3 text-[14px] font-bold text-white shadow-md transition hover:bg-amber-700 hover:shadow-lg active:scale-[0.98]"
+          >
+            <UserPlus className="h-5 w-5" /> Tedarikçi Kartı Oluştur
+          </button>
+          <div className="mx-auto mt-3 flex max-w-xs items-center justify-center gap-1.5 text-[11px] text-slate-400">
+            <ArrowRight className="h-3 w-3 flex-shrink-0" />
+            Tedarikçiyi kaydettikten sonra bu faturanın eşleştirme ekranına otomatik dönersiniz.
+          </div>
+        </div>
+      ) : null}
 
       {/* Senaryo A2 — faturalı mal kabulle mutabakat (üstte, opsiyonel) */}
       {view.partner.found && !processed ? (
@@ -553,7 +671,7 @@ function MatchPanel({
       ) : null}
 
       {/* ═══════ CREATE MODU (Senaryo B) — mal kabul yok, yeni oluştur ═══════ */}
-      {!reconcile && !processed ? (
+      {!reconcile && !processed && view.partner.found ? (
         <>
           <div className="overflow-visible rounded-xl border border-slate-200">
             <table className="w-full border-collapse text-[12px]">
@@ -576,7 +694,7 @@ function MatchPanel({
                   const price = parseFloat((m?.unit_price || ln.unit_price || '0').replace(',', '.'));
                   const lineTotal = Number.isFinite(qty) && Number.isFinite(price) ? qty * price : 0;
                   return (
-                    <tr key={i} className="border-t border-slate-100 align-top">
+                    <tr key={i} className={cn('border-t border-slate-100 align-top', i % 2 === 1 && 'bg-slate-50/50')}>
                       <td className="px-3 py-2">
                         <div className="font-medium text-slate-800">{ln.name}</div>
                         <div className="text-[10.5px] text-slate-400">
@@ -618,8 +736,8 @@ function MatchPanel({
                               className="w-full"
                             />
                             {autoSuggested[i] ? (
-                              <span className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-600">
-                                <CheckCircle2 className="h-2.5 w-2.5" /> Önceki eşleşmeden
+                              <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-600 shadow-sm">
+                                <Sparkles className="h-3 w-3" /> Otomatik eşlendi
                               </span>
                             ) : null}
                           </div>
@@ -648,37 +766,99 @@ function MatchPanel({
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50">
+                  <td colSpan={6} className="px-3 py-2.5 text-right text-[12px] font-semibold text-slate-600">
+                    Satır Toplamı
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-[13px] font-bold text-slate-800">
+                    {money(
+                      view.lines.reduce((sum, ln, i) => {
+                        const q = parseFloat((ln.quantity || '0').replace(',', '.'));
+                        const p = parseFloat((mapping[i]?.unit_price || ln.unit_price || '0').replace(',', '.'));
+                        return sum + (Number.isFinite(q) && Number.isFinite(p) ? q * p : 0);
+                      }, 0).toFixed(2),
+                      cur,
+                    )}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
 
           {/* Alt bilgi + buton */}
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
-            <span className="mr-auto text-[11.5px] text-slate-400">
+          <div className="space-y-3 border-t border-slate-200 pt-4">
+            <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] text-slate-500">
+              <Info className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
               {activeLines.length === 0
                 ? 'Hiç satır seçili değil.'
                 : activeLines.every((i) => mapping[i]?.mode === 'hizmet')
-                  ? 'Tüm satırlar hizmet — sadece cari fişi oluşturulacak (stok hareketi yok).'
-                  : 'Stok satırları için mal kabul + hizmet satırları için cari matrah oluşturulur.'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setConfirmKind('create')}
-              disabled={!createReady || busy}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-[13px] font-semibold text-white transition',
-                createReady && !busy ? 'bg-[var(--primary)] hover:opacity-90 shadow-sm' : 'bg-[var(--primary)] opacity-50',
-              )}
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              Kayıt Oluştur
-            </button>
+                  ? 'Tüm satırlar hizmet olarak seçildi. Sadece cari fişi oluşturulacak, stok hareketi yapılmayacak.'
+                  : `${activeLines.filter((i) => mapping[i]?.mode === 'stock').length} stok satırı mal kabul + ${activeLines.filter((i) => mapping[i]?.mode === 'hizmet').length} hizmet satırı cari matrah kaydı oluşturulacak.`}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmKind('create')}
+                disabled={!createReady || busy}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-xl px-7 py-3 text-[14px] font-bold text-white shadow-md transition',
+                  createReady && !busy
+                    ? 'bg-[var(--primary)] hover:opacity-90 hover:shadow-lg active:scale-[0.98]'
+                    : 'cursor-not-allowed bg-slate-300 text-slate-500 shadow-none',
+                )}
+              >
+                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Plus className="h-5 w-5" />}
+                Kayıt Oluştur
+              </button>
+            </div>
           </div>
         </>
       ) : null}
 
       {/* ═══════ RECONCILE MODU (Senaryo A) — mal kabul mevcut ═══════ */}
-      {reconcile && !processed ? (
+      {reconcile && !processed && view.partner.found ? (
         <>
+          {/* Aday seçimi — birden çok mal kabul varsa hangisiyle eşleşeceğini seç */}
+          {view.candidates.length > 1 ? (
+            <div className="overflow-hidden rounded-xl border border-indigo-200">
+              <div className="flex items-center gap-2 bg-indigo-50 px-3 py-2 text-[11.5px] font-semibold text-indigo-700">
+                <Package className="h-3.5 w-3.5" /> Bu tedarikçiden {view.candidates.length} aday mal kabul var — birini seçin
+              </div>
+              <div className="divide-y divide-slate-100">
+                {view.candidates.map((c) => {
+                  const total = c.lines.reduce((s, l) => s + parseFloat((l.line_amount || '0').replace(',', '.') || '0'), 0);
+                  const active = c.receipt_id === selectedReceiptId;
+                  return (
+                    <button
+                      key={c.receipt_id}
+                      type="button"
+                      onClick={() => setSelectedReceiptId(c.receipt_id)}
+                      className={cn(
+                        'flex w-full items-center gap-3 px-4 py-2.5 text-left transition',
+                        active ? 'bg-indigo-50/70' : 'hover:bg-slate-50',
+                      )}
+                    >
+                      <span className={cn('flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border-2', active ? 'border-indigo-500' : 'border-slate-300')}>
+                        {active ? <span className="h-2 w-2 rounded-full bg-indigo-500" /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-mono text-[12.5px] font-semibold text-slate-800">{c.document_no || '—'}</span>
+                        <span className="block text-[11px] text-slate-400">{(c.receipt_date || '').slice(0, 10)} · {c.lines.length} kalem</span>
+                      </span>
+                      <span className="font-mono text-[12.5px] font-semibold text-slate-700">{money(total.toFixed(2), c.currency || cur)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!selectedReceiptId ? (
+                <div className="bg-indigo-50/40 px-4 py-1.5 text-[11px] text-indigo-600">
+                  Eşleştirmeye devam etmek için bir mal kabul seçin.
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* Bölüm 1: Eşleşen kalemler */}
           {reconcileMatches.length > 0 ? (
             <div className="overflow-hidden rounded-xl border border-emerald-200">
@@ -695,14 +875,14 @@ function MatchPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {reconcileMatches.map((rm) => {
+                  {reconcileMatches.map((rm, ri) => {
                     const ln = view.lines[rm.incoming_index];
                     const sug = view.suggestion.find((s) => s.incoming_index === rm.incoming_index);
                     const state = sug ? lineState(sug) : 'exact';
                     const meta = STATE_META[state];
                     const mak = sug?.matched && sug.mak_index != null ? view.mak_lines[sug.mak_index] : null;
                     return (
-                      <tr key={rm.incoming_index} className="border-t border-emerald-100 align-top">
+                      <tr key={rm.incoming_index} className={cn('border-t border-emerald-100 align-top', ri % 2 === 1 && 'bg-emerald-50/20')}>
                         <td className="px-3 py-2">
                           <div className="font-medium text-slate-800">{ln?.name}</div>
                           <div className="text-[10.5px] text-slate-400">KDV %{ln?.vat_percent}</div>
@@ -735,7 +915,7 @@ function MatchPanel({
           ) : null}
 
           {/* Bölüm 2: MAK'ta olup e-faturada olmayan — ters kayıt */}
-          {extraMakLines.length > 0 ? (
+          {singleReceipt && extraMakLines.length > 0 ? (
             <div className="overflow-hidden rounded-xl border border-rose-200">
               <div className="flex items-center gap-2 bg-rose-50 px-3 py-2 text-[11.5px] font-semibold text-rose-700">
                 <RotateCcw className="h-3.5 w-3.5" /> Ters Kayıt Yapılacak Kalemler · {extraMakLines.length} satır
@@ -745,8 +925,8 @@ function MatchPanel({
               </div>
               <table className="w-full border-collapse text-[12px]">
                 <tbody>
-                  {extraMakLines.map((m) => (
-                    <tr key={m.receipt_line_id} className="border-t border-rose-100">
+                  {extraMakLines.map((m, mi) => (
+                    <tr key={m.receipt_line_id} className={cn('border-t border-rose-100', mi % 2 === 1 && 'bg-rose-50/20')}>
                       <td className="px-3 py-2 font-medium text-slate-800">{m.material_name || m.material_code || '—'}</td>
                       <td className="px-3 py-2 text-right font-mono text-slate-700">
                         {m.quantity} × {money(m.unit_price, cur)} = {money(m.line_amount, cur)}
@@ -759,7 +939,7 @@ function MatchPanel({
           ) : null}
 
           {/* Bölüm 3: E-faturada olup MAK'ta olmayan — stok/hizmet seçimi */}
-          {unmatchedIncoming.length > 0 ? (
+          {singleReceipt && unmatchedIncoming.length > 0 ? (
             <div className="overflow-visible rounded-xl border border-sky-200">
               <div className="flex items-center gap-2 bg-sky-50 px-3 py-2 text-[11.5px] font-semibold text-sky-700">
                 <Plus className="h-3.5 w-3.5" /> Yeni Kalemler · {unmatchedIncoming.length} satır
@@ -778,12 +958,12 @@ function MatchPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {unmatchedIncoming.map((i) => {
+                  {unmatchedIncoming.map((i, ui) => {
                     const ln = view.lines[i];
                     const em = extraMapping[i] || { mode: 'hizmet', material_id: '', warehouse_id: defaultWh };
                     const isStock = em.mode === 'stock';
                     return (
-                      <tr key={i} className="border-t border-sky-100 align-top">
+                      <tr key={i} className={cn('border-t border-sky-100 align-top', ui % 2 === 1 && 'bg-sky-50/20')}>
                         <td className="px-3 py-2">
                           <div className="font-medium text-slate-800">{ln?.name}</div>
                           <div className="text-[10.5px] text-slate-400">KDV %{ln?.vat_percent}</div>
@@ -815,8 +995,8 @@ function MatchPanel({
                                 className="w-full"
                               />
                               {extraAutoSuggested[i] ? (
-                                <span className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-600">
-                                  <CheckCircle2 className="h-2.5 w-2.5" /> Önceki eşleşmeden
+                                <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-600 shadow-sm">
+                                  <Sparkles className="h-3 w-3" /> Otomatik eşlendi
                                 </span>
                               ) : null}
                             </div>
@@ -844,27 +1024,69 @@ function MatchPanel({
             </div>
           ) : null}
 
+          {/* Mutabakat özeti */}
+          {singleReceipt ? (
+            <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center gap-2.5 rounded-lg bg-emerald-50 px-3 py-2.5">
+                <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-600" />
+                <div>
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-emerald-600">Eşleşen</div>
+                  <div className="text-[15px] font-bold text-emerald-700">{reconcileMatches.length}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 rounded-lg bg-rose-50 px-3 py-2.5">
+                <RotateCcw className="h-4 w-4 flex-shrink-0 text-rose-600" />
+                <div>
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-rose-600">Ters Kayıt</div>
+                  <div className="text-[15px] font-bold text-rose-700">{extraMakLines.length}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 rounded-lg bg-sky-50 px-3 py-2.5">
+                <Plus className="h-4 w-4 flex-shrink-0 text-sky-600" />
+                <div>
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-sky-600">Yeni Satır</div>
+                  <div className="text-[15px] font-bold text-sky-700">{unmatchedIncoming.length}</div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           {/* Aksiyon butonları */}
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
-            <span className="mr-auto text-[11.5px] text-slate-400">
-              {!singleReceipt
-                ? 'Eşleştirme için tek bir aday mal kabul olmalı.'
-                : reconcileReady
-                  ? `${reconcileMatches.length} eşleşen + ${extraMakLines.length} ters kayıt + ${unmatchedIncoming.length} yeni satır`
-                  : 'En az bir eşleşme ve stok satırları için malzeme/depo gerekli.'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setConfirmKind('reconcile')}
-              disabled={!reconcileReady || busy}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-[13px] font-semibold text-white transition',
-                reconcileReady && !busy ? 'bg-[var(--primary)] hover:opacity-90 shadow-sm' : 'bg-[var(--primary)] opacity-50',
-              )}
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              Eşleştirmeyi Uygula
-            </button>
+          <div className="space-y-3 border-t border-slate-200 pt-4">
+            {!singleReceipt ? (
+              <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] text-slate-500">
+                <Info className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
+                {view.candidates.length > 1
+                  ? 'Yukarıdan bir aday mal kabul seçin.'
+                  : 'Eşleştirilecek aday mal kabul bulunamadı.'}
+              </div>
+            ) : !reconcileReady ? (
+              <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[11.5px] text-amber-600">
+                <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                En az bir eşleşme ve stok satırları için malzeme/depo seçimi gerekli.
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11.5px] text-emerald-600">
+                <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />
+                {reconcileMatches.length} eşleşen kalem faturalanacak{extraMakLines.length > 0 ? `, ${extraMakLines.length} kalem ters kayıt yapılacak` : ''}{unmatchedIncoming.length > 0 ? `, ${unmatchedIncoming.length} yeni kalem eklenecek` : ''}.
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmKind('reconcile')}
+                disabled={!reconcileReady || busy}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-xl px-7 py-3 text-[14px] font-bold text-white shadow-md transition',
+                  reconcileReady && !busy
+                    ? 'bg-[var(--primary)] hover:opacity-90 hover:shadow-lg active:scale-[0.98]'
+                    : 'cursor-not-allowed bg-slate-300 text-slate-500 shadow-none',
+                )}
+              >
+                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
+                Eşleştirmeyi Uygula
+              </button>
+            </div>
           </div>
         </>
       ) : null}
@@ -917,16 +1139,6 @@ function MatchPanel({
         closeOnBackdrop={!busy}
         onCancel={() => setConfirmKind(null)}
         onConfirm={() => void handleReconcile()}
-      />
-
-      <SupplierFromEInvoiceDialog
-        uuid={uuid}
-        open={supplierDialog}
-        onClose={() => setSupplierDialog(false)}
-        onCreated={(p) => {
-          setNotice({ kind: 'ok', text: `Tedarikçi carisi oluşturuldu: ${p.code} · ${p.legal_name || p.search_name || ''}` });
-          onApplied();
-        }}
       />
     </div>
   );

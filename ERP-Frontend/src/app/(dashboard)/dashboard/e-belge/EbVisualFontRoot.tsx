@@ -15,5 +15,5 @@ const ebGeistMono = Geist_Mono({
 });
 
 export function EbVisualFontRoot({ children }: { children: React.ReactNode }) {
-  return <div className={`${ebGeist.variable} ${ebGeistMono.variable} eb-visual-root`}>{children}</div>;
+  return <div className={`${ebGeist.variable} ${ebGeistMono.variable} eb-visual-root flex h-full min-h-0 flex-col`}>{children}</div>;
 }

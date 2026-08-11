@@ -64,6 +64,7 @@ import {
   formatDecimal,
   inputClass,
   isProcurementMaterialSelectable,
+  isServiceMaterial,
   materialMatchesProcurementBranchOnly,
   materialMatchesProcurementCurrency,
   materialMatchesProcurementLocation,
@@ -1750,17 +1751,20 @@ export default function MalKabulScreen({
   function buildPayloadLines() {
     return lines
       .filter((l) => l.material_id && l.unit_of_measure_id)
-      .map((l) => ({
-        material_id: l.material_id,
-        unit_of_measure_id: l.unit_of_measure_id,
-        quantity: parseNum(l.quantity) ?? NaN,
-        unit_price: parseNum(l.unit_price) ?? NaN,
-        vat_rate_percent: parseNum(l.vat_rate_percent) ?? NaN,
-        additional_tax_rate_percent: parseNum(l.additional_tax_rate_percent) ?? NaN,
-        purchase_order_line_id:
-          receiptMode === 'sas' ? (l.purchase_order_line_id?.trim() || null) : null,
-        warehouse_id: effectiveLineWarehouseId(l),
-      }));
+      .map((l) => {
+        const service = isServiceMaterial(materialById.get(l.material_id));
+        return {
+          material_id: l.material_id,
+          unit_of_measure_id: l.unit_of_measure_id,
+          quantity: parseNum(l.quantity) ?? NaN,
+          unit_price: parseNum(l.unit_price) ?? NaN,
+          vat_rate_percent: parseNum(l.vat_rate_percent) ?? NaN,
+          additional_tax_rate_percent: parseNum(l.additional_tax_rate_percent) ?? NaN,
+          purchase_order_line_id:
+            receiptMode === 'sas' ? (l.purchase_order_line_id?.trim() || null) : null,
+          warehouse_id: service ? null : effectiveLineWarehouseId(l),
+        };
+      });
   }
 
   function validatePayloadLines(
@@ -1788,7 +1792,8 @@ export default function MalKabulScreen({
     const materialLines = lines.filter((l) => l.material_id && l.unit_of_measure_id);
     if (warehouses.length > 0) {
       for (const l of materialLines) {
-        if (!effectiveLineWarehouseId(l).trim()) {
+        const service = isServiceMaterial(materialById.get(l.material_id));
+        if (!service && !effectiveLineWarehouseId(l).trim()) {
           return 'Her kalem için stok giriş deposu seçilmelidir.';
         }
       }
@@ -1970,7 +1975,10 @@ export default function MalKabulScreen({
     warehouses.length === 0 ||
     lines
       .filter((l) => l.material_id && l.unit_of_measure_id)
-      .every((l) => Boolean(effectiveLineWarehouseId(l).trim()));
+      .every((l) => {
+        const service = isServiceMaterial(materialById.get(l.material_id));
+        return service || Boolean(effectiveLineWarehouseId(l).trim());
+      });
   const allQtyPositive = lines
     .filter((l) => l.material_id && l.unit_of_measure_id)
     .every((l) => {
@@ -2666,7 +2674,9 @@ export default function MalKabulScreen({
                                 ) : null}
                               </td>
                               <td style={{ ...cellTd, minWidth: 160 }}>
-                                {warehousesForBranch.length === 0 ? (
+                                {isServiceMaterial(materialById.get(line.material_id)) ? (
+                                  <span style={{ fontSize: 11, color: 'var(--pm-ink-3)', fontStyle: 'italic' }}>Hizmet — depo yok</span>
+                                ) : warehousesForBranch.length === 0 ? (
                                   <span style={{ fontSize: 12, color: 'var(--pm-ink-4)' }}>—</span>
                                 ) : (
                                   <ProcurementSearchableSelect

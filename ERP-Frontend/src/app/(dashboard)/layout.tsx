@@ -716,7 +716,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
         <main
           className={cn(
             'page-enter min-h-0 flex-1',
-            financeListeViewportStretch
+            financeListeViewportStretch || fullWidthWorkspace
               ? 'flex flex-col overflow-hidden'
               : 'overflow-y-auto',
             fullWidthWorkspace

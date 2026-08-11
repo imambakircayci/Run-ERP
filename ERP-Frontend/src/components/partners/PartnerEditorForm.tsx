@@ -60,6 +60,16 @@ export type PartnerEditorFormProps = {
   mode: PartnerEditorMode;
   /** Edit modunda zorunlu: mevcut cari verisi formu doldurmak için. */
   initialPartner?: PartnerResponse | null;
+  /** Create modunda başlangıç değerleri (ör. gelen e-faturadan tedarikçi ön-dolgusu). */
+  initialCreateForm?: PartnerCreatePrefill;
+  /** Verildiğinde, create başarıyla bitince router.push yerine bu çağrılır (id ile). */
+  onCreated?: (partnerId: string) => void;
+  /**
+   * VKN/TCKN checksum hatasını bloklamak yerine uyarıya indirir (uzunluk hatası
+   * yine bloklar). Gelen e-fatura tedarikçisinde kullanılır: GİB göndericiyi zaten
+   * doğrulamıştır, test/istisnai VKN'ler checksum tutmasa da kayıt engellenmemeli.
+   */
+  relaxTaxChecksum?: boolean;
 };
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +188,9 @@ const INITIAL_FORM: FormState = {
   iban: '', bankAccount: '', paymentTerm: '30', purchaseTerm: '30', discountRate: '0', limit: '',
   currency: 'TRY', openingBalance: '0', openingType: 'B', notes: '',
 };
+
+/** Create modunda dışarıdan verilebilecek ön-dolgu (ör. gelen e-fatura tedarikçisi). */
+export type PartnerCreatePrefill = Partial<FormState>;
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -394,12 +407,15 @@ function partnerToFormState(p: PartnerResponse): FormState {
   };
 }
 
-export default function PartnerEditorForm({ mode, initialPartner }: PartnerEditorFormProps) {
+export default function PartnerEditorForm({ mode, initialPartner, initialCreateForm, onCreated, relaxTaxChecksum = false }: PartnerEditorFormProps) {
   const router = useRouter();
   const isEdit = mode === 'edit';
   const initialFormState = useMemo<FormState>(
-    () => (isEdit && initialPartner ? partnerToFormState(initialPartner) : INITIAL_FORM),
-    [isEdit, initialPartner],
+    () =>
+      isEdit && initialPartner
+        ? partnerToFormState(initialPartner)
+        : { ...INITIAL_FORM, ...(initialCreateForm ?? {}) },
+    [isEdit, initialPartner, initialCreateForm],
   );
   const [form, setForm] = useState<FormState>(initialFormState);
   const [suggestedCode, setSuggestedCode] = useState('');
@@ -536,20 +552,24 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
       }
     }
 
+    // Gelen e-faturada checksum hatasını yok say (uzunluk hatası yine bloklar).
+    const applyChecksumRelax = (t: string): string =>
+      relaxTaxChecksum && t.includes('doğrulama basamağı') ? '' : t;
+
     if (isPersonel) {
       if (!form.firstName.trim()) e.firstName = 'Ad zorunludur.';
       if (!form.lastName.trim()) e.lastName = 'Soyad zorunludur.';
       if (!form.position.trim()) e.position = 'Pozisyon zorunludur.';
       if (!form.tc.trim()) e.tc = 'TC kimlik no zorunludur.';
       else {
-        const t = validateTaxId(form.tc, true);
+        const t = applyChecksumRelax(validateTaxId(form.tc, true));
         if (t) e.tc = t;
       }
     } else {
       if (!form.title.trim()) e.title = 'Cari unvanı zorunludur.';
       if (!form.tax.trim()) e.tax = 'Vergi no / TCKN zorunludur.';
       else {
-        const t = validateTaxId(form.tax);
+        const t = applyChecksumRelax(validateTaxId(form.tax));
         if (t) e.tax = t;
       }
     }
@@ -585,7 +605,7 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
     isEdit, suggestedCode, form.code,
     isPersonel, form.firstName, form.lastName, form.position, form.tc, form.title, form.tax,
     form.email, form.contactEmail, form.phone, form.phone2, form.contactPhone, form.website,
-    form.postalCode, form.country, form.iban, form.mersis,
+    form.postalCode, form.country, form.iban, form.mersis, relaxTaxChecksum,
   ]);
 
   const valid = Object.keys(errors).length === 0;
@@ -694,6 +714,10 @@ export default function PartnerEditorForm({ mode, initialPartner }: PartnerEdito
           await patchPartner(created.id, { status: desiredStatus });
         }
         setFlash(`${isPersonel ? 'Personel' : 'Cari'} kartı oluşturuldu: ${created.code}`);
+        if (onCreated) {
+          onCreated(created.id);
+          return;
+        }
         router.push(`/dashboard/cari/goruntule/${created.id}`);
       }
     } catch (error) {

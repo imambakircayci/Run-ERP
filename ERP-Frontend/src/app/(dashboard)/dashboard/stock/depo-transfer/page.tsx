@@ -13,6 +13,7 @@ import {
   formatDecimal,
 } from '@/features/procurement/purchaseRequisitionFormUtils';
 
+import { isServiceMaterial } from '@/features/materials/materialLabels';
 import { listMaterials } from '@/features/materials/services/materialApi';
 import { getTenantStockSettings, postWarehouseTransfer } from '@/features/stock/services/stockApi';
 import { listWarehouses } from '@/features/stock/services/warehouseApi';
@@ -219,7 +220,7 @@ export default function DepoTransferPage() {
                 disabled={loadingRefs || !multiWh}
               >
                 <option value="">—</option>
-                {materials.map((m) => (
+                {materials.filter((m) => !isServiceMaterial(m)).map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.material_number} — {m.name}
                   </option>

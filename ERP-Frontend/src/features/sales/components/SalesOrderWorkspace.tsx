@@ -127,7 +127,7 @@ import {
 import { WorkspaceTopbar } from '@/features/sales/components/workspace/WorkspaceTopbar';
 import { SALES_VIEW_TABLE_CLASS } from '@/features/sales/components/workspace/salesViewLineTableClasses';
 import { getBomTree, listBomsByMaterial } from '@/features/bom/services/bomApi';
-import { materialTypeLabel, procurementTypeLabel } from '@/features/materials/materialLabels';
+import { isServiceMaterial, materialTypeLabel, procurementTypeLabel } from '@/features/materials/materialLabels';
 import type {
   BomTreeNode,
   ExchangeRateDatePayload,
@@ -1385,7 +1385,8 @@ export function SalesOrderWorkspace({
       branchSelectRef.current?.focus();
       return;
     }
-    if (!warehouseId.trim()) {
+    const hasNonServiceLine = lines.some((l) => l.material_id && !isServiceMaterial(materialById.get(l.material_id)));
+    if (!warehouseId.trim() && hasNonServiceLine) {
       setFormError('Depo seçimi zorunlu.');
       setSuccess('');
       warehouseSelectRef.current?.focus();
