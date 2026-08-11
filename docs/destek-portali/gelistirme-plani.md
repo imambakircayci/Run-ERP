@@ -387,6 +387,42 @@ maskeleme, denenen e-posta, çok satırlı istek). Ekran görünümü tarayıcı
 
 ---
 
+## 8.6 Aşama 8 — Hangi ekranda, hangi süreçte?
+
+Destek personelinin ikinci sorusu: hata **hangi ekranda** alındı. Arka uç hatası yalnız
+API yolunu bilir (`/api/v1/sales/orders`); ekran bilgisini yalnız tarayıcı bilir.
+
+**Toplama**
+- Ön yüz her isteğe `X-Screen-Path: window.location.pathname` başlığını ekler.
+- `activity_log.screen_path` + `error_log.screen_path` (migration `20260729_01`).
+- Başlık istemciden gelir → **doğrulanır**: yalnız tek `/` ile başlayan uygulama-içi
+  yollar kabul edilir (`https://…`, `//host` reddedilir).
+
+**Çözümleme** — `app/core/screen_catalog.py`
+- Ekran adı menü kataloğundan (`navigation_catalog`), süreç adı modül segmentinden gelir.
+- Adlar **kayda yazılmaz**, okuma anında çözülür: menü etiketi değişince eski kayıtlar
+  da yeni adı gösterir.
+- `section_root` etiketleri süreç adı olarak KULLANILMAZ — onlar ekran adıdır ve
+  tutarsızdır ("Cari Listesi", "Satış Kokpiti"). Modül→süreç eşlemesi açıkça tanımlıdır.
+- `/dashboard` kök rotası önek eşleşmesinden **çıkarılır**: aksi halde katalogda olmayan
+  her yol yanlışlıkla "Genel Bakış" olarak raporlanırdı. Eşleşme yoksa alan boş kalır —
+  bilmemek, yanlış bilgilendirmekten iyidir. Arayüz çözülmüş adın yanında ham yolu da
+  gösterir (tahmin ile kesin bilgi ayırt edilebilsin).
+
+**Ekranda**
+- Hata listesine **Süreç** ve **Ekran** sütunları eklendi.
+- Hata detayında şirket / süreç / ekran künyesi.
+- **"<Ekran adı> ekranına bağlan"** aksiyonu: hatayı alan kullanıcı önseçili, sebep
+  alanı hata künyesiyle önden dolu, oturum açılınca doğrudan hatanın alındığı ekran
+  açılır (`supportHandoff.targetPath`). Hedef yol `safeTargetPath` ile süzülür —
+  açık yönlendirme (open redirect) engellenir.
+
+**Yan düzeltme:** step-up modalının metni "Yedekleme/Geri Yükleme" diye sabit yazılmıştı;
+tablo yazma, admin yönetimi ve destek oturumu akışlarında yanıltıcıydı. Artık işlem adı
+çağrı yerinden geliyor (`withStepUp(fn, "Destek oturumu açma")`).
+
+---
+
 ## 9. Durum
 
 | # | Aşama | Durum | Başlıca dosyalar |
@@ -399,6 +435,7 @@ maskeleme, denenen e-posta, çok satırlı istek). Ekran görünümü tarayıcı
 | 5 | Portal ön yüzü + bant | ✅ | `app/admin/(panel)/support/*`, `app/admin/(panel)/audit`, `features/support/*` |
 | 6 | Testler + retention + runbook | ✅ | `tests/test_*`, `scripts/prune_support_logs.py`, `destek-runbook.md` |
 | 7 | Yapısal hata dökümü | ✅ | `core/validation_errors.py`, `models/activity_log.py`, `main.py`, `features/support/components/ActivityDetailPanel.tsx` |
+| 8 | Ekran/süreç + ekrana bağlan | ✅ | `core/screen_catalog.py`, `services/api.ts`, `support/errors/*`, `supportHandoff.ts` |
 
 Testler: **387 backend testi yeşil** (request-id, aktivite denetimi, hata kaydı,
 maskeleme, destek API yetkisi, destek oturumu, doğrulama dökümü, rota şablonu).

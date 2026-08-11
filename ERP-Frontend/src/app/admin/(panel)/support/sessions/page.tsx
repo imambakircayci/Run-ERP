@@ -60,7 +60,7 @@ export default function SupportSessionsPage() {
     setEndingId(sessionId);
     setError('');
     try {
-      await withStepUp(() => endSupportSession(token, sessionId));
+      await withStepUp(() => endSupportSession(token, sessionId), 'Destek oturumunu sonlandırma');
       await load();
     } catch (e) {
       setError(getAxiosErrorMessage(e, 'Oturum sonlandırılamadı.'));

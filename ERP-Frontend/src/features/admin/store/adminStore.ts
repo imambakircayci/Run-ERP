@@ -30,11 +30,13 @@ const LEGACY_KEYS = ['adminSystemKey'];
 export type StepUpRequest = {
   resolve: (code: string) => void;
   reject: (err: any) => void;
+  /** Kullanıcıya gösterilecek işlem adı ("Destek oturumu açma" vb.). */
+  actionLabel?: string;
 };
 
 export const useAdminStore = create<AdminState & {
   stepUpRequest: StepUpRequest | null;
-  triggerStepUp: () => Promise<string>;
+  triggerStepUp: (actionLabel?: string) => Promise<string>;
   resolveStepUp: (code: string) => void;
   rejectStepUp: (err: any) => void;
 }>((set, get) => ({
@@ -73,9 +75,9 @@ export const useAdminStore = create<AdminState & {
     if (token) set({ token, refreshToken, role, email });
   },
 
-  triggerStepUp: () => {
+  triggerStepUp: (actionLabel) => {
     return new Promise<string>((resolve, reject) => {
-      set({ stepUpRequest: { resolve, reject } });
+      set({ stepUpRequest: { resolve, reject, actionLabel } });
     });
   },
 

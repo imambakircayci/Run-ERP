@@ -60,6 +60,9 @@ class ErrorLog(Base):
 
     method: Mapped[str | None] = mapped_column(String(10), nullable=True)
     path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    #: Hatanın alındığı EKRAN (tarayıcıdan `X-Screen-Path`). Arka uç hatası yalnız API
+    #: yolunu bilir; destek "hangi ekranda" sorusunu bununla cevaplar.
+    screen_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     #: MASKELİ istek gövdesi (bkz. app.core.masking).
     request_body: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)

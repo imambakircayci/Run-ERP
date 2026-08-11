@@ -12,16 +12,20 @@ export function isStepUpRequired(err: unknown): boolean {
  * ister, step-up yapar ve işlemi bir kez daha dener. Step-up penceresi açıldığından
  * aynı toplu işlemdeki sonraki çağrılar kodu tekrar sormaz.
  */
-export async function withStepUp<T>(action: () => Promise<T>): Promise<T> {
+export async function withStepUp<T>(
+  action: () => Promise<T>,
+  /** Kullanıcıya "hangi işlem için kod istiyoruz" diye gösterilir. */
+  actionLabel?: string,
+): Promise<T> {
   try {
     return await action();
   } catch (err) {
     if (!isStepUpRequired(err)) throw err;
     const token = useAdminStore.getState().token;
     if (!token) throw err;
-    
+
     // Açık bir step-up request varsa bekle (aynı anda çift prompt açılmasın)
-    const code = await useAdminStore.getState().triggerStepUp();
+    const code = await useAdminStore.getState().triggerStepUp(actionLabel);
     if (!code || !code.trim()) throw new Error('Step-up iptal edildi');
     
     await adminStepUp(token, code.trim());

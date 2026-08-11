@@ -168,6 +168,8 @@ function ActivityPageInner() {
             <thead>
               <tr>
                 <th style={adminTh}>Zaman</th>
+                <th style={adminTh}>Süreç</th>
+                <th style={adminTh}>Ekran</th>
                 <th style={adminTh}>Kullanıcı</th>
                 <th style={adminTh}>İşlem</th>
                 <th style={adminTh}>Durum</th>
@@ -179,7 +181,7 @@ function ActivityPageInner() {
             <tbody>
               {loading && rows.length === 0 ? (
                 <tr>
-                  <td style={adminTd} colSpan={7}>
+                  <td style={adminTd} colSpan={9}>
                     <span className="flex items-center gap-2" style={{ color: C.ink3 }}>
                       <Loader2 className="h-4 w-4 animate-spin" /> Yükleniyor…
                     </span>
@@ -187,7 +189,7 @@ function ActivityPageInner() {
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td style={adminTd} colSpan={7}>
+                  <td style={adminTd} colSpan={9}>
                     <span style={{ color: C.ink4 }}>Kayıt bulunamadı.</span>
                   </td>
                 </tr>
@@ -199,6 +201,28 @@ function ActivityPageInner() {
                     <Fragment key={item.id}>
                       <tr>
                         <td style={adminTd}>{fmtDateTime(item.occurred_at)}</td>
+                        <td style={adminTd}>
+                          {item.process_name ? (
+                            <span
+                              className="rounded-md px-2 py-0.5 text-[11.5px] font-semibold"
+                              style={{ background: C.primarySoft, color: C.primaryStrong }}
+                            >
+                              {item.process_name}
+                            </span>
+                          ) : (
+                            <span style={{ color: C.ink4 }}>—</span>
+                          )}
+                        </td>
+                        <td style={adminTd}>
+                          <div style={{ color: C.ink }}>{item.screen_name ?? '—'}</div>
+                          {/* Çözülmüş ad tahmin olabilir (bilinmeyen alt ekran üst bölümün
+                              adını alır); ham yol da gösterilir. */}
+                          {item.screen_path ? (
+                            <div className="font-mono text-[10.5px]" style={{ color: C.ink4 }}>
+                              {item.screen_path}
+                            </div>
+                          ) : null}
+                        </td>
                         <td style={adminTd}>
                           <div>{item.actor_email ?? '—'}</div>
                           {item.actor_type === 'support' ? (
@@ -244,7 +268,7 @@ function ActivityPageInner() {
                       </tr>
                       {isOpen ? (
                         <tr>
-                          <td style={{ ...adminTd, background: 'rgba(248,251,255,.5)' }} colSpan={7}>
+                          <td style={{ ...adminTd, background: 'rgba(248,251,255,.5)' }} colSpan={9}>
                             <ActivityDetailPanel
                               activityId={item.id}
                               onClose={() => setExpanded(null)}

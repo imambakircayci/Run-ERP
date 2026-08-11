@@ -153,7 +153,7 @@ export default function AdminBackupsPage() {
     setCreating(true);
     setError('');
     try {
-      await withStepUp(() => createSystemJob(systemKey, payload));
+      await withStepUp(() => createSystemJob(systemKey, payload), 'Yedekleme / geri yükleme');
       setShowBackupModal(false);
       setShowRestoreModal(false);
       setSelectedTenant('');

@@ -139,10 +139,11 @@ function ErrorListInner() {
             <thead>
               <tr>
                 <th style={adminTh}>Zaman</th>
+                <th style={adminTh}>Süreç</th>
+                <th style={adminTh}>Ekran</th>
                 <th style={adminTh}>Tür</th>
                 <th style={adminTh}>Mesaj</th>
                 <th style={adminTh}>Kullanıcı</th>
-                <th style={adminTh}>Yol</th>
                 <th style={adminTh}>Destek kodu</th>
                 <th style={adminTh} />
               </tr>
@@ -150,7 +151,7 @@ function ErrorListInner() {
             <tbody>
               {loading && rows.length === 0 ? (
                 <tr>
-                  <td style={adminTd} colSpan={7}>
+                  <td style={adminTd} colSpan={8}>
                     <span className="flex items-center gap-2" style={{ color: C.ink3 }}>
                       <Loader2 className="h-4 w-4 animate-spin" /> Yükleniyor…
                     </span>
@@ -158,7 +159,7 @@ function ErrorListInner() {
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td style={adminTd} colSpan={7}>
+                  <td style={adminTd} colSpan={8}>
                     <span style={{ color: C.ink4 }}>Kayıt bulunamadı.</span>
                   </td>
                 </tr>
@@ -167,18 +168,42 @@ function ErrorListInner() {
                   <tr key={item.id}>
                     <td style={adminTd}>{fmtDateTime(item.occurred_at)}</td>
                     <td style={adminTd}>
+                      {item.process_name ? (
+                        <span
+                          className="rounded-md px-2 py-0.5 text-[11.5px] font-semibold"
+                          style={{ background: C.primarySoft, color: C.primaryStrong }}
+                        >
+                          {item.process_name}
+                        </span>
+                      ) : (
+                        <span style={{ color: C.ink4 }}>—</span>
+                      )}
+                    </td>
+                    <td style={adminTd}>
+                      <div style={{ color: C.ink }}>{item.screen_name ?? '—'}</div>
+                      {/* Çözülmüş ad her zaman kesin değil (bilinmeyen alt ekran üst
+                          bölümün adını alır); ham yol da gösterilir. */}
+                      {item.screen_path ? (
+                        <div className="font-mono text-[10.5px]" style={{ color: C.ink4 }}>
+                          {item.screen_path}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td style={adminTd}>
                       <div className="font-semibold" style={{ color: C.ink }}>{item.exc_type ?? '—'}</div>
                       <div className="text-[11px]" style={{ color: C.ink4 }}>
                         {item.source === 'frontend' ? 'ön yüz' : 'sunucu'}
                       </div>
                     </td>
                     <td style={adminTd}>
-                      <span className="block max-w-[320px] truncate">{item.message}</span>
+                      <span className="block max-w-[280px] truncate" title={item.message}>
+                        {item.message}
+                      </span>
+                      <span className="font-mono text-[10.5px]" style={{ color: C.ink4 }}>
+                        {item.path ?? ''}
+                      </span>
                     </td>
                     <td style={adminTd}>{item.user_email ?? '—'}</td>
-                    <td style={adminTd}>
-                      <span className="font-mono text-[11.5px]">{item.path ?? '—'}</span>
-                    </td>
                     <td style={adminTd}>
                       <span className="font-mono text-[11.5px]">{item.request_id ?? '—'}</span>
                     </td>

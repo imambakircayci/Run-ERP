@@ -159,6 +159,19 @@ api.interceptors.request.use(
     if (typeof window === 'undefined') return config;
 
     const path = config.url ?? '';
+
+    /**
+     * Kullanıcının O ANDA BULUNDUĞU EKRAN. Sunucu yalnız API yolunu bilir
+     * (`/api/v1/sales/orders`); destek personelinin sorusu ise "hangi ekrandaydı".
+     * Bu başlık denetim ve hata kayıtlarına yazılır (bkz. activity_log.screen_path).
+     *
+     * `search` DE GÖNDERİLİR: ERP ekranlarının çoğu durumu query'de taşır
+     * (`/dashboard/cari/detay?id=…`). Yalnız pathname gönderilince destek personeli
+     * o ekrana bağlandığında BOŞ sayfa açılıyordu. Hassas parametreler sunucuda
+     * maskelenir (bkz. screen_catalog.sanitize_screen_path).
+     */
+    config.headers['X-Screen-Path'] = window.location.pathname + window.location.search;
+
     if (isSystemAdminApiUrl(path)) {
       config.headers.delete('Authorization');
       config.headers.delete('X-Tenant-ID');
